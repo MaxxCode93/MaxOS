@@ -6,7 +6,7 @@
 > documento (secciones **6 Registro** y **7 Siguiente paso**, y 5/8/9/10 si cambian) y entrega el archivo
 > completo al usuario. Un trabajo no está terminado hasta que este documento está actualizado.
 
-Última actualización: 2026-12-07 (1.2 hecha; siguiente: 1.3)
+Última actualización: 2026-12-07 (1.4 cerrada y confirmada en el WSL del usuario; siguiente: zip 2 y empezar 1.5)
 
 ---
 
@@ -44,6 +44,15 @@ Esto es un **port a x86_64**, no una modificación pequeña.
 - Cada fase debe tener una **meta comprobable** y un **commit** en git cuando funcione.
 - **Regla de documentación (pedida por el usuario):** al finalizar cada trabajo se actualiza este documento
   y el usuario lo guarda en el repo y lo sube con el commit del hito. Así se puede cambiar de IA en cualquier momento.
+- **Autorización (2026-12-07):** el usuario autorizó a la IA a tomar las decisiones técnicas razonables sin consultar
+  por ahora. Cada decisión se registra en la sección 9 con su motivo y es **revisable** por el usuario.
+- **Modo parche:** el usuario sube un zip del código (sin `target/` ni `.git/`); la IA lee los archivos reales, escribe
+  archivos nuevos o parches y los entrega como archivos; el usuario los aplica (`git apply`/copiar) y pega los errores
+  del compilador. **Verificación por la IA:** según la sesión, la IA puede o no tener entorno propio. En la sesión de la
+  Fase 1.4 sí pudo instalar Rust 1.100.1 y QEMU en su sandbox y **compiló y ejecutó** el laboratorio antes de entregarlo
+  (se indica en el registro). El código que la IA no pudo compilar se marca como **sin probar** hasta que el usuario lo
+  ejecuta. Al retomar, la IA debe intentar primero montar su propio entorno (`rustup`, `qemu-system-x86`, `ovmf`); si
+  puede, debe compilar lo que entrega.
 
 ## 4. Entorno del usuario
 
@@ -58,9 +67,11 @@ Esto es un **port a x86_64**, no una modificación pequeña.
 - Comando que funciona: `cargo xtask run --release --tcg` (emulación por software; no hay aceleración
   porque el guest es arm64 y el PC es x86).
 - Paquetes instalados en Debian para x86: `qemu-system-x86`, `ovmf` (firmware en `/usr/share/ovmf/OVMF.fd`).
-- Laboratorio: `~/maxos-lab/hello-uefi` (fuera del repo). Comando de prueba que funciona:
-  `qemu-system-x86_64 -machine q35 -m 256 -nographic -bios /usr/share/ovmf/OVMF.fd -drive format=raw,file=fat:rw:esp`
-  (con `esp/EFI/BOOT/BOOTX64.EFI` copiado del `.efi` compilado).
+- Laboratorios (fuera del repo, en `~/maxos-lab/`):
+  - `hello-uefi` (Fase 1.1). Comando de prueba que funciona:
+    `qemu-system-x86_64 -machine q35 -m 256 -nographic -bios /usr/share/ovmf/OVMF.fd -drive format=raw,file=fat:rw:esp`
+    (con `esp/EFI/BOOT/BOOTX64.EFI` copiado del `.efi` compilado).
+  - `loader-lab` (Fase 1.4, entregado como `loader-lab.tar.gz`): `./build.sh` compila y prepara `esp/`, `./run.sh` lo arranca. **Toolchain del lab:** se copió `~/vibeOS/rust-toolchain.toml` dentro de `~/maxos-lab/loader-lab/` (`rustup show active-toolchain` → `1.100.1 ... overridden by .../loader-lab/rust-toolchain.toml`), así el lab reutiliza la 1.100.1 y los 5 targets del repo sin descargar nada más. **Regla para futuros laboratorios:** copiar siempre ese `rust-toolchain.toml` en el lab nuevo (y añadir `rust-toolchain.toml` al `tar` de los labs que entregue la IA).
 - Windows nativo **no sirve** para compilar: `xtask` usa `std::os::unix` (`agentkey.rs`, `qmp.rs`).
 - VirtualBox **no puede** ejecutar vibeOS tal cual (VirtualBox en Windows solo virtualiza x86/x64).
 
@@ -133,6 +144,7 @@ deberían reutilizarse casi sin cambios en x86_64.
 - El kernel arm64 usa un target *softfloat* para no tocar registros FP al entrar/salir. En x86_64 con
   Rust estable no hay un target softfloat equivalente listo; habrá que resolver cómo evitar SSE en el
   kernel (flags de compilación) o guardar/restaurar estado SSE en las entradas al kernel.
+  (Resuelto en 1.3: ver "Coma flotante/SSE" más abajo.)
 - Dónde guarda el kernel el puntero por-CPU (`percpu.rs`): en arm64 es un registro del sistema; en x86
   sería `GS base`.
 - Cómo recibe el kernel el descubrimiento de hardware (hoy: device tree).
@@ -140,8 +152,8 @@ deberían reutilizarse casi sin cambios en x86_64.
 ### Cierre de la Fase 0 (configuración y API de `arch`)
 
 - `rust-toolchain.toml`: canal **1.100.1**, componentes `rustfmt`, `clippy`, `llvm-tools`; targets
-  **solo aarch64** (`aarch64-unknown-none`, `-softfloat`, `aarch64-unknown-uefi`). Habrá que añadir
-  `x86_64-unknown-none` y `x86_64-unknown-uefi`.
+  aarch64 (`aarch64-unknown-none`, `-softfloat`, `aarch64-unknown-uefi`) **y, desde 1.2, `x86_64-unknown-none` y
+  `x86_64-unknown-uefi`**.
 - `.cargo/config.toml`: alias `xtask = "run --quiet --package xtask --"` y, para
   `[target.aarch64-unknown-none]` (userspace), flags de enlazado: `-zmax-page-size=4096`,
   `-zseparate-loadable-segments`, `-C force-unwind-tables=no` (segmentos alineados a página para mapear
@@ -174,10 +186,113 @@ deberían reutilizarse casi sin cambios en x86_64.
 - `xtask` también valida la imagen (`image --check`), ejecuta tests en QEMU (`test`, `e2e`, `fstest`) y
   tiene herramienta de disco (`disk`). Todo eso hay que adaptar al port para recuperar `cargo xtask test`.
 
-### Idea de diseño (propuesta de la IA, **aún no aceptada** por el usuario)
+### Contrato `arch` medido en la Fase 1.3 (quién usa qué)
+
+| Consumidor (fuera de `arch/`) | Lo que toma de `arch` |
+|---|---|
+| `sched/` | `context::{Context, switch}` (`Context::new_thread(stack_top, arg0, arg1)`), `exceptions::TRAP_FRAME_SIZE`, `fpu::{FpState, save, restore}`, `mmu`, `cpu` |
+| `sync/`, `console/`, `drivers/lfb.rs`, `percpu.rs` | `cpu::{irq_save, daif_write, irq_enable/disable, irqs_enabled, halt, ...}`; `percpu` usa `tpidr_el1`/`set_tpidr_el1` |
+| `mm/`, `proc/vm.rs`, `object/`, `fs/initrd.rs` | `mmu::{MapFlags, MapError, PAGE_SIZE, PageTable}`; `PageTable::{new_kernel, new_user(asid), root, asid, ttbr, map, map_huge, unmap, protect, count_mapped, translate}`; `flush_tlb_all`, `flush_tlb_asid`, `set_ttbr0/ttbr0/set_ttbr1`, `asid_bits`; `mm/asid.rs` |
+| `irq/mod.rs`, `test/irq.rs`, `panic.rs` | `gic::{init(fdt), get, try_get}` y `Gic::{init_cpu, num_irqs, ack, eoi, enable, disable, set_trigger, set_target, set_pending, send_sgi}` |
+| `time/` | `timer::{counter, frequency, set_deadline, disarm, deny_el0_access}` |
+| `smp.rs` | `boot::SecondaryBoot {ttbr1, stack_top, percpu, cpu_index}`, `psci::cpu_on`, `cpu::{mpidr, enable_dit, dit_on}` |
+| `proc/mod.rs`, `syscall/` | `TrapFrame` (`x[31]`, `sp_el0`, `elr`, `spsr`, `esr`, `far`, `new_user`, `is_from_user`), `exceptions::{FaultInfo, ec::*, ec_name, return_to_user}`, `mmu::set_ttbr0` |
+| `proc/elf.rs`, `fs/initrd.rs` | `cpu::{dcache_clean_pou, icache_invalidate_all}` |
+| `proc/usercopy.rs` | `cpu::has_pan` |
+| `panic.rs`, `syscall/handlers.rs`, `test/mod.rs` | `psci::{system_off, system_reset}`; `cpu::midr` (test: detectar Cortex-A72) |
+| `main.rs` | `kmain(dtb_pa, kernel_pa, entry_ticks, entry_el)`; usa `cpu::{mpidr, enable_dit}` y `psci` |
+
+**Conceptos de ARM que se filtran al código compartido** (hay que abstraerlos con nombres neutros antes o
+durante el port): códigos de excepción `ec::*` (ESR) en `proc/mod.rs`; convención de registros de syscall
+(`TrapFrame.x[..]`) en `syscall/`; nombres `ttbr0`/ASID en `proc/` y `mm/`; `mpidr` en `percpu`/`smp`; `midr` en
+tests; `dit`/`pan` en `smp`/`usercopy`; módulos llamados `gic` y `psci` en `irq`/`panic`/`smp`/`test`/`syscall`.
+
+**Equivalencias x86_64 previstas:**
+
+| ARM (hoy) | x86_64 (MaxOS) |
+|---|---|
+| `gic` (+ SGI) | `apic`: LAPIC + IOAPIC, MSI/MSI-X para PCI; SGI → IPI |
+| `psci` (`system_off/reset`, `cpu_on`) | `power`: apagado ACPI (puerto PM1a, QEMU q35: 0x604), reinicio (puerto 0xCF9 o controlador de teclado); arranque de CPUs por INIT/SIPI |
+| `timer` (contador genérico, deadline) | TSC (`rdtsc`) + frecuencia calibrada/CPUID + LAPIC en modo TSC-deadline |
+| `tpidr_el1` (puntero por CPU) | `GS base` (MSR) |
+| `ttbr0/ttbr1` + ASID | `CR3` + PCID; el semiespacio alto del kernel se copia en cada PML4 de usuario |
+| `TrapFrame`/`ec`/ESR | frame de excepción x86 (vector, código de error, `CR2` para fallos de página); syscalls con `syscall`/`sysret` (no son una excepción) |
+| `fpu` (v0..v31) | `FXSAVE/XSAVE` (SSE/AVX) |
+| mantenimiento de cachés (`dcache_clean_pou`, `icache_invalidate_all`) | no-ops (cachés coherentes en x86) |
+| `dit`, `pan` | `SMAP` (STAC/CLAC) / no-ops |
+| `midr` | `CPUID` |
+| `mpidr` | APIC ID |
+
+**Linker (`kernel/linker.ld`):** `KERNEL_VBASE = 0xFFFFFFFF80000000` (últimos 2 GiB) sirve tal cual en x86_64
+con el *code model* `kernel`; basta quitar `*(.ARM.exidx*)` del `/DISCARD/`. `build.rs` pasa el script al enlazador
+y no cambia. Las secciones `.boot_pt` (tablas tempranas) se reaprovechan en x86.
+(Verificado en 1.4 con un linker.ld equivalente: ver "Hallazgos de la Fase 1.4".)
+
+**Descubrimiento de hardware:** el kernel entero depende del device tree (`kmain` lo recibe, `dtb/`, `mm::init(fdt)`,
+`console::early_init(fdt)`, `gic::init(fdt)`, PCI ECAM, virtio, framebuffer `simple-framebuffer`). Además el
+cargador UEFI actual ya construye/parchea ese DT con bootargs, initrd, framebuffer GOP y reservas. Conclusión:
+**recomendado** que el cargador x86_64 genere un DT sintético (memoria, ECAM desde MCFG, APIC desde MADT, GOP,
+bootargs, initrd) y el kernel mantenga un único camino. **Aprobado por el usuario el 2026-12-07.**
+
+**Coma flotante/SSE (verificado en 1.3):** `rustc --print cfg` muestra solo `target_feature="fxsr"` (sin `sse` ni `sse2`) tanto en `x86_64-unknown-none` como en `x86_64-unknown-uefi`: **ambos son soft-float**. Bien para el kernel y para el cargador. El userspace usará el mismo triple, así que su aritmética flotante será por software (correcta pero lenta). Opción a evaluar en la Fase 3 si el rendimiento importa: compilar el userspace `no_std` con `x86_64-unknown-linux-musl` (trae SSE) sin enlazar libc, manteniendo Rust estable.
+
+### Hallazgos del cargador `boot/efi` (Fase 1.3)
+
+- Archivos: `efi.rs` 278 líneas (bindings UEFI a mano), `lib.rs` 389 (mitad pura, probada en el host), `main.rs` 728,
+  `tests.rs` 269. Depende solo de `vibe-fdt`.
+- Específico de arm64 en `main.rs` (por el listado de funciones): `counter` (`cntvct_el0`), `counter_hz` (`cntfrq_el0`),
+  `current_el`, `dcache_flush`, el `global_asm!` del salto al kernel (~líneas 473–517) y el `panic` con `wfe`.
+- Genérico y reutilizable: `print`, `alloc_pages`, mapa de memoria (`raw_map`, `descs`, `memory_map`), `protocol`,
+  `config_table`, `framebuffer` (GOP), la función `boot` salvo el salto final, y toda la lógica de `lib.rs`.
+- Diferencia clave: en arm64 el cargador **parchea el DTB que da QEMU**; en x86 **no hay DTB**, así que el cargador
+  debe construirlo desde cero con `libs/fdt` leyendo ACPI.
+
+### Idea de diseño (propuesta de la IA, **aprobada por el usuario el 2026-12-07**)
 El cargador UEFI ya parchea un device tree. Para minimizar cambios en el kernel, el **cargador x86_64
 podría leer ACPI (MADT para APIC, MCFG para PCI ECAM) y generar un device tree sintético**, de modo que
 el kernel mantenga un único camino de descubrimiento y siga sin parsear ACPI (como exige CLAUDE.md).
+
+### Hallazgos de la Fase 1.4 (zip 1 leído + laboratorio `loader-lab` verificado)
+
+- **El cargador x86_64 funciona de extremo a extremo en el laboratorio**: lee `\maxos\kernel.bin` del ESP, lo coloca
+  alineado a 2 MiB, construye tablas (identidad + mapa directo + kernel en `0xFFFFFFFF80000000`), sale de Boot
+  Services, carga CR3 y salta; el payload corre en el semiespacio alto con la ABI System V decidida en 1.3
+  (`rdi`=dtb, `rsi`=kernel_pa, `rdx`=TSC, `rcx`=0) y su propia pila en `.bss`.
+- **Reutilización medida:** `efi.rs` se copió **sin cambios** (compila para `x86_64-unknown-uefi`; solo difiere un
+  comentario). Del `main.rs` de `boot/efi` se reutilizan tal cual: `print`, `Msg`, `fail`, el allocator `Pool`,
+  `alloc_pages`, `raw_map`, `File` (open/size/read), `protocol`, y el bucle de `ExitBootServices` con reintento. Lo nuevo y
+  específico de x86 en el lab son solo `build_tables` (~40 líneas), `jump` (asm de 4 instrucciones) y `rdtsc`.
+- **Formato del kernel plano (`kernel.bin`)**, definido y probado: offset 0 = `jmp` al código real; offset 0x10 = magic
+  `MAXOSKRN`; 0x18 = u64 tamaño en memoria incluyendo `.bss` y pila (`__kernel_size`); 0x20 = u64 versión (1); código
+  desde 0x40. `rust-objcopy -O binary` del ELF produce exactamente eso (la `.bss` es NOLOAD y no entra en el fichero;
+  el cargador la pone a cero y `_start` la vuelve a limpiar). `.quad __kernel_size` en `global_asm!` lo resuelve bien
+  el linker (valor absoluto correcto, comprobado con `od`).
+- **Tablas de arranque:** PML4[0] y PML4[256] comparten un PDPT con páginas de 2 MiB (RAM-like hasta el máximo del mapa
+  de memoria UEFI, mínimo 4 GiB para APIC/MMIO bajo 4 GiB, máximo 512 GiB); PML4[511] → PDPT[510] → PD con el kernel.
+  Sin bit NX (EFER.NXE puede estar apagado). Se usan páginas de 2 MiB, no de 1 GiB, porque el CPU por defecto de QEMU TCG
+  no garantiza `pdpe1gb`. Todo es RW sin W^X: el kernel monta las tablas finales en `mm::init`.
+- **`DIRECT_MAP_BASE` del lab = `0xFFFF800000000000` (PLACEHOLDER).** El valor arm64 de `mm::layout::DIRECT_MAP_BASE` no
+  se pudo leer (ver "Siguiente paso") y probablemente no sea canónico en x86_64; hay que fijarlo en `layout.rs` en 1.5.
+- **Riesgos anotados para la Fase 2:**
+  1. Las tablas de arranque viven en memoria `LoaderData`. El kernel debe respetarlas (reservarlas) hasta tener las suyas, y
+     para arrancar CPUs secundarias (INIT/SIPI, modo real → largo) hará falta una identidad persistente con CR3 válido: el
+     arm64 hace lo mismo con `.boot_pt` ("kept forever: secondary CPUs use them as identity map"). Decidir en la Fase 2 si
+     el kernel mueve las tablas a `.boot_pt` o si el cargador las deja en una región que el kernel conoce.
+  2. El mapa de arranque es todo write-back; el kernel debe remapear MMIO (LAPIC/IOAPIC/ECAM) como no cacheable.
+  3. El GDT/IDT que deja UEFI está en memoria de Boot Services: el kernel debe cargar su propio GDT/IDT antes de reusar nada.
+  4. La RAM puede estar por encima del tope de 512 GiB soportado por el lab (irrelevante para QEMU/VirtualBox).
+- **Device tree sintético: la API existe.** `libs/fdt/src/tree.rs` tiene `Tree::new()`, `ensure(path)`, `node_mut`,
+  `set_prop/set_u32/set_u64/set_str`, `reg(ac, sc, ranges)`, `cells`, `to_blob()`; y `boot/efi/src/lib.rs` ya tiene
+  `patch(&mut Tree, &BootInfo)` (bootargs, initrd, framebuffer GOP, reservas), `ram_ranges`, `reserved_ranges_into`,
+  `place_kernel`. El cargador x86_64 puede hacer `Tree::new()`, añadir `/memory`, `/cpus`, apic/ioapic y `pci` ECAM desde ACPI y
+  luego llamar a `patch`. **No hace falta reescribir `libs/fdt`.**
+- `kernel/src/dtb/mod.rs` es solo un contenedor global (`init(virt)`, `get()`, `from_ptr`) sobre `vibe_fdt::Fdt`; los nodos
+  concretos que el kernel lee están repartidos por `mm`, `console`, `gic`, `drivers/*` (zip 2).
+- En el kernel arm64 el arranque monta sus propias tablas tempranas (`.boot_pt`: L0, L1 compartido identidad+mapa directo,
+  L1 y L2 del kernel); en x86 esa parte pasa al cargador (decisión 3 de 1.3) y `_start` solo fija pila, limpia `.bss` y llama
+  a `kmain` (hecho así en el lab).
+- Tamaño del `.efi` x86_64 y del payload: payload 4.368 bytes en el fichero (24 KiB con `.bss`+pila); ambos compilan sin
+  warnings relevantes con Rust 1.100.1.
 
 ## 6. Registro de lo hecho
 
@@ -198,40 +313,65 @@ el kernel mantenga un único camino de descubrimiento y siga sin parsear ACPI (c
 | 2026-12-07 | **Fase 1.1 completada:** laboratorio `~/maxos-lab/hello-uefi` (app UEFI x86_64, Rust, solo `core`). Compila con `cargo build --release --target x86_64-unknown-uefi`; en QEMU `q35` + OVMF imprime `hola MaxOS desde x86_64` por el puerto 0x3F8 y apaga la máquina (puerto 0x604) | **OK.** Validado: target UEFI x86_64, QEMU x86_64, OVMF, salida serie en WSL. Incidencia: `rustup target add` hay que ejecutarlo fuera de `~/vibeOS` para la toolchain por defecto (dentro se instala en la 1.100.1 fijada) |
 | 2026-12-07 | **Fase 1.2 completada:** añadidos `x86_64-unknown-none` y `x86_64-unknown-uefi` a `targets` de `rust-toolchain.toml` (commit `111ceae` en `x86_64-port`). `cargo xtask` y `rustup target list --installed` confirman los 5 targets | **OK.** Nota: el commit solo incluyó `rust-toolchain.toml`; `MaxOS_PROYECTO.md` aún no estaba copiado al repo |
 | 2026-12-07 | Decisión: el trabajo es **100 % local**; el repo original no es del usuario y no se sube nada. En el futuro creará un repo propio separado | — |
+| 2026-12-07 | Fase 1.3 (reconocimiento): mapeado el contrato `arch` completo (quién usa qué), `linker.ld`, `build.rs` y `kmain` | Contrato pequeño pero con conceptos ARM filtrados al código compartido; ver sección 5. **Plan de la Fase 1 reordenado** (primero cargador y mini-kernel, después el port de `arch`) para tener hitos comprobables antes de un cambio grande |
+| 2026-12-07 | Fase 1.3 cerrada: usuario aprueba el **DT sintético** y autoriza a la IA a decidir; verificado que `x86_64-unknown-none` y `-uefi` son soft-float; analizado `boot/efi` (1.664 líneas) | Protocolo de entrega fijado (sección 9). Siguiente: pasar a **modo parche** con el código fuente |
+| 2026-12-07 | Usuario sube **zip 1** (`boot/efi`, `libs/fdt`, `kernel/linker.ld`, `build.rs`, `Cargo.toml`, `arch/aarch64/boot.rs`, `dtb/`, config del workspace). **Faltó `kernel/src/mm/layout*`** (el `zip` con el patrón entre comillas no lo incluyó) | Contenido leído entero; ver sección 5 |
+| 2026-12-07 | **Fase 1.4 completada (verificada por la IA):** laboratorio `loader-lab` (entregado como `loader-lab.tar.gz`): `payload/` (mini-kernel enlazado en `0xFFFFFFFF80000000`, `kernel.bin` plano con cabecera `MAXOSKRN`) + `loader/` (`BOOTX64.EFI`: lee `\maxos\kernel.bin` del ESP, tablas de páginas, `ExitBootServices`, salto). La IA instaló Rust 1.100.1 y QEMU en su sandbox, compiló y ejecutó con OVMF en QEMU q35 (TCG). Salida real: `MaxOS loader: x86_64 lab loader starting` / `kernel 4368 bytes (24 KiB with .bss) at 0xda00000, RAM up to 0x10000000, CR3 0xde93000` / `entering 0xffffffff80000000 after 19173612 cycles` / `hola MaxOS desde el semiespacio alto` / `kmain (virtual) = 0xffffffff800001e0` / `dtb_pa = 0x0` / `kernel_pa = 0xda00000` / `level = 0x0` / `rsp = 0xffffffff80005fd0` / `payload: OK` y la máquina se apaga sola | **OK en el sandbox de la IA** (confirmado después en el WSL del usuario, ver fila siguiente) (misma toolchain 1.100.1; Debian con `qemu-system-x86` y `ovmf`). Las direcciones físicas concretas variarán. Ver sección 5 (hallazgos 1.4) |
+| 2026-12-07 | **Fase 1.4 confirmada en el WSL del usuario.** Primer intento falló con `E0463 can't find crate for core` (la toolchain por defecto del usuario solo tenía `x86_64-unknown-uefi` de la 1.1). Solución elegida por el usuario: copiar `~/vibeOS/rust-toolchain.toml` al lab. Resultado: `build.sh` OK (`payload.bin` 4368 bytes, cabecera `MAXOSKRN` idéntica a la de la IA) y `run.sh` imprime `hola MaxOS desde el semiespacio alto`, `kernel_pa = 0xdc00000`, `rsp = 0xffffffff80005fd0`, `payload: OK` | **OK, hito 1.4 cerrado.** Pendiente de cerrar: commit del documento en `x86_64-port` |
 
 ## 7. Siguiente paso (actualizar siempre)
 
-**Fase 1.3 — Kernel que compila para x86_64 (stubs).** Antes de escribir código hay que **leer las firmas reales**
-de lo que `arch` ofrece y de quién lo usa. Comandos de reconocimiento (salida pendiente de pegar):
+**A. (✅ hecho) Confirmar 1.4 en la máquina del usuario.** Solo queda copiar este documento al repo y hacer commit:
+
+```sh
+cp /mnt/c/Users/TU_USUARIO/Desktop/MaxOS_PROYECTO.md ~/vibeOS/
+cd ~/vibeOS && git add MaxOS_PROYECTO.md && git commit -m "MaxOS: fase 1.4 (cargador x86_64 de laboratorio) confirmada"
+```
+
+**B. Subir el zip 2 para la Fase 1.5** (`arch/x86_64` + `linker.ld` + fachada). Incluye lo que faltó del zip 1
+(`mm/layout.rs`). Antes, ver cómo se llama el archivo: `ls kernel/src/mm`. Comando (ajustar si `layout` es una carpeta):
 
 ```sh
 cd ~/vibeOS
-grep -rn 'crate::arch' kernel/src | grep -v '^kernel/src/arch/' | head -80
-grep -n 'pub ' kernel/src/arch/aarch64/{cpu,context,fpu,timer,psci,boot,exceptions}.rs
-grep -n 'pub ' kernel/src/arch/aarch64/mmu.rs
-grep -n 'pub ' kernel/src/arch/aarch64/gic/mod.rs
-cat kernel/linker.ld kernel/build.rs
-sed -n 1,80p kernel/src/main.rs
+zip -r ~/zip2.zip kernel/src/arch kernel/src/mm kernel/src/percpu.rs kernel/src/smp.rs kernel/src/irq kernel/src/time \
+    kernel/src/panic.rs kernel/src/init.rs kernel/src/main.rs kernel/src/console kernel/src/sync \
+    kernel/src/proc kernel/src/syscall kernel/src/sched kernel/src/object kernel/src/dtb \
+    -x '*/target/*'
+ls -lh ~/zip2.zip
+cp ~/zip2.zip /mnt/c/Users/TU_USUARIO/Desktop/
 ```
 
-Con eso: diseñar `arch/x86_64/` (mismos módulos/firmas donde tenga sentido), el `linker.ld` x86_64 y la forma de
-compilar el kernel (`x86_64-unknown-none`, sin SSE en el kernel). Meta: `cargo build -p vibe-kernel --target
-x86_64-unknown-none` compila.
+Si pasa de ~10 MB, dividir en dos (`arch`+`mm`+`console`+`sync`+`percpu/smp/panic/init/main`, y por otro lado `proc`+`syscall`+`sched`+
+`object`+`irq`+`time`).
+
+**Qué hará la IA con el zip 2 (Fase 1.5):** crear `kernel/src/arch/x86_64/` con los mismos nombres de módulo (`boot context cpu
+exceptions fpu mmu apic power timer`, ver tabla de equivalencias), un `linker.ld` x86_64 (copia del del lab + `.boot_pt`/
+`.ktests` si se mantienen), cambiar la fachada `arch/mod.rs`, abstraer los conceptos ARM filtrados al código compartido y
+dejar `vibe-kernel` compilando para `x86_64-unknown-none` con stubs (`unimplemented!`/no-ops). Meta: `cargo build -p vibe-kernel
+--target x86_64-unknown-none` compila.
+
+**Zips previstos más adelante:** zip 3 (adaptar `xtask`): `xtask/src`. También hará falta para el DT sintético
+(Fase 1.7): `kernel/src/mm/*.rs` y `drivers/pci/host.rs` (nodos que el kernel espera), pero ya están en el zip 2 / se pedirán entonces.
 
 ## 8. Plan por fases (QEMU x86_64 primero, VirtualBox al final)
 
-0. **Entender y medir** (ahora). Meta: tabla reutilizar/adaptar/reescribir.
+0. **Entender y medir** (hecho). Meta: tabla reutilizar/adaptar/reescribir.
 1. **Arrancar en x86_64.** Subpasos (cada uno con meta comprobable y commit):
    - **1.1 Laboratorio (✅ HECHO 2026-12-07):** mini app UEFI independiente (`~/maxos-lab/hello-uefi`, fuera del repo) que escribe
      "hola" por el puerto serie 0x3F8 y apaga QEMU. Valida: target `x86_64-unknown-uefi`, QEMU x86_64
      (`q35`), firmware OVMF y la ruta de salida por serie en WSL.
    - **1.2 Toolchain en el repo (✅ HECHO 2026-12-07):** añadir targets x86_64 a `rust-toolchain.toml` y flags a `.cargo/config.toml`.
-   - **1.3 Kernel que compila:** `kernel/src/arch/x86_64/` con la misma interfaz (stubs), nuevo
-     `linker.ld` x86_64, fachada `arch/mod.rs` apuntando a x86_64. Meta: `cargo build -p vibe-kernel
-     --target x86_64-unknown-none` compila.
-   - **1.4 Cargador:** `boot/efi` para `x86_64-unknown-uefi` (`BOOTX64.EFI`) que carga el kernel ELF y salta a él.
-   - **1.5 Hola desde el kernel:** UART 16550 en `console/`, el kernel imprime "hola MaxOS" por serie.
-     Decidir aquí la estrategia de descubrimiento de hardware (device tree sintético u otra).
+   - **1.3 Estudiar `boot/efi` y fijar el protocolo de entrega x86_64 (✅ HECHO 2026-12-07; ver sección 9):** reutilizable casi seguro `efi.rs`
+     (bindings UEFI a mano, sin crates), la mitad pura de `lib.rs` (DT, mapa de memoria → reservas, colocación) y
+     `libs/fdt`. Decidir: registros/estado al saltar al kernel, qué queda mapeado, DT sintético.
+   - **1.4 Cargador x86_64 + mini-kernel de laboratorio (✅ HECHO 2026-12-07, verificado por la IA y confirmado en el WSL del usuario):**
+     `BOOTX64.EFI` que carga un payload enlazado en `0xFFFFFFFF80000000` y salta a él; el payload imprime "hola" por 0x3F8
+     desde el semiespacio alto. Código en `loader-lab` (ver sección 5, hallazgos 1.4).
+   - **1.5 `arch/x86_64` + `linker.ld` + fachada:** `vibe-kernel` compila para `x86_64-unknown-none` (stubs con las
+     firmas del contrato de la sección 5; refactor neutro de los conceptos ARM filtrados al código compartido).
+   - **1.6 Hola desde `vibe-kernel`:** UART 16550 en `console/`; el kernel real imprime "hola MaxOS" por serie.
+     Esto exige integrar el cargador del lab en `boot/efi` (`BOOTX64.EFI` real, con el DT sintético mínimo) y adaptar `xtask`
+     para producir `kernel.bin` x86_64 y la imagen ESP (zip 3).
 2. **Núcleo mínimo.** GDT/IDT, paginación con W^X, APIC y temporizador, `hlt` en reposo, cambio de
    contexto, syscalls (`syscall`/`sysret`). Meta: self-tests del kernel y scheduler pasando.
 3. **Hardware en QEMU x86.** PCI (ECAM/ACPI vía DT sintético o equivalente) y drivers virtio sobre
@@ -256,11 +396,46 @@ Siempre: un commit por hito, y `cargo xtask test` verde antes de seguir.
 - **Regla fija:** actualizar este documento al finalizar cada trabajo.
 - **Todo local:** no se hace push a ningún remoto (el original es de otra persona). Más adelante el usuario creará su propio repositorio MaxOS, separado. Recomendado: renombrar `origin` a `upstream` para evitar pushes accidentales.
 
+**Decisiones técnicas de la Fase 1.3** (tomadas por la IA por autorización del usuario, 2026-12-07; revisables):
+1. **Device tree sintético** generado por el cargador x86_64 (aprobado explícitamente).
+2. **Imagen del kernel = binario plano** (`objcopy -O binary`), enlazado en `0xFFFFFFFF80000000`, con la entrada en el
+   offset 0 (`.text.head` primero). El cargador lo copia a memoria física contigua alineada a 2 MiB y lo mapea.
+   Motivo: reutiliza el flujo `kernel.bin` de `xtask` y evita escribir un parser ELF.
+3. **Estado de entrega al kernel:** modo largo de 64 bits, interrupciones deshabilitadas, `ExitBootServices` hecho.
+   El **cargador construye las tablas de arranque** (CR3): identidad de la RAM + mapa directo en `DIRECT_MAP_BASE` +
+   kernel en `0xFFFFFFFF80000000`. El `_start` x86 solo fija la pila, limpia `.bss` y llama a `kmain`; el kernel monta
+   sus tablas finales en `mm::init`, como en arm64.
+4. **ABI de `kmain` en x86_64:** `extern "C"` (System V): `rdi`=dtb_pa, `rsi`=kernel_pa, `rdx`=TSC de entrada, `rcx`=0
+   (sin nivel de excepción).
+5. **Consola temprana:** UART 16550 en el puerto de E/S `0x3F8` (único valor fijo permitido, equivalente al PL011 de
+   arm64); el resto del hardware, por device tree.
+6. **Máquina objetivo:** QEMU `q35` + OVMF primero; VirtualBox al final.
+7. **Coma flotante:** kernel sin SSE (target soft-float). Userspace soft-float al principio; evaluar `x86_64-unknown-linux-musl`
+   `no_std` más tarde si el rendimiento lo pide.
+8. **Port del cargador:** reutilizar `efi.rs` y la mitad pura de `lib.rs`. Sustituir en `main.rs`: `counter`→`rdtsc`,
+   `counter_hz`→CPUID 0x15/0x16 o calibración, `current_el`→eliminar, `dcache_flush`→no-op, trampolín y `panic`→`hlt`.
+   Nuevo: construir el DT desde cero leyendo ACPI (RSDP desde la tabla de configuración UEFI → XSDT → MADT para APIC,
+   MCFG para el ECAM de PCI, FADT para apagado/reinicio).
+
+**Decisiones técnicas de la Fase 1.4** (tomadas por la IA, 2026-12-07; revisables):
+9. **Cabecera del `kernel.bin` x86_64** (en vez de la cabecera Image de Linux de arm64): offset 0 `jmp`, 0x10 `MAXOSKRN`,
+   0x18 tamaño en memoria (u64, incluye `.bss`+pila), 0x20 versión (u64 = 1), código desde 0x40. El cargador valida magic y
+   tamaño (máx. 256 MiB) y reserva `tamaño` redondeado a 2 MiB.
+10. **Colocación del kernel:** el lab reserva `tamaño + 2 MiB` con `AllocatePages(AnyPages)` y alinea hacia arriba (desperdicia
+    hasta 2 MiB). El cargador real usará `vibe_efi::place_kernel` + `ALLOCATE_ADDRESS`, como el de arm64, con `EARLY_SLACK`.
+11. **Tablas de arranque con páginas de 2 MiB** (no 1 GiB), sin NX, todo RW; identidad y mapa directo comparten PDPT
+    (el kernel de arm64 ya compartía L1 entre identidad y mapa directo).
+12. **`_start` del kernel x86:** guarda `rdi/rsi/rdx/rcx` en `r12–r15`, limpia `.bss` con `rep stosb` (la pila está dentro de
+    `.bss`, por eso se limpia antes de fijar `rsp`), fija `rsp` y llama a `kmain` con la pila alineada a 16.
+13. **Cada fase se verifica en QEMU TCG** (sin KVM): el PC del usuario, WSL2 y el sandbox de la IA lo permiten.
+
 ## 10. Preguntas abiertas
 
-- ¿Se acepta la idea del device tree sintético generado por el cargador x86? (sección 5)
 - ¿Se mantiene la regla de "cero crates de terceros" y "Rust estable"? (por defecto, sí)
-- ¿Cuánto del kernel hay que tocar realmente? (lo responderá la Fase 0)
+- ¿Cuánto del kernel hay que tocar realmente? (lo responderá la Fase 0; respuesta parcial: `arch` es el 7 %, pero los
+  conceptos ARM filtrados al código compartido hay que medirlos con el zip 2)
+- ¿Qué valor debe tener `DIRECT_MAP_BASE` en x86_64? (el lab usa `0xFFFF800000000000`; se decide en 1.5 al leer `mm/layout`)
+- ¿Las tablas de arranque las conserva el kernel (`.boot_pt`) o las deja el cargador en una región conocida? (Fase 2, SMP)
 
 ## 11. Plantilla para retomar con otra IA
 
@@ -270,4 +445,5 @@ Copia esto al empezar un chat nuevo y adjunta este archivo y `CLAUDE.md`:
 > Adjunto `MaxOS_PROYECTO.md` (estado completo) y `CLAUDE.md` (contrato de arquitectura). Entorno:
 > WSL2 Debian como root en `~/vibeOS`, rama `x86_64-port`. No tengo agente de código: tú me das comandos
 > y fragmentos de código, yo los ejecuto y te pego la salida. Léelos, dime en qué fase estamos y
-> propón el siguiente paso pequeño y verificable. Al terminar la sesión, dame el documento actualizado.
+> propón el siguiente paso pequeño y verificable. Si tu entorno lo permite, instala Rust 1.100.1 y QEMU para
+> compilar y probar lo que me entregues antes de dármelo. Al terminar la sesión, dame el documento actualizado.
