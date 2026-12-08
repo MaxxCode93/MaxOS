@@ -3,7 +3,7 @@
 use core::sync::atomic::{AtomicUsize, Ordering};
 use core::time::Duration;
 
-use crate::arch::gic;
+use crate::arch::apic;
 use crate::dtb::Trigger;
 use crate::sync::Event;
 use crate::{irq, ktest, percpu, sched};
@@ -19,8 +19,8 @@ fn handler(_intid: u32, ctx: usize) {
 
 ktest!(
     fn spi_register_trigger_route() {
-        let g = gic::get();
-        let intid = g.num_irqs() - 1; // highest SPI: never used by QEMU virt devices
+        let g = apic::get();
+        let intid = g.num_irqs() - 1; // highest GSI: never used by a real device
         irq::register(intid, handler, &EVENT as *const Event as usize).expect("register");
         assert_eq!(
             irq::register(intid, handler, 0),
@@ -34,12 +34,12 @@ ktest!(
             g.set_pending(intid);
             assert!(
                 EVENT.wait_timeout(Duration::from_millis(500)),
-                "SPI {intid} not delivered to cpu{cpu}"
+                "GSI {intid} not delivered to cpu{cpu}"
             );
             assert_eq!(
                 HANDLED_ON.load(Ordering::Relaxed),
                 cpu,
-                "SPI handled on the wrong CPU"
+                "GSI handled on the wrong CPU"
             );
         }
         irq::set_affinity(intid, 0);

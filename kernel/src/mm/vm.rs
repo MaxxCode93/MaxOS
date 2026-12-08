@@ -63,7 +63,7 @@ pub fn vmap_reserve(size: usize) -> Option<VirtAddr> {
 
 /// Switches TTBR0 to the empty table (kernel-only view).
 pub fn activate_kernel_only() {
-    mmu::set_ttbr0(EMPTY_TTBR0.load(Ordering::Relaxed));
+    mmu::set_user_root(EMPTY_TTBR0.load(Ordering::Relaxed));
 }
 
 pub fn kernel_only_ttbr0() -> u64 {
@@ -156,19 +156,19 @@ impl AddressSpace {
 
     /// TTBR0_EL1 value (table root | ASID << 48).
     pub fn ttbr0(&self) -> u64 {
-        self.pt.ttbr()
+        self.pt.cr3()
     }
 
     /// Installs this address space in TTBR0 on the current CPU.
     pub fn activate(&self) {
-        mmu::set_ttbr0(self.ttbr0());
+        mmu::set_user_root(self.ttbr0());
     }
 }
 
 impl Drop for AddressSpace {
     /// Must not be live in any CPU's TTBR0 (switch threads away first).
     fn drop(&mut self) {
-        if mmu::ttbr0() == self.ttbr0() {
+        if mmu::user_root() == self.ttbr0() {
             activate_kernel_only();
         }
         asid::free(self.pt.asid());

@@ -311,7 +311,7 @@ fn current_ptr() -> *const Thread {
     let p = if cpu::irqs_enabled() {
         let daif = cpu::irq_save();
         let p = percpu::this().sched.current.load(Ordering::Acquire);
-        cpu::daif_write(daif);
+        cpu::irq_restore(daif);
         p
     } else {
         percpu::this().sched.current.load(Ordering::Acquire)
@@ -341,7 +341,7 @@ pub fn current_id() -> ThreadId {
 fn home_cpu() -> usize {
     let daif = cpu::irq_save();
     let id = percpu::id();
-    cpu::daif_write(daif);
+    cpu::irq_restore(daif);
     id
 }
 
@@ -566,8 +566,12 @@ unsafe fn schedule_locked(cpu: &'static PerCpu, yielding: bool) {
         0 => crate::mm::vm::kernel_only_ttbr0(),
         t => t,
     };
-    if mmu::ttbr0() != want {
-        mmu::set_ttbr0(want);
+    if mmu::user_root() != want {
+        mmu::set_user_root(want);
+    }
+    // The next entry from user mode must land on the incoming thread's kernel stack.
+    if let Some(top) = next.kernel_stack_top() {
+        crate::arch::exceptions::set_kernel_stack(top);
     }
     s.switches.fetch_add(1, Ordering::Relaxed);
 

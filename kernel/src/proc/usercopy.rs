@@ -7,10 +7,10 @@
 //! instead of the kernel panicking. Read-only user pages are read-only for the kernel too, so a
 //! syscall cannot be tricked into writing into a process's text.
 //!
-//! User memory is accessed with the unprivileged `LDTR`/`STTR` instructions: they are checked
-//! against EL0's permissions, so they work with PAN set and cannot touch kernel memory. On CPUs
-//! with PAN (ARMv8.1+, e.g. the HVF host) the kernel runs with `PSTATE.PAN` set, so any *other*
-//! access to user memory faults — at no cost on the syscall path (no PAN toggling).
+//! User memory is accessed with plain `rep movsb`/`mov` inside the covered range; the range
+//! check keeps them away from kernel addresses. SMAP (which would make any *other* kernel access
+//! to user memory fault) is not enabled yet: when it is, these routines get a `stac`/`clac`
+//! bracket (`arch::cpu::user_access_begin/end` for Rust code).
 //!
 //! Never call these while holding the process VM lock (the fault path takes it).
 
@@ -29,61 +29,39 @@ global_asm!(
 .global user_access_start
 user_access_start:
 
-// x0 = dst (kernel), x1 = src (user), x2 = len -> x0 = 0 (ok) / 1 (fault). Unaligned
-// accesses are fine on Normal memory (SCTLR_EL1.A = 0).
+// rdi = dst (kernel), rsi = src (user), rdx = len -> rax = 0 (ok) / 1 (fault). A fault in
+// `rep movsb` is fixed up (lazy commit) and the instruction restarts where it stopped.
+// (No STAC/CLAC: SMAP is not enabled yet; when it is, these need the bracket.)
 .global user_copy_from_asm
 user_copy_from_asm:
-    cmp     x2, #8
-    b.lo    2f
-1:  ldtr    x3, [x1]
-    add     x1, x1, #8
-    str     x3, [x0], #8
-    sub     x2, x2, #8
-    cmp     x2, #8
-    b.hs    1b
-2:  cbz     x2, 4f
-3:  ldtrb   w3, [x1]
-    add     x1, x1, #1
-    strb    w3, [x0], #1
-    subs    x2, x2, #1
-    b.ne    3b
-4:  mov     x0, #0
+    cld
+    mov     rcx, rdx
+    rep movsb
+    xor     eax, eax
     ret
 
-// x0 = dst (user), x1 = src (kernel), x2 = len -> x0 = 0 (ok) / 1 (fault).
+// rdi = dst (user), rsi = src (kernel), rdx = len -> rax = 0 (ok) / 1 (fault).
 .global user_copy_to_asm
 user_copy_to_asm:
-    cmp     x2, #8
-    b.lo    2f
-1:  ldr     x3, [x1], #8
-    sttr    x3, [x0]
-    add     x0, x0, #8
-    sub     x2, x2, #8
-    cmp     x2, #8
-    b.hs    1b
-2:  cbz     x2, 4f
-3:  ldrb    w3, [x1], #1
-    sttrb   w3, [x0]
-    add     x0, x0, #1
-    subs    x2, x2, #1
-    b.ne    3b
-4:  mov     x0, #0
+    cld
+    mov     rcx, rdx
+    rep movsb
+    xor     eax, eax
     ret
 
-// x0 = address, w1 = value: a *privileged* store (self-test of PAN only).
+// rdi = address, esi = value: a plain *supervisor* store (self-test of SMAP only).
 .global pan_probe_store_asm
 pan_probe_store_asm:
-    str     w1, [x0]
-    mov     x0, #0
+    mov     dword ptr [rdi], esi
+    xor     eax, eax
     ret
 
-// x0 = user address (4-byte aligned) -> x0 = value, x1 = 0 ok / 1 fault. An unprivileged load
-// followed by a barrier: acquire ordering, like LDAR.
+// rdi = user address (4-byte aligned) -> rax = value, rdx = 0 ok / 1 fault. Aligned 32-bit
+// loads are atomic and x86 loads are acquire, so no barrier is needed.
 .global user_load_u32_asm
 user_load_u32_asm:
-    ldtr    w0, [x0]
-    dmb     ish
-    mov     x1, #0
+    mov     eax, dword ptr [rdi]
+    xor     edx, edx
     ret
 
 .global user_access_end
@@ -92,12 +70,12 @@ user_access_end:
 // Fault landing pads (outside the covered range).
 .global user_copy_fault
 user_copy_fault:
-    mov     x0, #1
+    mov     eax, 1
     ret
 .global user_load_fault
 user_load_fault:
-    mov     x0, #0
-    mov     x1, #1
+    xor     eax, eax
+    mov     edx, 1
     ret
 "#
 );
@@ -147,12 +125,15 @@ pub fn in_user_access(pc: u64) -> bool {
     fixup_target(pc).is_some()
 }
 
-/// The kernel runs with PAN set (see the module docs); recorded once at boot by [`init`].
+/// Is SMAP enforced? Recorded once at boot by [`init`] (always false until SMAP is enabled).
 static PAN: AtomicBool = AtomicBool::new(false);
 
-/// Records whether the boot code enabled PAN (it does whenever the CPU has it).
+/// Records whether SMAP is on.
 pub fn init() {
-    PAN.store(crate::arch::cpu::has_pan(), Ordering::Relaxed);
+    PAN.store(
+        crate::arch::cpu::SMAP_ON.load(Ordering::Relaxed),
+        Ordering::Relaxed,
+    );
 }
 
 /// Is PAN enforced (kernel accesses to user memory outside these routines fault)?

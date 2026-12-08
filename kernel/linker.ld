@@ -23,8 +23,14 @@ SECTIONS
 
     .rodata : ALIGN(4096) {
         *(.rodata .rodata.*)
-        /* TODO(1.5b): copy the `.ktests` block (start/end symbols) from the aarch64
-           kernel/linker.ld if the `ktest!` macro registers its tests through a section. */
+    }
+    . = ALIGN(4096);
+
+    /* In-kernel tests registered by `ktest!` through a section (selftest builds only). */
+    .ktests : ALIGN(8) {
+        __ktests_start = .;
+        KEEP(*(.ktests))
+        __ktests_end = .;
     }
     . = ALIGN(4096);
     __rodata_end = .;

@@ -6,7 +6,7 @@
 > documento (secciones **6 Registro** y **7 Siguiente paso**, y 5/8/9/10 si cambian) y entrega el archivo
 > completo al usuario. Un trabajo no está terminado hasta que este documento está actualizado.
 
-Última actualización: 2026-12-07 (1.4 cerrada y confirmada en el WSL del usuario; siguiente: zip 2 y empezar 1.5)
+Última actualización: 2026-12-08 (1.5b entregada: código compartido refactorizado a la API x86_64; siguiente: 1.6, hola desde `vibe-kernel`)
 
 ---
 
@@ -318,40 +318,33 @@ el kernel mantenga un único camino de descubrimiento y siga sin parsear ACPI (c
 | 2026-12-07 | Usuario sube **zip 1** (`boot/efi`, `libs/fdt`, `kernel/linker.ld`, `build.rs`, `Cargo.toml`, `arch/aarch64/boot.rs`, `dtb/`, config del workspace). **Faltó `kernel/src/mm/layout*`** (el `zip` con el patrón entre comillas no lo incluyó) | Contenido leído entero; ver sección 5 |
 | 2026-12-07 | **Fase 1.4 completada (verificada por la IA):** laboratorio `loader-lab` (entregado como `loader-lab.tar.gz`): `payload/` (mini-kernel enlazado en `0xFFFFFFFF80000000`, `kernel.bin` plano con cabecera `MAXOSKRN`) + `loader/` (`BOOTX64.EFI`: lee `\maxos\kernel.bin` del ESP, tablas de páginas, `ExitBootServices`, salto). La IA instaló Rust 1.100.1 y QEMU en su sandbox, compiló y ejecutó con OVMF en QEMU q35 (TCG). Salida real: `MaxOS loader: x86_64 lab loader starting` / `kernel 4368 bytes (24 KiB with .bss) at 0xda00000, RAM up to 0x10000000, CR3 0xde93000` / `entering 0xffffffff80000000 after 19173612 cycles` / `hola MaxOS desde el semiespacio alto` / `kmain (virtual) = 0xffffffff800001e0` / `dtb_pa = 0x0` / `kernel_pa = 0xda00000` / `level = 0x0` / `rsp = 0xffffffff80005fd0` / `payload: OK` y la máquina se apaga sola | **OK en el sandbox de la IA** (confirmado después en el WSL del usuario, ver fila siguiente) (misma toolchain 1.100.1; Debian con `qemu-system-x86` y `ovmf`). Las direcciones físicas concretas variarán. Ver sección 5 (hallazgos 1.4) |
 | 2026-12-07 | **Fase 1.4 confirmada en el WSL del usuario.** Primer intento falló con `E0463 can't find crate for core` (la toolchain por defecto del usuario solo tenía `x86_64-unknown-uefi` de la 1.1). Solución elegida por el usuario: copiar `~/vibeOS/rust-toolchain.toml` al lab. Resultado: `build.sh` OK (`payload.bin` 4368 bytes, cabecera `MAXOSKRN` idéntica a la de la IA) y `run.sh` imprime `hola MaxOS desde el semiespacio alto`, `kernel_pa = 0xdc00000`, `rsp = 0xffffffff80005fd0`, `payload: OK` | **OK, hito 1.4 cerrado.** Pendiente de cerrar: commit del documento en `x86_64-port` |
+| 2026-12-07 | Usuario sube **zip 2** (solo `kernel/src/{arch,mm,proc,sched,syscall,irq,time,sync,console,dtb,object}` + `percpu/smp/panic/init/main`; **sin `Cargo.toml`, `linker.ld`, `drivers/`, `fs/`, `net/`, `test/` ni `libs/`**, por eso la IA no puede compilar `vibe-kernel` entero). Medido: `DIRECT_MAP_BASE` arm64 = `0xffff_0000_0000_0000` (**no canónico en x86_64**) | Layout x86 nuevo, ver sección 9 (dec. 16) |
+| 2026-12-07 | **Fase 1.5a (verificada contra stubs):** nuevo `kernel/src/arch/x86_64/` (`mod boot context cpu exceptions fpu mmu apic timer power`, ~2.600 líneas), `kernel/linker.ld` x86_64, `mm/layout.rs` x86, `mm/mmio.rs` x86 (volatile en vez de `ldr/str`), fachada `arch/mod.rs`. Entregado como `maxos-1.5a.tar.gz` (incluye `lab-tests/`). Verificación en el sandbox de la IA (Rust 1.97 host, sin target `x86_64-unknown-none`): (1) crate de prueba `no_std` con los módulos reales + stubs del resto del kernel: **compila sin avisos y `clippy` limpio**; el ensamblador aceptó todo el `global_asm!` y se desensambló (stubs de IDT de 16 bytes con push de código de error correcto en 8,10-14,17,21,29,30; `isr_common`/`exception_return`/`syscall_entry`/`cpu_switch_to`); (2) **test funcional de `PageTable` en el host** (mapa/desmapa/protege/traduce, contador de 10 bits hasta 512, liberación de tablas vacías, huge 2 MiB, mitad alta compartida creada antes y después de la tabla de usuario, flags DEVICE/UNCACHED): OK; (3) test del cambio de contexto en el host (argumentos del hilo nuevo, retorno): OK | **Sin probar en hardware/QEMU:** GDT/IDT/TSS, `swapgs`, `syscall`, APIC, temporizador (necesitan el kernel arrancando, Fase 1.6). El kernel completo **aún no compila** porque el código compartido sigue usando nombres ARM (lista exacta en sección 7, paso 1.5b) |
+| 2026-12-08 | **Fase 1.5b (verificada solo parcialmente):** refactor del código compartido a nombres neutros/API x86_64: `percpu` (`hw_id`, `percpu_ptr`, sin pila de desbordamiento), `main` (`arch::boot::init_boot_cpu()` primero, `power`), `irq` (`apic`, `dispatch(vector)`, espurio 0xFF sin EOI), `panic`, `sched` (`set_kernel_stack` al cambiar de hilo), `proc` (`user_fault` con `FaultInfo`), `proc/usercopy` (asm Intel, `rep movsb`, mismos fixups), `syscall` (`tf.arg/set_ret`), `mm` (`seal_kernel_half`, `set_kernel_root`), `time/timer`, `smp` (arranque secundario desactivado con log), `sync/irqwatch` (contador = TSC), tests (`test/irq` a `apic`, `proc/tests` FIQ→RFLAGS.IF, cota de tiempo sin `midr`), `apic::set_pending` enruta GSI a su CPU, y bloque `.ktests` en `linker.ld`. Entregado como `maxos-1.5b.tar.gz` | `cargo check -p vibe-kernel --features selftest --target x86_64-unknown-linux-gnu` con stubs de `vibe-fs/net/crypto/fdt`: **solo quedan errores causados por esos stubs** (`fs/disk.rs`, `fs/secrets.rs`, `net/*`, `syscall/net.rs`, `drivers/lfb.rs`). **No se compiló el kernel completo** (faltan las libs reales) ni se ha ejecutado nada: queda por confirmar en tu máquina con `cargo build -p vibe-kernel --target x86_64-unknown-none` |
 
 ## 7. Siguiente paso (actualizar siempre)
 
-**A. (✅ hecho) Confirmar 1.4 en la máquina del usuario.** Solo queda copiar este documento al repo y hacer commit:
-
-```sh
-cp /mnt/c/Users/TU_USUARIO/Desktop/MaxOS_PROYECTO.md ~/vibeOS/
-cd ~/vibeOS && git add MaxOS_PROYECTO.md && git commit -m "MaxOS: fase 1.4 (cargador x86_64 de laboratorio) confirmada"
-```
-
-**B. Subir el zip 2 para la Fase 1.5** (`arch/x86_64` + `linker.ld` + fachada). Incluye lo que faltó del zip 1
-(`mm/layout.rs`). Antes, ver cómo se llama el archivo: `ls kernel/src/mm`. Comando (ajustar si `layout` es una carpeta):
+**A. Aplicar 1.5b en el repo** (sobre `~/vibeOS`, rama `x86_64-port`, tras haber aplicado 1.5a):
 
 ```sh
 cd ~/vibeOS
-zip -r ~/zip2.zip kernel/src/arch kernel/src/mm kernel/src/percpu.rs kernel/src/smp.rs kernel/src/irq kernel/src/time \
-    kernel/src/panic.rs kernel/src/init.rs kernel/src/main.rs kernel/src/console kernel/src/sync \
-    kernel/src/proc kernel/src/syscall kernel/src/sched kernel/src/object kernel/src/dtb \
-    -x '*/target/*'
-ls -lh ~/zip2.zip
-cp ~/zip2.zip /mnt/c/Users/TU_USUARIO/Desktop/
+tar xzf /mnt/c/Users/TU_USUARIO/Desktop/maxos-1.5b.tar.gz -C /tmp/m15b
+cp -r /tmp/m15b/kernel/* kernel/
+rm -f kernel/src/linker.ld              # el bueno es kernel/linker.ld
+git status --short
+cargo build -p vibe-kernel --target x86_64-unknown-none 2>&1 | tail -40
 ```
 
-Si pasa de ~10 MB, dividir en dos (`arch`+`mm`+`console`+`sync`+`percpu/smp/panic/init/main`, y por otro lado `proc`+`syscall`+`sched`+
-`object`+`irq`+`time`).
+Es **la primera compilación real** del kernel completo con las libs reales. Pega la salida (errores incluidos) a la IA: se esperan restos pequeños en `console/pl011.rs`, `drivers/fw_cfg.rs`, `drivers/*` y `net`/`fs` (ver B). Commit sugerido: `git add -A && git commit -m "MaxOS: fase 1.5b (codigo compartido a API x86_64)"`.
 
-**Qué hará la IA con el zip 2 (Fase 1.5):** crear `kernel/src/arch/x86_64/` con los mismos nombres de módulo (`boot context cpu
-exceptions fpu mmu apic power timer`, ver tabla de equivalencias), un `linker.ld` x86_64 (copia del del lab + `.boot_pt`/
-`.ktests` si se mantienen), cambiar la fachada `arch/mod.rs`, abstraer los conceptos ARM filtrados al código compartido y
-dejar `vibe-kernel` compilando para `x86_64-unknown-none` con stubs (`unimplemented!`/no-ops). Meta: `cargo build -p vibe-kernel
---target x86_64-unknown-none` compila.
+**B. Qué falta / límites conocidos de 1.5b**
+- `console/pl011.rs`, `uart_from_dtb` (compat `arm,pl011`) y el UART de reserva `0x0900_0000` de `mm::init` siguen siendo ARM: Fase 1.6 (UART 16550 en 0x3F8).
+- `drivers/*` (p. ej. `fw_cfg`) pueden tener supuestos ARM; solo se comprobó `lfb` (`dcache_clean_poc`) e `initrd` (`icache_invalidate_all`), que existen como no-ops.
+- Sin SMP (falta trampolín real→largo), sin TLB shootdown, sin SMAP (`usercopy` aún sin STAC/CLAC).
+- `libs/abi` no necesita cambios (`USER_END` ya era `0x0000_8000_0000_0000`).
+- Quedan comentarios cosméticos que dicen EL0/PSCI/GIC.
 
-**Zips previstos más adelante:** zip 3 (adaptar `xtask`): `xtask/src`. También hará falta para el DT sintético
-(Fase 1.7): `kernel/src/mm/*.rs` y `drivers/pci/host.rs` (nodos que el kernel espera), pero ya están en el zip 2 / se pedirán entonces.
+**C. Para la Fase 1.6** (pegar a la IA): `kernel/src/console/pl011.rs`, `console/mod.rs` actual, `boot/efi/` (el real), `xtask/src`, y las versiones reales de `bootargs.rs` y `random.rs` (en 1.5b solo existían como stubs de comprobación). Meta: el kernel real imprime "hola MaxOS" por serie en QEMU q35 + OVMF.
 
 ## 8. Plan por fases (QEMU x86_64 primero, VirtualBox al final)
 
@@ -367,7 +360,7 @@ dejar `vibe-kernel` compilando para `x86_64-unknown-none` con stubs (`unimplemen
    - **1.4 Cargador x86_64 + mini-kernel de laboratorio (✅ HECHO 2026-12-07, verificado por la IA y confirmado en el WSL del usuario):**
      `BOOTX64.EFI` que carga un payload enlazado en `0xFFFFFFFF80000000` y salta a él; el payload imprime "hola" por 0x3F8
      desde el semiespacio alto. Código en `loader-lab` (ver sección 5, hallazgos 1.4).
-   - **1.5 `arch/x86_64` + `linker.ld` + fachada:** `vibe-kernel` compila para `x86_64-unknown-none` (stubs con las
+   - **1.5a (✅ HECHO 2026-12-07, verificado contra stubs) / 1.5b (✅ HECHO 2026-12-08, compilación completa por confirmar en la máquina del usuario):** **1.5 `arch/x86_64` + `linker.ld` + fachada:** `vibe-kernel` compila para `x86_64-unknown-none` (stubs con las
      firmas del contrato de la sección 5; refactor neutro de los conceptos ARM filtrados al código compartido).
    - **1.6 Hola desde `vibe-kernel`:** UART 16550 en `console/`; el kernel real imprime "hola MaxOS" por serie.
      Esto exige integrar el cargador del lab en `boot/efi` (`BOOTX64.EFI` real, con el DT sintético mínimo) y adaptar `xtask`
@@ -429,12 +422,31 @@ Siempre: un commit por hito, y `cargo xtask test` verde antes de seguir.
     `.bss`, por eso se limpia antes de fijar `rsp`), fija `rsp` y llama a `kmain` con la pila alineada a 16.
 13. **Cada fase se verifica en QEMU TCG** (sin KVM): el PC del usuario, WSL2 y el sandbox de la IA lo permiten.
 
+**Decisiones técnicas de la Fase 1.5a** (tomadas por la IA, 2026-12-07; revisables):
+14. **Numeración de interrupciones neutra** (para no tocar `irq/`): intid 0–14 = IPIs (vector `0xF0+n`), 16–31 = locales (16 = temporizador, vector `0xE0`), 32–207 = GSI del IOAPIC (vector `0x30+gsi`); vector `0xFF` espurio.
+15. **Datos por CPU:** GS base apunta a un `ArchCpu` propio de `arch` (GDT, TSS, IDT, pilas IST; campos `gs:[0]` self, `[8]` scratch, `[16]` tope de pila del kernel, `[24]` puntero a `PerCpu`). `PerCpu` del kernel no cambia de layout.
+16. **Layout x86_64** (`mm/layout.rs`): mapa directo `0xffff_8000_0000_0000` (64 TiB), ioremap `0xffff_c000_…`, pilas `0xffff_c100_…`, vmap `0xffff_c200_…`, kernel `0xffff_ffff_8000_0000`, `USER_END = 0x0000_8000_0000_0000`.
+17. **`TrapFrame` x86** (176 bytes, 16-alineado) con API neutra (`pc/set_pc/sp/fault_code/syscall_nr/arg/set_ret`); `FaultInfo` neutro (`not_present`, `exec`, `write`, `user`). **ABI de syscalls:** `rax`=número, args `rdi rsi rdx r10 r8 r9`, resultado en `rax`; `rcx`/`r11` se pierden (instrucción `syscall`).
+18. **Syscalls vuelven con `iretq`** (camino común con excepciones; `sysretq` como optimización posterior). `SFMASK` limpia IF/TF/DF/AC.
+19. **Paging:** una PML4 por espacio de direcciones; la mitad alta es compartida (`seal_kernel_half` prerellena las 256 ranuras del kernel y `new_user` las copia). **PCID solo si hay INVPCID**; `asid_bits()` = 12 siempre (sin PCID el id solo nombra el espacio). Cuenta de entradas vivas por tabla en bits de software (11:9 y 58:52 = 10 bits). Páginas de 1 GiB solo si CPUID las anuncia; si no, 2 MiB. NX/WP/SMEP activados; **SMAP aplazado** hasta portar `usercopy`.
+20. **Sin TLB shootdown entre CPUs todavía** (los `flush_*` son locales): obligatorio antes de activar SMP (Fase 2).
+21. **DT sintético, nodos concretos que espera el kernel:** `maxos,apic` (`reg` = LAPIC; x2APIC por CPUID) y `maxos,ioapic` (`reg`, `maxos,gsi-base`). Polaridad: nivel ⇒ activa en bajo (PCI), flanco ⇒ activa en alto.
+22. **Tiempo:** contador = TSC (se asume invariante), frecuencia medida con el PIT (canal 2, ~50 ms); temporizador = LAPIC en modo TSC-deadline si existe, si no one-shot calibrado. Apagado/reinicio por puertos conocidos (0x604, 0xB004, 0x4004, 0xCF9, 0x64); ACPI real más adelante.
+23. **Riesgo anotado:** un NMI justo entre `swapgs` e `iretq` vería el GS de usuario; el manejador de NMI actual no toca GS (retorna directamente). Revisar si algún día se usa NMI.
+24. **Arranque de CPUs secundarias:** solo el tramo de 64 bits está escrito (`secondary_entry` → `secondary_rust` → `smp::secondary_main`); falta el trampolín real→protegido→largo (Fase 2).
+25. **Nombres de campo `ttbr0`** en `sched`/`proc`/`vm` se mantienen (solo se renombraron las llamadas a la API); guardan el CR3 del espacio de usuario. Renombrar es cosmético, para más adelante.
+26. **SMP desactivado** hasta que exista el trampolín: `smp::init()` solo registra el mensaje y el kernel corre en la CPU de arranque.
+27. **`usercopy` sin SMAP** por ahora (`rep movsb` con tabla de fixup); STAC/CLAC y `enable_smap()` llegarán con SMP.
+28. **Interrupción del temporizador** se registra con `apic::TIMER_INTID` (16) y no por nodo del DT.
+29. **`apic::set_pending(intid)`** envía un GSI a la CPU a la que está enrutado; el resto de intids a la CPU actual.
+
 ## 10. Preguntas abiertas
 
 - ¿Se mantiene la regla de "cero crates de terceros" y "Rust estable"? (por defecto, sí)
 - ¿Cuánto del kernel hay que tocar realmente? (lo responderá la Fase 0; respuesta parcial: `arch` es el 7 %, pero los
   conceptos ARM filtrados al código compartido hay que medirlos con el zip 2)
-- ¿Qué valor debe tener `DIRECT_MAP_BASE` en x86_64? (el lab usa `0xFFFF800000000000`; se decide en 1.5 al leer `mm/layout`)
+- ~~¿Qué valor debe tener `DIRECT_MAP_BASE`?~~ Resuelto en 1.5a: `0xffff_8000_0000_0000` (dec. 16); el lab ya coincidía.
+- ~~¿Qué bloque `.ktests` exige `ktest!`?~~ Resuelto en 1.5b: sección `.ktests` con `__ktests_start/__ktests_end` en `linker.ld` (por confirmar al enlazar con `selftest`).
 - ¿Las tablas de arranque las conserva el kernel (`.boot_pt`) o las deja el cargador en una región conocida? (Fase 2, SMP)
 
 ## 11. Plantilla para retomar con otra IA

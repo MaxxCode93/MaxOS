@@ -292,18 +292,20 @@ pub fn init(fdt: &Fdt, kernel_pa: usize) {
         kpt.map(VirtAddr::new(vs), pa, ve - vs, flags)
             .expect("mm: kernel image map");
     }
-    let kernel_ttbr = kpt.ttbr();
+    // Every user table shares the upper half of this one: give all its PML4 slots a PDPT now.
+    kpt.seal_kernel_half().expect("mm: kernel half");
+    let kernel_cr3 = kpt.cr3();
     vm::set_kernel_space(kpt);
 
     let (upa, ulen) = crate::console::uart_from_dtb(fdt).unwrap_or((0x0900_0000, 0x1000));
     let uart = vm::ioremap(upa, ulen.max(0x1000)).expect("mm: ioremap console");
-    let empty = frame::alloc_zeroed_frame().expect("mm: no memory for empty TTBR0");
-    vm::set_empty_ttbr0(empty.as_u64());
+    // x86_64 has one root register: the "kernel-only" view of the user half is the kernel table
+    // itself, whose lower half is empty.
+    vm::set_empty_ttbr0(kernel_cr3);
     crate::console::swap_uart(uart, || {
         // SAFETY: the new table maps the kernel image, the direct map (stacks, per-CPU data)
-        // and the console at the addresses in use; TTBR0 identity mapping is no longer needed.
-        unsafe { mmu::set_ttbr1(kernel_ttbr) };
-        mmu::set_ttbr0(empty.as_u64());
+        // and the console at the addresses in use; the loader's identity map is no longer needed.
+        unsafe { mmu::set_kernel_root(kernel_cr3) };
     });
 
     // Buddy allocator over the whole RAM span. Its metadata (a byte per page) and the kernel

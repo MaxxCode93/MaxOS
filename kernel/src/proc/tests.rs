@@ -272,14 +272,13 @@ ktest!(
 );
 
 ktest!(
-    fn user_threads_start_with_fiq_masked() {
-        // Nothing routes FIQs; EL0 runs with them masked like the kernel does.
+    fn user_threads_start_with_irqs_enabled_in_ring3() {
+        // New user threads run in ring 3 with interrupts on (and the reserved RFLAGS bit set).
         let tf = crate::arch::TrapFrame::new_user(0x20_0000, 0x30_0000, 0);
-        assert!(tf.spsr & (1 << 6) != 0, "FIQ unmasked at EL0");
-        assert!(
-            tf.spsr & (1 << 7) == 0 && tf.spsr & (1 << 8) == 0,
-            "IRQ/SError masked"
-        );
+        assert!(tf.rflags & (1 << 9) != 0, "IF clear in a new user thread");
+        assert!(tf.rflags & 2 != 0, "reserved RFLAGS bit 1 clear");
+        assert!(tf.cs & 3 == 3 && tf.ss & 3 == 3, "user selectors must be RPL 3");
+        assert_eq!((tf.pc(), tf.sp()), (0x20_0000, 0x30_0000));
         assert!(tf.is_from_user());
     }
 );

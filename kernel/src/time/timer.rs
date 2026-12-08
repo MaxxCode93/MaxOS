@@ -121,27 +121,17 @@ fn timer_irq(_intid: u32, _ctx: usize) {
     reprogram(cpu);
 }
 
-/// Finds the EL1 virtual timer interrupt and installs the handler (once, on the boot CPU).
-pub fn init(fdt: &Fdt) {
-    let node = fdt
-        .find_compatible("arm,armv8-timer")
-        .next()
-        .expect("no arm,armv8-timer node in device tree");
-    // interrupts: secure phys, non-secure phys, virtual, hypervisor.
-    let spec = node
-        .interrupts()
-        .nth(2)
-        .expect("timer node without virtual timer interrupt");
-    TIMER_IRQ.store(spec.intid, Ordering::Relaxed);
-    hw::disarm();
-    crate::irq::register(spec.intid, timer_irq, 0).expect("timer IRQ already taken");
-    crate::irq::set_trigger(spec.intid, spec.trigger);
+/// Installs the LAPIC timer interrupt handler (once, on the boot CPU). The timer is a local
+/// interrupt with a fixed ID (`apic::TIMER_INTID`), so the device tree has nothing to say.
+pub fn init(_fdt: &Fdt) {
+    let intid = crate::arch::apic::TIMER_INTID;
+    TIMER_IRQ.store(intid, Ordering::Relaxed);
+    crate::irq::register(intid, timer_irq, 0).expect("timer IRQ already taken");
     init_cpu();
 }
 
-/// Enables the (banked) timer interrupt on the calling CPU.
+/// Brings up the LAPIC timer on the calling CPU.
 pub fn init_cpu() {
-    hw::deny_el0_access();
-    hw::disarm();
+    hw::init_cpu();
     crate::irq::enable(TIMER_IRQ.load(Ordering::Relaxed));
 }

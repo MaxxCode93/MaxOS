@@ -1,7 +1,7 @@
 //! System call dispatch.
 //!
-//! `svc #0` from EL0 lands in [`dispatch`] with the caller's registers in `tf` (number in x8,
-//! arguments x0..x5; the result goes to x0, negative = -errno). IRQs are enabled; handlers may
+//! `syscall` from user mode lands in [`dispatch`] with the caller's registers in `tf` (number in rax,
+//! arguments rdi rsi rdx r10 r8 r9; the result goes to rax, negative = -errno). IRQs are enabled; handlers may
 //! block. Every argument is validated: pointers through `proc::usercopy`, handles through the
 //! process handle table (type + rights). Numbers live in `vibe_abi::sys`.
 //!
@@ -20,12 +20,12 @@ use vibe_abi::sys;
 pub type SysResult = Result<u64, Error>;
 
 pub fn dispatch(tf: &mut TrapFrame) {
-    let a = [tf.x[0], tf.x[1], tf.x[2], tf.x[3], tf.x[4], tf.x[5]];
-    let r = handlers::call(tf.x[8], &a);
-    tf.x[0] = match r {
+    let a = [tf.arg(0), tf.arg(1), tf.arg(2), tf.arg(3), tf.arg(4), tf.arg(5)];
+    let r = handlers::call(tf.syscall_nr(), &a);
+    tf.set_ret(match r {
         Ok(v) => v,
         Err(e) => (-e.0) as u64,
-    };
+    });
     // Every reference the handler took is dropped: a good moment to free channel cycles
     // its closes or transfers may have left behind.
     crate::object::channel::collect_pending();

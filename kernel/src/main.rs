@@ -34,14 +34,17 @@ mod syscall;
 mod test;
 mod time;
 
-use arch::{cpu, psci};
+use arch::{cpu, power};
 use mm::layout::DIRECT_MAP_BASE;
 
 /// Rust entry point on the boot CPU, MMU on (boot page tables), IRQs masked.
 #[unsafe(no_mangle)]
-extern "C" fn kmain(dtb_pa: usize, kernel_pa: usize, entry_ticks: u64, entry_el: u64) -> ! {
+extern "C" fn kmain(dtb_pa: usize, kernel_pa: usize, entry_ticks: u64, _entry_el: u64) -> ! {
+    // Own GDT/IDT/TSS and the GS-based per-CPU pointer first: the ones UEFI left behind are in
+    // memory the kernel does not own.
+    arch::boot::init_boot_cpu();
     time::early_init(entry_ticks);
-    percpu::init_slot(0, cpu::mpidr());
+    percpu::init_slot(0, cpu::hw_id());
 
     // SAFETY: the boot page tables map the 1 GiB block holding the DTB through the direct map;
     // the blob is reserved from the frame allocator and never modified.
@@ -53,14 +56,12 @@ extern "C" fn kmain(dtb_pa: usize, kernel_pa: usize, entry_ticks: u64, entry_el:
         console::set_max_level(console::Level::Debug);
     }
     info!(
-        "vibeOS: entered at EL{}, kernel at {:#x}, DTB at {:#x}, bootargs \"{}\"",
-        entry_el,
+        "MaxOS: kernel at {:#x}, DTB at {:#x}, bootargs \"{}\"",
         kernel_pa,
         dtb_pa,
         bootargs::get()
     );
-    // The virtual counter starts near 0 when QEMU starts the VM (TCG and HVF), so raw values
-    // are times since power-on; the UEFI loader records when it started.
+    // The loader records the TSC when it started; the entry TSC is the loader's last reading.
     if let Some(t) = fdt
         .chosen()
         .and_then(|c| c.prop_u64("vibeos,loader-ticks"))
@@ -77,19 +78,15 @@ extern "C" fn kmain(dtb_pa: usize, kernel_pa: usize, entry_ticks: u64, entry_el:
 
     mm::init(fdt, kernel_pa);
     proc::usercopy::init();
-    if cpu::enable_dit(bootargs::has("nodit")) {
-        info!("cpu: data-independent timing (PSTATE.DIT) on for the kernel and user threads");
-    }
     irq::init(fdt);
     time::timer::init(fdt);
-    if !psci::init(fdt) {
-        warn!("no PSCI node: power off / SMP unavailable");
-    }
+    power::init(fdt);
     info!(
-        "cpu0: MIDR {:#x}, timer {} Hz, PSCI via {}",
-        cpu::midr(),
+        "cpu0: signature {:#x}, apic id {}, timer {} Hz, power via {}",
+        cpu::signature(),
+        cpu::hw_id(),
         time::frequency(),
-        psci::conduit_name()
+        power::conduit_name()
     );
 
     let boot_cpu = percpu::get(0);

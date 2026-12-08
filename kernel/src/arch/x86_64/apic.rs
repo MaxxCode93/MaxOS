@@ -313,10 +313,17 @@ impl Apic {
         }
     }
 
-    /// Raises `intid` on the calling CPU by software (tests, or kicking a handler).
+    /// Raises `intid` by software (tests, or kicking a handler): on the CPU a GSI is routed to,
+    /// on the calling CPU otherwise.
     pub fn set_pending(&self, intid: u32) {
-        if let Some(v) = vector_for(intid) {
-            send_self(v);
+        let Some(v) = vector_for(intid) else { return };
+        match intid.checked_sub(32).filter(|&g| g < GSI_COUNT) {
+            // A device interrupt goes to the CPU it is routed to.
+            Some(gsi) => {
+                let cpu = self.target[gsi as usize].load(Ordering::Relaxed) as usize;
+                send_ipi_vector(crate::percpu::get(cpu).hw_id() as u32, v);
+            }
+            None => send_self(v),
         }
     }
 

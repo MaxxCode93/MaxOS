@@ -31,7 +31,7 @@ use core::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering
 use vibe_abi::{EXIT_FAULT, limits, obj, rights, signals, state};
 
 use crate::arch::TrapFrame;
-use crate::arch::exceptions::{FaultInfo, TRAP_FRAME_SIZE, ec, ec_name};
+use crate::arch::exceptions::{FaultInfo, TRAP_FRAME_SIZE, vector_name};
 use crate::arch::{cpu, exceptions};
 use crate::object::channel::Charge;
 use crate::object::{
@@ -545,14 +545,14 @@ fn prepare_first_entry() {
     unsafe { trap_frame_of(&t).write(tf) };
 }
 
-/// Final step of a new user thread: leave for EL0 (or exit right away if the process is
+/// Final step of a new user thread: leave for user mode (or exit right away if the process is
 /// already dying). Called by the scheduler's `thread_start`; holds no references.
 pub fn enter_user() -> ! {
     cpu::irq_disable();
     let tf = {
         let t = sched::current();
         let tf = trap_frame_of(&t);
-        crate::arch::mmu::set_ttbr0(t.ttbr0.load(Ordering::Relaxed));
+        crate::arch::mmu::set_user_root(t.ttbr0.load(Ordering::Relaxed));
         tf
     };
     // SAFETY: `tf` is at the top of the current kernel stack and holds a valid EL0 context.
@@ -593,7 +593,7 @@ fn exit_current_thread() -> ! {
     sched::exit(code)
 }
 
-/// Last call before `eret` to EL0 (IRQs masked): a thread whose process is dying, or that
+/// Last call before returning to user mode (IRQs masked): a thread whose process is dying, or that
 /// asked to exit, exits here instead.
 pub fn return_to_user_hook(_tf: &mut TrapFrame) {
     // SAFETY-free fast path: the current thread is alive while it runs.
@@ -643,13 +643,14 @@ fn fault_log_allowed() -> bool {
     }
 }
 
-/// A synchronous exception from EL0 that is not a syscall. IRQs are masked.
+/// An exception from user mode that is not a syscall. IRQs are masked.
 pub fn user_fault(tf: &mut TrapFrame, info: &FaultInfo) {
     let p = current();
-    let is_abort = info.ec == ec::DABT_LOWER || info.ec == ec::IABT_LOWER;
-    let translation = info.status >> 2 == 0b0001;
+    let is_abort = info.is_page_fault();
+    // A missing translation is what lazy commit resolves; P=1 faults are protection violations.
+    let translation = info.not_present;
     if is_abort && translation {
-        let exec = info.ec == ec::IABT_LOWER;
+        let exec = info.exec;
         match p.vm.fault(info.addr as usize, info.write, exec) {
             Ok(()) => return,
             Err(_) if !fault_log_allowed() => {}
@@ -667,7 +668,7 @@ pub fn user_fault(tf: &mut TrapFrame, info: &FaultInfo) {
                     } else {
                         "read"
                     },
-                    tf.elr
+                    tf.pc()
                 );
             }
         }
@@ -678,7 +679,7 @@ pub fn user_fault(tf: &mut TrapFrame, info: &FaultInfo) {
             p.pid,
             p.name(),
             info.kind(),
-            if info.ec == ec::IABT_LOWER {
+            if info.exec {
                 "exec"
             } else if info.write {
                 "write"
@@ -686,45 +687,30 @@ pub fn user_fault(tf: &mut TrapFrame, info: &FaultInfo) {
                 "read"
             },
             info.addr,
-            tf.elr
+            tf.pc()
         );
     } else {
         warn!(
-            "proc: pid {} '{}' killed: {} (ESR {:#x}) at pc {:#x}",
+            "proc: pid {} '{}' killed: {} (error {:#x}) at pc {:#x}",
             p.pid,
             p.name(),
-            ec_name(info.ec),
-            tf.esr,
-            tf.elr
+            vector_name(info.vector),
+            tf.fault_code(),
+            tf.pc()
         );
     }
     p.kill(EXIT_FAULT);
     // The thread exits in `return_to_user_hook`, right after this returns.
 }
 
-/// An SError taken from EL0 (containable): the process that was running is killed.
-pub fn user_serror(tf: &mut TrapFrame) {
-    let p = current();
-    if fault_log_allowed() {
-        warn!(
-            "proc: pid {} '{}' killed: SError (ESR {:#x}) at pc {:#x}",
-            p.pid,
-            p.name(),
-            tf.esr,
-            tf.elr
-        );
-    }
-    p.kill(EXIT_FAULT);
-}
-
 /// Kernel-mode data/instruction abort. Faults inside the user-copy routines are resolved
 /// (lazy commit) and retried, or redirected to the routine's error exit.
 pub fn kernel_fault_fixup(tf: &mut TrapFrame, info: &FaultInfo) -> bool {
-    let Some(target) = usercopy::fixup_target(tf.elr) else {
+    let Some(target) = usercopy::fixup_target(tf.pc()) else {
         return false;
     };
     let addr = info.addr as usize;
-    if addr < limits::USER_END && info.status >> 2 == 0b0001 && info.ec == ec::DABT_SAME {
+    if addr < limits::USER_END && info.not_present {
         let t = sched::current();
         if let Some(ut) = t.user()
             && ut.process.vm.fault(addr, info.write, false).is_ok()
@@ -732,7 +718,7 @@ pub fn kernel_fault_fixup(tf: &mut TrapFrame, info: &FaultInfo) -> bool {
             return true;
         }
     }
-    tf.elr = target;
+    tf.set_pc(target);
     true
 }
 
