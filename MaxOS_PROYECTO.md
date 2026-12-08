@@ -6,7 +6,7 @@
 > documento (secciones **6 Registro** y **7 Siguiente paso**, y 5/8/9/10 si cambian) y entrega el archivo
 > completo al usuario. Un trabajo no está terminado hasta que este documento está actualizado.
 
-Última actualización: 2026-12-08 (1.5b entregada: código compartido refactorizado a la API x86_64; siguiente: 1.6, hola desde `vibe-kernel`)
+Última actualización: 2026-12-08 (1.6a **entregada pero sin compilar**: driver UART 16550 en `console/` listo en `maxos-1.6a.tar.gz`; falta aplicarlo y confirmar `cargo build`; siguiente: cerrar 1.6a y pasar a 1.6b)
 
 ---
 
@@ -294,6 +294,20 @@ el kernel mantenga un único camino de descubrimiento y siga sin parsear ACPI (c
 - Tamaño del `.efi` x86_64 y del payload: payload 4.368 bytes en el fichero (24 KiB con `.bss`+pila); ambos compilan sin
   warnings relevantes con Rust 1.100.1.
 
+### Hallazgos de la Fase 1.5b (cierre)
+
+- **`cargo build -p vibe-kernel --target x86_64-unknown-none` compila entero** con las libs reales
+  (`vibe-abi`, `vibe-fs`, `vibe-fdt`, `vibe-net`, `vibe-crypto`). Tiempo: ~17 s en modo dev.
+- **Los dos únicos restos de ensamblador ARM en el código compartido** eran dos `dsb sy`:
+  `console/pl011.rs` (1.5b.1) y `drivers/fw_cfg.rs:117,121` (1.5b.2). Ambos sustituidos por
+  `core::sync::atomic::fence(Ordering::SeqCst)` (en x86_64 emite `mfence`).
+- **El `grep -rn 'dsb' kernel/src` confirma que no quedan** instrucciones ARM en el código que se compila
+  para x86: las únicas apariciones restantes están en `arch/aarch64/` (módulo no compilado en x86) y en
+  `arch/x86_64/cpu.rs:298` (función `dsb_ish`, ya como `fence`).
+- **Pendiente para 1.6/2:** `console/pl011.rs` compila pero sigue siendo PL011 a nivel de protocolo
+  (nodo `arm,pl011`, base `0x0900_0000`); `drivers/*` tienen supuestos ARM no auditados; `smp` desactivado;
+  `usercopy` sin SMAP. Lista en sección 7B.
+
 ## 6. Registro de lo hecho
 
 | Fecha | Qué se hizo | Resultado |
@@ -321,30 +335,71 @@ el kernel mantenga un único camino de descubrimiento y siga sin parsear ACPI (c
 | 2026-12-07 | Usuario sube **zip 2** (solo `kernel/src/{arch,mm,proc,sched,syscall,irq,time,sync,console,dtb,object}` + `percpu/smp/panic/init/main`; **sin `Cargo.toml`, `linker.ld`, `drivers/`, `fs/`, `net/`, `test/` ni `libs/`**, por eso la IA no puede compilar `vibe-kernel` entero). Medido: `DIRECT_MAP_BASE` arm64 = `0xffff_0000_0000_0000` (**no canónico en x86_64**) | Layout x86 nuevo, ver sección 9 (dec. 16) |
 | 2026-12-07 | **Fase 1.5a (verificada contra stubs):** nuevo `kernel/src/arch/x86_64/` (`mod boot context cpu exceptions fpu mmu apic timer power`, ~2.600 líneas), `kernel/linker.ld` x86_64, `mm/layout.rs` x86, `mm/mmio.rs` x86 (volatile en vez de `ldr/str`), fachada `arch/mod.rs`. Entregado como `maxos-1.5a.tar.gz` (incluye `lab-tests/`). Verificación en el sandbox de la IA (Rust 1.97 host, sin target `x86_64-unknown-none`): (1) crate de prueba `no_std` con los módulos reales + stubs del resto del kernel: **compila sin avisos y `clippy` limpio**; el ensamblador aceptó todo el `global_asm!` y se desensambló (stubs de IDT de 16 bytes con push de código de error correcto en 8,10-14,17,21,29,30; `isr_common`/`exception_return`/`syscall_entry`/`cpu_switch_to`); (2) **test funcional de `PageTable` en el host** (mapa/desmapa/protege/traduce, contador de 10 bits hasta 512, liberación de tablas vacías, huge 2 MiB, mitad alta compartida creada antes y después de la tabla de usuario, flags DEVICE/UNCACHED): OK; (3) test del cambio de contexto en el host (argumentos del hilo nuevo, retorno): OK | **Sin probar en hardware/QEMU:** GDT/IDT/TSS, `swapgs`, `syscall`, APIC, temporizador (necesitan el kernel arrancando, Fase 1.6). El kernel completo **aún no compila** porque el código compartido sigue usando nombres ARM (lista exacta en sección 7, paso 1.5b) |
 | 2026-12-08 | **Fase 1.5b (verificada solo parcialmente):** refactor del código compartido a nombres neutros/API x86_64: `percpu` (`hw_id`, `percpu_ptr`, sin pila de desbordamiento), `main` (`arch::boot::init_boot_cpu()` primero, `power`), `irq` (`apic`, `dispatch(vector)`, espurio 0xFF sin EOI), `panic`, `sched` (`set_kernel_stack` al cambiar de hilo), `proc` (`user_fault` con `FaultInfo`), `proc/usercopy` (asm Intel, `rep movsb`, mismos fixups), `syscall` (`tf.arg/set_ret`), `mm` (`seal_kernel_half`, `set_kernel_root`), `time/timer`, `smp` (arranque secundario desactivado con log), `sync/irqwatch` (contador = TSC), tests (`test/irq` a `apic`, `proc/tests` FIQ→RFLAGS.IF, cota de tiempo sin `midr`), `apic::set_pending` enruta GSI a su CPU, y bloque `.ktests` en `linker.ld`. Entregado como `maxos-1.5b.tar.gz` | `cargo check -p vibe-kernel --features selftest --target x86_64-unknown-linux-gnu` con stubs de `vibe-fs/net/crypto/fdt`: **solo quedan errores causados por esos stubs** (`fs/disk.rs`, `fs/secrets.rs`, `net/*`, `syscall/net.rs`, `drivers/lfb.rs`). **No se compiló el kernel completo** (faltan las libs reales) ni se ha ejecutado nada: queda por confirmar en tu máquina con `cargo build -p vibe-kernel --target x86_64-unknown-none` |
+| 2026-12-08 | **1.5b aplicada en el WSL del usuario; primer `cargo build -p vibe-kernel --target x86_64-unknown-none` real:** un solo error, `dsb sy` en `console/pl011.rs` (ensamblador ARM). Parche 1.5b.1: `fence(SeqCst)` en su lugar | Pendiente de confirmar que compila entero |
+| 2026-12-08 | **1.5b.2: segundo `dsb sy` en `drivers/fw_cfg.rs:117,121`** (función `dma`). Sustituidos los dos `asm!("dsb sy")` por `fence(SeqCst)` (se elimina también el comentario `// SAFETY: barrier only.`). Verificado con `grep`: no quedan instrucciones ARM en el código compilado para x86 (`arch/aarch64/` queda fuera por `cfg`) | **`cargo build -p vibe-kernel --target x86_64-unknown-none` → `Finished dev profile ... in 16.75s`.** **Fase 1.5b cerrada del todo.** El kernel completo (con libs reales) compila para x86_64 |
+| 2026-12-08 | **Fase 1.6a (entregada, SIN COMPILAR):** `maxos-1.6a.tar.gz` con `kernel/src/console/uart16550.rs` (driver 16550 por puertos de E/S, base `0x3F8`), `console/mod.rs` y `console/tests.rs` migrados de PL011 a 16550, `mm/mod.rs` (`swap_uart` ya no recibe región MMIO; se quita el `ioremap` de la UART), `fs/console.rs` (IRQ de COM1 = intid 32+4) y `aplicar.sh` (copia, borra `pl011.rs`, compila). La IA anterior no pudo compilar ni actualizó este documento | Pendiente: aplicar y pegar la salida de `cargo build -p vibe-kernel --target x86_64-unknown-none` |
+| 2026-12-08 | Revisión de la entrega 1.6a leyendo el tar contra `zip4.zip` (sin Rust en el entorno de la IA, no se pudo compilar). No se vieron errores, pero dependen de lo que no estaba en el zip: `arch::cpu::{inb,outb}` (deben existir y ser seguras), firmas de `irq::register/set_trigger/enable`, `dtb::Trigger::Edge`, y que `fs/console.rs` del repo coincida con el del tar (`aplicar.sh` lo sobrescribe) | Riesgos anotados en sección 7 |
 
 ## 7. Siguiente paso (actualizar siempre)
 
-**A. Aplicar 1.5b en el repo** (sobre `~/vibeOS`, rama `x86_64-port`, tras haber aplicado 1.5a):
+**A. Aplicar y compilar la 1.6a** (rama `x86_64-port`, en WSL como root):
 
 ```sh
 cd ~/vibeOS
-tar xzf /mnt/c/Users/TU_USUARIO/Desktop/maxos-1.5b.tar.gz -C /tmp/m15b
-cp -r /tmp/m15b/kernel/* kernel/
-rm -f kernel/src/linker.ld              # el bueno es kernel/linker.ld
-git status --short
-cargo build -p vibe-kernel --target x86_64-unknown-none 2>&1 | tail -40
+git status --short            # debe estar limpio; si no, commit antes
+git add -A && git commit -m "wip: antes de 1.6a" || true
+mkdir -p ~/maxos-1.6a && tar -xf /mnt/c/Users/Maxwell/Desktop/maxos-1_6a_tar.gz -C ~/maxos-1.6a
+sh ~/maxos-1.6a/aplicar.sh ~/maxos-1.6a
+git diff --stat               # revisar sobre todo kernel/src/fs/console.rs (no pisar cambios propios)
 ```
 
-Es **la primera compilación real** del kernel completo con las libs reales. Pega la salida (errores incluidos) a la IA: se esperan restos pequeños en `console/pl011.rs`, `drivers/fw_cfg.rs`, `drivers/*` y `net`/`fs` (ver B). Commit sugerido: `git add -A && git commit -m "MaxOS: fase 1.5b (codigo compartido a API x86_64)"`.
+(Ajusta la ruta del `.tar.gz` si lo tienes en otro sitio.) `aplicar.sh` termina mostrando las últimas 40 líneas de
+`cargo build -p vibe-kernel --target x86_64-unknown-none`. **Pega a la IA la salida completa**, tanto si es `Finished` como si hay errores.
 
-**B. Qué falta / límites conocidos de 1.5b**
-- `console/pl011.rs`, `uart_from_dtb` (compat `arm,pl011`) y el UART de reserva `0x0900_0000` de `mm::init` siguen siendo ARM: Fase 1.6 (UART 16550 en 0x3F8).
-- `drivers/*` (p. ej. `fw_cfg`) pueden tener supuestos ARM; solo se comprobó `lfb` (`dcache_clean_poc`) e `initrd` (`icache_invalidate_all`), que existen como no-ops.
-- Sin SMP (falta trampolín real→largo), sin TLB shootdown, sin SMAP (`usercopy` aún sin STAC/CLAC).
-- `libs/abi` no necesita cambios (`USER_END` ya era `0x0000_8000_0000_0000`).
-- Quedan comentarios cosméticos que dicen EL0/PSCI/GIC.
+**B. Riesgos conocidos al compilar (qué mirar si falla)**
 
-**C. Para la Fase 1.6** (pegar a la IA): `kernel/src/console/pl011.rs`, `console/mod.rs` actual, `boot/efi/` (el real), `xtask/src`, y las versiones reales de `bootargs.rs` y `random.rs` (en 1.5b solo existían como stubs de comprobación). Meta: el kernel real imprime "hola MaxOS" por serie en QEMU q35 + OVMF.
+- `arch::cpu::{inb, outb}`: tienen que existir y ser funciones **seguras** (el driver las llama sin `unsafe`). Si son `unsafe fn` o no existen, ajustar `uart16550.rs` o `arch/x86_64/cpu.rs`.
+- `fs/console.rs`: usa `irq::register(intid, fn, 0)`, `irq::set_trigger(intid, dtb::Trigger::Edge)` y `irq::enable(intid)`; comprobar que las firmas coinciden con el repo.
+- `fs/console.rs` del repo puede diferir del del tar (la IA no lo tenía en el zip): mirar `git diff` y reaplicar a mano lo propio si algo se pisó.
+- Posibles avisos de imports sin usar en `mm/mod.rs` tras quitar el `ioremap` de la UART.
+- Cosmético, sin efecto en compilación: `libs/fdt/src/tests.rs`, `xtask/src/qemu.rs` y `xtask/src/e2e_desktop.rs` aún mencionan PL011.
+
+**C. Cuando compile: guardar el hito**
+
+```sh
+cd ~/vibeOS
+git add -A
+git commit -m "MaxOS: fase 1.6a (UART 16550 por puerto E/S 0x3F8; fuera PL011)"
+cp /mnt/c/Users/Maxwell/Desktop/MaxOS_PROYECTO.md ~/vibeOS/MaxOS_PROYECTO.md
+git add MaxOS_PROYECTO.md && git commit -m "docs: MaxOS_PROYECTO 1.6a"
+```
+
+Y pedir a la IA que marque 1.6a como ✅ en las secciones 6 y 8 con el resultado real del build.
+
+**D. Estado y límites conocidos**
+
+- ✅ 1.5b: el kernel compila entero para `x86_64-unknown-none`.
+- 🟡 1.6a: escrita, sin compilar (ver A).
+- ❌ El kernel **sigue sin ejecutarse**: falta el cargador real y el empaquetado (1.6b).
+- ❌ `drivers/*` con supuestos ARM no auditados; sin SMP (falta trampolín), sin TLB shootdown, sin SMAP.
+- ❌ `arch::boot::init_boot_cpu()` sin probar en QEMU (GDT/IDT/TSS/`swapgs`).
+- ℹ️ La IRQ de COM1 va fija (intid 32+4); el DT sintético no la describe todavía.
+
+**E. Fase 1.6b (cargador real + xtask): qué pegar a la IA**
+
+`boot/efi/` (`efi.rs`, `lib.rs`, `main.rs`, `tests.rs`, `Cargo.toml`), `xtask/src/` completo y el `loader-lab` actual para comparar. Comando de ejemplo:
+
+```sh
+cd ~/vibeOS
+zip -r ~/zip5.zip boot/efi xtask/src Cargo.toml .cargo -x '*/target/*'
+cp ~/zip5.zip /mnt/c/Users/Maxwell/Desktop/zip5.zip
+tar -czf ~/loader-lab.tar.gz -C ~/maxos-lab loader-lab --exclude=target
+cp ~/loader-lab.tar.gz /mnt/c/Users/Maxwell/Desktop/loader-lab.tar.gz
+```
+
+Meta de 1.6b: producir `kernel.bin` x86_64 con la cabecera `MAXOSKRN`, empaquetar la imagen ESP, y que
+`qemu-system-x86_64 -machine q35 -bios /usr/share/ovmf/OVMF.fd` arranque y muestre "hola MaxOS" por serie desde `vibe-kernel`.
+Requisito para el DT sintético del cargador: nodo `/chosen` con `stdout-path` apuntando a un nodo compatible `maxos,uart16550` con `reg = 0x3F8`.
 
 ## 8. Plan por fases (QEMU x86_64 primero, VirtualBox al final)
 
@@ -360,11 +415,12 @@ Es **la primera compilación real** del kernel completo con las libs reales. Peg
    - **1.4 Cargador x86_64 + mini-kernel de laboratorio (✅ HECHO 2026-12-07, verificado por la IA y confirmado en el WSL del usuario):**
      `BOOTX64.EFI` que carga un payload enlazado en `0xFFFFFFFF80000000` y salta a él; el payload imprime "hola" por 0x3F8
      desde el semiespacio alto. Código en `loader-lab` (ver sección 5, hallazgos 1.4).
-   - **1.5a (✅ HECHO 2026-12-07, verificado contra stubs) / 1.5b (✅ HECHO 2026-12-08, compilación completa por confirmar en la máquina del usuario):** **1.5 `arch/x86_64` + `linker.ld` + fachada:** `vibe-kernel` compila para `x86_64-unknown-none` (stubs con las
+   - **1.5a (✅ HECHO 2026-12-07) / 1.5b (✅ HECHO 2026-12-08, compilación completa confirmada en la máquina del usuario):** **1.5 `arch/x86_64` + `linker.ld` + fachada:** `vibe-kernel` compila para `x86_64-unknown-none` (stubs con las
      firmas del contrato de la sección 5; refactor neutro de los conceptos ARM filtrados al código compartido).
-   - **1.6 Hola desde `vibe-kernel`:** UART 16550 en `console/`; el kernel real imprime "hola MaxOS" por serie.
-     Esto exige integrar el cargador del lab en `boot/efi` (`BOOTX64.EFI` real, con el DT sintético mínimo) y adaptar `xtask`
-     para producir `kernel.bin` x86_64 y la imagen ESP (zip 3).
+     Restos ARM eliminados en 1.5b.1 (`pl011.rs`) y 1.5b.2 (`fw_cfg.rs`).
+   - **1.6 Hola desde `vibe-kernel`:** UART 16550 en `console/` (**1.6a: 🟡 entregada, pendiente de compilar**); integrar el cargador del lab en `boot/efi/` real (`BOOTX64.EFI`
+     con DT sintético mínimo) y adaptar `xtask` para producir `kernel.bin` x86_64 y la imagen ESP (1.6b). Meta: el kernel real
+     imprime "hola MaxOS" por serie en QEMU q35 + OVMF.
 2. **Núcleo mínimo.** GDT/IDT, paginación con W^X, APIC y temporizador, `hlt` en reposo, cambio de
    contexto, syscalls (`syscall`/`sysret`). Meta: self-tests del kernel y scheduler pasando.
 3. **Hardware en QEMU x86.** PCI (ECAM/ACPI vía DT sintético o equivalente) y drivers virtio sobre
@@ -439,6 +495,12 @@ Siempre: un commit por hito, y `cargo xtask test` verde antes de seguir.
 27. **`usercopy` sin SMAP** por ahora (`rep movsb` con tabla de fixup); STAC/CLAC y `enable_smap()` llegarán con SMP.
 28. **Interrupción del temporizador** se registra con `apic::TIMER_INTID` (16) y no por nodo del DT.
 29. **`apic::set_pending(intid)`** envía un GSI a la CPU a la que está enrutado; el resto de intids a la CPU actual.
+
+**Decisiones técnicas de la Fase 1.6a** (tomadas por la IA, 2026-12-08; revisables):
+30. **UART del kernel = 16550 por puerto de E/S.** `console::uart_from_dtb` devuelve el puerto (`u16`) leído de `reg` del nodo `ns16550a` o `maxos,uart16550` en `/chosen/stdout-path`; reserva `0x3F8` si el DT no lo da. Al no haber memoria que mapear, `early_init` es ya la configuración final y `swap_uart` solo conserva la invariante de "sin salida en vuelo" durante el cambio de tablas.
+31. **Configuración del 16550:** 115200 8N1 (divisor 1), FIFOs a `0xC7`, `MCR = 0x0B` (OUT2 habilita la línea de interrupción). El "mask" de la consola es el registro IER (`INT_RX` = bit 0, `INT_TX` = bit 1); `tx_irq_latched` equivale a "THRE vacío".
+32. **IRQ de COM1 fija** en `fs/console.rs`: intid `32 + 4` (GSI 4, flanco), según la numeración neutra de la decisión 14. No se lee del DT por ahora.
+33. **Desviación del plan:** ya no se reserva `0x3F8` en `mm::init` (los puertos de E/S no ocupan memoria física); se retiró el `ioremap` de la UART en `mm/mod.rs`.
 
 ## 10. Preguntas abiertas
 
