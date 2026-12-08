@@ -174,7 +174,7 @@ fn edk2_like() -> Vec<MemDesc> {
 fn memory_map_to_reserved() {
     let r = reserved_ranges(&edk2_like());
     // ACPI reclaim + runtime data + runtime code are adjacent: one range. MMIO and empty
-    // entries are not reservations.
+    // entries are not reservations. `ram_ranges` leaves out the RESERVED hole at 0x5cb8_0000.
     assert_eq!(
         r,
         [
@@ -204,7 +204,7 @@ fn memory_map_to_reserved() {
     );
     assert_eq!(
         ram_ranges(&edk2_like()),
-        [(0x4000_0000, 0x5cb9_0000), (0x5f00_0000, 0x6000_0000)]
+        [(0x4000_0000, 0x5cb8_0000), (0x5f00_0000, 0x6000_0000)]
     );
 }
 
@@ -355,7 +355,7 @@ fn patch_without_framebuffer_initrd_or_memory_node() {
     // A memory node rebuilt from the UEFI map.
     assert_eq!(
         f.memory_regions().collect::<Vec<_>>(),
-        [(0x4000_0000, 0x1cb9_0000), (0x5f00_0000, 0x0100_0000)]
+        [(0x4000_0000, 0x1cb8_0000), (0x5f00_0000, 0x0100_0000)]
     );
     assert!(f.find_path("/memory@40000000").is_some());
 }

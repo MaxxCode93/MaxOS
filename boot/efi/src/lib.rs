@@ -180,11 +180,14 @@ pub fn add_reserved(v: &mut Vec<(u64, u64)>, extra: &[(u64, u64)]) {
     merge(v);
 }
 
-/// Sorted, merged ranges of RAM (everything except MMIO), for a tree without memory nodes.
+/// Sorted, merged ranges of RAM (everything except MMIO and `RESERVED` holes such as the PCI
+/// ECAM and 64-bit windows), for a tree without memory nodes.
 pub fn ram_ranges(map: &[MemDesc]) -> Vec<(u64, u64)> {
     let mut v: Vec<(u64, u64)> = map
         .iter()
-        .filter(|d| !matches!(d.ty, mem::MMIO | mem::MMIO_PORT_SPACE) && d.pages > 0)
+        .filter(|d| {
+            !matches!(d.ty, mem::RESERVED | mem::MMIO | mem::MMIO_PORT_SPACE) && d.pages > 0
+        })
         .map(|d| (d.start, d.end()))
         .collect();
     merge(&mut v);
