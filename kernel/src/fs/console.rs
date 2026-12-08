@@ -1,7 +1,7 @@
 //! The serial console as a kernel object: a byte stream userspace reads with `FILE_READ`
 //! (non-blocking; wait for `READABLE`) and writes with `FILE_WRITE`.
 //!
-//! Input is interrupt driven: the PL011 RX interrupt drains the UART FIFO into a ring buffer
+//! Input is interrupt driven: the UART RX interrupt drains the UART FIFO into a ring buffer
 //! and asserts `READABLE`. Output goes through the console's transmit ring (`console`),
 //! blocking while it is full. Nothing polls.
 
@@ -88,25 +88,8 @@ fn uart_irq(_intid: u32, _ctx: usize) {
 
 /// Finds the console UART's interrupt, creates the console object and enables input.
 pub fn init() {
-    let fdt = dtb::get();
-    let Some(node) = fdt
-        .chosen()
-        .and_then(|c| c.prop_str("stdout-path"))
-        .and_then(|p| p.split(':').next())
-        .and_then(|p| {
-            if p.starts_with('/') {
-                fdt.find_path(p)
-            } else {
-                fdt.alias(p).and_then(|a| fdt.find_path(a))
-            }
-        })
-        .filter(|n| n.is_compatible("arm,pl011"))
-    else {
-        return;
-    };
-    let Some(spec) = node.interrupts().next() else {
-        return;
-    };
+    // COM1's legacy ISA interrupt: IOAPIC GSI 4 (edge), interrupt number 32 + GSI.
+    let intid = 32 + crate::console::uart16550::COM1_IRQ;
     let mut ring = VecDeque::new();
     ring.reserve(RING);
     let _ = CONSOLE.set(Arc::new(Console {
@@ -114,15 +97,14 @@ pub fn init() {
         signals: SignalState::new(0),
         ring: SpinLock::new(ring),
     }));
-    if irq::register_spec(spec, uart_irq, 0).is_err() {
-        crate::warn!(
-            "console: UART interrupt {} unavailable, no input",
-            spec.intid
-        );
+    if irq::register(intid, uart_irq, 0).is_err() {
+        crate::warn!("console: UART interrupt {intid} unavailable, no input");
         return;
     }
+    irq::set_trigger(intid, dtb::Trigger::Edge);
+    irq::enable(intid);
     #[cfg(feature = "selftest")]
-    INTID.store(spec.intid, core::sync::atomic::Ordering::Relaxed);
+    INTID.store(intid, core::sync::atomic::Ordering::Relaxed);
     crate::console::rx_enable();
     // With the interrupt available, output can be drained by a thread that sleeps on it.
     crate::console::start_async();

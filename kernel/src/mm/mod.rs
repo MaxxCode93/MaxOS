@@ -297,14 +297,13 @@ pub fn init(fdt: &Fdt, kernel_pa: usize) {
     let kernel_cr3 = kpt.cr3();
     vm::set_kernel_space(kpt);
 
-    let (upa, ulen) = crate::console::uart_from_dtb(fdt).unwrap_or((0x0900_0000, 0x1000));
-    let uart = vm::ioremap(upa, ulen.max(0x1000)).expect("mm: ioremap console");
     // x86_64 has one root register: the "kernel-only" view of the user half is the kernel table
     // itself, whose lower half is empty.
     vm::set_empty_ttbr0(kernel_cr3);
-    crate::console::swap_uart(uart, || {
-        // SAFETY: the new table maps the kernel image, the direct map (stacks, per-CPU data)
-        // and the console at the addresses in use; the loader's identity map is no longer needed.
+    crate::console::swap_uart(|| {
+        // SAFETY: the new table maps the kernel image and the direct map (stacks, per-CPU data)
+        // at the addresses in use (the console is on I/O ports); the loader's identity map is
+        // no longer needed.
         unsafe { mmu::set_kernel_root(kernel_cr3) };
     });
 

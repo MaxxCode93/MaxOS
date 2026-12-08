@@ -1,10 +1,10 @@
 //! Kernel console and logging (`error!`, `warn!`, `info!`, `debug!`).
 //!
-//! Output goes to the UART named by `/chosen/stdout-path` (PL011). Lines are timestamped with
+//! Output goes to the UART named by `/chosen/stdout-path` (16550, I/O ports). Lines are timestamped with
 //! the time since kernel entry and the CPU number.
 //!
 //! # Transmit path
-//! Every UART register access is a VM exit under virtualization, and QEMU's PL011 hands each
+//! Every UART register access is a VM exit under virtualization, and QEMU's 16550 hands each
 //! byte written to its data register to the host synchronously: the write returns once the host
 //! took it, so it stalls for as long as the host's end of the serial line is full (its reader
 //! descheduled). The transmit FIFO is never seen busy. So no section with interrupts masked
@@ -96,7 +96,7 @@
 //! turn. The writers blocked on the console at once are few, and a woken one only reads
 //! [`ROOM_TURN`] before sleeping again, so the line keeps `wake_all`.
 
-pub mod pl011;
+pub mod uart16550;
 #[cfg(feature = "selftest")]
 mod tests;
 
@@ -105,10 +105,8 @@ use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering}
 
 use crate::arch::cpu;
 use crate::dtb::Fdt;
-use crate::mm::layout::DIRECT_MAP_BASE;
-use crate::mm::mmio::MmioRegion;
 use crate::sync::{SpinLock, WaitQueue};
-use pl011::{FIFO_DEPTH, INT_TX, Pl011};
+use uart16550::{FIFO_DEPTH, INT_TX, Uart16550};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
@@ -203,7 +201,7 @@ static ROOM_TURN: AtomicU64 = AtomicU64::new(0);
 
 /// The UART and the transmit ring (bytes not yet written to the UART).
 struct Console {
-    uart: Option<Pl011>,
+    uart: Option<Uart16550>,
     ring: [u8; TX_RING],
     head: usize,
     len: usize,
@@ -424,7 +422,7 @@ impl Console {
     /// The transmitter's holder takes its next burst. On finding the ring empty it gives the
     /// transmitter up, here under the lock, so output queued while it held it was left to it
     /// ([`write_out`]) and is in this ring. With no UART, the ring is discarded.
-    fn next_burst(&mut self, out: &mut [u8; FIFO_DEPTH]) -> Option<(Pl011, usize)> {
+    fn next_burst(&mut self, out: &mut [u8; FIFO_DEPTH]) -> Option<(Uart16550, usize)> {
         let uart = match self.uart {
             Some(u) if !self.idle() => u,
             _ => {
@@ -510,12 +508,12 @@ enum Claim {
     /// Someone else holds the transmitter.
     Busy,
     /// The transmitter and a burst of this many bytes: write them, then clear [`TX_BUSY`].
-    Got(Pl011, usize),
+    Got(Uart16550, usize),
 }
 
 /// Writes a claimed burst, polling for FIFO room (early boot, [`flush`], an overflowing line;
 /// QEMU's FIFO is never busy). The caller then releases the transmitter or goes on with it.
-fn send_polled(uart: Pl011, b: &[u8]) {
+fn send_polled(uart: Uart16550, b: &[u8]) {
     while !uart.tx_empty() {
         core::hint::spin_loop();
     }
@@ -605,7 +603,7 @@ static SYNC_HOLDER: AtomicBool = AtomicBool::new(false);
 /// taken only to take each, until [`Console::next_burst`] finds it empty and releases the
 /// transmitter, or until [`Console::held_done`] stops it.
 #[inline(never)]
-fn write_held(uart: Pl011, buf: &mut [u8; FIFO_DEPTH], n: usize) {
+fn write_held(uart: Uart16550, buf: &mut [u8; FIFO_DEPTH], n: usize) {
     let mut next = Some((uart, n));
     while let Some((uart, n)) = next {
         #[cfg(feature = "selftest")]
@@ -827,22 +825,20 @@ mod section {
     }
 }
 
-/// QEMU `virt` PL011; used only if the device tree does not name a usable console.
-const FALLBACK_UART_PA: usize = 0x0900_0000;
-/// The boot page tables map the first GiB of physical space as device memory.
-const EARLY_DEVICE_LIMIT: usize = 1 << 30;
+/// COM1; used only if the device tree does not name a usable console.
+const FALLBACK_UART_PORT: u16 = 0x3F8;
 
-fn install(regs: MmioRegion) {
-    RAW_BASE.store(regs.base().as_usize(), Ordering::Release);
-    let uart = Pl011::new(regs);
+fn install(port: u16) {
+    RAW_BASE.store(port as usize, Ordering::Release);
+    let uart = Uart16550::new(port);
     uart.init();
     let mut c = lock();
     c.imsc = uart.imsc();
     c.uart = Some(uart);
 }
 
-/// Physical address of the console UART from `/chosen/stdout-path`.
-pub fn uart_from_dtb(fdt: &Fdt) -> Option<(usize, usize)> {
+/// I/O port of the console UART from `/chosen/stdout-path` (`reg` holds the port number).
+pub fn uart_from_dtb(fdt: &Fdt) -> Option<u16> {
     let path = fdt.chosen()?.prop_str("stdout-path")?;
     let path = path.split(':').next()?;
     let node = if path.starts_with('/') {
@@ -850,39 +846,30 @@ pub fn uart_from_dtb(fdt: &Fdt) -> Option<(usize, usize)> {
     } else {
         fdt.alias(path).and_then(|p| fdt.find_path(p))
     }?;
-    if !node.is_compatible("arm,pl011") {
+    if !node.is_compatible("ns16550a") && !node.is_compatible("maxos,uart16550") {
         return None;
     }
-    let (pa, len) = node.reg().next()?;
-    Some((pa as usize, len as usize))
+    let (port, _) = node.reg().next()?;
+    u16::try_from(port).ok().filter(|&p| p != 0)
 }
 
-/// Earliest console: through the boot device mapping, before the real page tables exist.
+/// Earliest console. Port I/O needs no mapping, so this is also the final setup.
 pub fn early_init(fdt: Option<&Fdt>) {
-    let pa = fdt
-        .and_then(uart_from_dtb)
-        .map(|(pa, _)| pa)
-        .filter(|&pa| pa < EARLY_DEVICE_LIMIT)
-        .unwrap_or(FALLBACK_UART_PA);
-    // SAFETY: the boot page tables map [0, 1 GiB) of physical space as device memory at
-    // DIRECT_MAP_BASE until `swap_uart` installs the final mapping.
-    install(unsafe { MmioRegion::from_raw(DIRECT_MAP_BASE + pa, 0x1000) });
+    install(
+        fdt.and_then(uart_from_dtb)
+            .unwrap_or(FALLBACK_UART_PORT),
+    );
 }
 
-/// Runs `switch` (the page-table switch) with the console locked and installs the UART mapping
-/// it returns, so no output can hit the old mapping after it disappears.
-pub fn swap_uart(regs: MmioRegion, switch: impl FnOnce()) {
-    let mut c = lock();
-    // A holder of the transmitter writes through the old mapping with the lock released. There
-    // is none: this runs once, on the boot CPU before any other CPU, interrupt or thread, and a
-    // synchronous holder finishes before it returns.
+/// Runs `switch` (the page-table switch) with the console locked: no output may be in flight
+/// across it. (Port I/O does not depend on the page tables, but the invariant is kept.)
+pub fn swap_uart(switch: impl FnOnce()) {
+    let _c = lock();
     assert!(
         !TX_BUSY.load(Ordering::Acquire),
         "console: the transmitter is held across the page-table switch"
     );
     switch();
-    RAW_BASE.store(regs.base().as_usize(), Ordering::Release);
-    c.uart = Some(Pl011::new(regs));
 }
 
 pub fn set_max_level(level: Level) {
@@ -1093,7 +1080,7 @@ fn leave_line(t: u64) {
 /// timeout only guards against a UART that never raises it). QEMU's FIFO is never busy.
 #[cold]
 #[inline(never)]
-fn wait_for_room(uart: Pl011) {
+fn wait_for_room(uart: Uart16550) {
     while !uart.tx_empty() {
         {
             let mut c = lock();
@@ -1128,12 +1115,12 @@ fn poll_pause() {
 
 /// What the drain thread does next.
 enum Next {
-    Write(Pl011, usize),
+    Write(Uart16550, usize),
     /// Someone else holds the transmitter.
     Yield,
     /// The ring is empty and a new line can wake the thread.
     Sleep,
-    /// The ring is empty but the transmit interrupt is not latched (not QEMU's PL011): a new
+    /// The ring is empty but the transmit interrupt is not latched (not QEMU's 16550): a new
     /// line could not wake the thread, so it looks again a little later.
     Poll,
 }
@@ -1423,8 +1410,7 @@ pub fn panic_write(args: fmt::Arguments) {
     if base == 0 {
         return;
     }
-    // SAFETY: RAW_BASE always holds the currently installed (mapped) UART window.
-    let mut uart = Pl011::new(unsafe { MmioRegion::from_raw(base, 0x1000) });
+    let mut uart = Uart16550::new(base as u16);
     let _ = uart.write_fmt(args);
 }
 
