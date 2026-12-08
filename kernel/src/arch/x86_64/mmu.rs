@@ -1,0 +1,715 @@
+//! x86_64 paging: 4-level tables (PML4, 4 KiB granule, 48-bit VA), TLB maintenance, PCID.
+//!
+//! One address space = one PML4 in CR3. User tables hold the lower half (entries 0..256) and
+//! share the kernel's upper half (entries 256..512): [`PageTable::seal_kernel_half`] fills
+//! every upper PML4 slot of the kernel table with a PDPT once, and [`PageTable::new_user`]
+//! copies those 256 entries, so later kernel mappings (ioremap, kernel stacks, vmap) show up
+//! in every address space without touching user tables.
+//!
+//! [`PageTable`] is used both for the kernel (global mappings) and for user address spaces
+//! (tagged with a PCID when the CPU has PCID + INVPCID). It only manages tables; whoever maps
+//! frames owns them (unmap reports each removed physical address).
+//!
+//! In user tables every non-leaf entry also records how many valid entries the table it
+//! points to holds, in software-available bits (11:9 and 58:52 = 10 bits), so unmapping frees
+//! a table as soon as it becomes empty without scanning it.
+//!
+//! TLB shootdown across CPUs is NOT done yet (needs the APIC IPI path, Fase 2/SMP): the flush
+//! functions act on the calling CPU only.
+
+use core::arch::asm;
+use core::fmt;
+use core::ops::BitOr;
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use super::cpu;
+use crate::mm::addr::{PhysAddr, VirtAddr};
+use crate::mm::kpage::{self, Use};
+
+pub const PAGE_SIZE: usize = 4096;
+pub const PAGE_SHIFT: usize = 12;
+const ENTRIES: usize = 512;
+const SIZE_2M: usize = 2 << 20;
+const SIZE_1G: usize = 1 << 30;
+
+const P: u64 = 1;
+const RW: u64 = 1 << 1;
+const US: u64 = 1 << 2;
+const PWT: u64 = 1 << 3;
+const PCD: u64 = 1 << 4;
+const PS: u64 = 1 << 7;
+const G: u64 = 1 << 8;
+const NX: u64 = 1 << 63;
+const ADDR_MASK: u64 = 0x000f_ffff_ffff_f000;
+
+/// Software count of live entries (see the module docs).
+const COUNT_LO_SHIFT: u64 = 9;
+const COUNT_LO_MASK: u64 = 0x7 << COUNT_LO_SHIFT;
+const COUNT_HI_SHIFT: u64 = 52;
+const COUNT_HI_MASK: u64 = 0x7f << COUNT_HI_SHIFT;
+
+const TLB_FLUSH_ALL_THRESHOLD: usize = 32;
+
+/// CR3 bit 63: do not flush the TLB entries of the new PCID.
+const CR3_NOFLUSH: u64 = 1 << 63;
+const PCID_MASK: u64 = 0xfff;
+
+/// PCID + INVPCID usable (decided once by the boot CPU in [`init_boot`]).
+static PCID_ON: AtomicBool = AtomicBool::new(false);
+static INVPCID_ON: AtomicBool = AtomicBool::new(false);
+static HUGE_1G: AtomicBool = AtomicBool::new(false);
+/// Physical address of the kernel PML4 (upper half source for new user tables).
+static KERNEL_ROOT: AtomicUsize = AtomicUsize::new(0);
+
+/// Mapping attributes. Combine with `|`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct MapFlags(u32);
+
+impl MapFlags {
+    pub const READ: Self = Self(1);
+    pub const WRITE: Self = Self(2);
+    pub const EXEC: Self = Self(4);
+    /// Accessible from user mode (only meaningful in user address spaces).
+    pub const USER: Self = Self(8);
+    /// Device memory (MMIO): strongly uncacheable (PCD+PWT). Never executable.
+    pub const DEVICE: Self = Self(16);
+    /// Uncached normal memory (PCD only, UC- with the default PAT).
+    pub const UNCACHED: Self = Self(32);
+
+    pub const RW: Self = Self(1 | 2);
+    pub const RX: Self = Self(1 | 4);
+
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+}
+
+impl BitOr for MapFlags {
+    type Output = Self;
+    fn bitor(self, rhs: Self) -> Self {
+        self.union(rhs)
+    }
+}
+
+impl fmt::Debug for MapFlags {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names = [
+            (Self::READ, 'r'),
+            (Self::WRITE, 'w'),
+            (Self::EXEC, 'x'),
+            (Self::USER, 'u'),
+            (Self::DEVICE, 'd'),
+            (Self::UNCACHED, 'n'),
+        ];
+        for (flag, c) in names {
+            if self.contains(flag) {
+                write!(f, "{c}")?;
+            } else {
+                f.write_str("-")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapError {
+    NoMemory,
+    AlreadyMapped,
+    NotMapped,
+    Misaligned,
+    /// The range partially overlaps a block (huge) mapping.
+    BlockConflict,
+}
+
+
+/// A 4-level translation table tree.
+pub struct PageTable {
+    root: PhysAddr,
+    asid: u16,
+    kernel: bool,
+}
+
+#[inline]
+fn index(va: usize, level: usize) -> usize {
+    (va >> (39 - 9 * level)) & (ENTRIES - 1)
+}
+
+#[inline]
+fn table_ptr(pa: u64) -> *mut u64 {
+    PhysAddr::new((pa & ADDR_MASK) as usize)
+        .to_virt()
+        .as_mut_ptr::<u64>()
+}
+
+#[inline]
+fn read_entry(table: u64, idx: usize) -> u64 {
+    // SAFETY: `table` is a live page-table page reachable through the direct map and
+    // `idx < 512`.
+    unsafe { table_ptr(table).add(idx).read_volatile() }
+}
+
+#[inline]
+fn write_entry(table: u64, idx: usize, val: u64) {
+    // SAFETY: as in `read_entry`; a single aligned 64-bit store is atomic for the walker.
+    unsafe { table_ptr(table).add(idx).write_volatile(val) }
+}
+
+#[inline]
+fn get_count(d: u64) -> u64 {
+    ((d & COUNT_LO_MASK) >> COUNT_LO_SHIFT) | (((d & COUNT_HI_MASK) >> COUNT_HI_SHIFT) << 3)
+}
+
+#[inline]
+fn with_count(d: u64, c: u64) -> u64 {
+    (d & !(COUNT_LO_MASK | COUNT_HI_MASK))
+        | ((c & 7) << COUNT_LO_SHIFT)
+        | (((c >> 3) & 0x7f) << COUNT_HI_SHIFT)
+}
+
+/// Adds `delta` to the live-entry count stored in the non-leaf entry `parent[idx]`; returns
+/// the new count. Only software bits change, so no TLB maintenance.
+#[inline]
+fn adjust_count(parent: u64, idx: usize, delta: i64) -> u64 {
+    let d = read_entry(parent, idx);
+    let c = (get_count(d) as i64 + delta) as u64;
+    debug_assert!(c <= ENTRIES as u64, "page-table entry count out of range");
+    write_entry(parent, idx, with_count(d, c));
+    c
+}
+
+impl PageTable {
+    /// Kernel table: global mappings, never PCID-tagged. Its upper half is shared with every
+    /// user table after [`seal_kernel_half`](Self::seal_kernel_half).
+    pub fn new_kernel() -> Result<Self, MapError> {
+        let root = kpage::alloc_zeroed(Use::PageTable).ok_or(MapError::NoMemory)?;
+        Ok(Self {
+            root,
+            asid: 0,
+            kernel: true,
+        })
+    }
+
+    /// User table with the given address-space id (PCID); the kernel half is shared.
+    pub fn new_user(asid: u16) -> Result<Self, MapError> {
+        let root = kpage::alloc_zeroed(Use::PageTable).ok_or(MapError::NoMemory)?;
+        let kroot = KERNEL_ROOT.load(Ordering::Acquire) as u64;
+        debug_assert!(kroot != 0, "kernel half not sealed before the first user table");
+        if kroot != 0 {
+            for i in ENTRIES / 2..ENTRIES {
+                write_entry(root.as_usize() as u64, i, read_entry(kroot, i));
+            }
+        }
+        Ok(Self {
+            root,
+            asid,
+            kernel: false,
+        })
+    }
+
+    /// Gives every upper-half PML4 slot of this (kernel) table a PDPT and publishes it as the
+    /// template for user tables. Call once, after the first kernel mappings and before the
+    /// first [`new_user`](Self::new_user).
+    pub fn seal_kernel_half(&mut self) -> Result<(), MapError> {
+        debug_assert!(self.kernel);
+        let root = self.root.as_usize() as u64;
+        for i in ENTRIES / 2..ENTRIES {
+            if read_entry(root, i) & P == 0 {
+                let t = kpage::alloc_zeroed(Use::PageTable).ok_or(MapError::NoMemory)?;
+                write_entry(root, i, t.as_usize() as u64 | P | RW);
+            }
+        }
+        KERNEL_ROOT.store(self.root.as_usize(), Ordering::Release);
+        Ok(())
+    }
+
+    pub fn root(&self) -> PhysAddr {
+        self.root
+    }
+
+    pub fn asid(&self) -> u16 {
+        self.asid
+    }
+
+    /// CR3 value for this table (PCID in bits 11:0 when PCID is in use).
+    pub fn cr3(&self) -> u64 {
+        let pcid = if PCID_ON.load(Ordering::Relaxed) {
+            self.asid as u64 & PCID_MASK
+        } else {
+            0
+        };
+        self.root.as_usize() as u64 | pcid
+    }
+
+    fn leaf_attrs(&self, flags: MapFlags) -> u64 {
+        let mut d = P;
+        if flags.contains(MapFlags::DEVICE) {
+            d |= PCD | PWT;
+        } else if flags.contains(MapFlags::UNCACHED) {
+            d |= PCD;
+        }
+        if flags.contains(MapFlags::WRITE) {
+            d |= RW;
+        }
+        let exec = flags.contains(MapFlags::EXEC) && !flags.contains(MapFlags::DEVICE);
+        if !exec {
+            d |= NX;
+        }
+        if flags.contains(MapFlags::USER) && !self.kernel {
+            d |= US;
+        }
+        if self.kernel {
+            d |= G;
+        }
+        d
+    }
+
+    fn decode_flags(e: u64) -> MapFlags {
+        let mut f = MapFlags::READ;
+        if e & RW != 0 {
+            f = f | MapFlags::WRITE;
+        }
+        if e & NX == 0 {
+            f = f | MapFlags::EXEC;
+        }
+        if e & US != 0 {
+            f = f | MapFlags::USER;
+        }
+        if e & PCD != 0 {
+            f = f | if e & PWT != 0 {
+                MapFlags::DEVICE
+            } else {
+                MapFlags::UNCACHED
+            };
+        }
+        f
+    }
+
+    /// Flags of the intermediate entries: permissive, the leaf decides.
+    fn table_flags(&self) -> u64 {
+        if self.kernel { P | RW } else { P | RW | US }
+    }
+
+    /// Walks to the table at `level` covering `va`, allocating intermediate tables. Returns it
+    /// and the entry pointing to it (parent table, index), if it is not the root.
+    fn walk_create(
+        &mut self,
+        va: usize,
+        level: usize,
+    ) -> Result<(u64, Option<(u64, usize)>), MapError> {
+        let mut table = self.root.as_usize() as u64;
+        let mut parent = None;
+        for l in 0..level {
+            let idx = index(va, l);
+            let e = read_entry(table, idx);
+            let next = if e & P == 0 {
+                let new = kpage::alloc_zeroed(Use::PageTable).ok_or(MapError::NoMemory)?;
+                core::sync::atomic::fence(Ordering::Release);
+                write_entry(table, idx, new.as_usize() as u64 | self.table_flags());
+                if !self.kernel
+                    && let Some((p, pi)) = parent
+                {
+                    adjust_count(p, pi, 1);
+                }
+                new.as_usize() as u64
+            } else if e & PS != 0 {
+                return Err(MapError::BlockConflict);
+            } else {
+                e & ADDR_MASK
+            };
+            parent = Some((table, idx));
+            table = next;
+        }
+        Ok((table, parent))
+    }
+
+    /// After the leaf of `va` at `level` was cleared: drops the count of its table and frees
+    /// every table on the path that became empty (unlinked now, pushed on `freed`, an
+    /// intrusive list through entry 0 — page-aligned values, so never a valid entry; the
+    /// frames are released once the TLB no longer caches walks through them).
+    fn release_path(&mut self, va: usize, level: usize, freed: &mut u64) {
+        let mut tables = [0u64; 4];
+        tables[0] = self.root.as_usize() as u64;
+        for l in 0..level {
+            tables[l + 1] = read_entry(tables[l], index(va, l)) & ADDR_MASK;
+        }
+        for l in (1..=level).rev() {
+            let (p, pi) = (tables[l - 1], index(va, l - 1));
+            if adjust_count(p, pi, -1) != 0 {
+                return;
+            }
+            write_entry(p, pi, 0);
+            write_entry(tables[l], 0, *freed);
+            *freed = tables[l];
+        }
+    }
+
+    /// Finds the leaf entry for `va`: (table, index, level). None if unmapped.
+    fn walk(&self, va: usize) -> Option<(u64, usize, usize)> {
+        self.walk_or_hole(va).ok()
+    }
+
+    /// Like [`walk`](Self::walk), but on a miss returns the size of the unmapped span that
+    /// starts at the aligned-down `va` (a missing table covers 2 MiB / 1 GiB / 512 GiB), so
+    /// range operations skip empty subtrees instead of probing every page.
+    fn walk_or_hole(&self, va: usize) -> Result<(u64, usize, usize), usize> {
+        let mut table = self.root.as_usize() as u64;
+        for l in 0..4 {
+            let idx = index(va, l);
+            let e = read_entry(table, idx);
+            if e & P == 0 {
+                return Err(PAGE_SIZE << (9 * (3 - l)));
+            }
+            if l == 3 || e & PS != 0 {
+                return Ok((table, idx, l));
+            }
+            table = e & ADDR_MASK;
+        }
+        Err(PAGE_SIZE)
+    }
+
+    fn map_one(&mut self, va: usize, pa: usize, level: usize, attrs: u64) -> Result<(), MapError> {
+        let (table, parent) = self.walk_create(va, level)?;
+        let idx = index(va, level);
+        let e = read_entry(table, idx);
+        if e & P != 0 {
+            return Err(if level < 3 && e & PS == 0 {
+                MapError::BlockConflict
+            } else {
+                MapError::AlreadyMapped
+            });
+        }
+        let kind = if level == 3 { 0 } else { PS };
+        write_entry(table, idx, (pa as u64 & ADDR_MASK) | attrs | kind);
+        if !self.kernel
+            && let Some((p, pi)) = parent
+        {
+            adjust_count(p, pi, 1);
+        }
+        Ok(())
+    }
+
+    /// Maps `[va, va+len)` to `[pa, pa+len)` with 4 KiB pages. Fails (and rolls back) if any
+    /// page is already mapped. No TLB maintenance is needed for not-present -> present changes.
+    pub fn map(
+        &mut self,
+        va: VirtAddr,
+        pa: PhysAddr,
+        len: usize,
+        flags: MapFlags,
+    ) -> Result<(), MapError> {
+        self.map_inner(va.as_usize(), pa.as_usize(), len, flags, false)
+    }
+
+    /// Like [`map`](Self::map) but uses 2 MiB (and, where the CPU has them, 1 GiB) block
+    /// mappings where alignment allows. Block mappings can only be unmapped/protected whole.
+    pub fn map_huge(
+        &mut self,
+        va: VirtAddr,
+        pa: PhysAddr,
+        len: usize,
+        flags: MapFlags,
+    ) -> Result<(), MapError> {
+        self.map_inner(va.as_usize(), pa.as_usize(), len, flags, true)
+    }
+
+    fn map_inner(
+        &mut self,
+        va: usize,
+        pa: usize,
+        len: usize,
+        flags: MapFlags,
+        huge: bool,
+    ) -> Result<(), MapError> {
+        if (va | pa | len) & (PAGE_SIZE - 1) != 0 {
+            return Err(MapError::Misaligned);
+        }
+        let attrs = self.leaf_attrs(flags);
+        let gb = HUGE_1G.load(Ordering::Relaxed);
+        let mut off = 0;
+        while off < len {
+            let (v, p, rem) = (va + off, pa + off, len - off);
+            let (level, size) = if huge && gb && (v | p) & (SIZE_1G - 1) == 0 && rem >= SIZE_1G {
+                (1, SIZE_1G)
+            } else if huge && (v | p) & (SIZE_2M - 1) == 0 && rem >= SIZE_2M {
+                (2, SIZE_2M)
+            } else {
+                (3, PAGE_SIZE)
+            };
+            if let Err(e) = self.map_one(v, p, level, attrs) {
+                if off > 0 {
+                    let _ = self.unmap(VirtAddr::new(va), off, |_, _| {});
+                }
+                return Err(e);
+            }
+            off += size;
+        }
+        core::sync::atomic::fence(Ordering::Release);
+        Ok(())
+    }
+
+    /// Unmaps every mapped page in `[va, va+len)`, calling `f(va, pa)` for each removed leaf
+    /// (block leaves report their base). Unmapped holes are skipped. Flushes the TLB. In user
+    /// tables, tables left empty are freed (after the TLB flush).
+    pub fn unmap(
+        &mut self,
+        va: VirtAddr,
+        len: usize,
+        mut f: impl FnMut(VirtAddr, PhysAddr),
+    ) -> Result<(), MapError> {
+        let (start, end) = (va.as_usize(), va.as_usize() + len);
+        if (start | len) & (PAGE_SIZE - 1) != 0 {
+            return Err(MapError::Misaligned);
+        }
+        let npages = len / PAGE_SIZE;
+        let mut v = start;
+        let mut freed = 0u64;
+        let mut result = Ok(());
+        while v < end {
+            match self.walk_or_hole(v) {
+                Err(span) => v = (v & !(span - 1)).saturating_add(span),
+                Ok((table, idx, level)) => {
+                    let size = PAGE_SIZE << (9 * (3 - level));
+                    if v & (size - 1) != 0 || v + size > end {
+                        result = Err(MapError::BlockConflict);
+                        break;
+                    }
+                    let e = read_entry(table, idx);
+                    write_entry(table, idx, 0);
+                    if !self.kernel {
+                        self.release_path(v, level, &mut freed);
+                    }
+                    // INVLPG also drops paging-structure caches for this address.
+                    if npages <= TLB_FLUSH_ALL_THRESHOLD {
+                        self.flush_page(v);
+                    }
+                    f(VirtAddr::new(v), PhysAddr::new((e & ADDR_MASK) as usize));
+                    v += size;
+                }
+            }
+        }
+        if npages > TLB_FLUSH_ALL_THRESHOLD {
+            self.flush_all();
+        }
+        // No CPU can walk through the unlinked tables any more.
+        while freed != 0 {
+            let next = read_entry(freed, 0);
+            kpage::free(PhysAddr::new(freed as usize), Use::PageTable);
+            freed = next;
+        }
+        result
+    }
+
+    /// Changes the attributes of every mapped page in `[va, va+len)`.
+    pub fn protect(&mut self, va: VirtAddr, len: usize, flags: MapFlags) -> Result<(), MapError> {
+        let (start, end) = (va.as_usize(), va.as_usize() + len);
+        if (start | len) & (PAGE_SIZE - 1) != 0 {
+            return Err(MapError::Misaligned);
+        }
+        let attrs = self.leaf_attrs(flags);
+        let npages = len / PAGE_SIZE;
+        let mut v = start;
+        while v < end {
+            match self.walk(v) {
+                None => return Err(MapError::NotMapped),
+                Some((table, idx, level)) => {
+                    let size = PAGE_SIZE << (9 * (3 - level));
+                    if v & (size - 1) != 0 || v + size > end {
+                        return Err(MapError::BlockConflict);
+                    }
+                    let e = read_entry(table, idx);
+                    let keep = ADDR_MASK | PS;
+                    write_entry(table, idx, (e & keep) | attrs);
+                    if npages <= TLB_FLUSH_ALL_THRESHOLD {
+                        self.flush_page(v);
+                    }
+                    v += size;
+                }
+            }
+        }
+        if npages > TLB_FLUSH_ALL_THRESHOLD {
+            self.flush_all();
+        }
+        Ok(())
+    }
+
+    /// Number of 4 KiB pages mapped in `[va, va+len)` (empty subtrees skipped whole).
+    pub fn count_mapped(&self, va: VirtAddr, len: usize) -> usize {
+        let (mut v, end) = (va.as_usize(), va.as_usize() + len);
+        let mut n = 0;
+        while v < end {
+            match self.walk_or_hole(v) {
+                Err(span) => v = (v & !(span - 1)).saturating_add(span),
+                Ok((_, _, level)) => {
+                    let size = PAGE_SIZE << (9 * (3 - level));
+                    let next = ((v & !(size - 1)) + size).min(end);
+                    n += (next - v) / PAGE_SIZE;
+                    v = next;
+                }
+            }
+        }
+        n
+    }
+
+    /// Physical address and attributes `va` maps to.
+    pub fn translate(&self, va: VirtAddr) -> Option<(PhysAddr, MapFlags)> {
+        let v = va.as_usize();
+        let (table, idx, level) = self.walk(v)?;
+        let e = read_entry(table, idx);
+        let size = PAGE_SIZE << (9 * (3 - level));
+        let pa = (e & ADDR_MASK) as usize & !(size - 1);
+        Some((PhysAddr::new(pa + (v & (size - 1))), Self::decode_flags(e)))
+    }
+
+    fn flush_page(&self, va: usize) {
+        let current = cpu::read_cr3() & ADDR_MASK == self.root.as_usize() as u64;
+        if self.kernel || current || !PCID_ON.load(Ordering::Relaxed) {
+            // SAFETY: TLB maintenance only. Also right for a user table that is not loaded:
+            // without PCID a CR3 switch already dropped its entries.
+            unsafe { asm!("invlpg [{0}]", in(reg) va, options(nostack, preserves_flags)) };
+        } else {
+            invpcid(0, self.asid as u64 & PCID_MASK, va as u64);
+        }
+    }
+
+    fn flush_all(&self) {
+        if self.kernel {
+            flush_tlb_all();
+        } else {
+            flush_tlb_asid(self.asid);
+        }
+    }
+
+    fn free_tables(table: u64, level: usize, user_only: bool) {
+        if level < 3 {
+            let n = if level == 0 && user_only { ENTRIES / 2 } else { ENTRIES };
+            for i in 0..n {
+                let e = read_entry(table, i);
+                if e & P != 0 && e & PS == 0 {
+                    Self::free_tables(e & ADDR_MASK, level + 1, user_only);
+                }
+            }
+        }
+        kpage::free(PhysAddr::new((table & ADDR_MASK) as usize), Use::PageTable);
+    }
+}
+
+impl Drop for PageTable {
+    /// Frees the translation tables (not the mapped frames). The table must not be live in
+    /// any CR3 and its PCID must have been flushed. The shared kernel half is left alone.
+    fn drop(&mut self) {
+        Self::free_tables(self.root.as_usize() as u64, 0, !self.kernel);
+    }
+}
+
+fn invpcid(kind: u64, pcid: u64, addr: u64) {
+    let desc: [u64; 2] = [pcid, addr];
+    // SAFETY: INVPCID is only used once `INVPCID_ON` was established (PCID_ON implies it, and
+    // the no-PCID paths never call it with kinds 0/1); the descriptor is a valid 16-byte block.
+    unsafe {
+        asm!("invpcid {0}, [{1}]", in(reg) kind, in(reg) desc.as_ptr(), options(nostack, preserves_flags))
+    };
+}
+
+/// Invalidates all TLB entries (including global ones) on this CPU.
+pub fn flush_tlb_all() {
+    if INVPCID_ON.load(Ordering::Relaxed) {
+        invpcid(2, 0, 0);
+        return;
+    }
+    let cr4 = cpu::read_cr4();
+    // SAFETY: toggling CR4.PGE flushes the whole TLB including global entries; writing CR3
+    // with its own value flushes the non-global ones when PGE is off.
+    unsafe {
+        if cr4 & cpu::CR4_PGE != 0 {
+            cpu::write_cr4(cr4 & !cpu::CR4_PGE);
+            cpu::write_cr4(cr4);
+        } else {
+            cpu::write_cr3(cpu::read_cr3());
+        }
+    }
+}
+
+/// Invalidates all non-global TLB entries tagged with `asid` on this CPU.
+pub fn flush_tlb_asid(asid: u16) {
+    if PCID_ON.load(Ordering::Relaxed) {
+        invpcid(1, asid as u64 & PCID_MASK, 0);
+    } else {
+        // SAFETY: reloading CR3 flushes every non-global entry.
+        unsafe { cpu::write_cr3(cpu::read_cr3()) };
+    }
+}
+
+/// Switches to the address space whose CR3 value is `cr3` (a [`PageTable::cr3`] value). The
+/// kernel half is identical in every table, so the running code stays mapped.
+pub fn set_user_root(cr3: u64) {
+    let v = if PCID_ON.load(Ordering::Relaxed) {
+        cr3 | CR3_NOFLUSH
+    } else {
+        cr3 & !PCID_MASK
+    };
+    // SAFETY: the caller hands the CR3 value of a live table that shares the kernel half.
+    unsafe { cpu::write_cr3(v) };
+}
+
+/// CR3 of the address space currently loaded (PCID included, never the no-flush bit).
+pub fn user_root() -> u64 {
+    cpu::read_cr3()
+}
+
+/// Loads the final kernel table (flushing the whole TLB, global entries too).
+///
+/// # Safety
+/// The new table must map the running kernel image, stack and per-CPU data at the same
+/// virtual addresses as the current one, and must have been sealed.
+pub unsafe fn set_kernel_root(cr3: u64) {
+    // SAFETY: guaranteed by the caller.
+    unsafe { cpu::write_cr3(cr3 & !CR3_NOFLUSH) };
+}
+
+/// Number of address-space id bits (PCID is 12 bits). The id allocator needs them even on CPUs
+/// without PCID, where they only name an address space.
+pub fn asid_bits() -> u32 {
+    12
+}
+
+/// Decides, on the boot CPU, which paging features to use. Call before the first
+/// [`init_cpu`].
+pub fn init_boot() {
+    let c1 = cpu::cpuid(1, 0);
+    let (pcid, invpcid_ok) = if cpu::cpuid_max(0) >= 7 {
+        (c1.ecx & (1 << 17) != 0, cpu::cpuid(7, 0).ebx & (1 << 10) != 0)
+    } else {
+        (false, false)
+    };
+    INVPCID_ON.store(invpcid_ok, Ordering::Relaxed);
+    PCID_ON.store(pcid && invpcid_ok, Ordering::Relaxed);
+    let ext = cpu::cpuid_max(0x8000_0000);
+    HUGE_1G.store(
+        ext >= 0x8000_0001 && cpu::cpuid(0x8000_0001, 0).edx & (1 << 26) != 0,
+        Ordering::Relaxed,
+    );
+}
+
+/// Per-CPU paging setup: global pages and, if used, PCID.
+pub fn init_cpu() {
+    // SAFETY: PGE/PCIDE only change TLB tagging; CR3[11:0] is 0 here (boot tables), which
+    // PCIDE requires when it is set.
+    unsafe {
+        let mut cr4 = cpu::read_cr4() | cpu::CR4_PGE;
+        if PCID_ON.load(Ordering::Relaxed) {
+            cr4 |= cpu::CR4_PCIDE;
+        }
+        cpu::write_cr4(cr4);
+    }
+}
+
+pub fn pcid_enabled() -> bool {
+    PCID_ON.load(Ordering::Relaxed)
+}

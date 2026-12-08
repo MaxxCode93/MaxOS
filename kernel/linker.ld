@@ -1,8 +1,10 @@
-/*
- * vibeOS kernel layout. Linked at the top 2 GiB of the TTBR1 half; the boot code maps this
- * range onto wherever QEMU loaded the image (any 2 MiB aligned physical address).
- * Section boundaries are page aligned so the final page tables can apply W^X per section.
- */
+/* MaxOS kernel (x86_64). Flat image linked in the top 2 GiB (code model `kernel`).
+ * `objcopy -O binary` of the result is what the UEFI loader loads: `.text.head` (jump, magic
+ * "MAXOSKRN", __kernel_size, version) must stay first. .bss is NOLOAD, so it is not in the file;
+ * the loader reserves __kernel_size bytes and `_start` clears .bss. */
+
+OUTPUT_FORMAT(elf64-x86-64)
+OUTPUT_ARCH(i386:x86-64)
 ENTRY(_start)
 
 KERNEL_VBASE = 0xFFFFFFFF80000000;
@@ -12,52 +14,42 @@ SECTIONS
     . = KERNEL_VBASE;
     __kernel_start = .;
 
-    .text : {
+    .text : ALIGN(4096) {
         KEEP(*(.text.head))
-        *(.text.boot)
         *(.text .text.*)
     }
     . = ALIGN(4096);
     __text_end = .;
 
-    .rodata : {
+    .rodata : ALIGN(4096) {
         *(.rodata .rodata.*)
-        . = ALIGN(8);
-        __ktests_start = .;
-        KEEP(*(.ktests))
-        __ktests_end = .;
+        /* TODO(1.5b): copy the `.ktests` block (start/end symbols) from the aarch64
+           kernel/linker.ld if the `ktest!` macro registers its tests through a section. */
     }
     . = ALIGN(4096);
     __rodata_end = .;
 
-    .data : {
+    .data : ALIGN(4096) {
         *(.data .data.*)
-        *(.got .got.*)
+        *(.got .got.plt)
     }
-    . = ALIGN(16);
-    __bss_start = .;
-    .bss (NOLOAD) : {
+
+    .bss (NOLOAD) : ALIGN(4096) {
+        __bss_start = .;
         *(.bss .bss.*)
         *(COMMON)
+        . = ALIGN(4096);
+        __bss_end = .;
     }
-    . = ALIGN(4096);
-    __bss_end = .;
 
-    /* Early page tables: written with the MMU off, outside .bss so clearing .bss (done with
-     * the MMU on) never touches them. Kept forever: secondary CPUs use them as identity map. */
-    .boot_pt (NOLOAD) : ALIGN(4096) {
-        __boot_pt_start = .;
-        *(.boot_pt)
-        __boot_pt_end = .;
-    }
     . = ALIGN(4096);
     __kernel_end = .;
     __kernel_size = __kernel_end - __kernel_start;
 
     /DISCARD/ : {
-        *(.comment*)
-        *(.note*)
+        *(.comment)
         *(.eh_frame*)
-        *(.ARM.exidx*)
+        *(.note*)
+        *(.gnu*)
     }
 }

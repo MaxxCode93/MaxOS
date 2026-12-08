@@ -1,10 +1,7 @@
 //! Typed access to memory-mapped device registers.
 //!
-//! All accessors compile to a single `ldr`/`str` with an immediate-free base register, so the
-//! hypervisor always gets a valid syndrome (ISV=1) when it has to emulate the access (HVF cannot
-//! emulate e.g. post-indexed or pair accesses to MMIO).
-
-use core::arch::asm;
+//! Every accessor is one volatile load/store of the access width, so the compiler cannot merge,
+//! split or reorder register accesses (x86 `mov` is naturally atomic for aligned accesses).
 
 use crate::mm::addr::VirtAddr;
 
@@ -13,6 +10,24 @@ use crate::mm::addr::VirtAddr;
 pub struct MmioRegion {
     base: usize,
     len: usize,
+}
+
+macro_rules! accessors {
+    ($($read:ident, $write:ident, $t:ty);* $(;)?) => {$(
+        #[inline]
+        pub fn $read(&self, off: usize) -> $t {
+            let a = self.addr(off, core::mem::size_of::<$t>());
+            // SAFETY: `a` is inside the mapped device window and aligned (checked by `addr`).
+            unsafe { (a as *const $t).read_volatile() }
+        }
+
+        #[inline]
+        pub fn $write(&self, off: usize, val: $t) {
+            let a = self.addr(off, core::mem::size_of::<$t>());
+            // SAFETY: as in the read accessor.
+            unsafe { (a as *mut $t).write_volatile(val) }
+        }
+    )*};
 }
 
 impl MmioRegion {
@@ -56,81 +71,10 @@ impl MmioRegion {
         self.base + off
     }
 
-    #[inline]
-    pub fn read8(&self, off: usize) -> u8 {
-        let a = self.addr(off, 1);
-        let v: u32;
-        // SAFETY: `a` is inside the mapped device window (checked above).
-        unsafe {
-            asm!("ldrb {0:w}, [{1}]", out(reg) v, in(reg) a, options(nostack, preserves_flags))
-        };
-        v as u8
-    }
-
-    #[inline]
-    pub fn write8(&self, off: usize, val: u8) {
-        let a = self.addr(off, 1);
-        // SAFETY: as in `read8`.
-        unsafe {
-            asm!("strb {0:w}, [{1}]", in(reg) val as u32, in(reg) a, options(nostack, preserves_flags))
-        };
-    }
-
-    #[inline]
-    pub fn read16(&self, off: usize) -> u16 {
-        let a = self.addr(off, 2);
-        let v: u32;
-        // SAFETY: as in `read8`.
-        unsafe {
-            asm!("ldrh {0:w}, [{1}]", out(reg) v, in(reg) a, options(nostack, preserves_flags))
-        };
-        v as u16
-    }
-
-    #[inline]
-    pub fn write16(&self, off: usize, val: u16) {
-        let a = self.addr(off, 2);
-        // SAFETY: as in `read8`.
-        unsafe {
-            asm!("strh {0:w}, [{1}]", in(reg) val as u32, in(reg) a, options(nostack, preserves_flags))
-        };
-    }
-
-    #[inline]
-    pub fn read32(&self, off: usize) -> u32 {
-        let a = self.addr(off, 4);
-        let v: u32;
-        // SAFETY: as in `read8`.
-        unsafe {
-            asm!("ldr {0:w}, [{1}]", out(reg) v, in(reg) a, options(nostack, preserves_flags))
-        };
-        v
-    }
-
-    #[inline]
-    pub fn write32(&self, off: usize, val: u32) {
-        let a = self.addr(off, 4);
-        // SAFETY: as in `read8`.
-        unsafe {
-            asm!("str {0:w}, [{1}]", in(reg) val, in(reg) a, options(nostack, preserves_flags))
-        };
-    }
-
-    #[inline]
-    pub fn read64(&self, off: usize) -> u64 {
-        let a = self.addr(off, 8);
-        let v: u64;
-        // SAFETY: as in `read8`.
-        unsafe { asm!("ldr {0}, [{1}]", out(reg) v, in(reg) a, options(nostack, preserves_flags)) };
-        v
-    }
-
-    #[inline]
-    pub fn write64(&self, off: usize, val: u64) {
-        let a = self.addr(off, 8);
-        // SAFETY: as in `read8`.
-        unsafe {
-            asm!("str {0}, [{1}]", in(reg) val, in(reg) a, options(nostack, preserves_flags))
-        };
+    accessors! {
+        read8, write8, u8;
+        read16, write16, u16;
+        read32, write32, u32;
+        read64, write64, u64;
     }
 }

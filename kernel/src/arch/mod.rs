@@ -1,4 +1,5 @@
-//! Architecture support. vibeOS only targets aarch64; the indirection keeps arch code in one place.
+//! Architecture support. MaxOS targets x86_64 only (the aarch64 port was dropped on the
+//! `x86_64-port` branch); the indirection keeps arch code in one place.
 
-pub mod aarch64;
-pub use aarch64::*;
+pub mod x86_64;
+pub use x86_64::*;
