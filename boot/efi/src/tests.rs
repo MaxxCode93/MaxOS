@@ -15,22 +15,139 @@ fn d(ty: u32, start: u64, pages: u64) -> MemDesc {
 }
 
 #[test]
-fn image_header() {
-    let mut img = vec![0u8; 4096];
-    img[16..24].copy_from_slice(&(1u64 << 20).to_le_bytes());
-    img[24..32].copy_from_slice(&0xau64.to_le_bytes());
-    img[56..60].copy_from_slice(b"ARM\x64");
-    let h = ImageHeader::parse(&img).unwrap();
-    assert_eq!((h.image_size, h.text_offset, h.flags), (1 << 20, 0, 0xa));
-    assert_eq!(ImageHeader::parse(&img[..63]), Err(ImageError::TooShort));
-    let mut be = img.clone();
-    be[24] = 1;
-    assert_eq!(ImageHeader::parse(&be), Err(ImageError::BigEndian));
-    let mut small = img.clone();
-    small[16..24].copy_from_slice(&100u64.to_le_bytes());
-    assert_eq!(ImageHeader::parse(&small), Err(ImageError::BadSize));
-    img[56] = b'X';
-    assert_eq!(ImageHeader::parse(&img), Err(ImageError::BadMagic));
+fn kernel_header() {
+    let mut h = vec![0u8; 64];
+    h[16..24].copy_from_slice(KERNEL_MAGIC);
+    h[24..32].copy_from_slice(&(1u64 << 20).to_le_bytes());
+    h[32..40].copy_from_slice(&1u64.to_le_bytes());
+    let k = KernelHeader::parse(&h, 4096).unwrap();
+    assert_eq!((k.mem_size, k.version), (1 << 20, 1));
+    assert_eq!(KernelHeader::parse(&h[..63], 4096), Err(ImageError::TooShort));
+    // Memory size smaller than the file, or absurdly large.
+    assert_eq!(KernelHeader::parse(&h, 2 << 20), Err(ImageError::BadSize));
+    let mut big = h.clone();
+    big[24..32].copy_from_slice(&(1u64 << 40).to_le_bytes());
+    assert_eq!(KernelHeader::parse(&big, 4096), Err(ImageError::BadSize));
+    let mut v2 = h.clone();
+    v2[32] = 2;
+    assert_eq!(KernelHeader::parse(&v2, 4096), Err(ImageError::BadVersion));
+    h[16] = b'X';
+    assert_eq!(KernelHeader::parse(&h, 4096), Err(ImageError::BadMagic));
+}
+
+/// A table with a valid header and checksum.
+fn sdt(sig: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut v = vec![0u8; 36];
+    v[..4].copy_from_slice(sig);
+    v.extend_from_slice(body);
+    let len = v.len() as u32;
+    v[4..8].copy_from_slice(&len.to_le_bytes());
+    let sum = v.iter().fold(0u8, |a, &b| a.wrapping_add(b));
+    v[9] = 0u8.wrapping_sub(sum);
+    v
+}
+
+fn madt_bytes() -> Vec<u8> {
+    let mut b = Vec::new();
+    b.extend_from_slice(&0xfee0_0000u32.to_le_bytes());
+    b.extend_from_slice(&1u32.to_le_bytes());
+    for (id, flags) in [(0u8, 1u32), (1, 1), (2, 0)] {
+        b.extend_from_slice(&[0, 8, id, id]);
+        b.extend_from_slice(&flags.to_le_bytes());
+    }
+    b.extend_from_slice(&[1, 12, 2, 0]);
+    b.extend_from_slice(&0xfec0_0000u32.to_le_bytes());
+    b.extend_from_slice(&0u32.to_le_bytes());
+    sdt(b"APIC", &b)
+}
+
+#[test]
+fn acpi_tables() {
+    let m = acpi::parse_madt(&madt_bytes()).unwrap();
+    assert_eq!(m.lapic_addr, 0xfee0_0000);
+    // The disabled CPU is skipped.
+    assert_eq!(m.cpus, [0, 1]);
+    assert_eq!(
+        m.ioapics,
+        [acpi::IoApic {
+            id: 2,
+            addr: 0xfec0_0000,
+            gsi_base: 0
+        }]
+    );
+    // A corrupt checksum or the wrong signature is refused.
+    let mut bad = madt_bytes();
+    bad[40] ^= 1;
+    assert_eq!(acpi::parse_madt(&bad), None);
+    assert_eq!(acpi::parse_madt(&sdt(b"FACP", &[0; 8])), None);
+
+    let mut e = Vec::new();
+    e.extend_from_slice(&[0u8; 8]);
+    e.extend_from_slice(&0xb000_0000u64.to_le_bytes());
+    e.extend_from_slice(&[0, 0, 0, 0xff, 0, 0, 0, 0]);
+    let r = acpi::parse_mcfg(&sdt(b"MCFG", &e));
+    assert_eq!(
+        r,
+        [acpi::EcamRange {
+            base: 0xb000_0000,
+            segment: 0,
+            start_bus: 0,
+            end_bus: 0xff
+        }]
+    );
+
+    let mut x = Vec::new();
+    x.extend_from_slice(&0x1000u64.to_le_bytes());
+    x.extend_from_slice(&0x2000u64.to_le_bytes());
+    assert_eq!(acpi::xsdt_entries(&sdt(b"XSDT", &x)), [0x1000, 0x2000]);
+
+    let mut rsdp = vec![0u8; 36];
+    rsdp[..8].copy_from_slice(b"RSD PTR ");
+    rsdp[15] = 2;
+    rsdp[20..24].copy_from_slice(&36u32.to_le_bytes());
+    rsdp[24..32].copy_from_slice(&0x7fe0_0000u64.to_le_bytes());
+    let s1 = rsdp[..20].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+    rsdp[8] = 0u8.wrapping_sub(s1);
+    let s2 = rsdp.iter().fold(0u8, |a, &b| a.wrapping_add(b));
+    rsdp[32] = 0u8.wrapping_sub(s2);
+    assert_eq!(acpi::rsdp_xsdt(&rsdp), Some(0x7fe0_0000));
+    rsdp[24] ^= 1;
+    assert_eq!(acpi::rsdp_xsdt(&rsdp), None);
+}
+
+#[test]
+fn synthetic_x86_tree() {
+    let m = acpi::parse_madt(&madt_bytes()).unwrap();
+    let blob = x86_tree(Some(&m)).to_blob();
+    let f = Fdt::new(&blob).unwrap();
+    let uart = f.find_compatible("maxos,uart16550").next().unwrap();
+    assert_eq!(uart.reg().next(), Some((0x3f8, 8)));
+    assert!(f.find_path("/serial@3f8").is_some());
+    let apic = f.find_compatible("maxos,apic").next().unwrap();
+    assert_eq!(apic.reg().next(), Some((0xfee0_0000, 0x1000)));
+    let io = f.find_compatible("maxos,ioapic").next().unwrap();
+    assert_eq!(io.reg().next(), Some((0xfec0_0000, 0x1000)));
+    assert_eq!(io.prop_u32("maxos,gsi-base"), Some(0));
+    assert!(f.find_path("/cpus/cpu@1").is_some());
+    // Without ACPI: the architectural defaults.
+    let blob = x86_tree(None).to_blob();
+    let f = Fdt::new(&blob).unwrap();
+    assert!(f.find_path("/apic@fee00000").is_some());
+    assert!(f.find_path("/ioapic@fec00000").is_some());
+    // Patched like the real loader does: memory comes from the UEFI map.
+    let mut t = x86_tree(None);
+    patch(&mut t, &info());
+    let blob = t.to_blob();
+    let f = Fdt::new(&blob).unwrap();
+    assert_eq!(f.bootargs(), "scale=150 kbd=fr");
+    assert_eq!(f.memory_regions().count(), 2);
+}
+
+#[test]
+fn extra_reservations() {
+    let mut v = vec![(0x5c30_0000, 0x5c38_0000)];
+    add_reserved(&mut v, &[(0x5c38_0000, 0x5c39_0000), (0, 0x10_0000)]);
+    assert_eq!(v, [(0, 0x10_0000), (0x5c30_0000, 0x5c39_0000)]);
 }
 
 /// A memory map shaped like EDK2's on QEMU `virt` (512 MiB at 1 GiB).

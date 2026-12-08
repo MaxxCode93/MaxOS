@@ -1,8 +1,10 @@
-//! The pure half of the vibeOS UEFI loader: everything that can be decided without calling the
-//! firmware, so it is tested on the host.
+//! The pure half of the MaxOS UEFI loader (x86_64): everything that can be decided without
+//! calling the firmware, so it is tested on the host.
 //!
-//! * [`ImageHeader`] — the arm64 Linux `Image` header of `kernel.bin` (size with `.bss`,
-//!   placement rules);
+//! * [`KernelHeader`] — the `MAXOSKRN` header of `kernel.bin` (size with `.bss`);
+//! * [`acpi`] — MADT / MCFG / XSDT parsing (APIC layout, PCI ECAM) from raw table bytes;
+//! * [`x86_tree`] — the synthetic device tree (memory comes later, from [`patch`]);
+//! * [`add_reserved`] — extra reservations (low 1 MiB, boot page tables);
 //! * [`reserved_ranges`] — UEFI memory map → physical ranges the kernel must leave alone
 //!   (runtime services, ACPI, reserved, ...), merged;
 //! * [`place_kernel`] — a 2 MiB aligned address for the kernel plus room for its early
@@ -30,46 +32,53 @@ pub const PAGE: u64 = 4096;
 const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
 
-/// Room the kernel's early (bump) allocator gets right after its image: page tables for the
-/// direct map and one byte of frame metadata per page of RAM (16 MiB covers 64 GiB).
+/// Room the kernel's early (bump) allocator gets right after its image (one byte of frame
+/// metadata per page of RAM: 16 MiB covers 64 GiB).
 pub const EARLY_SLACK: u64 = 16 * MIB;
 
-/// The arm64 Linux `Image` header (first 64 bytes of `kernel.bin`).
+/// Magic at offset 16 of `kernel.bin`.
+pub const KERNEL_MAGIC: &[u8; 8] = b"MAXOSKRN";
+/// Bytes of the `kernel.bin` header the loader reads first.
+pub const HEADER_LEN: usize = 64;
+/// Largest memory footprint (with `.bss`) the loader accepts for the kernel.
+pub const MAX_KERNEL_MEM: u64 = 256 * MIB;
+
+/// The `kernel.bin` header: offset 0 `jmp`, 0x10 `MAXOSKRN`, 0x18 u64 memory size of the
+/// image with `.bss` and stack, 0x20 u64 header version (1). Code starts at 0x40.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ImageHeader {
+pub struct KernelHeader {
     /// Bytes from the load address to the end of the image in memory (with `.bss`).
-    pub image_size: u64,
-    pub text_offset: u64,
-    pub flags: u64,
+    pub mem_size: u64,
+    pub version: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageError {
     TooShort,
     BadMagic,
-    /// `image_size` 0 or smaller than the file.
+    /// `mem_size` smaller than the file, or larger than [`MAX_KERNEL_MEM`].
     BadSize,
-    BigEndian,
+    BadVersion,
 }
 
-impl ImageHeader {
-    pub fn parse(img: &[u8]) -> Result<ImageHeader, ImageError> {
-        let u64_at = |o: usize| u64::from_le_bytes(img[o..o + 8].try_into().unwrap());
-        if img.len() < 64 {
+impl KernelHeader {
+    /// `hdr`: at least the first [`HEADER_LEN`] bytes of the file; `file_len`: its size.
+    pub fn parse(hdr: &[u8], file_len: u64) -> Result<KernelHeader, ImageError> {
+        if hdr.len() < HEADER_LEN || file_len < HEADER_LEN as u64 {
             return Err(ImageError::TooShort);
         }
-        if &img[56..60] != b"ARM\x64" {
+        if &hdr[16..24] != KERNEL_MAGIC {
             return Err(ImageError::BadMagic);
         }
-        let h = ImageHeader {
-            text_offset: u64_at(8),
-            image_size: u64_at(16),
-            flags: u64_at(24),
+        let u64_at = |o: usize| u64::from_le_bytes(hdr[o..o + 8].try_into().unwrap());
+        let h = KernelHeader {
+            mem_size: u64_at(24),
+            version: u64_at(32),
         };
-        if h.flags & 1 != 0 {
-            return Err(ImageError::BigEndian);
+        if h.version != 1 {
+            return Err(ImageError::BadVersion);
         }
-        if h.image_size == 0 || h.image_size < img.len() as u64 {
+        if h.mem_size < file_len || h.mem_size > MAX_KERNEL_MEM {
             return Err(ImageError::BadSize);
         }
         Ok(h)
@@ -163,6 +172,12 @@ pub fn reserved_ranges_into(
         }
     }
     Some(k)
+}
+
+/// Adds `extra` `[start, end)` ranges to `v` and merges (low memory, the boot page tables).
+pub fn add_reserved(v: &mut Vec<(u64, u64)>, extra: &[(u64, u64)]) {
+    v.extend_from_slice(extra);
+    merge(v);
 }
 
 /// Sorted, merged ranges of RAM (everything except MMIO), for a tree without memory nodes.
@@ -314,7 +329,7 @@ pub struct BootInfo {
     pub reserved: Vec<(u64, u64)>,
     /// RAM from the memory map, used only if the tree has no memory node.
     pub ram: Vec<(u64, u64)>,
-    /// Counter value (`CNTVCT_EL0`) when the loader started (`/chosen/vibeos,loader-ticks`).
+    /// TSC value when the loader started (`/chosen/vibeos,loader-ticks`).
     pub loader_ticks: u64,
 }
 
@@ -386,4 +401,224 @@ fn push_hex(s: &mut String, v: u64) {
     for i in (0..digits).rev() {
         s.push(D[((v >> (4 * i)) & 0xf) as usize] as char);
     }
+}
+
+// ---- ACPI (pure parsing of raw table bytes) ---------------------------------------------------
+
+/// The parts of ACPI the loader turns into device tree nodes. All functions take the bytes of
+/// a table the firmware already put in memory; nothing here touches memory by address.
+pub mod acpi {
+    use alloc::vec::Vec;
+
+    fn le32(b: &[u8], o: usize) -> u32 {
+        u32::from_le_bytes(b[o..o + 4].try_into().unwrap())
+    }
+    fn le64(b: &[u8], o: usize) -> u64 {
+        u64::from_le_bytes(b[o..o + 8].try_into().unwrap())
+    }
+
+    /// An IOAPIC entry of the MADT.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct IoApic {
+        pub id: u8,
+        pub addr: u32,
+        pub gsi_base: u32,
+    }
+
+    /// What the loader needs from the MADT.
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    pub struct Madt {
+        pub lapic_addr: u64,
+        /// APIC ids of the enabled (or online-capable) CPUs.
+        pub cpus: Vec<u32>,
+        pub ioapics: Vec<IoApic>,
+    }
+
+    /// One MCFG allocation: the ECAM window of buses `start_bus ..= end_bus`.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct EcamRange {
+        pub base: u64,
+        pub segment: u16,
+        pub start_bus: u8,
+        pub end_bus: u8,
+    }
+
+    /// The bytes of an ACPI structure add up to 0 (mod 256).
+    pub fn checksum_ok(t: &[u8]) -> bool {
+        t.iter().fold(0u8, |a, &b| a.wrapping_add(b)) == 0
+    }
+
+    /// Physical address of the XSDT from an ACPI 2.0+ RSDP (`rsdp`: its 36 bytes).
+    pub fn rsdp_xsdt(rsdp: &[u8]) -> Option<u64> {
+        if rsdp.len() < 36 || &rsdp[..8] != b"RSD PTR " || !checksum_ok(&rsdp[..20]) {
+            return None;
+        }
+        if rsdp[15] < 2 {
+            return None;
+        }
+        let len = le32(rsdp, 20) as usize;
+        if len < 36 || len > rsdp.len() || !checksum_ok(&rsdp[..len]) {
+            return None;
+        }
+        let x = le64(rsdp, 24);
+        (x != 0).then_some(x)
+    }
+
+    /// Validates the common 36-byte header of a table of signature `sig`: returns its bytes
+    /// trimmed to the declared length. `t` may be longer than the table.
+    fn table<'a>(t: &'a [u8], sig: &[u8; 4]) -> Option<&'a [u8]> {
+        if t.len() < 36 || &t[..4] != sig {
+            return None;
+        }
+        let len = le32(t, 4) as usize;
+        if len < 36 || len > t.len() {
+            return None;
+        }
+        let t = &t[..len];
+        checksum_ok(t).then_some(t)
+    }
+
+    /// Physical addresses of the tables an XSDT lists.
+    pub fn xsdt_entries(t: &[u8]) -> Vec<u64> {
+        let Some(t) = table(t, b"XSDT") else {
+            return Vec::new();
+        };
+        (36..t.len().saturating_sub(7))
+            .step_by(8)
+            .map(|o| le64(t, o))
+            .filter(|&a| a != 0)
+            .collect()
+    }
+
+    /// The MADT: local APIC address (with the 64-bit override), enabled CPUs, IOAPICs.
+    pub fn parse_madt(t: &[u8]) -> Option<Madt> {
+        let t = table(t, b"APIC")?;
+        if t.len() < 44 {
+            return None;
+        }
+        let mut m = Madt {
+            lapic_addr: le32(t, 36) as u64,
+            ..Madt::default()
+        };
+        let mut off = 44;
+        while off + 2 <= t.len() {
+            let ty = t[off];
+            let l = t[off + 1] as usize;
+            if l < 2 || off + l > t.len() {
+                break;
+            }
+            match ty {
+                // Processor Local APIC: flags bit 0 enabled, bit 1 online capable.
+                0 if l >= 8 => {
+                    if le32(t, off + 4) & 3 != 0 {
+                        m.cpus.push(t[off + 3] as u32);
+                    }
+                }
+                1 if l >= 12 => m.ioapics.push(IoApic {
+                    id: t[off + 2],
+                    addr: le32(t, off + 4),
+                    gsi_base: le32(t, off + 8),
+                }),
+                // Local APIC address override.
+                5 if l >= 12 => m.lapic_addr = le64(t, off + 4),
+                // Processor Local x2APIC.
+                9 if l >= 16 => {
+                    if le32(t, off + 8) & 3 != 0 {
+                        m.cpus.push(le32(t, off + 4));
+                    }
+                }
+                _ => {}
+            }
+            off += l;
+        }
+        Some(m)
+    }
+
+    /// The MCFG allocations (PCI ECAM windows).
+    pub fn parse_mcfg(t: &[u8]) -> Vec<EcamRange> {
+        let Some(t) = table(t, b"MCFG") else {
+            return Vec::new();
+        };
+        let mut v = Vec::new();
+        let mut off = 44;
+        while off + 16 <= t.len() {
+            v.push(EcamRange {
+                base: le64(t, off),
+                segment: u16::from_le_bytes([t[off + 8], t[off + 9]]),
+                start_bus: t[off + 10],
+                end_bus: t[off + 11],
+            });
+            off += 16;
+        }
+        v
+    }
+}
+
+/// The synthetic device tree of an x86_64 machine, as the kernel expects it (decisions 21 and
+/// 30 of `MaxOS_PROYECTO.md`): `/serial@3f8` (`maxos,uart16550`, an I/O port) named by
+/// `/chosen/stdout-path`, `/cpus`, `maxos,apic` (local APIC) and one `maxos,ioapic` per
+/// IOAPIC. Without a MADT the architectural defaults are used (LAPIC 0xFEE00000, one IOAPIC at
+/// 0xFEC00000, one CPU). Memory, initrd, bootargs and the framebuffer come from [`patch`].
+pub fn x86_tree(madt: Option<&acpi::Madt>) -> Tree {
+    let mut t = Tree::new();
+    t.root.set_u32("#address-cells", 2);
+    t.root.set_u32("#size-cells", 2);
+    t.root.set_str("compatible", "maxos,x86_64");
+    t.root.set_str("model", "MaxOS x86_64 (UEFI)");
+    let (ac, sc) = t.root.child_cells();
+
+    let lapic = madt
+        .map(|m| m.lapic_addr)
+        .filter(|&a| a != 0)
+        .unwrap_or(0xfee0_0000);
+    let mut ioapics: Vec<acpi::IoApic> = madt.map(|m| m.ioapics.clone()).unwrap_or_default();
+    if ioapics.is_empty() {
+        ioapics.push(acpi::IoApic {
+            id: 0,
+            addr: 0xfec0_0000,
+            gsi_base: 0,
+        });
+    }
+    let mut cpus: Vec<u32> = madt.map(|m| m.cpus.clone()).unwrap_or_default();
+    if cpus.is_empty() {
+        cpus.push(0);
+    }
+
+    {
+        let n = t.root.child_or_insert("serial@3f8");
+        n.set_str("compatible", "maxos,uart16550");
+        n.set_prop("reg", &reg(ac, sc, &[(0x3f8, 8)]));
+        n.set_str("status", "okay");
+    }
+    {
+        let mut name = String::from("apic@");
+        push_hex(&mut name, lapic);
+        let n = t.root.child_or_insert(&name);
+        n.set_str("compatible", "maxos,apic");
+        n.set_prop("reg", &reg(ac, sc, &[(lapic, 0x1000)]));
+    }
+    for io in &ioapics {
+        let mut name = String::from("ioapic@");
+        push_hex(&mut name, io.addr as u64);
+        let n = t.root.child_or_insert(&name);
+        n.set_str("compatible", "maxos,ioapic");
+        n.set_prop("reg", &reg(ac, sc, &[(io.addr as u64, 0x1000)]));
+        n.set_u32("maxos,gsi-base", io.gsi_base);
+        n.set_u32("maxos,id", io.id as u32);
+    }
+    {
+        let c = t.ensure("/cpus");
+        c.set_u32("#address-cells", 1);
+        c.set_u32("#size-cells", 0);
+        for id in &cpus {
+            let mut name = String::from("cpu@");
+            push_hex(&mut name, *id as u64);
+            let n = c.child_or_insert(&name);
+            n.set_str("device_type", "cpu");
+            n.set_str("compatible", "maxos,x86_64");
+            n.set_u32("reg", *id);
+        }
+    }
+    t.ensure("/chosen").set_str("stdout-path", "/serial@3f8");
+    t
 }

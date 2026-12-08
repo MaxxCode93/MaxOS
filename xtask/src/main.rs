@@ -33,6 +33,7 @@ mod tlsfront;
 mod tlsserve;
 mod uefi;
 mod userland;
+mod x86;
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -945,6 +946,7 @@ fn main() -> ExitCode {
         "disk" => Some(disk::main(&args[1..])),
         "image" => Some(image_cmd(&args[1..])),
         "relay" => Some(relay::main(&args[1..])),
+        "x86" => Some(x86::main(&args[1..])),
         _ => None,
     };
     if let Some(r) = own {

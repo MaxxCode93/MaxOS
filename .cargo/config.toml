@@ -5,3 +5,7 @@ xtask = "run --quiet --package xtask --"
 # the file, so the kernel maps text/rodata zero-copy from the system image with W^X.
 [target.aarch64-unknown-none]
 rustflags = ["-C", "link-arg=-zmax-page-size=4096", "-C", "link-arg=-zseparate-loadable-segments", "-C", "force-unwind-tables=no"]
+
+# Kernel x86_64: código estático (sin GOT ni .rela.dyn). kernel.bin es plano y nadie lo reubica.
+[target.x86_64-unknown-none]
+rustflags = ["-C", "relocation-model=static"]

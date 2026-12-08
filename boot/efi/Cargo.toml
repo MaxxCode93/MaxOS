@@ -5,7 +5,7 @@ edition.workspace = true
 
 # The pure part (boot info -> device tree patching, memory map conversion, placement) is a
 # library tested on the host; the UEFI application is the binary, built for
-# aarch64-unknown-uefi by `cargo xtask image` (EFI/BOOT/BOOTAA64.EFI).
+# x86_64-unknown-uefi by `cargo xtask x86` (EFI/BOOT/BOOTX64.EFI).
 [lib]
 path = "src/lib.rs"
 

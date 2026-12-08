@@ -1,6 +1,6 @@
-//! Minimal UEFI bindings: exactly the tables, protocols and calls the loader uses (UEFI 2.x,
-//! AArch64 calling convention = `efiapi`). Unused function-table slots are plain `usize`s so the
-//! offsets of the used ones stay right.
+//! Minimal UEFI bindings: exactly the tables, protocols and calls the loader uses (UEFI 2.x;
+//! `efiapi` is the Microsoft x64 convention on x86_64). Unused function-table slots are plain
+//! `usize`s so the offsets of the used ones stay right.
 
 #![allow(dead_code)]
 

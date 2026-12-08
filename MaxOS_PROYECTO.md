@@ -6,7 +6,7 @@
 > documento (secciones **6 Registro** y **7 Siguiente paso**, y 5/8/9/10 si cambian) y entrega el archivo
 > completo al usuario. Un trabajo no está terminado hasta que este documento está actualizado.
 
-Última actualización: 2026-12-08 (1.6a **entregada pero sin compilar**: driver UART 16550 en `console/` listo en `maxos-1.6a.tar.gz`; falta aplicarlo y confirmar `cargo build`; siguiente: cerrar 1.6a y pasar a 1.6b)
+Última actualización: 2026-12-08 (**hito 1.6 cumplido: `vibe-kernel` x86_64 imprime por serie** tras `relocation-model=static`; siguiente: 1.6d, `mm::init` entra en pánico en `mm/mod.rs:326` "no free RAM range holds the frame metadata")
 
 ---
 
@@ -308,6 +308,107 @@ el kernel mantenga un único camino de descubrimiento y siga sin parsear ACPI (c
   (nodo `arm,pl011`, base `0x0900_0000`); `drivers/*` tienen supuestos ARM no auditados; `smp` desactivado;
   `usercopy` sin SMAP. Lista en sección 7B.
 
+### Hallazgos de la Fase 1.6b (zip 5 + loader-lab leídos; entregado sin compilar y validado después, ver "Resultado medido")
+
+- **`boot/efi` pasa a ser solo x86_64** (decisión "solo x86_64"): `efi.rs` igual (solo cambia el comentario), `lib.rs` y
+  `main.rs` reescritos en lo específico. `ImageHeader` (cabecera Linux arm64) → `KernelHeader` (`MAXOSKRN`, decisión 9).
+  Lo que se conserva tal cual: `Msg`, `Pool`, `alloc_pages`, `raw_map`, `File`, `protocol`, `config_table`, `framebuffer`
+  (GOP), `place_kernel`, `reserved_ranges_into`, `ram_ranges`, `patch`, `cmdline`, `wanted_res`, `pick_mode`.
+- **ACPI en el cargador, parte pura y probada en el host** (`vibe_efi::acpi`): `rsdp_xsdt`, `xsdt_entries`, `parse_madt`
+  (LAPIC, override de 64 bits, x2APIC, IOAPIC; solo CPUs habilitadas), `parse_mcfg` (hoy solo se imprime). La lectura de
+  memoria por dirección está aparte, en `main.rs::acpi_table` (lee la cabecera para la longitud y acota a 16 MiB).
+- **DT sintético** (`vibe_efi::x86_tree(Option<&Madt>)`): raíz con `#address-cells`/`#size-cells` = 2; `/serial@3f8`
+  (`maxos,uart16550`, `reg = <0x3f8 8>`, es un puerto de E/S); `/chosen/stdout-path = "/serial@3f8"`; `/cpus/cpu@<apicid>`
+  (`reg` de 1 celda); `apic@<lapic>` (`maxos,apic`); `ioapic@<addr>` (`maxos,ioapic`, `maxos,gsi-base`, `maxos,id`). Sin MADT:
+  LAPIC `0xFEE00000`, un IOAPIC en `0xFEC00000`, una CPU. Luego `patch()` añade memoria, bootargs, initrd, GOP y reservas.
+  **No se emite nodo PCI** (el kernel no lo necesita para el "hola"; ECAM viene en la Fase 3 con `ranges` de BAR).
+- **Tablas de arranque en un solo bloque contiguo** (`build_tables`: PML4, PDPT, PDPT/PD del kernel y un PD por GiB), que el
+  cargador **reserva en el DT** junto con el primer MiB (`add_reserved`). Así el kernel no puede reutilizarlas por error
+  (riesgo 1 de la Fase 1.4) y queda sitio para el trampolín de SMP.
+- **Kernel**: `place_kernel` (2 MiB alineado, dentro de un bloque de 1 GiB) + `ALLOCATE_ADDRESS` + `EARLY_SLACK` (16 MiB),
+  como en decisión 10. Se mapean en `0xFFFFFFFF80000000` imagen **y** holgura contiguas.
+- **`system.img` es opcional** (aún no existe userland x86_64): sin él se arranca sin initrd y se avisa.
+- **`xtask`**: comando nuevo y aislado `cargo xtask x86` (módulo `xtask/src/x86.rs`; `image.rs` gana `elf_to_maxos_flat`).
+  No se tocan `build/image/run/test` (arm64): dependen de `userland`, `qemu.rs` (`virt`), `uefi.rs` (GPT/FAT con nombres
+  `BOOTAA64`/`vibeos`) y se portarán en fases posteriores. El ESP es un **directorio** (`fat:rw:`), como en el laboratorio.
+- **APIs de `libs/fdt` que el código nuevo da por supuestas** (no estaban en el zip, salen de lo visto en `lib.rs` y del
+  mapa de la sección 5): `Tree::new()`, `tree.root.set_u32/set_str/child_cells/child_or_insert`, `tree.ensure(path)`,
+  `Node::set_prop/set_u32/set_str/child_or_insert`, `reg(ac, sc, &[(base, size)])`. Si el compilador protesta, es lo primero a mirar.
+
+**Resultado medido de la 1.6b en el WSL del usuario (2026-12-08):**
+
+- `aplicar.sh` copió los 7 archivos y añadió `mod x86;` y `"x86" => ...` a `xtask/src/main.rs` sin problemas.
+- Comprobación 7.C: **el kernel sí emite la cabecera** (`kernel/src/arch/x86_64/boot.rs:81-87`: `.text.head`, `jmp`, `MAXOSKRN`,
+  `.quad __kernel_size`, `.quad 1`; `kernel/linker.ld` con `KEEP(*(.text.head))` y `__kernel_size`). La duda abierta queda cerrada.
+- `cargo test -p vibe-efi`: **12 tests OK** (cabecera, ACPI, árbol x86, reservas y los 8 de siempre). Compiló a la primera: las
+  APIs de `libs/fdt` supuestas (`Tree::new`, `root.set_*`, `child_cells`, `reg`, `ensure`) **coinciden**.
+- `cargo xtask x86 --run`: kernel.bin 1141 KiB, loader 65 KiB, ESP en `target/maxos/debug/esp`. Salida real del cargador en QEMU q35 + OVMF
+  (Debian EDK II): `ACPI MADT: 1 CPU(s), local APIC at 0xfee00000, 1 IOAPIC(s)`; `ACPI MCFG: PCI ECAM at 0xe0000000 buses 0..255`;
+  `GOP mode 23 set` / `GOP framebuffer 1920x1200 x8r8g8b8 at 0x80000000`; `no \maxos\system.img: booting without an initrd`;
+  `kernel 1140 KiB (1536 KiB with .bss) at 0x1800000, RAM up to 0x20000000, CR3 0x1df35000`; `9 reserved ranges, device tree 1334 bytes at 0x1df50000;
+  entering 0xffffffff80000000 after 290122170 cycles in the loader`. **El cargador queda validado de extremo a extremo.**
+- **Después de "entering" no sale texto del kernel.** Diagnóstico con el monitor de QEMU (`info registers`, `info lapic`) y
+  `-d int,cpu_reset -D /tmp/q.log` (6.898 líneas):
+  - El kernel ya instaló **su** GDT/IDT/TSS y GS (`GDT=ffffffff80136a60`, `IDT=ffffffff80136b00`, `TR=0028`, `GS=ffffffff80136a40`),
+    o sea `init_boot_cpu` terminó. `CR3` sigue siendo el de las tablas del cargador (no llegó a `mm::init`). El LAPIC es el de OVMF
+    (SPIV vector 15, LVTT vector 32 enmascarado): `irq::init` y el temporizador no se ejecutaron. El kernel está entre
+    `init_boot_cpu` y `console::early_init`, antes del primer `info!` (por eso no hay salida).
+  - El log tiene 161 interrupciones `v=20` (temporizador de OVMF, antes del salto) y luego **150 excepciones `v=06` (#UD) seguidas**, todas con
+    `IP=0008:00000000000b0000` (en otro arranque `0x88000`: una dirección **baja y variable**, no del kernel) y con RSP bajando 0x30 por
+    excepción (bucle de #UD). Registros en el primer fallo: `RSI = DIRECT_MAP_BASE + dtb_pa` (`ffff80001df36000`), `RDI = RSP+8`
+    (`ffffffff80132e50`, parece un puntero de retorno por memoria / `sret`), `RAX = ffff800000000000`, `R12 = dtb_pa`, `R13 = kernel_pa (0x1800000)`.
+  - **Hipótesis (sin confirmar):** el `call` a `dtb::init((DIRECT_MAP_BASE + dtb_pa) as *const u8)` (o algo de la consola temprana) salta a una
+    dirección baja en vez de a la función. Para confirmarlo se pidió el desensamblado de `kmain` y la pila `x/8gx 0xffffffff80132e48`.
+- Nota: en la primera orden de diagnóstico se escribió `0x<RIP>` literal en `addr2line` (error de sintaxis de bash por el marcador). Ese RIP
+  (bajo) no sirve para `addr2line` de todos modos.
+
+**Resultado 1.6c.1 (desensamblado de `kmain` + pila, 2026-12-08):**
+
+- `kmain` (`ffffffff80081280`) hace, en orden: CPUID (INVPCID/PCID/huge 1G), `exceptions::init_cpu(0, &CPUS[0])`, escribe CR4 (PCIDE si procede,
+  `|= 0x80` PGE), `timer::frequency()` (→ `time::FREQ`), guarda `BOOT_TICKS`, `apic::id()` (→ `CPUS[0].hw_id`), comprueba que `dtb_pa` no
+  desborde (`r15 >> 47`; si sí, `call *GOT` = ruta de panic), calcula `DIRECT_MAP_BASE | dtb_pa` y hace
+  `call vibe_kernel::dtb::init` en `ffffffff800813bf` con `rdi` = `rsp+0xa0` (retorno por memoria) y `rsi` = puntero al DTB.
+  Es decir, todo lo anterior a `dtb::init` **pasó** (incluidas `init_cpu`, `timer::frequency` y `apic::id`).
+- `x/8gx 0xffffffff80132e48` → la palabra de arriba de la pila es `0xffffffff800475af`, que cae **dentro de `dtb::init`** (`ffffffff80047580`, offset `+0x2f`),
+  no en `kmain`. El resto de la pila (por encima) está a cero. Conclusión: `dtb::init` hizo un `call` en `+0x2a..0x2f` y ese destino es la dirección baja
+  (`0xb0000`/`0x88000`) donde se ejecuta basura → `#UD` → bucle. La hipótesis "salta mal la llamada a `dtb::init`" queda **refinada**: la llamada a `dtb::init`
+  es correcta; falla una llamada **desde dentro** de `dtb::init` (probable: llamada indirecta por GOT/relocación no aplicada, o puntero a función/vtable).
+- Pista sobre el enlazado: en `kmain` ya hay una llamada indirecta `call *0x9abd1(%rip)` (GOT en `ffffffff8011bf78`, dentro de `anon.…llvm…`), o sea el kernel usa
+  entradas GOT/relocaciones. Un binario plano (`objcopy -O binary`) **no aplica relocaciones dinámicas**: si alguna entrada GOT depende de una `R_X86_64_RELATIVE`/`GLOB_DAT`
+  que nadie resuelve, la llamada irá a una dirección falsa. Por confirmar con `readelf -r`/`-S` y el desensamblado de `dtb::init`.
+
+**Resultado 1.6c.2 (`dtb::init`, `readelf`; causa encontrada, 2026-12-08):**
+
+- `dtb::init` (`ffffffff80047580`) empieza con `rdi = rsp; edx = 0x28; call *0xd4df1(%rip)` en `ffffffff800475a9` (la dirección de retorno
+  `…475af` de la pila): una **llamada indirecta por una entrada de la GOT** en `ffffffff8011c3a0` (dentro de `anon.….llvm…`). Parece una función de la librería de
+  compilador (relleno/copia de 0x28 bytes). La segunda llamada igual, por `ffffffff8011c3a8`.
+- `readelf -S`: el ELF tiene `.rela.dyn` (en `ffffffff800e4018`) y `.dynamic`. `readelf -r`: **2.784 relocaciones `R_X86_64_RELATIVE`** (entradas
+  de GOT, tablas de vtables/punteros a función en `.data.rel.ro`, etc.), con el addend = la dirección de enlace.
+- **Diagnóstico:** `cargo` produce el kernel como **ejecutable independiente de la posición** (PIC/PIE: llamadas por GOT, punteros a función y vtables
+  que necesitan reubicación en tiempo de carga). `kernel.bin` se obtiene con `objcopy -O binary`/`elf_to_maxos_flat`, que **no aplica relocaciones**: el
+  cargador no las aplica y el `_start` tampoco. Las ranuras de la GOT quedan con un valor sin resolver, y el primer `call *GOT` salta a la dirección baja
+  (`0xb0000`/`0x88000`) → `#UD` en bucle. Es el mismo defecto que afectaría a cualquier vtable (`dyn Trait`) o puntero a función.
+- **Arreglo propuesto (A, el más simple):** forzar código **estático** para el target: añadir a `.cargo/config.toml`
+  `[target.x86_64-unknown-none] rustflags = ["-C", "relocation-model=static"]`. Con eso desaparecen la GOT y el `.rela.dyn`, y las llamadas pasan a ser directas.
+  **Arreglo de reserva (B):** mantener PIE y que `_start` aplique las `R_X86_64_RELATIVE` (`*r_offset = r_addend`) recorriendo `.rela.dyn` con símbolos
+  `__rela_start/__rela_end` definidos en `kernel/linker.ld`, antes de llamar a `kmain` (y antes de usar nada con punteros a función).
+- Comprobación tras el arreglo A: `readelf -r $K | wc -l` debería dar ~3 (solo cabeceras) y no debe haber `.rela.dyn`/`.dynamic` en `readelf -S`.
+
+**Resultado 1.6c.3 (kernel estático; HITO "hola desde `vibe-kernel`" cumplido, 2026-12-08):**
+
+- Se añadió a `.cargo/config.toml` `[target.x86_64-unknown-none] rustflags = ["-C", "relocation-model=static"]` (no había sección previa). `readelf -S` ya no
+  muestra `.rela.dyn` ni `.dynamic` y `readelf -r` da 2 líneas (sin relocaciones). `kernel.bin` pasó de 1141 KiB a **1063 KiB**
+  (1456 KiB con `.bss`), kernel en `0x1800000`.
+- **Salida real del kernel por el puerto 0x3F8** (la consola 16550 y el DT sintético funcionan: `stdout-path`, `/serial@3f8`, `bootargs`, `vibeos,loader-ticks`):
+  `[ 0.055724 I0] MaxOS: kernel at 0x1800000, DTB at 0x1df50000, bootargs ""` y
+  `[ 0.058836 I0] boot: UEFI firmware 2105 ms, loader 151 ms (kernel entered 2256 ms after power-on)`.
+  Quedan validados `init_boot_cpu` (GDT/IDT/TSS/GS), `time::early_init` (TSC), `dtb::init`, `console::early_init` y el log.
+- **Siguiente fallo (1.6d):** pánico en `kernel/src/mm/mod.rs:326:6`: `mm: no free RAM range holds the frame metadata` (`VIBEOS-PANIC`). Ocurre en `mm::init(fdt, kernel_pa)`.
+  Pistas: el DT lleva `/memory@0` con todo lo que no es MMIO fusionado (`ram_ranges`), reservas (`/memreserve/`: 9 rangos de UEFI + primer MiB + tablas de arranque)
+  y la holgura de 16 MiB (`EARLY_SLACK`) tras la imagen del kernel; el cargador mapea la imagen en `0xFFFFFFFF80000000` y RAM llega a `0x20000000` (512 MiB).
+  Hipótesis: la reserva de memoria libre que el kernel busca para los metadatos de marcos no encaja con cómo el cargador deja la RAM (rango donde está el kernel
+  recortado por reservas, `kernel_pa` + tamaño que el kernel calcula distinto, o regiones por debajo de 1 MiB / `place_kernel`). Hace falta leer `mm/mod.rs`.
+
 ## 6. Registro de lo hecho
 
 | Fecha | Qué se hizo | Resultado |
@@ -337,69 +438,51 @@ el kernel mantenga un único camino de descubrimiento y siga sin parsear ACPI (c
 | 2026-12-08 | **Fase 1.5b (verificada solo parcialmente):** refactor del código compartido a nombres neutros/API x86_64: `percpu` (`hw_id`, `percpu_ptr`, sin pila de desbordamiento), `main` (`arch::boot::init_boot_cpu()` primero, `power`), `irq` (`apic`, `dispatch(vector)`, espurio 0xFF sin EOI), `panic`, `sched` (`set_kernel_stack` al cambiar de hilo), `proc` (`user_fault` con `FaultInfo`), `proc/usercopy` (asm Intel, `rep movsb`, mismos fixups), `syscall` (`tf.arg/set_ret`), `mm` (`seal_kernel_half`, `set_kernel_root`), `time/timer`, `smp` (arranque secundario desactivado con log), `sync/irqwatch` (contador = TSC), tests (`test/irq` a `apic`, `proc/tests` FIQ→RFLAGS.IF, cota de tiempo sin `midr`), `apic::set_pending` enruta GSI a su CPU, y bloque `.ktests` en `linker.ld`. Entregado como `maxos-1.5b.tar.gz` | `cargo check -p vibe-kernel --features selftest --target x86_64-unknown-linux-gnu` con stubs de `vibe-fs/net/crypto/fdt`: **solo quedan errores causados por esos stubs** (`fs/disk.rs`, `fs/secrets.rs`, `net/*`, `syscall/net.rs`, `drivers/lfb.rs`). **No se compiló el kernel completo** (faltan las libs reales) ni se ha ejecutado nada: queda por confirmar en tu máquina con `cargo build -p vibe-kernel --target x86_64-unknown-none` |
 | 2026-12-08 | **1.5b aplicada en el WSL del usuario; primer `cargo build -p vibe-kernel --target x86_64-unknown-none` real:** un solo error, `dsb sy` en `console/pl011.rs` (ensamblador ARM). Parche 1.5b.1: `fence(SeqCst)` en su lugar | Pendiente de confirmar que compila entero |
 | 2026-12-08 | **1.5b.2: segundo `dsb sy` en `drivers/fw_cfg.rs:117,121`** (función `dma`). Sustituidos los dos `asm!("dsb sy")` por `fence(SeqCst)` (se elimina también el comentario `// SAFETY: barrier only.`). Verificado con `grep`: no quedan instrucciones ARM en el código compilado para x86 (`arch/aarch64/` queda fuera por `cfg`) | **`cargo build -p vibe-kernel --target x86_64-unknown-none` → `Finished dev profile ... in 16.75s`.** **Fase 1.5b cerrada del todo.** El kernel completo (con libs reales) compila para x86_64 |
-| 2026-12-08 | **Fase 1.6a (entregada, SIN COMPILAR):** `maxos-1.6a.tar.gz` con `kernel/src/console/uart16550.rs` (driver 16550 por puertos de E/S, base `0x3F8`), `console/mod.rs` y `console/tests.rs` migrados de PL011 a 16550, `mm/mod.rs` (`swap_uart` ya no recibe región MMIO; se quita el `ioremap` de la UART), `fs/console.rs` (IRQ de COM1 = intid 32+4) y `aplicar.sh` (copia, borra `pl011.rs`, compila). La IA anterior no pudo compilar ni actualizó este documento | Pendiente: aplicar y pegar la salida de `cargo build -p vibe-kernel --target x86_64-unknown-none` |
+| 2026-12-08 | **Fase 1.6a (entregada, SIN COMPILAR):** `maxos-1.6a.tar.gz` con `kernel/src/console/uart16550.rs` (driver 16550 por puertos de E/S, base `0x3F8`), `console/mod.rs` y `console/tests.rs` migrados de PL011 a 16550, `mm/mod.rs` (`swap_uart` ya no recibe región MMIO; se quita el `ioremap` de la UART), `fs/console.rs` (IRQ de COM1 = intid 32+4) y `aplicar.sh` (copia, borra `pl011.rs`, compila). La IA anterior no pudo compilar ni actualizó este documento | Resuelto: compiló en el WSL del usuario (ver la fila siguiente de 1.6a aplicada) |
 | 2026-12-08 | Revisión de la entrega 1.6a leyendo el tar contra `zip4.zip` (sin Rust en el entorno de la IA, no se pudo compilar). No se vieron errores, pero dependen de lo que no estaba en el zip: `arch::cpu::{inb,outb}` (deben existir y ser seguras), firmas de `irq::register/set_trigger/enable`, `dtb::Trigger::Edge`, y que `fs/console.rs` del repo coincida con el del tar (`aplicar.sh` lo sobrescribe) | Riesgos anotados en sección 7 |
+| 2026-12-08 | **1.6a aplicada en el WSL del usuario** (`aplicar.sh` sobre `~/vibeOS`, rama `x86_64-port`): `cargo build -p vibe-kernel --target x86_64-unknown-none` → `Compiling vibe-kernel v0.1.0` / `Finished dev profile [optimized + debuginfo] in 12.56s`, sin errores ni avisos visibles | **OK, Fase 1.6a cerrada.** Los riesgos de la sección 7 (inb/outb, firmas de `irq`) no se materializaron. Sigue sin ejecutarse el kernel: eso es 1.6b |
+| 2026-12-08 | **Fase 1.6b (entregada, SIN COMPILAR):** `maxos-1.6b.tar.gz` (`aplicar.sh` copia y edita `xtask/src/main.rs` con dos líneas; **no compila**). `boot/efi/`: `lib.rs` (`KernelHeader`, `acpi`, `x86_tree`, `add_reserved`), `main.rs` (cargador x86_64 real: ACPI → DT sintético, kernel en `\maxos\kernel.bin`, `system.img` opcional, tablas en bloque reservado, `ExitBootServices`, salto con ABI de la decisión 4), `tests.rs` (cabecera, ACPI, árbol x86, reservas), `efi.rs`/`Cargo.toml` (solo comentarios). `xtask/`: `x86.rs` (nuevo, `cargo xtask x86 [--release] [--selftest] [--run] [--system P] [--append S] [--ovmf P] [--mem N] [--cpu M] [--smp N]`) e `image.rs` (`elf_to_maxos_flat`). Probado solo el texto de `aplicar.sh` sobre una copia de zip 5 (idempotente) | Resuelto en la fila siguiente (aplicada y probada). La duda de la cabecera `MAXOSKRN` se cerró: el kernel ya la emite |
+| 2026-12-08 | **1.6b aplicada y probada en el WSL del usuario.** `aplicar.sh` OK; comprobación de cabecera OK (el kernel ya emite `MAXOSKRN`); `cargo test -p vibe-efi` 12/12; `cargo xtask x86 --run`: **el cargador x86_64 real funciona** (ACPI, MADT/MCFG, GOP 1920x1200, kernel en `0x1800000`, DT de 1334 bytes, salto a `0xffffffff80000000`). **El kernel se cuelga justo después:** sin salida por serie; log `-d int` con 150 `#UD` en `RIP` bajo (`0xb0000`/`0x88000`), GDT/IDT/TSS propios ya cargados, `CR3` aún el del cargador, LAPIC sin tocar | **Hito del cargador cerrado.** Hito "hola desde `vibe-kernel`" **abierto**: fallo en `kmain` entre `init_boot_cpu` y `console::early_init` (hipótesis: la llamada a `dtb::init`). Pendiente de pegar: `objdump` de `kmain` y `x/8gx 0xffffffff80132e48`. Ver sección 5 (resultado medido) y 7 |
+| 2026-12-08 | **1.6c.1:** el usuario pega el `objdump` de `kmain` y `x/8gx 0xffffffff80132e48`. `kmain` llega bien hasta `call dtb::init`; la dirección de retorno en la pila (`0xffffffff800475af`) está en `dtb::init+0x2f` | El `call` que falla está **dentro de `dtb::init`** (destino bajo/variable). Sospecha: relocaciones/GOT sin aplicar en el binario plano. Pendiente: `objdump` de `dtb::init` y `readelf -r -S` |
+| 2026-12-08 | **1.6c.2:** `objdump` de `dtb::init` y `readelf`. El `call` fallido es `call *GOT(%rip)` en `dtb::init+0x29`; el ELF tiene `.rela.dyn` con **2.784 `R_X86_64_RELATIVE`** y `.dynamic`: el kernel está enlazado como PIE y `kernel.bin` plano no se reubica | **Causa raíz del cuelgue identificada.** Arreglo A propuesto (`relocation-model=static` en `.cargo/config.toml` para `x86_64-unknown-none`); B (reubicar en `_start`) de reserva. Pendiente de aplicar y probar |
+| 2026-12-08 | **1.6c.3:** aplicado `relocation-model=static` en `.cargo/config.toml` para `x86_64-unknown-none`. `readelf`: sin `.rela.dyn`/`.dynamic`, 2 líneas de relocaciones. `cargo xtask x86 --run`: **`vibe-kernel` imprime por serie** (`MaxOS: kernel at 0x1800000, DTB at 0x1df50000...`, `boot: UEFI firmware 2105 ms, loader 151 ms...`) y luego entra en pánico en `mm/mod.rs:326:6`: `mm: no free RAM range holds the frame metadata` | **Hito 1.6 (hola desde el kernel real) cumplido.** Abierto: 1.6d (`mm::init`). Pendiente de pegar: `kernel/src/mm/mod.rs` (y `mm/layout.rs`) y la salida con `--append debug` |
 
 ## 7. Siguiente paso (actualizar siempre)
 
-**A. Aplicar y compilar la 1.6a** (rama `x86_64-port`, en WSL como root):
+**A. Guardar en git lo ya validado** (rama `x86_64-port`; 1.6a y el cargador de 1.6b funcionan, el kernel aún no llega al "hola"):
 
 ```sh
 cd ~/vibeOS
-git status --short            # debe estar limpio; si no, commit antes
-git add -A && git commit -m "wip: antes de 1.6a" || true
-mkdir -p ~/maxos-1.6a && tar -xf /mnt/c/Users/Maxwell/Desktop/maxos-1_6a_tar.gz -C ~/maxos-1.6a
-sh ~/maxos-1.6a/aplicar.sh ~/maxos-1.6a
-git diff --stat               # revisar sobre todo kernel/src/fs/console.rs (no pisar cambios propios)
-```
-
-(Ajusta la ruta del `.tar.gz` si lo tienes en otro sitio.) `aplicar.sh` termina mostrando las últimas 40 líneas de
-`cargo build -p vibe-kernel --target x86_64-unknown-none`. **Pega a la IA la salida completa**, tanto si es `Finished` como si hay errores.
-
-**B. Riesgos conocidos al compilar (qué mirar si falla)**
-
-- `arch::cpu::{inb, outb}`: tienen que existir y ser funciones **seguras** (el driver las llama sin `unsafe`). Si son `unsafe fn` o no existen, ajustar `uart16550.rs` o `arch/x86_64/cpu.rs`.
-- `fs/console.rs`: usa `irq::register(intid, fn, 0)`, `irq::set_trigger(intid, dtb::Trigger::Edge)` y `irq::enable(intid)`; comprobar que las firmas coinciden con el repo.
-- `fs/console.rs` del repo puede diferir del del tar (la IA no lo tenía en el zip): mirar `git diff` y reaplicar a mano lo propio si algo se pisó.
-- Posibles avisos de imports sin usar en `mm/mod.rs` tras quitar el `ioremap` de la UART.
-- Cosmético, sin efecto en compilación: `libs/fdt/src/tests.rs`, `xtask/src/qemu.rs` y `xtask/src/e2e_desktop.rs` aún mencionan PL011.
-
-**C. Cuando compile: guardar el hito**
-
-```sh
-cd ~/vibeOS
-git add -A
-git commit -m "MaxOS: fase 1.6a (UART 16550 por puerto E/S 0x3F8; fuera PL011)"
+git status --short
+git add -A && git commit -m "MaxOS: 1.6a (UART 16550) + 1.6b (cargador x86_64 real, cargo xtask x86); el kernel se cuelga en kmain (WIP)"
 cp /mnt/c/Users/Maxwell/Desktop/MaxOS_PROYECTO.md ~/vibeOS/MaxOS_PROYECTO.md
-git add MaxOS_PROYECTO.md && git commit -m "docs: MaxOS_PROYECTO 1.6a"
+git add MaxOS_PROYECTO.md && git commit -m "docs: MaxOS_PROYECTO tras 1.6b"
 ```
 
-Y pedir a la IA que marque 1.6a como ✅ en las secciones 6 y 8 con el resultado real del build.
-
-**D. Estado y límites conocidos**
-
-- ✅ 1.5b: el kernel compila entero para `x86_64-unknown-none`.
-- 🟡 1.6a: escrita, sin compilar (ver A).
-- ❌ El kernel **sigue sin ejecutarse**: falta el cargador real y el empaquetado (1.6b).
-- ❌ `drivers/*` con supuestos ARM no auditados; sin SMP (falta trampolín), sin TLB shootdown, sin SMAP.
-- ❌ `arch::boot::init_boot_cpu()` sin probar en QEMU (GDT/IDT/TSS/`swapgs`).
-- ℹ️ La IRQ de COM1 va fija (intid 32+4); el DT sintético no la describe todavía.
-
-**E. Fase 1.6b (cargador real + xtask): qué pegar a la IA**
-
-`boot/efi/` (`efi.rs`, `lib.rs`, `main.rs`, `tests.rs`, `Cargo.toml`), `xtask/src/` completo y el `loader-lab` actual para comparar. Comando de ejemplo:
+**B. Fase 1.6d: pánico en `mm::init` (lo que hay que pegar a la IA).**
 
 ```sh
 cd ~/vibeOS
-zip -r ~/zip5.zip boot/efi xtask/src Cargo.toml .cargo -x '*/target/*'
-cp ~/zip5.zip /mnt/c/Users/Maxwell/Desktop/zip5.zip
-tar -czf ~/loader-lab.tar.gz -C ~/maxos-lab loader-lab --exclude=target
-cp ~/loader-lab.tar.gz /mnt/c/Users/Maxwell/Desktop/loader-lab.tar.gz
+cargo xtask x86 --run --append debug      # más log del kernel (Level::Debug); copia todo desde "MaxOS: kernel at"
+sed -n 280,340p kernel/src/mm/mod.rs      # el pánico es la línea 326
 ```
 
-Meta de 1.6b: producir `kernel.bin` x86_64 con la cabecera `MAXOSKRN`, empaquetar la imagen ESP, y que
-`qemu-system-x86_64 -machine q35 -bios /usr/share/ovmf/OVMF.fd` arranque y muestre "hola MaxOS" por serie desde `vibe-kernel`.
-Requisito para el DT sintético del cargador: nodo `/chosen` con `stdout-path` apuntando a un nodo compatible `maxos,uart16550` con `reg = 0x3F8`.
+Y sube los archivos completos (o pégalos): `kernel/src/mm/mod.rs`, `kernel/src/mm/layout.rs` y, si existe, `kernel/src/mm/early.rs` / el módulo del *bump allocator*.
+Con eso se ve qué rango libre busca para los metadatos de marcos y se arregla el cargador (`place_kernel`/reservas) o el DT sintético.
+Además, para mirar el DT que ve el kernel, sirve `info mtree` en el monitor o añadir un `debug!` con las regiones; si hace falta lo pido.
+
+**C. Estado:** el cargador y el arranque temprano del kernel (hasta `console` y log) funcionan; lo siguiente es el gestor de memoria (`mm::init`), luego `proc::usercopy::init`, `irq::init` (APIC), `time::timer::init` y `sched`.
+
+**D. Mejora previa recomendada (pequeña):** un manejador de excepciones temprano que escriba "EXC vector rip" por el puerto `0x3F8` sin pasar por la consola, para dejar de depender del log de QEMU. Se hace cuando sepamos el sitio exacto del fallo.
+
+**E. Estado y límites conocidos**
+
+- ✅ 1.6a compila. ✅ 1.6b: cargador x86_64 real validado (tests de host y arranque en QEMU). ✅ 1.6c: `vibe-kernel` arranca e imprime por serie (kernel estático). ❌ `mm::init` entra en pánico (1.6d, abierto).
+- ❌ Aún sin PCI/virtio, disco, initrd/userland x86_64, SMP, TLB shootdown ni SMAP.
+- ℹ️ `xtask build/image/run/test` siguen siendo arm64; el ESP de `x86` es un directorio (aún no hay imagen GPT con partición de datos).
+- ℹ️ `efi.rs` conserva `DTB_TABLE_GUID` sin uso (aviso de código muerto, inofensivo).
+- ℹ️ Cosmético: `libs/fdt/src/tests.rs`, `xtask/src/qemu.rs` y `xtask/src/e2e_desktop.rs` aún mencionan PL011.
+- ℹ️ Herramientas de diagnóstico que funcionan: monitor de QEMU (`Ctrl-A C`: `info registers`, `info lapic`, `x/..`) y `-d int,cpu_reset -D /tmp/q.log` a mano (aún no hay flag en `cargo xtask x86`).
 
 ## 8. Plan por fases (QEMU x86_64 primero, VirtualBox al final)
 
@@ -418,8 +501,8 @@ Requisito para el DT sintético del cargador: nodo `/chosen` con `stdout-path` a
    - **1.5a (✅ HECHO 2026-12-07) / 1.5b (✅ HECHO 2026-12-08, compilación completa confirmada en la máquina del usuario):** **1.5 `arch/x86_64` + `linker.ld` + fachada:** `vibe-kernel` compila para `x86_64-unknown-none` (stubs con las
      firmas del contrato de la sección 5; refactor neutro de los conceptos ARM filtrados al código compartido).
      Restos ARM eliminados en 1.5b.1 (`pl011.rs`) y 1.5b.2 (`fw_cfg.rs`).
-   - **1.6 Hola desde `vibe-kernel`:** UART 16550 en `console/` (**1.6a: 🟡 entregada, pendiente de compilar**); integrar el cargador del lab en `boot/efi/` real (`BOOTX64.EFI`
-     con DT sintético mínimo) y adaptar `xtask` para producir `kernel.bin` x86_64 y la imagen ESP (1.6b). Meta: el kernel real
+   - **1.6 Hola desde `vibe-kernel`:** UART 16550 en `console/` (**1.6a: ✅ HECHO 2026-12-08, compila en el WSL del usuario**); integrar el cargador del lab en `boot/efi/` real (`BOOTX64.EFI`
+     con DT sintético mínimo) y adaptar `xtask` para producir `kernel.bin` x86_64 y la imagen ESP (**1.6b: HECHA y validada 2026-12-08** para el cargador, comando `cargo xtask x86`; **1.6c abierta**: el kernel se cuelga en `kmain`). Meta: el kernel real
      imprime "hola MaxOS" por serie en QEMU q35 + OVMF.
 2. **Núcleo mínimo.** GDT/IDT, paginación con W^X, APIC y temporizador, `hlt` en reposo, cambio de
    contexto, syscalls (`syscall`/`sysret`). Meta: self-tests del kernel y scheduler pasando.
@@ -502,6 +585,16 @@ Siempre: un commit por hito, y `cargo xtask test` verde antes de seguir.
 32. **IRQ de COM1 fija** en `fs/console.rs`: intid `32 + 4` (GSI 4, flanco), según la numeración neutra de la decisión 14. No se lee del DT por ahora.
 33. **Desviación del plan:** ya no se reserva `0x3F8` en `mm::init` (los puertos de E/S no ocupan memoria física); se retiró el `ioremap` de la UART en `mm/mod.rs`.
 
+**Decisiones técnicas de la Fase 1.6b** (tomadas por la IA, 2026-12-08; revisables):
+34. **`boot/efi` es solo x86_64** (se quita el código arm64 del cargador; `ImageHeader` → `KernelHeader`).
+35. **Ficheros del ESP:** `\EFI\BOOT\BOOTX64.EFI`, `\maxos\kernel.bin`, `\maxos\cmdline.txt` (opcional), `\maxos\system.img` (opcional). Sustituyen a `vibeos\kernel` y compañía.
+36. **DT sintético sin nodo PCI** por ahora; ECAM de MCFG solo se registra en el log (Fase 3). `maxos,ioapic` lleva `maxos,gsi-base` y `maxos,id`; `/cpus` lista los APIC id habilitados del MADT.
+37. **El cargador reserva** (memreserve del DT) el primer MiB y el bloque de tablas de arranque, para que el kernel no los reutilice antes de tener sus propias tablas / trampolín SMP.
+38. **`cargo xtask x86` aislado** (no se toca el flujo arm64 de `xtask`; se porta por piezas después). ESP como directorio `fat:rw:`; QEMU por defecto `q35`, 512 MiB, 1 CPU, CPU por defecto (`--cpu` para probar `max`).
+
+**Decisiones técnicas de la Fase 1.6c** (tomadas por la IA, 2026-12-08; revisables):
+39. **El kernel x86_64 se compila con `relocation-model=static`** (nada de PIE/GOT): el binario plano que carga el cargador no se reubica. Si hiciera falta PIE en el futuro, `_start` debe aplicar las `R_X86_64_RELATIVE` antes de `kmain`.
+
 ## 10. Preguntas abiertas
 
 - ¿Se mantiene la regla de "cero crates de terceros" y "Rust estable"? (por defecto, sí)
@@ -509,7 +602,10 @@ Siempre: un commit por hito, y `cargo xtask test` verde antes de seguir.
   conceptos ARM filtrados al código compartido hay que medirlos con el zip 2)
 - ~~¿Qué valor debe tener `DIRECT_MAP_BASE`?~~ Resuelto en 1.5a: `0xffff_8000_0000_0000` (dec. 16); el lab ya coincidía.
 - ~~¿Qué bloque `.ktests` exige `ktest!`?~~ Resuelto en 1.5b: sección `.ktests` con `__ktests_start/__ktests_end` en `linker.ld` (por confirmar al enlazar con `selftest`).
-- ¿Las tablas de arranque las conserva el kernel (`.boot_pt`) o las deja el cargador en una región conocida? (Fase 2, SMP)
+- ¿Las tablas de arranque las conserva el kernel (`.boot_pt`) o las deja el cargador en una región conocida? (Fase 2, SMP; en 1.6b el cargador las deja en un bloque reservado en el DT, decisión 37)
+- ~~¿Emite ya el kernel real la cabecera `MAXOSKRN`?~~ Resuelto en 1.6b: sí (`boot.rs:81-87`).
+- ~~¿Coinciden las APIs de `libs/fdt` supuestas en `x86_tree`?~~ Resuelto: sí, compila y los tests pasan.
+- ~~¿Por qué `kmain` salta a una dirección baja antes del primer `info!`?~~ Resuelto en 1.6c.2: GOT/relocaciones de un kernel PIE sin reubicar en `kernel.bin` plano. Arreglo A por confirmar.
 
 ## 11. Plantilla para retomar con otra IA
 

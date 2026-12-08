@@ -1,7 +1,9 @@
 //! ELF -> flat binary conversion (what `objcopy -O binary` does), so no external tools are
-//! needed. The kernel ELF starts with a Linux arm64 Image header at its lowest load address.
+//! needed. The kernel ELF starts with its boot header at its lowest load address.
 
-pub fn elf_to_flat(elf: &[u8]) -> Result<Vec<u8>, String> {
+/// Flattens the PT_LOAD segments of a little-endian ELF64 of `machine` (183 AArch64, 62 x86-64)
+/// at their virtual addresses. The entry point must be the lowest loaded address.
+fn flatten(elf: &[u8], machine: u16) -> Result<Vec<u8>, String> {
     let u16_at = |o: usize| -> Result<u16, String> {
         elf.get(o..o + 2)
             .map(|b| u16::from_le_bytes([b[0], b[1]]))
@@ -20,8 +22,8 @@ pub fn elf_to_flat(elf: &[u8]) -> Result<Vec<u8>, String> {
     if elf.get(0..4) != Some(b"\x7fELF") || elf.get(4) != Some(&2) || elf.get(5) != Some(&1) {
         return Err("not a little-endian ELF64 file".into());
     }
-    if u16_at(0x12)? != 183 {
-        return Err("not an AArch64 ELF".into());
+    if u16_at(0x12)? != machine {
+        return Err(format!("ELF machine {} is not the expected {machine}", u16_at(0x12)?));
     }
     let entry = u64_at(0x18)?;
     let phoff = u64_at(0x20)? as usize;
@@ -60,8 +62,41 @@ pub fn elf_to_flat(elf: &[u8]) -> Result<Vec<u8>, String> {
         let dst = (vaddr - base) as usize;
         out[dst..dst + filesz].copy_from_slice(src);
     }
+    Ok(out)
+}
+
+/// The arm64 kernel: flat image with the Linux `Image` header.
+#[allow(dead_code)]
+pub fn elf_to_flat(elf: &[u8]) -> Result<Vec<u8>, String> {
+    let out = flatten(elf, 183)?;
     if out.get(56..60) != Some(b"ARM\x64") {
         return Err("missing arm64 Image header magic".into());
+    }
+    Ok(out)
+}
+
+/// The x86_64 kernel (`kernel.bin`): flat image whose header (offset 16: `MAXOSKRN`, offset 24:
+/// memory size with `.bss`, offset 32: version 1) is what the MaxOS loader checks.
+pub fn elf_to_maxos_flat(elf: &[u8]) -> Result<Vec<u8>, String> {
+    let out = flatten(elf, 62)?;
+    if out.len() < 64 || &out[16..24] != b"MAXOSKRN" {
+        return Err(
+            "the kernel has no MAXOSKRN header at offset 16: `_start` (with the `jmp`, the magic, \
+             `.quad __kernel_size` and `.quad 1`, see decision 9 of MaxOS_PROYECTO.md) must be the \
+             first thing in the image (`.text.head`, KEEP in kernel/linker.ld)"
+                .into(),
+        );
+    }
+    let mem = u64::from_le_bytes(out[24..32].try_into().unwrap());
+    let version = u64::from_le_bytes(out[32..40].try_into().unwrap());
+    if version != 1 {
+        return Err(format!("kernel header version {version}, expected 1"));
+    }
+    if mem < out.len() as u64 {
+        return Err(format!(
+            "kernel header memory size {mem:#x} is smaller than the image ({:#x} bytes)",
+            out.len()
+        ));
     }
     Ok(out)
 }

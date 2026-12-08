@@ -1,16 +1,17 @@
-//! vibeOS UEFI loader (`EFI/BOOT/BOOTAA64.EFI`): loads the kernel and the system image from
-//! the EFI System Partition, hands the firmware's device tree over with what it learnt patched
-//! in, and enters the kernel exactly as QEMU's `-kernel` does (arm64 Linux boot protocol: MMU
-//! and D-cache off, `x0` = device tree, at whatever exception level the firmware runs us).
+//! MaxOS UEFI loader (`EFI/BOOT/BOOTX64.EFI`, x86_64): loads the kernel (and, if present, the
+//! system image) from the EFI System Partition, builds the synthetic device tree and the boot
+//! page tables, exits boot services and enters the kernel in 64-bit long mode.
 //!
-//! Files on the ESP: `\vibeos\kernel` (the flat `kernel.bin` with its `Image` header),
-//! `\vibeos\system.img` (the read-only root, passed as the initrd), `\vibeos\cmdline.txt`
-//! (optional kernel command line). Everything the firmware knows goes into the device tree
-//! (see `vibe_efi::patch`): `bootargs`, the initrd range, a `simple-framebuffer` from GOP, and
-//! the UEFI memory map's non-free ranges as `/memreserve/` entries.
+//! Files on the ESP: `\\maxos\\kernel.bin` (flat kernel, header `MAXOSKRN`, linked at
+//! `0xFFFFFFFF80000000`), `\\maxos\\system.img` (optional initrd), `\\maxos\\cmdline.txt`
+//! (optional kernel command line). The device tree is built from scratch (`vibe_efi::x86_tree`:
+//! UART, CPUs, APIC and IOAPIC from ACPI's MADT) and patched with `vibe_efi::patch` (memory,
+//! `bootargs`, initrd, GOP framebuffer, `/memreserve/`). The kernel is entered with the System V
+//! registers of decision 4: `rdi` = device tree, `rsi` = kernel physical address, `rdx` = TSC,
+//! `rcx` = 0; interrupts off, boot tables in `CR3`.
 //!
-//! Messages go to the UEFI console (which EDK2 mirrors on the serial port) until boot
-//! services exit; failures print a reason and return to the firmware.
+//! Messages go to the UEFI console (which OVMF mirrors on the serial port) until boot services
+//! exit; failures print a reason and return to the firmware.
 
 #![no_std]
 #![no_main]
@@ -23,13 +24,13 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::alloc::{GlobalAlloc, Layout};
-use core::arch::{asm, global_asm};
+use core::arch::asm;
 use core::ffi::c_void;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 use efi::{BootServices, Guid, Handle, Status, SystemTable};
-use vibe_efi::{BootInfo, Framebuffer, ImageHeader, MemDesc, PAGE};
+use vibe_efi::{BootInfo, Framebuffer, HEADER_LEN, KernelHeader, MemDesc, PAGE, acpi};
 
 /// `EFI_MEMORY_TYPE` of everything the loader allocates.
 const LOADER_DATA: u32 = vibe_efi::mem::LOADER_DATA;
@@ -91,7 +92,7 @@ struct Msg(String);
 
 impl Msg {
     fn new(s: &str) -> Msg {
-        let mut m = Msg(String::from("vibeOS loader: "));
+        let mut m = Msg(String::from("MaxOS loader: "));
         m.0.push_str(s);
         m
     }
@@ -425,88 +426,149 @@ fn framebuffer(bootargs: &str) -> Option<Framebuffer> {
     }
 }
 
-// ---- entry ----------------------------------------------------------------------------------
+// ---- ACPI -----------------------------------------------------------------------------------
 
-fn counter() -> u64 {
-    let v: u64;
-    // SAFETY: reads the virtual counter (always accessible at EL1/EL2).
-    unsafe { asm!("isb", "mrs {0}, cntvct_el0", out(reg) v, options(nomem, nostack)) };
-    v
-}
-
-fn counter_hz() -> u64 {
-    let v: u64;
-    // SAFETY: read-only ID-like register.
-    unsafe { asm!("mrs {0}, cntfrq_el0", out(reg) v, options(nomem, nostack)) };
-    v.max(1)
-}
-
-fn current_el() -> u64 {
-    let v: u64;
-    // SAFETY: read-only register.
-    unsafe { asm!("mrs {0}, CurrentEL", out(reg) v, options(nomem, nostack)) };
-    (v >> 2) & 3
-}
-
-/// Cleans and invalidates `[addr, addr+len)` to the point of coherency (the kernel starts with
-/// its MMU and caches off and must see what we wrote).
-fn dcache_flush(addr: u64, len: u64) {
-    let ctr: u64;
-    // SAFETY: read-only ID register.
-    unsafe { asm!("mrs {0}, ctr_el0", out(reg) ctr, options(nomem, nostack)) };
-    let line = 4u64 << ((ctr >> 16) & 0xf);
-    let mut p = addr & !(line - 1);
-    while p < addr + len {
-        // SAFETY: cache maintenance on identity-mapped RAM we own.
-        unsafe { asm!("dc civac, {0}", in(reg) p, options(nostack)) };
-        p += line;
+/// A firmware ACPI table as bytes: the header gives the length (UEFI identity maps RAM).
+fn acpi_table(pa: u64) -> Option<&'static [u8]> {
+    if pa == 0 {
+        return None;
     }
-    // SAFETY: barrier only.
-    unsafe { asm!("dsb sy", options(nostack)) };
+    // SAFETY: `pa` comes from the firmware's ACPI tables, identity mapped while boot services
+    // run; the length field is read first and bounded.
+    unsafe {
+        let len = ptr::read_unaligned((pa + 4) as *const u32) as usize;
+        if !(36..=(16 << 20)).contains(&len) {
+            return None;
+        }
+        Some(core::slice::from_raw_parts(pa as *const u8, len))
+    }
 }
 
-unsafe extern "C" {
-    /// Turns the MMU and D-cache off at the current EL and branches to `entry` with `x0` = DTB.
-    fn vibe_efi_jump(dtb: u64, entry: u64) -> !;
+/// What ACPI tells us: the MADT (APIC layout) and the MCFG (PCI ECAM, only logged for now).
+fn probe_acpi() -> (Option<acpi::Madt>, Vec<acpi::EcamRange>) {
+    let mut madt = None;
+    let mut ecam = Vec::new();
+    let Some(rsdp) = config_table(&efi::ACPI_20_TABLE_GUID) else {
+        Msg::new("ACPI: no RSDP in the configuration table, using default APIC addresses").line();
+        return (madt, ecam);
+    };
+    // SAFETY: an ACPI 2.0 RSDP is 36 bytes, firmware memory.
+    let rsdp = unsafe { core::slice::from_raw_parts(rsdp as *const u8, 36) };
+    let Some(xsdt) = acpi::rsdp_xsdt(rsdp).and_then(acpi_table) else {
+        Msg::new("ACPI: no usable XSDT, using default APIC addresses").line();
+        return (madt, ecam);
+    };
+    for pa in acpi::xsdt_entries(xsdt) {
+        let Some(t) = acpi_table(pa) else { continue };
+        if &t[..4] == b"APIC" {
+            madt = acpi::parse_madt(t);
+        } else if &t[..4] == b"MCFG" {
+            ecam = acpi::parse_mcfg(t);
+        }
+    }
+    (madt, ecam)
 }
 
-global_asm!(
-    r#"
-.section .text.vibe_efi_jump, "ax"
-.global vibe_efi_jump
-.p2align 2
-vibe_efi_jump:
-    msr     daifset, #0xf
-    mov     x19, x0
-    mov     x20, x1
-    mrs     x9, CurrentEL
-    lsr     x9, x9, #2
-    cmp     x9, #2
-    b.ne    1f
-    mrs     x9, sctlr_el2
-    bic     x9, x9, #1              // M: MMU off (we run identity mapped)
-    bic     x9, x9, #4              // C: data cache off
-    msr     sctlr_el2, x9
-    b       2f
-1:  mrs     x9, sctlr_el1
-    bic     x9, x9, #1
-    bic     x9, x9, #4
-    msr     sctlr_el1, x9
-2:  isb
-    ic      iallu
-    dsb     sy
-    isb
-    mov     x0, x19
-    mov     x1, xzr
-    mov     x2, xzr
-    mov     x3, xzr
-    br      x20
-"#
-);
+// ---- x86_64 specifics: boot page tables, TSC, the jump -------------------------------------------
+
+const MIB: u64 = 1 << 20;
+const MIB2: u64 = 2 * MIB;
+/// Where the kernel is linked (top 2 GiB). Must match `kernel/linker.ld`.
+const KERNEL_VBASE: u64 = 0xFFFF_FFFF_8000_0000;
+/// Where all RAM is mapped a second time (`mm::layout::DIRECT_MAP_BASE`, decision 16).
+const DIRECT_MAP_BASE: u64 = 0xFFFF_8000_0000_0000;
+
+// Page-table entry bits (no NX bit: EFER.NXE may be off).
+const P: u64 = 1;
+const W: u64 = 2;
+const PS: u64 = 1 << 7;
+
+fn rdtsc() -> u64 {
+    // SAFETY: reads the time-stamp counter (CR4.TSD is clear in ring 0 anyway).
+    unsafe { core::arch::x86_64::_rdtsc() }
+}
+
+/// End of the highest physical range that is RAM-like (so the identity map does not try to
+/// cover huge MMIO windows the firmware also lists).
+fn ram_limit(buf: &[u8], size: usize, dsize: usize) -> u64 {
+    descs(buf, size, dsize)
+        .filter(|d| matches!(d.ty, 1..=7 | 9 | 10))
+        .map(|d| d.end())
+        .max()
+        .unwrap_or(0)
+}
+
+/// The boot tables, in ONE contiguous block (so the kernel can be told to keep it):
+/// returns `(PML4 physical address, block start, block length)`.
+///
+/// * PML4[0] and PML4[DIRECT_MAP_BASE slot] -> one shared PDPT: 2 MiB pages mapping
+///   `0 .. gib GiB` (identity and direct map);
+/// * PML4[511] -> PDPT[510] -> PD: `kmap` bytes of kernel (image + early slack), 2 MiB
+///   pages, from physical `kpa`.
+fn build_tables(limit: u64, kpa: u64, kmap: u64) -> Result<(u64, u64, u64), Status> {
+    // At least 4 GiB (APIC, legacy MMIO below 4 GiB), at most 512 GiB (one PDPT).
+    let gib = limit.div_ceil(1 << 30).clamp(4, 512);
+    let len = (gib + 4) * PAGE;
+    let base = alloc_pages(len, None)?;
+    // SAFETY: `len` bytes at `base` were just allocated for us (identity mapped).
+    unsafe { ptr::write_bytes(base as *mut u8, 0, len as usize) };
+    let table = |i: u64| (base + i * PAGE) as *mut u64;
+    let (pml4, pdpt, kpdpt, kpd) = (table(0), table(1), table(2), table(3));
+    for g in 0..gib {
+        let pd = table(4 + g);
+        for i in 0..512u64 {
+            // SAFETY: `pd` is a 512-entry table inside the block.
+            unsafe { pd.add(i as usize).write(((g << 30) + (i << 21)) | P | W | PS) };
+        }
+        // SAFETY: `pdpt` is a 512-entry table and `g < 512`.
+        unsafe { pdpt.add(g as usize).write(pd as u64 | P | W) };
+    }
+    for i in 0..kmap.div_ceil(MIB2).min(512) {
+        // SAFETY: `kpd` is a 512-entry table inside the block.
+        unsafe { kpd.add(i as usize).write((kpa + i * MIB2) | P | W | PS) };
+    }
+    // SAFETY: indices are below 512 in tables inside the block.
+    unsafe {
+        pml4.add(0).write(pdpt as u64 | P | W);
+        pml4.add(((DIRECT_MAP_BASE >> 39) & 511) as usize)
+            .write(pdpt as u64 | P | W);
+        kpdpt
+            .add(((KERNEL_VBASE >> 30) & 511) as usize)
+            .write(kpd as u64 | P | W);
+        pml4.add(((KERNEL_VBASE >> 39) & 511) as usize)
+            .write(kpdpt as u64 | P | W);
+    }
+    Ok((pml4 as u64, base, len))
+}
+
+/// Switches to the boot tables and enters the kernel (System V registers, see the module doc).
+///
+/// # Safety
+/// Boot services must have exited; `cr3` must map this code (identity) and the kernel.
+unsafe fn jump(cr3: u64, entry: u64, dtb_pa: u64, kpa: u64, tsc: u64) -> ! {
+    // SAFETY: per the contract; the instruction after `mov cr3` is fetched through the
+    // identity map, which the new tables keep.
+    unsafe {
+        asm!(
+            "cli",
+            "mov cr3, r8",
+            "jmp rax",
+            in("r8") cr3,
+            in("rax") entry,
+            in("rdi") dtb_pa,
+            in("rsi") kpa,
+            in("rdx") tsc,
+            in("rcx") 0u64,
+            options(noreturn)
+        )
+    }
+}
+
+// ---- entry ----------------------------------------------------------------------------------
 
 #[unsafe(export_name = "efi_main")]
 extern "efiapi" fn efi_main(image: Handle, system_table: *mut SystemTable) -> Status {
-    let t0 = counter();
+    let t0 = rdtsc();
     ST.store(system_table, Ordering::Relaxed);
     match boot(image, t0) {
         Ok(never) => match never {},
@@ -533,27 +595,30 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
         .s(&vendor)
         .s(" rev ")
         .x(st().firmware_revision as u64)
-        .s(", EL")
-        .d(current_el())
         .line();
 
-    // The device tree: we never parse ACPI.
-    let Some(dtb) = config_table(&efi::DTB_TABLE_GUID) else {
-        let acpi = config_table(&efi::ACPI_20_TABLE_GUID).is_some();
-        Msg::new("error: the firmware provides no device tree")
-            .s(if acpi { " (ACPI only)" } else { "" })
-            .s(".\n  vibeOS needs one. QEMU/EDK2: start QEMU with -machine virt,acpi=off (EDK2 then installs QEMU's device tree).")
+    // The device tree: built here from ACPI (the kernel never parses ACPI).
+    let (madt, ecam) = probe_acpi();
+    if let Some(m) = &madt {
+        Msg::new("ACPI MADT: ")
+            .d(m.cpus.len() as u64)
+            .s(" CPU(s), local APIC at ")
+            .x(m.lapic_addr)
+            .s(", ")
+            .d(m.ioapics.len() as u64)
+            .s(" IOAPIC(s)")
             .line();
-        return Err(efi::UNSUPPORTED);
-    };
-    // SAFETY: the firmware's DTB: read the header, then `totalsize` bytes.
-    let fdt = unsafe {
-        let hdr = core::slice::from_raw_parts(dtb as *const u8, vibe_fdt::HEADER_SIZE);
-        let total = vibe_fdt::total_size(hdr).map_err(|_| fail("bad device tree header", 0))?;
-        core::slice::from_raw_parts(dtb as *const u8, total)
-    };
-    let mut tree =
-        vibe_fdt::tree::Tree::from_blob(fdt).map_err(|_| fail("malformed device tree", 0))?;
+    }
+    for e in &ecam {
+        Msg::new("ACPI MCFG: PCI ECAM at ")
+            .x(e.base)
+            .s(" buses ")
+            .d(e.start_bus as u64)
+            .s("..")
+            .d(e.end_bus as u64)
+            .line();
+    }
+    let mut tree = vibe_efi::x86_tree(madt.as_ref());
 
     // The volume we were loaded from.
     let li: *mut efi::LoadedImage =
@@ -569,12 +634,12 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
         return Err(fail("cannot open the boot volume", s));
     }
 
-    let bootargs = match File::open(root, "\\vibeos\\cmdline.txt") {
+    let bootargs = match File::open(root, "\\maxos\\cmdline.txt") {
         Ok(f) => {
             let n = f.size().unwrap_or(0).min(4096) as usize;
             let mut b = vec![0u8; n];
             f.read(b.as_mut_ptr(), n)
-                .map_err(|s| fail("cannot read \\vibeos\\cmdline.txt", s))?;
+                .map_err(|s| fail("cannot read \\maxos\\cmdline.txt", s))?;
             vibe_efi::cmdline(&b)
         }
         Err(_) => String::new(),
@@ -584,59 +649,78 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
 
     // Kernel: header first (it says how much memory the image needs with .bss), then the rest
     // straight into place.
-    let kf = File::open(root, "\\vibeos\\kernel").map_err(|s| fail("no \\vibeos\\kernel", s))?;
+    let kf = File::open(root, "\\maxos\\kernel.bin").map_err(|s| fail("no \\maxos\\kernel.bin", s))?;
     let ksize = kf.size().map_err(|s| fail("kernel size", s))?;
-    let mut hdr = [0u8; 64];
-    kf.read(hdr.as_mut_ptr(), 64)
+    if (ksize as usize) < HEADER_LEN {
+        return Err(fail("kernel.bin is too small", 0));
+    }
+    let mut hdr = [0u8; HEADER_LEN];
+    kf.read(hdr.as_mut_ptr(), HEADER_LEN)
         .map_err(|s| fail("cannot read the kernel", s))?;
-    let mut probe = vec![0u8; (ksize as usize).max(64)];
-    probe[..64].copy_from_slice(&hdr);
-    let h = ImageHeader::parse(&probe[..])
-        .map_err(|_| fail("\\vibeos\\kernel is not an arm64 Image", 0))?;
-    drop(probe);
+    let h = KernelHeader::parse(&hdr, ksize)
+        .map_err(|_| fail("\\maxos\\kernel.bin has no valid MAXOSKRN header", 0))?;
+    let need = h.mem_size.next_multiple_of(MIB2);
+    let total = need + vibe_efi::EARLY_SLACK;
     let mut mapbuf: Vec<u8> = Vec::new();
     let map = memory_map(&mut mapbuf).map_err(|s| fail("memory map", s))?;
-    let need = h.text_offset + h.image_size + vibe_efi::EARLY_SLACK;
-    let base =
-        vibe_efi::place_kernel(&map, need).ok_or_else(|| fail("no room for the kernel", 0))?;
-    alloc_pages(need, Some(base)).map_err(|s| fail("cannot allocate the kernel", s))?;
-    let kpa = base + h.text_offset;
-    // SAFETY: `need` bytes at `base` were just allocated for us (identity mapped).
+    let kpa = vibe_efi::place_kernel(&map, total).ok_or_else(|| fail("no room for the kernel", 0))?;
+    drop(map);
+    alloc_pages(total, Some(kpa)).map_err(|s| fail("cannot allocate the kernel", s))?;
+    // SAFETY: `total` bytes at `kpa` were just allocated for us (identity mapped).
     unsafe {
-        ptr::copy_nonoverlapping(hdr.as_ptr(), kpa as *mut u8, 64);
-        ptr::write_bytes((kpa + ksize) as *mut u8, 0, (h.image_size - ksize) as usize);
+        ptr::copy_nonoverlapping(hdr.as_ptr(), kpa as *mut u8, HEADER_LEN);
+        ptr::write_bytes((kpa + ksize) as *mut u8, 0, (need - ksize) as usize);
     }
-    kf.read((kpa + 64) as *mut u8, ksize as usize - 64)
+    kf.read((kpa + HEADER_LEN as u64) as *mut u8, ksize as usize - HEADER_LEN)
         .map_err(|s| fail("cannot read the kernel", s))?;
     drop(kf);
 
-    // System image, page aligned (the kernel maps its files zero-copy).
-    let sf =
-        File::open(root, "\\vibeos\\system.img").map_err(|s| fail("no \\vibeos\\system.img", s))?;
-    let isize = sf.size().map_err(|s| fail("system image size", s))?;
-    let ipa =
-        alloc_pages(isize.max(1), None).map_err(|s| fail("no memory for the system image", s))?;
-    sf.read(ipa as *mut u8, isize as usize)
-        .map_err(|s| fail("cannot read the system image", s))?;
-    drop(sf);
+    // System image (optional until userland exists on x86_64), page aligned.
+    let initrd = match File::open(root, "\\maxos\\system.img") {
+        Ok(sf) => {
+            let isize = sf.size().map_err(|s| fail("system image size", s))?;
+            let ipa = alloc_pages(isize.max(1), None)
+                .map_err(|s| fail("no memory for the system image", s))?;
+            sf.read(ipa as *mut u8, isize as usize)
+                .map_err(|s| fail("cannot read the system image", s))?;
+            Some((ipa, ipa + isize))
+        }
+        Err(_) => {
+            Msg::new("no \\maxos\\system.img: booting without an initrd").line();
+            None
+        }
+    };
     // SAFETY: an open directory handle from OpenVolume.
     unsafe { ((*root).close)(root) };
+
+    // Boot page tables (they need the RAM extent from the map and live in one block the
+    // kernel must not reuse until it has its own tables).
+    let (size, _, dsize) = raw_map(&mut mapbuf).map_err(|s| fail("memory map", s))?;
+    let limit = ram_limit(&mapbuf, size, dsize);
+    let (cr3, tpa, tlen) = build_tables(limit, kpa, total)
+        .map_err(|s| fail("no memory for the boot page tables", s))?;
+    let extra = [(0u64, MIB), (tpa, tpa + tlen)];
+
     Msg::new("kernel ")
         .d(ksize / 1024)
-        .s(" KiB at ")
+        .s(" KiB (")
+        .d(h.mem_size / 1024)
+        .s(" KiB with .bss) at ")
         .x(kpa)
-        .s(", system image ")
-        .d(isize / 1024)
-        .s(" KiB at ")
-        .x(ipa)
-        .s(", bootargs \"")
+        .s(", RAM up to ")
+        .x(limit)
+        .s(", CR3 ")
+        .x(cr3)
+        .s(", initrd ")
+        .d(initrd.map_or(0, |(s, e)| (e - s) / 1024))
+        .s(" KiB, bootargs \"")
         .s(&bootargs)
         .s("\"")
         .line();
 
     let mut info = BootInfo {
         bootargs,
-        initrd: Some((ipa, ipa + isize)),
+        initrd,
         framebuffer: fb,
         reserved: Vec::new(),
         ram: Vec::new(),
@@ -664,6 +748,8 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
             let map: Vec<MemDesc> = descs(&mapbuf, size, dsize).collect();
             patched = scratch[..n].to_vec();
             info.reserved = patched.clone();
+            // Low 1 MiB (real-mode trampoline later) and the boot tables are not free either.
+            vibe_efi::add_reserved(&mut info.reserved, &extra);
             info.ram = vibe_efi::ram_ranges(&map);
             vibe_efi::patch(&mut tree, &info);
             let blob = tree.to_blob();
@@ -680,16 +766,17 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
         if !printed {
             // Last words: the console may allocate, so print before the final map.
             printed = true;
-            let ms = (counter() - t0) * 1000 / counter_hz();
             Msg::new("")
                 .d(n as u64)
                 .s(" reserved ranges, device tree ")
                 .d(dtb_len)
                 .s(" bytes at ")
                 .x(dtb_pa)
-                .s("; starting the kernel after ")
-                .d(ms)
-                .s(" ms in the loader")
+                .s("; entering ")
+                .x(KERNEL_VBASE)
+                .s(" after ")
+                .d(rdtsc().wrapping_sub(t0))
+                .s(" cycles in the loader")
                 .line();
             continue;
         }
@@ -705,11 +792,10 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
         }
     }
     EXITED.store(true, Ordering::Relaxed);
-    dcache_flush(kpa, h.image_size);
-    dcache_flush(dtb_pa, dtb_len);
-    // SAFETY: the kernel image is in place and cleaned to PoC, the DTB too; boot services
-    // are gone, nothing of ours is needed any more.
-    unsafe { vibe_efi_jump(dtb_pa, kpa) }
+    // SAFETY: boot services are gone; the tables map this code (identity) and the kernel image,
+    // which is in place at `kpa` with .bss zeroed; the device tree is in memory the kernel
+    // learns about through `rdi`.
+    unsafe { jump(cr3, KERNEL_VBASE, dtb_pa, kpa, rdtsc()) }
 }
 
 #[panic_handler]
@@ -723,6 +809,6 @@ fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
     }
     loop {
         // SAFETY: wait for an event that will not come; nothing else to do.
-        unsafe { asm!("wfe", options(nomem, nostack)) };
+        unsafe { asm!("hlt", options(nomem, nostack)) };
     }
 }
