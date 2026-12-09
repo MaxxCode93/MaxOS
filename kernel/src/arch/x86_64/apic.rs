@@ -344,8 +344,18 @@ pub fn init_cpu_lapic() {
     unsafe { cpu::wrmsr(cpu::MSR_APIC_BASE, base) };
     lapic_write(LAPIC_TPR, 0);
     lapic_write(LAPIC_SVR, 0x100 | SPURIOUS_VECTOR as u32);
+    // The CMCI LVT exists only when IA32_MCG_CAP.MCG_CMCI_P (bit 10) is set; in x2APIC mode
+    // writing its MSR (0x82F) on a CPU without it raises #GP (KVM `-cpu host`, some real CPUs).
+    // IA32_MCG_CAP itself exists only with CPUID.1:EDX.MCA (bit 14) or MCE (bit 7).
+    const MSR_MCG_CAP: u32 = 0x179;
+    const MCG_CMCI_P: u64 = 1 << 10;
+    // SAFETY: CPUID is always available in 64-bit mode.
+    #[allow(unused_unsafe)]
+    let has_mca = unsafe { core::arch::x86_64::__cpuid(1) }.edx & ((1 << 14) | (1 << 7)) != 0;
+    if has_mca && cpu::rdmsr(MSR_MCG_CAP) & MCG_CMCI_P != 0 {
+        lapic_write(LAPIC_LVT_CMCI, LVT_MASKED);
+    }
     for reg in [
-        LAPIC_LVT_CMCI,
         LAPIC_LVT_THERMAL,
         LAPIC_LVT_PERF,
         LAPIC_LVT_LINT0,
