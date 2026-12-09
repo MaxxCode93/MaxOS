@@ -618,7 +618,7 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
             .d(e.end_bus as u64)
             .line();
     }
-    let mut tree = vibe_efi::x86_tree(madt.as_ref());
+    let mut tree = vibe_efi::x86_tree_pci(madt.as_ref(), &ecam);
 
     // The volume we were loaded from.
     let li: *mut efi::LoadedImage =

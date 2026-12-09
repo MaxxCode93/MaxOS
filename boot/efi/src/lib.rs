@@ -563,6 +563,26 @@ pub mod acpi {
 /// IOAPIC. Without a MADT the architectural defaults are used (LAPIC 0xFEE00000, one IOAPIC at
 /// 0xFEC00000, one CPU). Memory, initrd, bootargs and the framebuffer come from [`patch`].
 pub fn x86_tree(madt: Option<&acpi::Madt>) -> Tree {
+    x86_tree_pci(madt, &[])
+}
+
+/// Big-endian 32-bit cells of a device-tree property.
+fn cells(v: &[u32]) -> Vec<u8> {
+    v.iter().flat_map(|c| c.to_be_bytes()).collect()
+}
+
+/// PCI-1 (decision 50): BAR windows of the host bridge. They only have to *contain* what the
+/// firmware assigned (the kernel's keep mode, `drivers/pci/scan.rs`): if a memory BAR falls
+/// outside, the kernel renumbers everything and moves the VGA BAR that holds the GOP
+/// framebuffer. Wide on purpose; values from OVMF q35 (to be checked with `info pci`).
+const PCI_MEM32: (u64, u64) = (0x8000_0000, 0xfc00_0000 - 0x8000_0000);
+const PCI_MEM64: (u64, u64) = (0x8_0000_0000, 0x78_0000_0000);
+/// INTx routing on q35: GSI = 16 + ((pin - 1 + slot + PIRQ_SLOT_ADDEND) mod 4). UNVERIFIED.
+const PIRQ_SLOT_ADDEND: u32 = 0;
+
+/// [`x86_tree`] plus a `pci-host-ecam-generic` node for the first MCFG range (INTx only,
+/// parent of the interrupt map = the first IOAPIC, GSI + 32 numbering of decision 14).
+pub fn x86_tree_pci(madt: Option<&acpi::Madt>, ecam: &[acpi::EcamRange]) -> Tree {
     let mut t = Tree::new();
     t.root.set_u32("#address-cells", 2);
     t.root.set_u32("#size-cells", 2);
@@ -600,7 +620,7 @@ pub fn x86_tree(madt: Option<&acpi::Madt>) -> Tree {
         n.set_str("compatible", "maxos,apic");
         n.set_prop("reg", &reg(ac, sc, &[(lapic, 0x1000)]));
     }
-    for io in &ioapics {
+    for (ioi, io) in ioapics.iter().enumerate() {
         let mut name = String::from("ioapic@");
         push_hex(&mut name, io.addr as u64);
         let n = t.root.child_or_insert(&name);
@@ -608,6 +628,50 @@ pub fn x86_tree(madt: Option<&acpi::Madt>) -> Tree {
         n.set_prop("reg", &reg(ac, sc, &[(io.addr as u64, 0x1000)]));
         n.set_u32("maxos,gsi-base", io.gsi_base);
         n.set_u32("maxos,id", io.id as u32);
+        if ioi == 0 {
+            // Parent of the PCI `interrupt-map` (3 cells: type 0, GSI, flags).
+            n.set_u32("phandle", 1);
+            n.set_prop("interrupt-controller", &[]);
+            n.set_u32("#interrupt-cells", 3);
+            n.set_u32("#address-cells", 0);
+        }
+    }
+    if let (Some(r), Some(_)) = (ecam.first(), ioapics.first()) {
+        let mut name = String::from("pci@");
+        push_hex(&mut name, r.base);
+        let n = t.root.child_or_insert(&name);
+        n.set_str("compatible", "pci-host-ecam-generic");
+        n.set_str("device_type", "pci");
+        let len = ((r.end_bus as u64) - (r.start_bus as u64) + 1) << 20;
+        n.set_prop("reg", &cells(&[(r.base >> 32) as u32, r.base as u32, (len >> 32) as u32, len as u32]));
+        n.set_prop("bus-range", &cells(&[r.start_bus as u32, r.end_bus as u32]));
+        n.set_u32("#address-cells", 3);
+        n.set_u32("#size-cells", 2);
+        n.set_u32("#interrupt-cells", 1);
+        // child (3 cells) + parent (2) + size (2); space code in bits 24-25: 2 = mem32, 3 = mem64.
+        let mut ranges = Vec::new();
+        for (space, (base, size)) in [(2u32, PCI_MEM32), (3u32, PCI_MEM64)] {
+            ranges.extend(cells(&[
+                space << 24,
+                (base >> 32) as u32,
+                base as u32,
+                (base >> 32) as u32,
+                base as u32,
+                (size >> 32) as u32,
+                size as u32,
+            ]));
+        }
+        n.set_prop("ranges", &ranges);
+        n.set_prop("interrupt-map-mask", &cells(&[0xf800, 0, 0, 7]));
+        let mut map = Vec::new();
+        for dev in 0..32u32 {
+            for pin in 1..=4u32 {
+                let gsi = 16 + ((pin - 1 + dev + PIRQ_SLOT_ADDEND) & 3);
+                // child unit address (3) + pin (1) + parent phandle (1) + parent specifier (3)
+                map.extend(cells(&[dev << 11, 0, 0, pin, 1, 0, gsi, 4]));
+            }
+        }
+        n.set_prop("interrupt-map", &map);
     }
     {
         let c = t.ensure("/cpus");
