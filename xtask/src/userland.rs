@@ -12,7 +12,10 @@ use std::process::Command;
 
 use vibe_abi::image::{ALIGN, ENTRY_SIZE, Entry, HEADER_SIZE, Header, MAGIC, VERSION};
 
-pub const USER_TARGET: &str = "aarch64-unknown-none";
+/// Userland target; `VIBE_USER_TARGET=x86_64-unknown-none` selects the x86_64 port.
+pub fn user_target() -> String {
+    std::env::var("VIBE_USER_TARGET").unwrap_or_else(|_| "aarch64-unknown-none".into())
+}
 
 /// User program package names (directories under `user/` with a Cargo.toml).
 pub fn programs(root: &Path) -> Result<Vec<String>, String> {
@@ -159,6 +162,11 @@ fn collect_assets(dir: &Path, rel: &str, out: &mut Vec<(String, Vec<u8>)>) -> Re
 
 /// Builds all user programs and packs the system image; returns its path.
 pub fn build(root: &Path, release: bool) -> Result<PathBuf, String> {
+    build_for(root, release, &user_target())
+}
+
+/// Like [`build`], for an explicit userland target (e.g. `x86_64-unknown-none`).
+pub fn build_for(root: &Path, release: bool, target: &str) -> Result<PathBuf, String> {
     let profile = if release { "release" } else { "debug" };
     let mut progs = programs(root)?;
     if !crate::selftest() {
@@ -169,7 +177,13 @@ pub fn build(root: &Path, release: bool) -> Result<PathBuf, String> {
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
         let mut cmd = Command::new(cargo);
         cmd.current_dir(root)
-            .args(["build", "--target", USER_TARGET]);
+            .args(["build", "--target", target]);
+        if target.starts_with("x86_64") {
+            // Same layout as the aarch64 userland (page-aligned segments, zero-copy map).
+            cmd.env("CARGO_TARGET_X86_64_UNKNOWN_NONE_RUSTFLAGS",
+                "-C link-arg=-zmax-page-size=4096 -C link-arg=-zseparate-loadable-segments \
+                 -C force-unwind-tables=no -C relocation-model=static");
+        }
         for p in &progs {
             cmd.args(["-p", p]);
         }
@@ -180,7 +194,7 @@ pub fn build(root: &Path, release: bool) -> Result<PathBuf, String> {
         if !st.success() {
             return Err("userland build failed".into());
         }
-        let bin_dir = root.join("target").join(USER_TARGET).join(profile);
+        let bin_dir = root.join("target").join(&target).join(profile);
         let mut sizes = Vec::new();
         for p in &progs {
             let elf = std::fs::read(bin_dir.join(p)).map_err(|e| format!("{p}: {e}"))?;

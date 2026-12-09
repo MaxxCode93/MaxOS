@@ -29,6 +29,7 @@ usage: cargo xtask x86 [options]
 
   --release          optimised kernel (the loader is always release)
   --selftest         build the kernel with the `selftest` feature
+  --userland         build the x86_64 userland and install it as maxos/system.img
   --run              boot the result in qemu-system-x86_64 (q35 + OVMF, serial on the terminal)
   --system PATH      copy PATH to maxos/system.img on the ESP (the initrd)
   --append \"ARGS\"    kernel command line (maxos/cmdline.txt)
@@ -44,6 +45,7 @@ struct Opts {
     selftest: bool,
     run: bool,
     system: Option<PathBuf>,
+    userland: bool,
     append: String,
     ovmf: Option<PathBuf>,
     mem: u64,
@@ -58,6 +60,7 @@ fn parse(args: &[String]) -> Result<Option<Opts>, String> {
         selftest: false,
         run: false,
         system: None,
+        userland: false,
         append: String::new(),
         ovmf: None,
         mem: 512,
@@ -72,6 +75,7 @@ fn parse(args: &[String]) -> Result<Option<Opts>, String> {
             "--release" => o.release = true,
             "--selftest" => o.selftest = true,
             "--run" => o.run = true,
+            "--userland" => o.userland = true,
             "--system" => o.system = Some(PathBuf::from(val("a path")?)),
             "--append" => o.append = val("a string")?,
             "--ovmf" => o.ovmf = Some(PathBuf::from(val("a path")?)),
@@ -168,7 +172,12 @@ fn build(o: &Opts) -> Result<PathBuf, String> {
         o.append
     );
     write(&esp.join("maxos/cmdline.txt"), cmd.as_bytes())?;
-    if let Some(sys) = &o.system {
+    let built = if o.userland {
+        Some(crate::userland::build_for(&root, o.release, "x86_64-unknown-none")?)
+    } else {
+        None
+    };
+    if let Some(sys) = built.as_ref().or(o.system.as_ref()) {
         let data = std::fs::read(sys).map_err(|e| format!("{}: {e}", sys.display()))?;
         write(&esp.join("maxos/system.img"), &data)?;
     }

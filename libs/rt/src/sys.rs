@@ -13,9 +13,15 @@ fn raw(n: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> i64 {
     // SAFETY: `svc #0` enters the kernel, which validates every argument (bad pointers give
     // FAULT) and preserves every register but x0.
     unsafe {
+        #[cfg(target_arch = "aarch64")]
         asm!("svc #0",
              inlateout("x0") a0 => r, in("x1") a1, in("x2") a2, in("x3") a3, in("x4") a4,
              in("x5") a5, in("x8") n, options(nostack));
+        #[cfg(target_arch = "x86_64")]
+        asm!("syscall",
+             inlateout("rax") n as i64 => r, in("rdi") a0, in("rsi") a1, in("rdx") a2,
+             in("r10") a3, in("r8") a4, in("r9") a5,
+             lateout("rcx") _, lateout("r11") _, options(nostack));
     }
     r
 }
@@ -695,7 +701,10 @@ pub fn clock_wall() -> Result<u64> {
 fn unreachable_exit() -> ! {
     // The kernel never returns from an exit; if it somehow did, stop here.
     // SAFETY: an undefined instruction kills the process.
-    unsafe { asm!("udf #0", options(noreturn)) }
+    #[cfg(target_arch = "aarch64")]
+    unsafe { asm!("udf #0", options(noreturn)); }
+    #[cfg(target_arch = "x86_64")]
+    unsafe { asm!("ud2", options(noreturn)); }
 }
 
 pub fn random(buf: &mut [u8]) -> Result<u64> {
