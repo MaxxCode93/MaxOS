@@ -339,14 +339,22 @@ impl Console {
         }
     }
 
-    /// The drain thread is asleep: wake it through the transmit interrupt (latched: unmasking
-    /// it interrupts at once; see [`tx_irq`]). For callers that cannot wake a thread.
+    /// The drain thread is asleep: wake it through the transmit interrupt (see [`tx_irq`]). For
+    /// callers that cannot wake a thread.
+    ///
+    /// The interrupt must be a fresh edge: the 16550's line is high while INT_TX is enabled and
+    /// the transmitter is empty, and the interrupt controller takes COM1 as edge-triggered, so
+    /// writing INT_TX again when it is already set raises nothing (an interrupt held back at the
+    /// controller, or lost, leaves INT_TX set while the thread sleeps). Hence drop it first.
     fn kick(&mut self) {
         if !self.drain_asleep {
             return;
         }
         self.drain_asleep = false;
         if let Some(uart) = self.uart {
+            if self.imsc & INT_TX != 0 {
+                uart.set_imsc(self.imsc & !INT_TX);
+            }
             self.imsc |= INT_TX;
             uart.set_imsc(self.imsc);
         }

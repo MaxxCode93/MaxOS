@@ -183,11 +183,14 @@ ktest!(
             kprint!("  no display, skipped\n");
             return;
         };
+        // A firmware framebuffer outside RAM (UEFI GOP on x86_64) is never mapped cacheable:
+        // `framebuffer_vmo(CACHE_DEFAULT)` then yields UNCACHED (see object/display.rs).
+        let fb_uncached = dev.framebuffer().uncached();
         let d = Display::new(dev);
         let vm = crate::proc::Vm::new().expect("vm");
         let rw = prot::READ | prot::WRITE;
         for (cache, want) in [
-            (dabi::CACHE_DEFAULT, None),
+            (dabi::CACHE_DEFAULT, fb_uncached.then_some(MapFlags::UNCACHED)),
             (dabi::CACHE_WRITE_COMBINE, Some(MapFlags::UNCACHED)),
             (dabi::CACHE_DEVICE, Some(MapFlags::DEVICE)),
         ] {

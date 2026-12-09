@@ -377,15 +377,21 @@ ktest!(
             assert_eq!(&buf[..12], b"0123456789Xb");
             let (_t, _) = ops::open("/ktest-disk/a/f.txt", vfs::WRITE | vfs::TRUNC).unwrap();
             assert_eq!(ops::stat("/ktest-disk/a/f.txt").unwrap().size, 0);
-            // Mount points and the read-only image.
-            assert!(ops::list("/").unwrap().iter().any(|n| n == "ktest-disk"));
+            // Mount points and the read-only image. Without a system image (x86_64 for now)
+            // there is no `/` at all, so the checks that need a root are skipped.
+            let has_root = ops::list("/").is_ok();
+            if has_root {
+                assert!(ops::list("/").unwrap().iter().any(|n| n == "ktest-disk"));
+            }
             assert_eq!(ops::list("/ktest-disk").unwrap(), ["a"]);
             assert_eq!(ops::unlink("/ktest-disk").err(), Some(Error::BUSY));
-            assert_eq!(ops::rmdir("/").err(), Some(Error::BUSY));
-            assert_eq!(
-                ops::rename("/ktest-disk/a/f.txt", "/f.txt").err(),
-                Some(Error::CROSS_DEVICE)
-            );
+            if has_root {
+                assert_eq!(ops::rmdir("/").err(), Some(Error::BUSY));
+                assert_eq!(
+                    ops::rename("/ktest-disk/a/f.txt", "/f.txt").err(),
+                    Some(Error::CROSS_DEVICE)
+                );
+            }
             if ops::stat("/bin").is_ok() {
                 assert_eq!(ops::mkdir("/bin/new").err(), Some(Error::READ_ONLY));
                 assert_eq!(
