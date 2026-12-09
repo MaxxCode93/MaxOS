@@ -30,6 +30,7 @@ usage: cargo xtask x86 [options]
   --release          optimised kernel (the loader is always release)
   --selftest         build the kernel with the `selftest` feature
   --userland         build the x86_64 userland and install it as maxos/system.img
+  --gui              with --run: GTK window + virtio keyboard/mouse (serial stays on the terminal)
   --run              boot the result in qemu-system-x86_64 (q35 + OVMF, serial on the terminal)
   --system PATH      copy PATH to maxos/system.img on the ESP (the initrd)
   --append \"ARGS\"    kernel command line (maxos/cmdline.txt)
@@ -46,6 +47,7 @@ struct Opts {
     run: bool,
     system: Option<PathBuf>,
     userland: bool,
+    gui: bool,
     append: String,
     ovmf: Option<PathBuf>,
     mem: u64,
@@ -61,6 +63,7 @@ fn parse(args: &[String]) -> Result<Option<Opts>, String> {
         run: false,
         system: None,
         userland: false,
+        gui: false,
         append: String::new(),
         ovmf: None,
         mem: 512,
@@ -76,6 +79,7 @@ fn parse(args: &[String]) -> Result<Option<Opts>, String> {
             "--selftest" => o.selftest = true,
             "--run" => o.run = true,
             "--userland" => o.userland = true,
+            "--gui" => o.gui = true,
             "--system" => o.system = Some(PathBuf::from(val("a path")?)),
             "--append" => o.append = val("a string")?,
             "--ovmf" => o.ovmf = Some(PathBuf::from(val("a path")?)),
@@ -203,7 +207,15 @@ fn run(o: &Opts, esp: &Path) -> Result<ExitCode, String> {
         ));
     }
     let mut cmd = Command::new("qemu-system-x86_64");
-    cmd.args(["-machine", "q35", "-nographic", "-no-reboot"])
+    cmd.args(["-machine", "q35", "-no-reboot"]);
+    if o.gui {
+        cmd.env("GDK_BACKEND", "x11");
+        cmd.args(["-display", "gtk,zoom-to-fit=on,grab-on-hover=on,full-screen=on", "-serial", "stdio"]);
+        cmd.args(["-device", "virtio-keyboard-pci", "-device", "virtio-tablet-pci"]);
+    } else {
+        cmd.arg("-nographic");
+    }
+    cmd
         .args(["-m", &o.mem.to_string()])
         .args(["-smp", &o.smp.to_string()])
         .arg("-bios")
