@@ -36,6 +36,7 @@ usage: cargo xtask x86 [options]
   --mem MIB          guest RAM for --run (default 512)
   --cpu MODEL        `-cpu` for --run (default: QEMU's own)
   --smp N            `-smp` for --run (default 1)
+  --qemu \"ARGS\"     extra qemu-system-x86_64 arguments for --run, split on whitespace (repeatable)
 ";
 
 struct Opts {
@@ -48,6 +49,7 @@ struct Opts {
     mem: u64,
     cpu: Option<String>,
     smp: u32,
+    qemu: Vec<String>,
 }
 
 fn parse(args: &[String]) -> Result<Option<Opts>, String> {
@@ -61,6 +63,7 @@ fn parse(args: &[String]) -> Result<Option<Opts>, String> {
         mem: 512,
         cpu: None,
         smp: 1,
+        qemu: Vec::new(),
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -87,6 +90,7 @@ fn parse(args: &[String]) -> Result<Option<Opts>, String> {
                     .filter(|&n| n >= 1)
                     .ok_or("--smp needs a count >= 1")?
             }
+            "--qemu" => o.qemu.extend(val("a string")?.split_whitespace().map(String::from)),
             "--help" | "-h" => return Ok(None),
             other => return Err(format!("unknown option '{other}'")),
         }
@@ -200,6 +204,7 @@ fn run(o: &Opts, esp: &Path) -> Result<ExitCode, String> {
     if let Some(cpu) = &o.cpu {
         cmd.args(["-cpu", cpu]);
     }
+    cmd.args(&o.qemu);
     eprintln!("xtask: qemu-system-x86_64 (Ctrl-A X quits)");
     let st = cmd
         .status()

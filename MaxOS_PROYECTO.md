@@ -6,7 +6,7 @@
 > documento (secciones **6 Registro** y **7 Siguiente paso**, y 5/8/9/10 si cambian) y entrega el archivo
 > completo al usuario. Un trabajo no está terminado hasta que este documento está actualizado.
 
-Última actualización: 2026-12-09 (**1.7.26: PCI-1 compila y funciona en QEMU q35.** `pci: 6 function(s) on buses 0..255 of pci@e0000000, resources from firmware, MSI: none`: el kernel conserva la asignación de OVMF (modo *keep*) y el framebuffer del VGA (BAR0 `0x80000000`) sigue vivo. `virtio: 0 device(s)` es normal (no hay virtio en la máquina). Siguiente: probar un virtio-blk con `pci=nomsi` lanzando QEMU a mano. Pendiente de commit: 1.7.15 + 1.7.16 + 1.7.18 + PCI-1 + este documento)
+Última actualización: 2026-12-09, 1.7.41: **el A/B descarta el cargador: fallan las 10 baterías (5 con el parche 1.7.37 y 5 sin él), cada una en un test de tiempo distinto.** El pánico de `heap_survivors_stay_together` es `irqwatch`: «IRQs masked for 106668 us from mm/frame.rs:89 (bound 15000 us)», un parón de ~107 ms de la vCPU, típico de un anfitrión sobrecargado o de procesos QEMU huérfanos. `xtask --qemu` aplicado y compilado. Antes: 1.7.38, virtio-blk por INTx funciona en QEMU q35.
 
 ---
 
@@ -472,6 +472,42 @@ el kernel mantenga un único camino de descubrimiento y siga sin parsear ACPI (c
   de memoria bajo TCG (lento). Revisar más adelante si en x86 el tiempo con IRQs apagadas es real (p. ej. `write_bytes` de páginas) o es solo la emulación.
 - **El tiempo de arranque cambia con la máquina:** `timer 3000532340 Hz` / `3235569920 Hz` (TSC medido con el PIT; varía ±8 % entre arranques: calibración poco precisa, `~50 ms` de ventana). A vigilar en Fase 2.
 
+### Hallazgos de la Fase 1.7.34 (código leído: `virtio/pci.rs`, `virtio/blk.rs`, `drivers/partition.rs`)
+
+- **Ruta correcta:** la lógica de particiones es **un solo archivo, `kernel/src/drivers/partition.rs`** (no existe `partition/mod.rs`; corrección del usuario). Etapa de arranque `partitions`, después de `virtio`.
+- **`partition::init`** recorre `block::devices()` y llama a `find(disk, VIBE_DATA_TYPE)`; lo primero que hace `find` es `disk.read_blocks(1, ..)` (cabecera GPT): **es la primera E/S real sobre la cola del virtio-blk**. Hasta ahí solo se había leído la configuración del dispositivo (capacidad, `seg_max`, `blk_size`), que no usa la cola ni la IRQ; por eso `vda 64 MiB` aparece aunque las interrupciones no funcionen.
+- **`virtio/blk.rs`:** `request()` toma un hueco de 32 de una página DMA, arma la cadena (cabecera 16 B + segmentos + estado 1 B), `add_blocking` → `kick()` → `wait(h)`. **No hay tiempo límite**: si la IRQ no llega, el hilo duerme para siempre (CPU en `hlt`, LAPIC sin nada programado, como se vio en 1.7.28). Negocia `RING_EVENT_IDX`; registra la IRQ (`register_irq`) antes de `driver_ok`. `blk_irq` = `ack_interrupt` + `complete_irq`.
+- **`virtio/pci.rs`:** dos modos, `Msix` o `Intx`. Con INTx, `register_irq` usa `pci::register_intx(spec, trampoline, 0)`; el trampolín lee el byte ISR (lo limpia y baja la línea) y **vuelve sin hacer nada si ISR = 0** (línea compartida). `set_queue` solo escribe el vector MSI-X si el modo es `Msix`. El kick escribe el índice de cola en `subregion(queue_notify_off × notify_mul, 2)` de la región de notificación.
+- **Lo que NO se ha visto aún** (y decide el siguiente paso): `pci::register_intx` (¿llama a `set_trigger(nivel)` antes de `enable`?), `drivers/virtio/queue.rs` (`kick`, `wait`, `complete_irq`) y `init.rs` para confirmar que `partitions` es la etapa que queda colgada.
+
+### Hallazgos de la Fase 1.7.35 (traza de QEMU, A1d; `/tmp/q44.log`)
+
+- **Cómo se obtuvo:** QEMU con `-trace 'ioapic_*' -trace 'virtio_*' -d int -D /tmp/q44.log`, `pci=nomsi debug`, `virtio-blk-pci,disable-legacy=on`, 25 s. **La traza (`-trace`) se escribe en el fichero de `-D`**, intercalada en orden con `-d int`; `/tmp/vblk5.log` (stderr) tiene 0 líneas `ioapic_`, `/tmp/q44.log` tiene 7395.
+- **Cola de la traza (30 líneas), en orden:** lecturas de OVMF (sector 0: `queue_notify` → `handle_read` → `rw_complete ret 0` → `req_complete status 0`, varias veces); varias escrituras `set_status 0` (resets; lectura mía: OVMF al salir de Boot Services y el driver del kernel antes de negociar); luego `set_status` **1, 3, 11, 15** = ACKNOWLEDGE, DRIVER, FEATURES_OK, DRIVER_OK (el handshake del driver del kernel se completa); **2× `virtio_queue_notify n 0`**; `virtio_blk_handle_read sector 1 nsectors 1` (la lectura de la cabecera GPT que hace `partitions`); `rw_complete ret 0`; `req_complete status 0`; **`virtio_notify`** (QEMU levanta la interrupción del dispositivo); `set_status 15`.
+- **`grep -c "v=43"` = 0.** El kernel no recibe nunca el vector del GSI 19. Según la tabla de lectura de A1d (notify + `virtio_blk_*` + `virtio_notify` pero sin `v=43`) el corte está **después del dispositivo**.
+- **Lo que queda descartado:** región de notificación y offsets del kick, anillos y direcciones DMA, lectura del disco (`ret 0`, `status 0`), supresión de la interrupción por `EVENT_IDX` (hasta donde recuerdo la traza `virtio_notify` está después de esa comprobación; sin verificar en el código de QEMU).
+- **Candidatos, por orden de sospecha (todo sin confirmar):**
+  1. **Pin distinto:** QEMU levanta otro pin (p. ej. el 18) que el kernel no ha desenmascarado. Se ve en `ioapic_set_irq vector: N level: 1` tras el último `virtio_notify`.
+  2. **Redirección del pin 19 sin programar o enmascarada:** `register_intx` registra pero `enable` no se llega a ejecutar, `apic::pin(intid)` devuelve `None`, o se escribe en otro índice. Se ve en `ioapic_mem_write ... regsel: 0x36/0x37` (pin 19 = `0x10 + 2*19`; pin 18 = `0x34/0x35`; COM1, pin 4 = `0x18/0x19`).
+  3. **QEMU no llega a levantar ningún pin** (no hay `ioapic_set_irq` tras `virtio_notify`): el bit 10 del registro COMMAND (*INTx Disable*) del virtio quedaría activo, o el enrutado PIRQ→GSI de q35 es otro. QEMU no levanta la línea si ese bit está puesto.
+  4. **El IOAPIC entrega pero el LAPIC no acepta** (vector, TPR, APIC id de destino, SVR). `-d int` solo muestra interrupciones entregadas a la CPU.
+  - Nota: a mi entender QEMU entrega en flanco una línea que sube aunque la entrada esté en modo nivel, así que un error de nivel/flanco por sí solo **no** explicaría 0 entregas (sin confirmar).
+- **Observación menor, sin explicar:** hay **dos** `queue_notify` seguidos y un solo `handle_read`. Puede ser un kick extra del driver o un kick antes de publicar el índice del anillo; no impide la lectura, pero conviene mirar `virtio/queue.rs` (`kick`) cuando se lea.
+- **Código leído por `grep` (sin cuerpos):** `register_intx` está en `drivers/pci/irq.rs:56`; `drivers/pci/irq.rs:113` hace `irq::set_trigger(i, Trigger::Edge)` (no se sabe a qué función pertenece: el archivo solo tiene INTx, que es nivel, y MSI, que es flanco; si fuera `register_intx` sería un error); `irq/mod.rs:88` hace `set_trigger(spec.intid, spec.trigger)` y `irq/mod.rs:110-111` `apic::get().set_trigger(intid, trigger == Trigger::Edge)`. Entre las líneas 57 y 112 de `pci/irq.rs` no aparece otra llamada a `set_trigger`: lo normal es que `register_intx` use `irq::register` con el `spec.trigger` que sale de `interrupt-map` (flags 4 = nivel en el DT sintético). A confirmar leyendo el archivo.
+- **Riesgo de diseño anotado:** `Queue::wait`/`request()` no tiene tiempo límite: una IRQ perdida deja el arranque colgado y mudo (CPU en `hlt`). Ver la propuesta en la sección 7, F.
+
+### Hallazgos de la Fase 1.7.36 (el GSI de INTx en q35; traza A1e + fuente de QEMU)
+
+- **Aviso de lectura:** en el evento `ioapic_set_irq vector: N level: L` de QEMU, `N` es el **pin** del IOAPIC (GSI), no el vector de interrupción.
+- **Lo que levantó QEMU** (todo `/tmp/q44.log`): pin 4 ×5439 (COM1), pin 0 ×1795 (reloj), pin 12 ×26, pin 1 ×26, pin 8 ×3, **pin 23 ×1, pin 11 ×1**. Tras el último `virtio_notify` vienen exactamente `ioapic_set_irq 23 level 1` y `11 level 1` (después solo el pin 0 alternando). **Pin 19 y pin 18: 0 veces.**
+- **Lo que programó el kernel** (`ioapic_mem_write`): todos los pines se enmascaran con `0x100ff` (vector 0xff); pin 18 (`regsel 0x34`) queda así; pin 19 (`regsel 0x36`): parte alta `0x0` y parte baja **`0xa043`** = vector `0x43`, bit 15 (nivel), bit 13 (activo bajo), bit 16 = 0 (sin máscara). Es decir, `register_intx` → `enable` funciona para el GSI que se le dio. (El pin 23, `regsel 0x3e/0x3f`, no estaba en el `grep`; se supone enmascarado, ya que nadie lo configura.)
+- **Causa (confirmada con el fuente de QEMU, `hw/isa/lpc_ich9.c`, Debian qemu 10.0.3):** `ich9_cc_init` fija `lpc->irr[slot][intx] = (slot + intx) % 4 + 4` para los slots 0-24 (con el comentario «avoid pirq A-D because they are used for pci express port»): **PIRQ E-H**. `ich9_pirq_to_gsi(pirq) = pirq + 16` (ICH9_LPC_PIC_NUM_PINS). Por tanto, **GSI = 20 + ((slot + intx) & 3)** con `intx` 0 = INTA. Slot 3, INTA → pirq 7 → GSI **23**; coincide con la traza. El pin 11 es la ruta PIC de PIRQ H (OVMF le puso IRQ 11) que QEMU también levanta.
+- **Otros slots (del mismo fuente, lo que se vio):** slot 30 (puente DMI-PCI): `irr = intx + 4` ⇒ GSI `20 + intx`. Slots 25-29 y 31: se leen de los registros `D25IR..D31IR` del chip (`ich9_cc_update`); su valor por defecto es `ICH9_CC_DIR_DEFAULT`, que **recuerdo como `0x3210`** (INTA→PIRQA, B→B, C→C, D→D, ⇒ GSI `16 + intx`); **no verificado en el fuente**, pero concuerda con el `IRQ 10` que dio `info pci` al dev 31 (PIRQA con ruta 10 en OVMF).
+- **Por qué PCI-1 pareció correcto:** el `IRQ` del PIC de `info pci` (11 para dev 2 y 3) coincidía con la fórmula `(pin-1+slot)&3` (PIRQ C/D) pero PIRQ G/H comparten la misma ruta 11. Era una coincidencia (la «evidencia débil» de 1.7.26 y 1.7.29 era engañosa).
+- **Arreglo previsto:** en `x86_tree_pci`, GSI de cada fila `(dev, pin)` = `20 + ((dev + pin0) & 3)` para dev ≤ 24; `16 + pin0` para dev 25-29 y 31; `20 + pin0` para dev 30. Con eso dev 2 → 22, dev 3 → 23. El kernel ya numera GSI + 32 (decisión 14), así que el virtio-blk pasa a intid 55 (vector `0x30 + 23 = 0x47`).
+- **Límite:** es la tabla de QEMU q35. En VirtualBox (PIIX3/ICH9 propio) y en hardware real el enrutado lo dice el `_PRT` de ACPI (AML), que habrá que interpretar o sustituir por una tabla por chipset. Anotado en la sección 7, E.
+
+
 ## 6. Registro de lo hecho
 
 | Fecha | Qué se hizo | Resultado |
@@ -555,10 +591,25 @@ el kernel mantenga un único camino de descubrimiento y siga sin parsear ACPI (c
 | 2026-12-09 | **1.7.24:** el usuario pega `/tmp/pci_4.txt` (662 líneas) | **`scan.rs` (modo keep):** `enumerate` prueba primero *keep* (`assign=false`); vale si no hay ningún fallo y hay funciones. Se invalida (`valid=false`) si (a) un puente tiene `sec <= bus`, `sub < sec`, `sec < first_bus` o `sub > last_bus`; (b) un BAR de **memoria** queda con `pci == 0` o no cabe entero en alguna ventana de `mem32`/`mem64` (`Window::contains(pci,size)`); un BAR de E/S fuera de ventana **no** invalida. Si falla, el kernel entra en modo *assign*: renumera buses, reasigna TODOS los BAR por `Bump` y deja `COMMAND=0` ⇒ **el BAR del VGA (framebuffer GOP entregado como simple-framebuffer) se movería/apagaría: pantalla negra**. Por eso las `ranges` del DT importan también para el display, no solo para virtio. Traducción BAR→CPU: `cpu = pci - w.pci + w.cpu` (identidad en x86, `ranges` con padre = hijo). En *assign* la E/S arranca en 0x1000; alineación de BAR = `max(size,16)`; puentes alinean a 4 KiB (E/S) y 1 MiB (mem). Un BAR de 64 bits en el bus raíz va a `mem64` si existe, si no a `mem32`. **`pci/mod.rs`:** `enable()` activa MEM + bus master subiendo por los puentes; `map_bar_range` usa `mm::ioremap` (comentario «device-nGnRE» es de arm64; en x86 hay que comprobar que sale UC). **Cargador:** `push_hex` existe (`lib.rs:401`, sin prefijo `0x`) para el nombre `pci@…`; `EcamRange {base, segment, start_bus, end_bus}` (`lib.rs:~440`); **`fn reg(` NO está en `lib.rs`** (el `grep` no lo encontró: otro archivo o closure). **`xtask x86`** solo tiene `--release --selftest --run --system --append --ovmf --mem --cpu --smp`: **no hay forma de pasar `-device`/`-drive` a QEMU**, hay que añadir una opción (p. ej. `--qemu "<args>"`) |
 | 2026-12-09 | **1.7.25:** el usuario pega `/tmp/pci_5.txt` (132 líneas) | `x86_tree(madt)` (lib.rs:565) usa `reg(ac, sc, &[(base,len)])` que **no está definida en `boot/efi/src`** (viene de otro crate/módulo importado); `main.rs:620` tiene `ecam` en alcance. QEMU se lanza en `xtask/src/x86.rs:192-201` (`-machine q35 -nographic -no-reboot -m -smp -bios -drive`, `-cpu` opcional). **`apply-pci1.py`** (por contenido, tolera CRLF; probado solo sobre copia sintética, **no compilado**): `x86_tree` pasa a delegar en `x86_tree_pci(madt, ecam)`; helper `cells()`; nodo `pci@<base>` (`pci-host-ecam-generic`, `reg`, `bus-range`, `#address-cells=3`, `#size-cells=2`, `ranges` mem32 `0x8000_0000..0xFC00_0000` y mem64 `0x8_0000_0000..+0x78_0000_0000` en identidad, sin ventana de E/S, `interrupt-map-mask` `<0xf800 0 0 7>`, 128 filas dev×pin con GSI `16+((pin-1+dev)&3)` y flags 4 = nivel); primer IOAPIC con `phandle=1`. `main.rs` llama a `x86_tree_pci(madt.as_ref(), &ecam)`. **Supuestos sin verificar:** ventanas de OVMF, fórmula del GSI en q35, que `set_prop` acepte propiedad vacía, que `acpi::EcamRange` sea la ruta correcta |
 | 2026-12-09 | **1.7.26:** el usuario aplica `apply-pci1.py` (`OK`), compila sin errores y arranca; `info pci` en el monitor | **PCI-1 funciona.** Log: `pci: 6 function(s) on buses 0..255 of pci@e0000000, resources from firmware, MSI: none`; `virtio: 0 device(s) probed` (QEMU no trae virtio por defecto). ECAM en `0xe0000000` (no `0xb0000000`). **BAR reales de OVMF (q35, 512 MiB):** VGA `1234:1111` BAR0 `0x80000000-0x80ffffff` (es el framebuffer GOP) y BAR2 `0x81085000`; e1000e `8086:10d3` (dev 2) BAR0 `0x81060000`, BAR1 `0x81040000`, BAR3 `0x81080000`, E/S `0x6060`; SATA (dev 31 fn 2) BAR5 `0x81084000`, E/S `0x6040`; SMBus E/S `0x6000`. Todos los de memoria caen en `0x8000_0000..0x8108_5fff` ⇒ **dentro de `PCI_MEM32`**, por eso salió *keep*. No hay BAR de 64 bits (no se ha probado la ventana `PCI_MEM64`). **GSI/INTx:** `info pci` da `IRQ 11` al dev 2 (pin A) y `IRQ 10` a dev 31 (pin A); con el routing PIC por defecto de q35 (PIRQ A,B = 10; C,D = 11) coincide con `(pin-1+dev)&3` para el dev 2 (LNKC) y **no** con un desplazamiento `dev-1` (daría LNKB = 10): evidencia débil a favor de `PIRQ_SLOT_ADDEND = 0` (el dev 31 es del ICH9, ruta propia). Sin verificar con un dispositivo real. Hay un NIC e1000e por defecto en el slot 2 sin driver (`net: no network device`) |
+| 2026-12-09 | **1.7.27:** el usuario lanza QEMU a mano con `virtio-blk-pci,disable-legacy=on` y `pci=nomsi` (`/tmp/vblk.log`) | `pci: 7 function(s) ... resources assigned` (antes `from firmware`), `virtio-blk: vda 64 MiB (131072 x 512 B blocks), flush`, `virtio: 1 device(s) probed in 6106 us`; **después no sale nada** (ni `simplefb` ni `init: boot complete`). `info pci`: el virtio es el dev 3 (`1af4:1042`, BAR1 `0x81064000`, BAR4 de 64 bits `0x800000000-0x800003fff`, IRQ 11 pin A) y **VGA, e1000e y SATA quedan `not mapped`** (el kernel renumeró y apagó el decodificado) |
+| 2026-12-09 | **1.7.28:** `info registers` / `info lapic` con el kernel parado + `addr2line` | `RIP=ffffffff800405a4`, `HLT=1`, `RFL=0x246` (IF activo) = `arch::x86_64::cpu::wfi` (`cpu.rs:224`). LAPIC: temporizador one-shot con `initial_count=0`, `IRR`/`ISR` vacíos. **No es un bucle: es el reposo**, todos los hilos bloqueados esperando un evento que no llega (nada programado en el temporizador) |
+| 2026-12-09 | **1.7.29:** relanzado con `pci=nomsi debug` (`/tmp/vblk2.log`) | `virtio: virtio-blk at pci 00:03.0 ready in 4468 us`; INTx calculado por el kernel: dev 2 = intid 50 (GSI 18), **dev 3 virtio = intid 51 (GSI 19)**, dev 31 fn 2 y 3 = 51. La fórmula `16 + ((pin-1+slot)&3)` coincide con el `IRQ 11` del PIC de QEMU para dev 2 y 3 (PIRQ C y D); **no** coincide para el dev 31 (QEMU dice `IRQ 10`, ICH9 tiene su propio enrutado; irrelevante por ahora). Tras `init: stage 'virtio' done in 11490 us` no hay más etapas. `info ioapic` no existe en este QEMU 10.0.13 (`unknown command`). **Dos hipótesis sin confirmar:** (a) la etapa siguiente (probablemente partición/montaje de `/data` sobre `vda`) espera una IRQ del virtio-blk que no llega (GSI 19 mal enrutado, IOAPIC enmascarado o polaridad); (b) *keep* se invalidó por un motivo aún desconocido (los BAR del virtio caen dentro de las ventanas, pero `scan.rs` pudo fallar por otro criterio) |
+| 2026-12-09 | **1.7.30 (retomado en un chat nuevo):** el usuario repite `addr2line` (`cpu::wfi`, `cpu.rs:224`) y la ejecución con `pci=nomsi debug`; `info ioapic` sigue siendo `unknown command` (2 veces) | **Sin datos nuevos** respecto a 1.7.28/1.7.29. Se confirma: el kernel está en reposo (`wfi`), no en un bucle; el log termina en `init: stage 'virtio' done in 11490 us`. Plan: (1) saber **si el vector 0x43 (GSI 19 = intid 51) llega alguna vez** con `-d int` (si no llega: enrutado/IOAPIC; si llega: manejador/`irq.rs`); (2) leer `init.rs` (qué etapa sigue a `virtio`) y `scan.rs` completo (por qué *keep* se invalida con un virtio). Comandos en sección 7, A1b |
+| 2026-12-09 | **1.7.31:** el usuario ejecuta A1b-bis (`-d int`, 25 s) y pega `scan.rs` (473 líneas) | **Resultado:** solo `122 v=20` (temporizador de OVMF antes del kernel) y **0 `v=43`**: el virtio-blk no interrumpe nunca (ni llega ninguna otra IRQ al kernel, ni su temporizador `0xE0`). `scan.rs` leído: *keep* solo se invalida en `place()` (l.376: BAR de memoria sin ventana que lo contenga o con `pci==0`) y en `bridge_inner` (l.401, no aplica: no hay puentes) |
+| 2026-12-09 | **1.7.32:** el usuario arranca OVMF con un ESP vacío (shell UEFI) y pega `info pci`; pega también `init.rs` (72 líneas) | **Causa de que *keep* se invalide encontrada:** OVMF asigna el BAR4 del virtio-blk (64 bits, prefetchable) en **`0xc000000000` (768 GiB)**, fuera de la ventana `PCI_MEM64` del DT sintético (`0x8_0000_0000 .. +0x78_0000_0000`, hasta 512 GiB; `boot/efi/src/lib.rs:579`). `Window::contains` falla ⇒ `valid=false` ⇒ modo *assign* ⇒ VGA/e1000e/SATA apagados. **Error mío de PCI-1** (no había BAR de 64 bits en la prueba y la ventana era una suposición). Resto de BAR de OVMF: VGA BAR0 `0x80000000` y BAR2 `0x81086000`; e1000e `0x81060000/0x81040000/0x81080000` + E/S `0x6060`; virtio BAR1 `0x81085000`; SATA BAR5 `0x81084000`. Etapas tras `virtio` (`init.rs`): `partitions`, `display`, `rtc`, `net`, `proc`; el cuelgue está probablemente en `partitions` (lee `vda` y espera IRQ). **Arreglo:** `PCI_MEM64 = (0x8_0000_0000, 0xf5_0000_0000)` (hasta `0xfd_0000_0000`, el hueco PCI del mapa UEFI), decisión 52. Pendiente de probar |
+| 2026-12-09 | **1.7.33:** el usuario aplica el `sed` de `PCI_MEM64` (línea 579 OK, `cargo test -p vibe-efi` verde), ejecuta `cargo xtask x86 --release` y lanza QEMU con `target/maxos/debug/esp` | **Prueba inválida (error de la IA):** el comando de construcción llevaba `--release` y el ESP usado era el de `debug`, con el cargador viejo (DT de 5871 bytes y `CR3 0x1df21000` idénticos a 1.7.29; `resources assigned`). **Regla:** el perfil de `cargo xtask x86` debe coincidir con la carpeta del ESP (`debug` ↔ `target/maxos/debug/esp`, `--release` ↔ `target/maxos/release/esp`). Lectura de `arch/x86_64/apic.rs` e `irq/mod.rs` (sin hallar fallo): `enable()` programa la redirección con vector `0x30+gsi`, destino `dest<<56` y, si `level`, bits 15 y 13 (nivel, activo bajo); **`level` vale 0 (flanco, activo alto) por defecto y solo cambia con `set_trigger`**, así que si el driver virtio no lo llama antes de `enable`, un INTx PCI quedaría mal configurado. `dispatch` avisa con `warn!("unhandled interrupt")` si no hay manejador. Pendiente de repetir la prueba con el ESP correcto |
+| 2026-12-09 | **1.7.34:** el usuario ejecuta `cargo xtask x86` (debug) y QEMU con el ESP `target/maxos/debug/esp` (perfil coincidente), `pci=nomsi debug`, `virtio-blk-pci,disable-legacy=on` (`/tmp/vblk4.log`). Corrige a la IA: la ruta es `kernel/src/drivers/partition.rs`, no `partition/mod.rs`. Sube `pci.rs`, `blk.rs` y `partition.rs` | **Decisión 52 confirmada:** `pci: 7 function(s) on buses 0..255 of pci@e0000000, resources from firmware, MSI: none` (antes `assigned`), `virtio-blk: vda 64 MiB (131072 x 512 B blocks), flush`, INTx: dev 2 = intid 50, dev 3 (virtio) = 51, dev 1f.2 / 1f.3 = 51. **El arranque sigue parado** tras `init: stage 'virtio' done in 12944 us` (DT 5871 bytes, CR3 `0x1df39000` = cargador nuevo). Lectura del código: la primera E/S del virtio-blk ocurre en `partitions` (`find` lee el LBA 1) y `wait` no tiene tiempo límite; hipótesis de IRQ que no llega, **sin confirmar**. Ver sección 5 (hallazgos 1.7.34) y A1d en la sección 7 |
+| 2026-12-09 | **1.7.35:** el usuario ejecuta la traza A1d (`-trace 'ioapic_*' -trace 'virtio_*' -d int -D /tmp/q44.log`, 25 s, ESP `debug`) y el `grep` de `register_intx`/`set_trigger` | **El dispositivo interrumpe y la CPU no recibe nada.** `grep -c "v=43"` = 0. Cola de la traza: `set_status` 1, 3, 11, 15 (handshake completo), 2× `virtio_queue_notify`, `virtio_blk_handle_read sector 1 nsectors 1`, `rw_complete ret 0`, `req_complete status 0`, **`virtio_notify`**. Kick, anillos, DMA y lectura funcionan; QEMU levanta la IRQ. Las 7395 líneas `ioapic_` están en `/tmp/q44.log` (la traza va al fichero de `-D`; `/tmp/vblk5.log` tiene 0) y **aún no se han mirado** (qué pin levanta QEMU, qué redirección programó el kernel). Código: `register_intx` en `pci/irq.rs:56`; `pci/irq.rs:113` `set_trigger(i, Trigger::Edge)` (función sin identificar); `irq/mod.rs:88` y `:110-111` (`set_trigger` hacia `apic`). Ver sección 5 (hallazgos 1.7.35) y A1e en la sección 7 |
+| 2026-12-09 | **1.7.36:** el usuario pega la salida del bloque 1 de A1e (traza `ioapic_*`) y `/tmp/irq_1.txt` (`pci/irq.rs` 1-124, `irq/mod.rs` 50-140, funciones de `apic.rs`). La IA consulta el fuente de QEMU (`lpc_ich9.c`, Debian qemu 10.0.3) | **Causa encontrada.** Pines levantados por QEMU en todo el log: 4 ×5439 (COM1), 0 ×1795 (reloj), 12 ×26, 1 ×26, 8 ×3, **23 ×1, 11 ×1**; los dos últimos aparecen justo tras el último `virtio_notify`. **Los pines 18 y 19 no se levantan nunca.** Redirecciones del kernel: todo se enmascara al inicio (`0x100ff`) y el pin 19 (`regsel 0x36`) acaba en `0xa043` (vector `0x43`, nivel, activo bajo, sin máscara): **el kernel está bien**; el IOAPIC solo espera en un pin donde nadie interrumpe. QEMU (q35) enruta los slots 0-24 a PIRQ E-H: slot 3, INTA → PIRQ H → GSI 23 (y ruta PIC 11, de ahí el pin 11). Ver sección 5 (1.7.36), decisión 53 y A1f |
+| 2026-12-09 | **1.7.37:** el usuario ejecuta el comando de A1f (`sed` de `x86_tree_pci` + `grep`) | Código real leído: `x86_tree_pci(madt, ecam)` en `boot/efi/src/lib.rs:585-691`. Nodo `pci@<base>` solo si hay ECAM **y** IOAPIC; el primer IOAPIC lleva `phandle = 1`, `interrupt-controller`, `#interrupt-cells = 3`. `interrupt-map` = 32 slots × 4 pines, fila `[dev << 11, 0, 0, pin, 1, 0, gsi, 4]` (l. 671); la fórmula errónea está en la **línea 669**; `PIRQ_SLOT_ADDEND` aparece en el comentario de la l. 580 (su definición no salió en el `sed`). Ningún test de `vibe-efi` menciona `gsi` ni `interrupt-map` (el `grep` solo dio líneas de código), así que no hay tabla que ajustar. Se entrega **`apply-1.7.37.py`** (por contenido, tolera CRLF, idempotente, solo `boot/efi/src/lib.rs`): reemplaza la línea 669 por `q35_intx_gsi(dev, pin)`, inserta la función antes de `x86_tree_pci` (y sus `///`), borra la constante `PIRQ_SLOT_ADDEND` y su doc **solo si no tiene otros usos** (si los hay, avisa y no la toca) y añade el módulo `q35_intx_gsi_tests` al final. Probado solo sobre copias sintéticas (LF, CRLF, idempotencia, constante con otro uso) y los valores de la función en Python; **sin `rustc` en el sandbox: no compilado ni ejecutado sobre el fichero real** |
+| 2026-12-09 | **1.7.38:** el usuario ejecuta `apply-1.7.37.py`, `cargo test -p vibe-efi` y `cargo xtask x86`, y arranca QEMU con virtio-blk (`/tmp/vblk6.log`, ESP `debug`, `pci=nomsi debug`, `disable-legacy=on`) | **Parche aplicado y verificado.** El script: `OK: aplicado`, retiró `PIRQ_SLOT_ADDEND`, 47 inserciones y 4 borrados solo en `boot/efi/src/lib.rs`. Tests: `q35_intx_gsi_tests::always_in_ioapic_pin_range ... ok` y `matches_qemu_q35_routing ... ok` (`2 passed`). Compila (`cargo xtask x86`: kernel.bin 1063 KiB, loader 69 KiB). **Arranque completo:** `pci 00:03.0 1af4:1042 ... intx 55 virtio-blk` (intid 55 = GSI 23), `init: stage 'virtio' done in 23840 us`, `partitions` 7417 us, `display` 3875 us, `rtc` 456 us, `net` 9536 us, `proc` 37934 us y **`init: boot complete at 399 ms`**; sin `PANIC` ni `unhandled interrupt`. Confirma la causa de 1.7.36 (GSI de q35) y la decisión 53 para el slot 3. **Sin probar:** MSI-X (decisión 51), otros slots/pines (solo se ha visto dev 3 INTA), virtio-gpu, y la batería de self-tests con el cargador nuevo (no hay razón para que cambie: el parche solo toca el nodo PCI del DT) |
+| 2026-12-09 | **1.7.39:** el usuario ejecuta el paso 2 de A2 (batería completa con el cargador nuevo, sin virtio; `/tmp/post_1738.log`) y el paso 3 (`grep` + `sed -n 150,240p` de `xtask/src/x86.rs`) | **Regresión:** `VIBEOS-TEST: BEGIN 147 tests`, `!!! KERNEL PANIC on cpu0 at kernel/src/test/heap.rs:512:17`, `VIBEOS-TEST: FAIL (panic in test::heap::heap_integrity_checks_catch_bad_frees)`, `VIBEOS-PANIC`. El `grep ... | tail -5` **no muestra el mensaje del pánico** (la línea con `assertion`/`panicked` no coincide con el filtro), así que la causa es **desconocida**; no se sabe si es determinista, si depende del cargador nuevo (el parche 1.7.37 solo toca el nodo PCI del DT y el `PCI_MEM64`) o si el test es frágil (los 147 pasaban 3/3 en 1.7.20 y 1/1 en 1.7.19). El nombre sugiere que el test provoca *a propósito* un `free` inválido y espera que el heap lo detecte: puede ser un `should_panic` mal capturado, un cambio de disposición de memoria (el DT cambió de tamaño) o el estado heredado de tests anteriores. **`xtask/src/x86.rs` (leído, líneas 14-225):** `build()` (hasta la l.178) arma el ESP (`EFI/BOOT/BOOTX64.EFI`, `maxos/kernel.bin`, `maxos/cmdline.txt` con `--append`, y `maxos/system.img` si hay `--system`) y lo recrea cada vez; `run()` (l.180-212) busca OVMF (`--ovmf`, `MAXOS_OVMF` o `DEFAULT_OVMF`) y lanza `qemu-system-x86_64 -machine q35 -nographic -no-reboot -m <mem> -smp <smp> -bios <ovmf> -drive format=raw,file=fat:rw:<esp>` más `-cpu` opcional; opciones: `--run --append --mem (>=64, 512) --cpu --smp (1) --ovmf --system`. **No hay forma de pasar `-device`/`-drive`.** Falta ver `Opts` y `parse` (líneas 20-110) para escribir el parche de `--qemu` sin adivinar la estructura |
+| 2026-12-09 | **1.7.40:** el usuario pega `git status`/`log`, el pánico completo de `/tmp/post_1738.log`, `heap.rs` 470-530, `xtask/src/x86.rs` 20-110 y el bucle de 3 ejecuciones del grupo `test=test::heap` | **Estado del repo:** solo `boot/efi/src/lib.rs` modificado (= el parche 1.7.37 sin commitear); el último commit es `32258c6` (PCI-1). **El commit del hito 1.7.38 sigue pendiente.** **Pánico de la batería:** `heap.rs:512:17`, mensaje `a free of the slab's first free object not caught`; antes habían pasado ok los tests anteriores del heap, con avisos `irqwatch: IRQs masked for 4496 us from kernel/src/mm/heap.rs:483` y `1630 us ... heap.rs:752`; `grep -c "\.\.\. ok"` dio 5 (el log solo conserva la cola; no es un recuento fiable). **Código del test (leído):** tras `dealloc(a)` comprueba que `a` es el primero de la caché del CPU, hace `drain_this_cpu()` y espera que `a` sea el **primer objeto libre de su slab** (`b` mantiene vivo el slab); falla si entre ese `drain` y la comprobación otro objeto de 32 B se liberó en el mismo slab (o si el `drain` no deja `a` en la cabeza). **Medida:** `test=test::heap` en aislado, 3 ejecuciones: **#1 FAIL con otro pánico** (`kernel/src/sync/irqwatch.rs:165:9`, test `heap_survivors_stay_together`), **#2 y #3 `PASS (13/13)`** (5869 y 5576 ms). Es decir, el grupo no es determinista ni falla siempre por el mismo motivo; ambos fallos sugieren **dependencia del tiempo** (IRQs enmascaradas largo rato bajo TCG, o un hilo que se cuela entre dos líneas del test), no un error de lógica del heap, **pero sin confirmar**: falta leer `irqwatch.rs` y `drain_this_cpu`/`check_free`. **Sospecha de regresión por el cargador nuevo:** las baterías de 1.7.19/1.7.20 (4 de 4) pasaban y ahora hay 1 fallo en 1 batería + 1 en 3 aisladas; el cambio sin commitear solo toca los GSI del `interrupt-map` (e1000e dev 2 y SATA dev 31 pasan de GSI 18/19 a otros), así que podría haber IRQs de nivel sin atender; se mide con A/B en la sección 7. **`xtask`:** `Opts` (l.41-51) y `parse` (l.53-95) leídos; se entrega **`apply-1.7.40.py`**: añade `qemu: Vec<String>`, la opción `--qemu "ARGS"` (repetible; se parte por espacios, sin comillas internas), la línea de ayuda y `cmd.args(&o.qemu)` antes del `eprintln!` de `run()`. Por contenido, tolera CRLF, idempotente; probado con una copia sintética (LF, CRLF e idempotencia); **no compilado** (sin `rustc` en el sandbox) |
+| 2026-12-09 | **1.7.41:** el usuario ejecuta el A/B (`run5`, 5 baterías por variante), las lecturas de `irqwatch.rs`/`heap.rs` y aplica `apply-1.7.40.py` | **A/B:** con 1.7.37 (nuevo) **5/5 FAIL** (`periodic_sleeper_not_delayed_by_spinners` ×2, `pinned_threads_never_move`, `heap_survivors_stay_together`, `spare_arena_returns_before_user_memory_fails`); con el cargador commiteado (viejo) **5/5 FAIL** (`timers_fire_on_time_for_moving_threads`, `kernel_memory_works_without_large_free_blocks`, `periodic_sleeper_not_delayed_by_spinners`, `heap_survivors_stay_together`, `time::timers_fire_in_order`). **Conclusión: no es una regresión del cargador** (el parche 1.7.37 solo toca el nodo PCI; los dos fallan igual). Ya no es el ~25 % intermitente de 1.7.20: ahora falla **todo** y siempre en un test distinto, todos sensibles al tiempo (planificador, temporizadores, heap con tiempos). `git stash pop` limpio: `boot/efi/src/lib.rs` sigue modificado. **Pánico de `heap_1.log` explicado:** `irqwatch::record` (`irqwatch.rs:148-175`) hace `panic!` si una sección con IRQs enmascaradas supera `BOUND_NS` (aquí 15 ms) y se arma con `arm(bound_ns)`: `IRQs masked for 106668 us from kernel/src/mm/frame.rs:89 (bound 15000 us)`, con avisos previos de 1,6 y 8,6 ms en el mismo punto. Una sección corta de `frame.rs:89` no dura 107 ms: **es la vCPU de QEMU (TCG) sin ejecutarse** porque el anfitrión (WSL/Windows) la dejó parada. `grep -c "unhandled interrupt"` = 0 en los tres logs (no hay IRQs sin atender). **`heap.rs` leído:** `drain_this_cpu` (l.696-713) vacía los *magazines* de la CPU en `SLABS[c]` con IRQs enmascaradas; `check_free` (l.740-754) comprueba la caché de la CPU y luego `put_verdict` en la slab bajo `SLABS[c].lock()`. El fallo `heap.rs:512` queda **sin explicar por el código**, pero con la causa del anfitrión es coherente con una preempción/retraso entre `drain` y la comprobación; no se toca el heap. **`xtask --qemu`:** `python3 ~/apply-1.7.40.py` → `OK: aplicado`, `xtask/src/x86.rs` +5 líneas, `cargo xtask x86 --help` muestra la opción y compila (`kernel.bin 1063 KiB, loader 69 KiB`). Falta usarla de verdad con `-device` (queda para A3); detalle estético: la línea de ayuda de `--qemu` tiene un espacio menos de alineación |
 
 ## 7. Siguiente paso (actualizar siempre)
 
-**A. Commit del hito 1.7** (si aún no se hizo; el documento actualizado va en el mismo commit):
+**A. Commit del hito 1.7** (sustituido por A2.1, que incluye este commit; si aún no se hizo; el documento actualizado va en el mismo commit):
 
 ```
 cd ~/vibeOS
@@ -567,34 +618,198 @@ git add -A && git commit -m "x86: self-tests 147/147 (framebuffer UNCACHED, kick
 git log --oneline | head -3
 ```
 
-**A1. Fase 3, PCI para virtio (EN CURSO; decisión 50).** Falta leer lo que decide cómo se escriben las `ranges` (solo lectura, a `/tmp/pci_4.txt`):
+**A2. (1.7.41) AHORA ESTO.** Tres bloques. El A/B ya descartó el cargador: ahora hay que mirar **el anfitrión** (WSL/Windows).
 
-**A1b. (1.7.24) Lecturas que faltan antes de escribir PCI-1** (`/tmp/pci_5.txt`): cuerpo de `x86_tree`, definición de `reg`, el sitio donde `main.rs` llama a `x86_tree` y construye el comando de QEMU en `xtask/src/x86.rs`; además `info pci` (y las líneas `pci-hole`/`mmcfg` de `info mtree`) desde el monitor de QEMU (`Ctrl-A C`) para fijar las ventanas de `ranges` con datos reales y no con suposiciones. Las ventanas deben cubrir todos los BAR que deja OVMF (incluido el VGA) o se pierde el framebuffer.
-
-**A1c. (1.7.26) Probar INTx con un virtio-blk, sin tocar `xtask`** (el ESP ya está generado en `target/maxos/debug/esp` tras `cargo xtask x86`; se lanza QEMU a mano):
+Bloque 1: ¿qué más consume CPU? (procesos QEMU huérfanos de las pruebas con `timeout`, otro WSL, antivirus, etc.). Solo lectura:
 
 ```
 cd ~/vibeOS
-truncate -s 64M /tmp/d.img
-printf "pci=nomsi" > target/maxos/debug/esp/maxos/cmdline.txt
-qemu-system-x86_64 -machine q35 -nographic -no-reboot -m 512 -smp 1 -bios /usr/share/ovmf/OVMF.fd -drive format=raw,file=fat:rw:target/maxos/debug/esp -drive if=none,id=d0,format=raw,file=/tmp/d.img -device virtio-blk-pci,drive=d0,disable-legacy=on 2>&1 | tee /tmp/vblk.log
+pgrep -a qemu | cut -c1-120
+uptime; nproc; free -m | head -2
+ps -eo pid,pcpu,etime,comm --sort=-pcpu | head -8
+ls -l /dev/kvm 2>&1
 ```
 
-Meta: `virtio: 1 device(s) probed` y que el kernel lea/escriba el disco (INTx por IOAPIC). Si falla con `VirtioError::Irq`, mirar el GSI (`PIRQ_SLOT_ADDEND`). Si la línea `-drive` del ESP difiere de la de `xtask/src/x86.rs:198`, copiar la de allí. Después: añadir `--qemu` a `xtask x86` (pendiente de leer 40-125 y 185-210).
+Bloque 2: si hay `qemu-system-x86_64` huérfanos, matarlos y repetir tres baterías (si no los hay, repetirlas igualmente tras cerrar otras aplicaciones pesadas de Windows):
+
+```
+pkill -f qemu-system-x86_64; sleep 2
+for i in 1 2 3; do cargo xtask x86 --selftest --append "test" --run 2>&1 | tee /tmp/h_$i.log | grep -E "VIBEOS-TEST: (PASS|FAIL)|KERNEL PANIC" | tr '\n' ' '; echo; done
+```
+
+Lectura: si vuelven a pasar (147/147), la causa era el anfitrión y se anota la regla «antes de cada batería: sin QEMU huérfanos» (decisión 54). Si siguen fallando todas, pegar el bloque 1 y el tiempo `PASS ... in N ms` de cualquier ejecución: se mirará la configuración de WSL (`.wslconfig`: núcleos y memoria; se puede dar `-smp`/prioridad) y si el reloj TCG del invitado se desboca.
+
+Bloque 3: commit del hito (incluye el parche de GSI 1.7.37, `xtask --qemu` y este documento); se puede hacer ya, el A/B demostró que no es la causa de los fallos:
+
+```
+cd ~/vibeOS
+cp <ruta>/MaxOS_PROYECTO.md ~/vibeOS/
+git add -A && git commit -m "x86: GSI de INTx de q35 (virtio-blk por INTx), xtask --qemu"
+git log --oneline | head -3
+```
+
+Después: A3 (`--qemu "-device virtio-gpu-pci ..."` + teclado + ratón para llegar al escritorio).
+
+**A2-previo (1.7.38; superado por la A2 de 1.7.41: el paso 2 falló por el anfitrión, el paso 1 (commit) está en el bloque 3 y el paso 3 (`--qemu`) ya está hecho).** Tres pasos pequeños, en este orden.
+
+1. **Commit del hito** (el documento actualizado va dentro):
+
+```
+cd ~/vibeOS
+cp <ruta>/MaxOS_PROYECTO.md ~/vibeOS/
+git add -A && git commit -m "x86: PCI-1 (nodo pci@ en el DT), GSI de INTx de q35, ventana mem64 ampliada, virtio-blk por INTx"
+git log --oneline | head -3
+```
+
+2. **Regresión:** batería completa con el cargador nuevo (sin virtio; debe seguir `PASS (147/147)`; `second_woken` puede fallar, es intermitente, decisión 44):
+
+```
+cd ~/vibeOS
+cargo xtask x86 --selftest --append "test" --run 2>&1 | tee /tmp/post_1738.log | grep -E "VIBEOS-TEST|PANIC|FAIL" | tail -5
+```
+
+3. **Leer cómo `xtask` lanza QEMU** para añadir `--qemu "<args>"` (solo lectura; pegar la salida). Hoy no hay forma de pasar `-device`/`-drive`, y las pruebas con virtio se hacen a mano:
+
+```
+cd ~/vibeOS
+grep -n "qemu\|Command\|\.arg\|--smp\|--mem\|--append\|--run" xtask/src/x86.rs | head -60
+sed -n 150,240p xtask/src/x86.rs | nl -ba -v 150
+```
+
+Con eso la IA entrega un parche pequeño de `xtask/src/x86.rs`. Después, **A3:** `virtio-gpu-pci` + `virtio-keyboard-pci` + `virtio-mouse-pci` (o `usb-kbd`) para llegar al escritorio en QEMU x86_64 (meta de la Fase 3). Probable bloqueo previo: sin MSI-X (PCI-2) cada dispositivo comparte los 4 GSI de INTx; el driver admite líneas compartidas (hasta 8 manejadores).
+
+**A1. Fase 3, PCI para virtio (✅ INTx CERRADO en 1.7.38; decisión 50).** Quedan MSI-X (PCI-2, decisión 51, opcional) y el enrutado fuera de q35 (E).
+
+**A1f. (1.7.37; ✅ HECHO y verificado en 1.7.38; se conserva por referencia): aplicar el parche del GSI de INTx y probar.** El script cambia solo `boot/efi/src/lib.rs` (ver registro 1.7.37). Copiar `apply-1.7.37.py` a `~` y ejecutar:
+
+```
+cd ~/vibeOS
+python3 ~/apply-1.7.37.py
+git diff --stat
+grep -n "q35_intx_gsi\|PIRQ_SLOT_ADDEND" boot/efi/src/lib.rs
+```
+
+Esperado: `OK: aplicado ...`, 1 archivo cambiado y `q35_intx_gsi` en la definición, en la fila del mapa y en los tests. Si imprime `ERROR`, pegar las líneas que muestra. Si avisa de que `PIRQ_SLOT_ADDEND` sigue con usos, pegar el `grep`. Revertir: `git checkout boot/efi/src/lib.rs`. Prueba de aceptación (recordar: `cargo xtask x86` en debug ↔ ESP `target/maxos/debug/esp`):
+
+```
+cd ~/vibeOS
+cargo test -p vibe-efi 2>&1 | tail -3
+cargo xtask x86 2>&1 | tail -3
+[ -f /tmp/d.img ] || truncate -s 64M /tmp/d.img
+printf "pci=nomsi debug" > target/maxos/debug/esp/maxos/cmdline.txt
+timeout 40 qemu-system-x86_64 -machine q35 -nographic -no-reboot -m 512 -smp 1 \
+  -bios /usr/share/ovmf/OVMF.fd \
+  -drive format=raw,file=fat:rw:target/maxos/debug/esp \
+  -drive if=none,id=d0,format=raw,file=/tmp/d.img \
+  -device virtio-blk-pci,drive=d0,disable-legacy=on > /tmp/vblk6.log 2>&1
+grep -E "virtio-blk|partition|stage|boot complete|PANIC" /tmp/vblk6.log | tail -15
+```
+
+Esperado: tras `stage 'virtio'` siguen `partitions`, `display`, ... y `init: boot complete`. Si aun así se cuelga: repetir la traza A1d (`-trace 'ioapic_*' -d int -D`) y comprobar que ahora se levanta el pin 23 **y** llega `v=47`; si el pin 23 se levanta y no llega, mirar la redirección `regsel 0x3e/0x3f` y el LAPIC.
+
+
+**A1e. (1.7.35; ✅ HECHO en 1.7.36, resultado en la sección 5; se conserva por referencia): leer lo que ya registró la traza (no hace falta relanzar QEMU mientras `/tmp/q44.log` exista; mismo WSL) y leer el código de la IRQ.** Dos bloques.
+
+Bloque 1, la traza (salida corta, se pega directa):
+
+```
+cd ~/vibeOS
+L=/tmp/q44.log
+N=$(grep -n "virtio_notify " $L | tail -1 | cut -d: -f1); echo "último virtio_notify: línea $N de $(wc -l < $L)"
+echo "=== tras el último virtio_notify"
+sed -n "${N},\$p" $L | grep -E "ioapic_|virtio_| v=" | head -30
+echo "=== nombres de eventos ioapic (cuántos de cada)"
+grep -oE "ioapic_[a-z_]+" $L | sort | uniq -c | sort -rn
+echo "=== pines levantados por QEMU (ioapic_set_irq)"
+grep "ioapic_set_irq" $L | sed 's/level.*//' | sort | uniq -c | sort -rn | head
+echo "=== redirecciones escritas: pines 18, 19 y COM1 (regsel 0x34-0x37, 0x18-0x19)"
+grep -E "ioapic_mem_write.*regsel: 0x(34|35|36|37|18|19) " $L | tail -20
+```
+
+Lectura: **(1)** `ioapic_set_irq vector: 19 level: 1` tras `virtio_notify` y la redirección `0x36` con el bit 16 puesto (`val 0x1xxxx`) o sin escribir ⇒ el kernel no desenmascara el pin 19 (mirar `register_intx`/`enable`). **(2)** `ioapic_set_irq vector: 18` (u otro pin) ⇒ el enrutado PIRQ→GSI de q35 no es el de la fórmula `16 + ((pin-1+slot)&3)` (decisión de PCI-1). **(3)** Ningún `ioapic_set_irq` tras `virtio_notify` ⇒ QEMU no levanta la línea: sospechar el bit 10 de COMMAND (INTx Disable) del virtio; siguiente prueba: traza `-trace 'pci_*'` o leer COMMAND por ECAM. **(4)** Pin y redirección correctos (vector `0x43`, sin máscara) pero sin `v=43` ⇒ mirar el LAPIC (destino, TPR, SVR). Si los nombres de evento no son los esperados, la línea de `uniq -c` los muestra y se ajusta el `grep`.
+
+Bloque 2, el código (a fichero; pegar `cat /tmp/irq_1.txt`):
 
 ```
 cd ~/vibeOS
 {
-echo "=== scan.rs completo"; cat -n kernel/src/drivers/pci/scan.rs
-echo "=== pci/mod.rs 100-240"; sed -n '100,240p' kernel/src/drivers/pci/mod.rs
-echo "=== lib.rs: reg y push_hex"; grep -n -A8 "fn reg(\|fn push_hex(" boot/efi/src/lib.rs
-echo "=== lib.rs: EcamRange"; sed -n '436,452p' boot/efi/src/lib.rs
-echo "=== xtask x86: opciones"; grep -n '"--' xtask/src/x86.rs | head -40
-} > /tmp/pci_4.txt
-wc -l /tmp/pci_4.txt
+echo "=== pci/irq.rs (1-140)"; cat -n kernel/src/drivers/pci/irq.rs | sed -n '1,140p'
+echo "=== irq/mod.rs (50-140)"; cat -n kernel/src/irq/mod.rs | sed -n '50,140p'
+echo "=== apic.rs: IOAPIC"; grep -n "fn enable\|fn disable\|fn set_trigger\|fn pin\|fn vector_for\|fn intid_for_vector\|fn redir\|fn write_redir\|fn ioapic" kernel/src/arch/x86_64/apic.rs | head -40
+} > /tmp/irq_1.txt
+wc -l /tmp/irq_1.txt
 ```
 
-Con eso se escribe **PCI-1 (INTx)**: `x86_tree(madt, ecam)` emite `pci@<base>` (`compatible = pci-host-ecam-generic`, `reg`, `bus-range`, `#address-cells=3`, `#size-cells=2`, `ranges`, `interrupt-map-mask`, `interrupt-map`) y el `maxos,ioapic` gana `phandle`, `interrupt-controller`, `#interrupt-cells=3` (`#address-cells` ausente = 0). Meta: `virtio: N device(s) probed` con N > 0 con `--append "pci=nomsi"` y un virtio-pci en QEMU (hay que averiguar cómo pasar `-device` extra a `cargo xtask x86`). **Supuestos a verificar:** (1) GSI INTx de q35 = 16 + ((pin-1 + ranura-1) mod 4); (2) dónde están las ventanas de BAR de OVMF (no se adivinan: se leen del log/BAR reales o de `scan.rs`).
+Preguntas que debe contestar el bloque 2: ¿`register_intx` llama a `irq::register` (con `spec.trigger`) y luego a `irq::enable(intid)`? ¿Qué función contiene la línea 113 (`Edge`)? ¿`apic::enable` escribe `0x10 + 2*pin` con el vector `0x30 + gsi` y desenmascara? ¿Qué devuelve `pin(intid)` para el intid 51?
+
+**A1d. (1.7.34; ✅ HECHO en 1.7.35: resultado en la sección 5) traza de QEMU para ver dónde se corta la cadena kick → dispositivo → IRQ.** Se conserva por referencia. Resultado: hay `virtio_notify` y 0 `v=43`, o sea "con `virtio_notify` pero sin `v=43`" de la lectura de abajo. El ESP `debug` ya lleva el cargador nuevo (recuerda: `cargo xtask x86` sin `--release` ↔ `target/maxos/debug/esp`).
+
+```
+cd ~/vibeOS
+printf "pci=nomsi debug" > target/maxos/debug/esp/maxos/cmdline.txt
+timeout 25 qemu-system-x86_64 -machine q35 -nographic -no-reboot -m 512 -smp 1 \
+  -bios /usr/share/ovmf/OVMF.fd \
+  -drive format=raw,file=fat:rw:target/maxos/debug/esp \
+  -drive if=none,id=d0,format=raw,file=/tmp/d.img \
+  -device virtio-blk-pci,drive=d0,disable-legacy=on \
+  -trace 'ioapic_*' -trace 'virtio_*' -d int -D /tmp/q44.log > /tmp/vblk5.log 2>&1
+grep -c "v=43" /tmp/q44.log
+grep -hE "virtio_(queue_notify|notify|set_status|blk)" /tmp/q44.log /tmp/vblk5.log | tail -30
+grep -hcE "ioapic_" /tmp/q44.log /tmp/vblk5.log
+```
+
+Lectura: sin `virtio_queue_notify` tras el último `virtio_set_status` ⇒ el kick no llega (región de notificación / offset); con notify pero sin `virtio_blk_*` ⇒ el dispositivo no ve la petición (anillos/direcciones); con `virtio_notify` pero sin `v=43` ⇒ el IOAPIC no entrega (redirección, nivel/flanco, máscara); con `v=43` ⇒ llega y falla el manejador. Si QEMU protesta por `-trace`, pegar el mensaje: se cambia el método. En paralelo, leer `pci::register_intx` y `virtio/queue.rs` (`grep -n "fn register_intx\|set_trigger" -r kernel/src/drivers/pci kernel/src/irq`).
+
+**A1b. (1.7.29) El virtio-blk aparece pero el arranque se detiene.** Dos preguntas, en este orden:
+
+1. ¿Qué etapa viene tras `virtio` y por qué espera? Lectura (solo lectura, a `/tmp/boot_1.txt`):
+
+```
+cd ~/vibeOS
+{
+echo "=== init.rs"; cat -n kernel/src/init.rs
+echo "=== block/partition"; ls kernel/src/drivers/block kernel/src/drivers/partition.rs
+echo "=== virtio/blk irq/wait"; grep -n "irq\|wait\|complete\|notify\|register" kernel/src/drivers/virtio/pci.rs | head -60
+echo "=== scan.rs invalidacion"; grep -n "valid\|fail" kernel/src/drivers/pci/scan.rs | head -50
+} > /tmp/boot_1.txt
+wc -l /tmp/boot_1.txt
+```
+
+2. ¿Por qué se invalida *keep* con un virtio? Hay que ver qué criterio de `scan.rs` falla (BAR de 64 bits con `pci == 0`, puente, ventana...). Si tras leer no se ve, se añade un `debug!` temporal en `scan.rs` que imprima el motivo.
+
+**A1b-ter. (1.7.32; ✅ HECHO y confirmado en 1.7.34) ampliar `PCI_MEM64`.** (Se conserva por referencia; el cuelgue persiste, así que sigue A1d.)
+
+```
+cd ~/vibeOS
+sed -i '579s/.*/const PCI_MEM64: (u64, u64) = (0x8_0000_0000, 0xf5_0000_0000);/' boot/efi/src/lib.rs
+sed -n '578,579p' boot/efi/src/lib.rs
+cargo test -p vibe-efi 2>&1 | tail -3
+printf "pci=nomsi debug" > target/maxos/debug/esp/maxos/cmdline.txt
+cargo xtask x86 --run   # (con el virtio: ver A1b-bis para los -device; hoy xtask no admite -device, usar el comando qemu a mano tras `cargo xtask x86`)
+```
+
+Esperado: `pci: 7 function(s) ... resources from firmware` (no `assigned`) y VGA/e1000e/SATA siguen mapeados. Si además el arranque llega a `boot complete`, el cuelgue era `partitions` por culpa del *assign*; si sigue colgado, es la IRQ (0 `v=43`, ver 1.7.31) y se investiga `apic.rs`/`irq.rs`/redirección del IOAPIC.
+
+**A1b-bis. (1.7.30) Primero esto, es corto y decide la hipótesis (a):** ¿llega alguna vez la interrupción del virtio-blk? Su vector debería ser `0x43` (GSI 19 = `0x30+19`).
+
+```
+cd ~/vibeOS
+printf "pci=nomsi debug" > target/maxos/debug/esp/maxos/cmdline.txt
+timeout 25 qemu-system-x86_64 -machine q35 -nographic -no-reboot -m 512 -smp 1 \
+  -bios /usr/share/ovmf/OVMF.fd \
+  -drive format=raw,file=fat:rw:target/maxos/debug/esp \
+  -drive if=none,id=d0,format=raw,file=/tmp/d.img \
+  -device virtio-blk-pci,drive=d0,disable-legacy=on \
+  -d int -D /tmp/q43.log > /tmp/vblk3.log 2>&1
+grep -o "v=[0-9a-f][0-9a-f]" /tmp/q43.log | sort | uniq -c | sort -rn | head
+grep -c "v=43" /tmp/q43.log
+```
+
+Lectura: sin `v=43` ⇒ la IRQ no se entrega (redirección del IOAPIC, GSI mal calculado, polaridad/disparo); con `v=43` ⇒ llega pero el manejador/`irq.rs` no despierta a quien espera. Después se pega `/tmp/boot_1.txt` (comando de arriba) y `cat -n kernel/src/drivers/pci/scan.rs > /tmp/scan_full.txt`.
+
+**Diagnóstico en caliente (opcional):** en el monitor de QEMU (`Ctrl-A C`) `info irq` (contadores de interrupciones) y `info pic`; `info ioapic` no existe en este QEMU. `addr2line -f -C -e target/x86_64-unknown-none/debug/vibe-kernel <RIP>` resuelve el RIP.
+
+**A1c. (hecho, 1.7.27-1.7.29)** Prueba del virtio-blk con INTx lanzada a mano; ver las filas del registro.
 
 **A0. `second_woken` (intermitente, 2 de 10).** Sin bloquear ahora. Si reaparece: ver nota F y el punto D; no relajar la cota (decisión 43).
 
@@ -623,7 +838,10 @@ Con eso se escribe **PCI-1 (INTx)**: `x86_tree(madt, ecam)` emite `pci@<base>` (
 - ℹ️ `xtask build/image/run/test` siguen siendo arm64; `cargo xtask x86` es el flujo nuevo (ESP como directorio `fat:rw:`).
 - ℹ️ `efi.rs` conserva `DTB_TABLE_GUID` sin uso (aviso inofensivo). `libs/fdt/src/tests.rs`, `xtask/src/qemu.rs`, `xtask/src/e2e_desktop.rs` aún mencionan PL011 (cosmético).
 - ℹ️ El Debian del usuario **tiene `python3` desde 2026-12-09** (antes no). `git config --global core.pager cat` evita que `git diff` abra `less`. Abrir siempre **la misma sesión de WSL** (`/tmp` es distinto entre sesiones).
+- ℹ️ Rutas: la lógica de particiones es `kernel/src/drivers/partition.rs` (un archivo; **no** existe `partition/mod.rs`). El perfil de `cargo xtask x86` debe coincidir con la carpeta del ESP (`debug` ↔ `target/maxos/debug/esp`; `--release` ↔ `target/maxos/release/esp`).
 - ℹ️ Diagnóstico: monitor de QEMU (`Ctrl-A C`) y `-d int,cpu_reset -D /tmp/q.log` a mano. `Ctrl-A X` cierra QEMU.
+- ℹ️ `-trace 'evento_*'` de QEMU escribe en el fichero de `-D` (junto con `-d int`), no en stderr; si se redirige `2>` el fichero queda vacío. Eventos útiles: `ioapic_set_irq`, `ioapic_mem_write` (`regsel` = `0x10 + 2*pin`; bit 16 de la entrada baja = enmascarada), `virtio_queue_notify`, `virtio_notify`.
+- 📝 **Propuesta (sin decidir ni aplicar):** poner tiempo límite al `wait` de `virtio/queue.rs` (p. ej. 1-2 s) con un `warn!` que indique cola, vector y estado ISR, para que una IRQ perdida no deje el arranque colgado y mudo. Útil también en hardware real y en VirtualBox. Sigue pendiente de decidir (este cuelgue silencioso es justo el caso que habría evitado).
 
 ## 8. Plan por fases (QEMU x86_64 primero, VirtualBox al final)
 
@@ -759,6 +977,11 @@ Siempre: un commit por hito, y `cargo xtask test` verde antes de seguir.
 
 51. **MSI-X en x86 (plan, PCI-2; sin implementar):** se reutiliza el flujo `enable_msix`/`register_msi` con intids de la zona GSI sin pin de IOAPIC, y se cambia solo lo específico de GICv2m (descriptor del marco y dato de la entrada de la tabla = vector). Se decidirá al terminar PCI-1.
 
+52. **Ventana `mem64` del DT sintético ampliada a `0x8_0000_0000 .. 0xfd_0000_0000`** (1.7.32, tomada por la IA; revisable): OVMF coloca los BAR de 64 bits en `0xc000000000` y la ventana anterior (512 GiB) los dejaba fuera, invalidando el modo *keep*. El límite superior es el inicio del hueco PCI que UEFI marca `RESERVED` (`0xfd00000000`). Para VirtualBox/hardware real habrá que leer las ventanas de ACPI (`_CRS` del host bridge) en vez de fijarlas. **Confirmada en 1.7.34:** con la ventana ampliada el modo *keep* se mantiene con un virtio-blk (`resources from firmware`).
+
+53. **El GSI de INTx de q35 sale de la regla del ICH9, no de la fórmula de PCI-1** (1.7.36, tomada por la IA; revisable): para slots 0-24, GSI = `20 + ((slot + pin_A0) & 3)`; slot 30: `20 + pin_A0`; slots 25-29 y 31: `16 + pin_A0` (esta última rama por confirmar). Fuente: `hw/isa/lpc_ich9.c` de QEMU. Es una tabla **solo para q35** hasta que se interprete el `_PRT` de ACPI (VirtualBox y hardware real). Corrige la fórmula del nodo `pci@` de la decisión 50. Implementada en 1.7.37 como `q35_intx_gsi`; `PIRQ_SLOT_ADDEND` se retira. **Confirmada en 1.7.38** para el slot 3 (virtio-blk, GSI 23, arranque completo); el resto de slots/pines sigue sin probar.
+54. **Un fallo de tiempo no se atribuye al código sin comprobar antes el anfitrión** (1.7.41, tomada por la IA; revisable): bajo TCG en WSL, un parón de la vCPU (p. ej. `irqwatch` con 107 ms) o procesos QEMU huérfanos hacen fallar cualquier test sensible al tiempo. Antes de perseguir un test, se mide el anfitrión (`pgrep qemu`, `uptime`, `ps`), se matan los QEMU sobrantes y se repite; el A/B del cargador (1.7.41) es el patrón para descartar regresiones: misma batería ×5 con y sin el cambio.
+
 ## 10. Preguntas abiertas
 
 - ¿Se mantiene la regla de "cero crates de terceros" y "Rust estable"? (por defecto, sí)
@@ -774,6 +997,9 @@ Siempre: un commit por hito, y `cargo xtask test` verde antes de seguir.
 - ~~¿Por qué falla `framebuffer_vmo_memory_types` en x86_64?~~ Resuelto en 1.7.15: el test suponía un framebuffer en RAM (decisión 45).
 - ~~¿Por qué falla `console::tests::a_late_transmit_interrupt_does_not_stop_output` en x86_64?~~ Resuelto en 1.7.16 (kick sin flanco; `fix-1.7.16.patch`, probado).
 - ¿Por qué `second_woken` falla ~1 de cada 4 en batería completa y nunca en aislado? (hipótesis: margen estrecho B/P + retraso del temporizador/carga del anfitrión; sin confirmar)
+- ~~¿Por qué se detiene el arranque tras la etapa `virtio` con un virtio-blk por INTx?~~ Causa hallada en 1.7.36: el DT declara el GSI 19 y QEMU q35 levanta el 23 (slot 3, PIRQ H); arreglado y confirmado en 1.7.38 (`q35_intx_gsi`, arranque completo).~~
+- ¿Por qué fallan ahora las baterías completas 10 de 10, cada vez en un test de tiempo distinto (heap, planificador, temporizadores)? El A/B de 1.7.41 descarta el cargador; sospecha: anfitrión sobrecargado o QEMU huérfanos (decisión 54), sin confirmar.
+- ¿Cómo se obtendrá el enrutado INTx en VirtualBox y en hardware real? (`_PRT` de ACPI: intérprete mínimo de AML o tabla por chipset; Fase 4)
 
 ## 11. Plantilla para retomar con otra IA
 

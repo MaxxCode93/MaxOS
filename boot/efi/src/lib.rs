@@ -576,9 +576,21 @@ fn cells(v: &[u32]) -> Vec<u8> {
 /// outside, the kernel renumbers everything and moves the VGA BAR that holds the GOP
 /// framebuffer. Wide on purpose; values from OVMF q35 (to be checked with `info pci`).
 const PCI_MEM32: (u64, u64) = (0x8000_0000, 0xfc00_0000 - 0x8000_0000);
-const PCI_MEM64: (u64, u64) = (0x8_0000_0000, 0x78_0000_0000);
-/// INTx routing on q35: GSI = 16 + ((pin - 1 + slot + PIRQ_SLOT_ADDEND) mod 4). UNVERIFIED.
-const PIRQ_SLOT_ADDEND: u32 = 0;
+const PCI_MEM64: (u64, u64) = (0x8_0000_0000, 0xf5_0000_0000);
+
+/// INTx routing on QEMU q35 (ICH9 LPC, `hw/isa/lpc_ich9.c`), as GSI of the IOAPIC.
+/// `pin` is 1..=4 (INTA..INTD). Slots 0-24 use PIRQ E-H: GSI = 20 + ((slot + pin0) & 3).
+/// Slot 30 (DMI-PCI bridge): 20 + pin0. Slots 25-29 and 31 use the chip's D25IR..D31IR
+/// registers (default INTx -> PIRQ x): 16 + pin0 (UNVERIFIED in the QEMU source).
+/// q35 only: other chipsets (VirtualBox, real hardware) need the ACPI `_PRT`.
+fn q35_intx_gsi(dev: u32, pin: u32) -> u32 {
+    let p = pin - 1;
+    match dev {
+        0..=24 => 20 + ((dev + p) & 3),
+        30 => 20 + p,
+        _ => 16 + p,
+    }
+}
 
 /// [`x86_tree`] plus a `pci-host-ecam-generic` node for the first MCFG range (INTx only,
 /// parent of the interrupt map = the first IOAPIC, GSI + 32 numbering of decision 14).
@@ -666,7 +678,7 @@ pub fn x86_tree_pci(madt: Option<&acpi::Madt>, ecam: &[acpi::EcamRange]) -> Tree
         let mut map = Vec::new();
         for dev in 0..32u32 {
             for pin in 1..=4u32 {
-                let gsi = 16 + ((pin - 1 + dev + PIRQ_SLOT_ADDEND) & 3);
+                let gsi = q35_intx_gsi(dev, pin);
                 // child unit address (3) + pin (1) + parent phandle (1) + parent specifier (3)
                 map.extend(cells(&[dev << 11, 0, 0, pin, 1, 0, gsi, 4]));
             }
@@ -688,4 +700,35 @@ pub fn x86_tree_pci(madt: Option<&acpi::Madt>, ecam: &[acpi::EcamRange]) -> Tree
     }
     t.ensure("/chosen").set_str("stdout-path", "/serial@3f8");
     t
+}
+
+#[cfg(test)]
+mod q35_intx_gsi_tests {
+    use super::q35_intx_gsi;
+
+    #[test]
+    fn matches_qemu_q35_routing() {
+        // Observed with QEMU 10.0 (virtio-blk at 00:03.0 raised IOAPIC pin 23).
+        assert_eq!(q35_intx_gsi(3, 1), 23);
+        assert_eq!(q35_intx_gsi(2, 1), 22);
+        // Rotation with the pin and wrap-around inside PIRQ E-H (GSI 20..=23).
+        assert_eq!(q35_intx_gsi(0, 1), 20);
+        assert_eq!(q35_intx_gsi(0, 4), 23);
+        assert_eq!(q35_intx_gsi(1, 4), 20);
+        assert_eq!(q35_intx_gsi(24, 2), 21);
+        // Special slots.
+        assert_eq!(q35_intx_gsi(30, 3), 22);
+        assert_eq!(q35_intx_gsi(31, 1), 16);
+        assert_eq!(q35_intx_gsi(25, 4), 19);
+    }
+
+    #[test]
+    fn always_in_ioapic_pin_range() {
+        for dev in 0..32 {
+            for pin in 1..=4 {
+                let g = q35_intx_gsi(dev, pin);
+                assert!((16..=23).contains(&g), "dev {dev} pin {pin} -> {g}");
+            }
+        }
+    }
 }
