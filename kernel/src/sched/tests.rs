@@ -792,17 +792,28 @@ ktest!(
             sched::spawn_on(c, "B", move || {
                 let saved = cpu::irq_save();
                 let me = sched::current();
-                let da = Instant::now() + Duration::from_millis(1);
-                let db = da + Duration::from_micros(200);
-                let ida = timer::add_wake(da, at.clone());
-                let idb = timer::add_wake(db, me.clone());
+                // The queue's stored clock lags while a thread runs alone: bring it up to date.
+                {
+                    let s = &percpu::this().sched;
+                    let g = s.rq.lock_irqs_off();
+                    let _ = s.update_min_vruntime(&g, time::ticks());
+                }
                 with_queue(&[&pt, &qt], |us| {
                     pt.vruntime.store(us(0), Ordering::Relaxed);
                     qt.vruntime.store(us(5000), Ordering::Relaxed);
                     at.vruntime.store(us(500), Ordering::Relaxed);
                     me.vruntime.store(us(900), Ordering::Relaxed);
                 });
+                // The deadlines come after the setup, which can be slow when cold.
+                let da = Instant::now() + Duration::from_millis(1);
+                let db = da + Duration::from_micros(200);
+                let ida = timer::add_wake(da, at.clone());
+                let idb = timer::add_wake(db, me.clone());
                 go2.store(true, Ordering::Release);
+                // What this thread has run so far (long when cold under TCG) is added to its
+                // virtual runtime when it blocks, and that decides whether it is ahead of the
+                // hog P once A runs: restart the count just before blocking.
+                me.run_start.store(time::ticks(), Ordering::Relaxed);
                 while Instant::now() < db {
                     sched::block();
                 }
