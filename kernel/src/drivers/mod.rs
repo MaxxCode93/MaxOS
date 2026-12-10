@@ -19,6 +19,7 @@
 //! absent.
 
 pub mod ahci;
+pub mod xhci;
 pub mod block;
 pub mod display;
 pub mod e1000;
