@@ -662,6 +662,7 @@ el kernel mantenga un único camino de descubrimiento y siga sin parsear ACPI (c
 | 2026-12-09 | **A15b: causa hallada (`xhci_irq` descarta por `IMAN.IP`)** | Commit A15: `25c3515`. Diagnóstico: tabla MSI-X correcta (`ctrl 0x800f`, `cmd 0x407` con INTx deshabilitado, `entry0 addr 0xfee00000 data 0x48 vctl 0`) y **la MSI sí llega al kernel** (`xhci: irq #0` justo al activar, `irq #1` a 1.157 s) **pero con `iman 0x2` (IP = 0, IE = 1) y `usbsts 0x8` (EINT)**: con MSI-X el xHC limpia IP por sí mismo, y `xhci_irq` salía en `if IMAN & IP == 0 { return }` sin vaciar el anillo de eventos; EHB quedaba puesto y QEMU no vuelve a notificar mientras EHB esté activo (`pending`). Con INTx (nivel) IP seguía puesto, por eso funcionaba. Arreglo A15c (`apply-a15c-fix.py`): `xhci_irq` ya no comprueba IP; reconoce `USBSTS.EINT`, limpia IP, escribe `ERDP` con EHB (para que el siguiente evento genere otra MSI) y vacía el anillo. Sin compilar |
 | 2026-12-09 | **A15c ✅ verificada: MSI-X + xHCI funciona en QEMU/KVM** | `apply-a15c-fix.py` compiló y **el ratón y el teclado USB funcionan con MSI-X** (`--gui --ps2`, sin `pci=nomsi`): `pci 00:03.0: msi-x ctrl 0x800f ... entry0 addr 0xfee00000 data 0x48`, `xhci: irq #0..#7` (vector 0x48 = intid 56 = primer GSI sin pin), `usbsts` pasa a 0x0 tras el arranque (EINT se reconoce). Confirmado por el usuario. Pendiente: quitar el diagnóstico (`apply-a15d-clean.py`), commit, probar `pci=nomsi` (INTx con el manejador nuevo) y virtio con MSI-X |
 | 2026-12-09 | **A15 ✅ CERRADA** | Tras `apply-a15d-clean.py` (sin diagnóstico) el usuario confirmó: USB por INTx (`pci=nomsi`) y virtio por MSI-X (sin `--ps2`) funcionan. **Hecho:** MSI-X real en x86 (`Apic::msi_intids/msi_dest`, `pci/irq.rs::x86_msi`, `PciDevice::msi_message`), xHCI con MSI-X y fallback a INTx, `xhci_irq` sin comprobar `IMAN.IP`. Decisión 53 (tabla `q35_intx_gsi`) sigue siendo la deuda para INTx. Pendiente: commit y `--selftest test=pci` |
+| 2026-12-10 | **A16 ✅ VirtualBox: arranca con teclado PS/2 y ratón USB.** Chipset **ICH9 obligatorio** (con PIIX3 no hay xHCI y el MCFG cambia: `stage 'xhci'` en 23 µs). VM en `C:\vm`: EFI64, ICH9, 1024 MiB, SATA con `maxos.vdi` (puerto 0) y `data.vdi` (puerto 1), `--usbxhci on --mouse usbtablet --keyboard ps2`, COM1 a `maxos.log`; kernel con `--append "debug res=1280x800 ps2"`. AHCI, xHCI (tablet `80ee:0021`), RTC, RDRAND, `/data`, compositor y apagado OK. Si queda una carpeta `VirtualBox VMs\MaxOS` de un intento previo, borrarla antes de `createvm`. | **Abierto:** (1) xHCI puerto 1 (velocidad completa) `event timed out` y +1,3 s de arranque; (2) e1000 `link down` (DHCP antes de que suba el enlace); (3) decisión 60: activar `ps2` para el teclado sin argumento |
 ## Estado (2026-12-09)
 - Árbol limpio; no hay parche pendiente en el repo.
 - Input completo: virtio-input (teclado IRQ 52, ratón IRQ 53) → INPUT_QUEUE (syscalls 110-112) → compositor (input::Decoder).
@@ -703,6 +704,8 @@ el kernel mantenga un único camino de descubrimiento y siga sin parsear ACPI (c
 - Nota: sin KVM el primer frame tarda ~8 s; probar `--cpu host --qemu "-enable-kvm"`.
 
 ## 7. Siguiente paso (actualizar siempre)
+
+**2026-12-10: A16 ✅. AHORA: decisión 60 (PS/2 para el teclado sin argumento `ps2`, porque las laptops y PCs reales lo usan), luego puerto 1 de xHCI y red `link down`.** VirtualBox: ver fila A16 de la sección 6.
 
 **A13 ✅ y A14 ✅ (2026-12-09): xHCI + USB tablet y teclado en QEMU.** Commit pendiente: `cd ~/vibeOS; git add -A && git commit -m "x86: USB HID boot keyboard (A14 done)"`.
 
@@ -1182,6 +1185,8 @@ Siempre: un commit por hito, y `cargo xtask test` verde antes de seguir.
 
 59. **El objetivo final es hardware real, no VirtualBox** (2026-12-09, pedida por el usuario): VirtualBox es solo un paso intermedio. Orden: MSI/MSI-X (+ `_PRT` para dispositivos solo-INTx) → VirtualBox → PC físico → SMP. Se evita añadir lógica que solo valga para q35 sin dejar anotado en el MD cómo se generaliza (la tabla `q35_intx_gsi` de la decisión 53 es la deuda conocida). Pendiente de comprobar: qué dispositivos de VirtualBox anuncian MSI (el e1000 82540EM probablemente solo INTx, por lo que `_PRT` acabará haciendo falta).
 
+
+60. **El teclado PS/2 se activa aunque haya otros dispositivos de entrada** (2026-12-10, tomada por la IA; revisable): en laptops y PCs reales el teclado (y el touchpad) suelen ser PS/2 (i8042), y en VirtualBox el ratón llega por USB mientras el teclado puede ser PS/2. `ps2` debe adjuntarse si no hay ya un dispositivo de tipo Teclado, sin exigir el argumento `ps2`.
 
 ## 10. Preguntas abiertas
 
