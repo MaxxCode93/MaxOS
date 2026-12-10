@@ -88,5 +88,6 @@ pub fn init_thread_main() {
     if bootargs::has("test") {
         test::run_all();
     }
+    crate::console::screen::hold();
     crate::proc::start_init();
 }

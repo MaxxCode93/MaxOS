@@ -288,3 +288,17 @@ static FONT: [[u8; 5]; 95] = [
     [0x00, 0x41, 0x36, 0x08, 0x00],
     [0x10, 0x08, 0x08, 0x10, 0x08],
 ];
+
+/// Leaves the last page up before the desktop covers it, then stops painting.
+pub fn hold() {
+    if BASE.load(Relaxed) == 0 {
+        return;
+    }
+    info!("screen: last page, desktop starts in 30 s");
+    let end = crate::time::ticks() + 30 * crate::time::frequency();
+    // Diagnostic only (`screenlog`); other threads keep running and logging.
+    while crate::time::ticks() < end {
+        core::hint::spin_loop();
+    }
+    detach();
+}
