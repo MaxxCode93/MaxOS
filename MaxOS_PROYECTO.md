@@ -22,8 +22,17 @@
 
 ## 2. Objetivo
 
-Hacer que MaxOS corra en un **PC normal x86_64**, o al menos en **VirtualBox** sobre Windows
-(hoy solo corre en QEMU arm64). Después, personalizarlo (apps, tema, nombre) a gusto del usuario.
+> ## 🎯 OBJETIVO FINAL: que MaxOS arranque y funcione en HARDWARE REAL (un PC x86_64 físico), fuera de cualquier máquina virtual.
+
+Todo lo demás son pasos hacia eso: QEMU x86_64 es el banco de pruebas, **VirtualBox es el paso intermedio**
+(más cercano a un PC real que QEMU: sin virtio, con GOP, SATA, e1000, xHCI y enrutado de interrupciones por
+ACPI) y el **PC físico es la meta**. Cada decisión de diseño debe preguntarse «¿funciona también en hardware
+real?» (no solo en q35). Después, personalizarlo (apps, tema, nombre) a gusto del usuario.
+
+**Camino acordado (2026-12-09):** (1) interrupciones de PCI sin depender de q35: MSI/MSI-X y, donde el
+dispositivo solo tenga INTx, `_PRT` de ACPI; (2) arrancar y llegar a escritorio en VirtualBox (EFI, SATA,
+Intel PRO/1000, xHCI + *USB Tablet*); (3) PC real: USB de arranque con la ESP, equipo de pruebas, y para
+depurar puerto serie o capturadora (en hardware real el único log cómodo es el serie); (4) SMP con TLB shootdown.
 
 Esto es un **port a x86_64**, no una modificación pequeña.
 
@@ -647,6 +656,11 @@ el kernel mantenga un único camino de descubrimiento y siga sin parsear ACPI (c
 | 2026-12-09 | **A13-4b compila y arranca; falta verificar eventos** | Commit 4a: `2c87e88`. `kernel.bin 1127 KiB`, sin errores. Log con `--gui`: `xhci: pci 00:05.0` (el virtio-input keyboard/tablet ocupan 00:03/00:04, intx 55/52), `xhci: input2 Tablet (USB 0627:0001), 3 buttons, report 6 bytes`, `xhci: interrupts enabled, 1 HID device(s) running`, `ps2: other input devices present, not attaching`, `boot complete at 211 ms`, sin pánico. **No prueba aún que los informes lleguen:** con `--gui` xtask añade también virtio-keyboard y virtio-tablet (input0/input1), así que un cursor que se mueve puede venir de ellos |
 | 2026-12-09 | **A13-4b ✅ verificada: A13 cerrada en QEMU** | Commit 4b: `1a98512`. `--gui --ps2` quita virtio-keyboard/tablet; log: `xhci: input0 Tablet (USB 0627:0001), 3 buttons, report 6 bytes`, `interrupts enabled, 1 HID device(s) running`, `ps2: ... not attaching`, `boot complete at 188 ms`, sin pánico (xhci en 00:03.0 al no haber virtio-input). **Confirmado por el usuario: el cursor se mueve y los clics funcionan** con el tablet USB como único dispositivo de entrada. Pendiente: commit `x86: xHCI + USB HID pointer` |
 | 2026-12-09 | **A14 teclado USB ✅ verificada** | `apply-a14-kbd.py` compiló a la primera (`kernel.bin 1131 KiB`). Log: slot 2 port 6, `HID interface 0 class 3/1/1 ... report descriptor 63 bytes`, `input1 Keyboard (USB 0627:0001), 0 buttons, report 8 bytes`, `2 HID device(s) running`, `boot complete at 188 ms`, sin pánico. **Confirmado por el usuario: teclear funciona.** Tablet y teclado conviven (input0/input1, `--gui --ps2`). El commit de A13 se hizo antes (`nothing to commit`); pendiente commit de A14. Limitaciones: solo teclado de arranque (sin report ids), sin LEDs ni autorepetición propia, sin hotplug |
+| 2026-12-09 | **Objetivo final fijado: hardware real** | A petición del usuario: sección 2 reescrita (objetivo final = PC físico; VirtualBox = paso intermedio), fase 5 nueva en la sección 8 (hardware real) y decisión 59. Orden acordado: (1) MSI/MSI-X y `_PRT`, (2) VirtualBox, (3) PC real, (4) SMP. Se empieza por el enrutado de interrupciones (hoy solo q35: `q35_intx_gsi`, decisión 53) |
+| 2026-12-09 | **A15 MSI-X en x86 entregada (`apply-a15-msix.py`), SIN compilar** | Subidos `pci/irq.rs`, `pci/mod.rs`, `arch/x86_64/apic.rs`, `irq/mod.rs`. Diseño: `Apic::msi_intids()` (intids `32 + max(gsi_base+pins, 24) .. 208`, sin pin de IOAPIC) y `msi_dest()` (APIC ID de la CPU 0); `pci/irq.rs::x86_msi(n)` reparte intids consecutivos y devuelve (primer intid, dirección `0xFEE0_0000 \| dest << 12`, dato = vector); `PciDevice::msi_message(n)` (cfg x86 → `x86_msi`; resto → GICv2m como antes) y `enable_msix` escribe `data0 + i` en la tabla; **xHCI usa MSI-X (entrada 0) salvo `pci=nomsi` y cae a INTx**, log `xhci: MSI-X interrupts enabled, N HID device(s) running`. **Efecto colateral:** los dispositivos virtio también pasarán a MSI-X en x86 (antes `enable_msix` fallaba por no haber `MsiFrame` y caían a INTx). Probado solo sobre copias (aplica una vez, idempotente por `fn x86_msi(`). Riesgos: `ioremap` solapado (la tabla MSI-X está en BAR0 del xHCI, ya mapeada), `hw_id()` y `try_update` de tipos, self-tests de pci que supongan `NoMsix` en x86 |
+| 2026-12-09 | **A15 compila y arranca, pero SIN entrada: MSI-X no entrega** | `apply-a15-msix.py` compiló (`kernel.bin 1131 KiB`; igual que antes, el parche no cambió el tamaño visible). Log: `virtio: 0 device(s)` (con `--ps2` no hay virtio), `xhci: MSI-X interrupts enabled, 2 HID device(s) running`, `boot complete at 171 ms`, **pero ni el ratón ni el teclado responden**. Con `pci=nomsi` (INTx) sí funcionaban (A13/A14). El enlace de enumeración es correcto: falla la entrega de la interrupción o el manejador. Hipótesis (sin comprobar): (a) la entrega MSI al LAPIC no llega (dirección/dato/KVM); (b) `xhci_irq` descarta el evento por `IMAN.IP == 0`; (c) un evento pendiente con EHB/IP no re-dispara en flanco (INTx de nivel sí). **A15b diag** (`apply-a15b-diag.py`, temporal): registra las 8 primeras IRQ (`xhci: irq #n iman .. usbsts ..`), IMAN/USBCMD/USBSTS/ERDP tras activar y la tabla MSI-X (`pci ..: msi-x ctrl .. entry0 addr data vctl`) |
+| 2026-12-09 | **A15b: causa hallada (`xhci_irq` descarta por `IMAN.IP`)** | Commit A15: `25c3515`. Diagnóstico: tabla MSI-X correcta (`ctrl 0x800f`, `cmd 0x407` con INTx deshabilitado, `entry0 addr 0xfee00000 data 0x48 vctl 0`) y **la MSI sí llega al kernel** (`xhci: irq #0` justo al activar, `irq #1` a 1.157 s) **pero con `iman 0x2` (IP = 0, IE = 1) y `usbsts 0x8` (EINT)**: con MSI-X el xHC limpia IP por sí mismo, y `xhci_irq` salía en `if IMAN & IP == 0 { return }` sin vaciar el anillo de eventos; EHB quedaba puesto y QEMU no vuelve a notificar mientras EHB esté activo (`pending`). Con INTx (nivel) IP seguía puesto, por eso funcionaba. Arreglo A15c (`apply-a15c-fix.py`): `xhci_irq` ya no comprueba IP; reconoce `USBSTS.EINT`, limpia IP, escribe `ERDP` con EHB (para que el siguiente evento genere otra MSI) y vacía el anillo. Sin compilar |
+| 2026-12-09 | **A15c ✅ verificada: MSI-X + xHCI funciona en QEMU/KVM** | `apply-a15c-fix.py` compiló y **el ratón y el teclado USB funcionan con MSI-X** (`--gui --ps2`, sin `pci=nomsi`): `pci 00:03.0: msi-x ctrl 0x800f ... entry0 addr 0xfee00000 data 0x48`, `xhci: irq #0..#7` (vector 0x48 = intid 56 = primer GSI sin pin), `usbsts` pasa a 0x0 tras el arranque (EINT se reconoce). Confirmado por el usuario. Pendiente: quitar el diagnóstico (`apply-a15d-clean.py`), commit, probar `pci=nomsi` (INTx con el manejador nuevo) y virtio con MSI-X |
 ## Estado (2026-12-09)
 - Árbol limpio; no hay parche pendiente en el repo.
 - Input completo: virtio-input (teclado IRQ 52, ratón IRQ 53) → INPUT_QUEUE (syscalls 110-112) → compositor (input::Decoder).
@@ -689,7 +703,21 @@ el kernel mantenga un único camino de descubrimiento y siga sin parsear ACPI (c
 
 ## 7. Siguiente paso (actualizar siempre)
 
-**A13 ✅ y A14 ✅ (2026-12-09): xHCI + USB tablet y teclado funcionan en QEMU.** Commit pendiente: `cd ~/vibeOS; git add -A && git commit -m "x86: USB HID boot keyboard (A14 done)"`. **Siguiente (a elegir):** (1) **INTx/MSI-X para VirtualBox y hardware real** (decisión 53: hoy el GSI solo se conoce en q35; hace falta `_PRT` de ACPI o MSI/MSI-X; sin eso `xhci` avisa `no INTx route`); (2) **primera prueba en VirtualBox** (EFI, SATA, Intel PRO/1000 MT, xHCI + *USB Tablet*; depende de (1), mientras tanto PS/2 Mouse); (3) SMP (TLB shootdown, decisión 20); (4) mejoras USB: hotplug, LEDs, hubs, almacenamiento. Recomendado: (1) → (2).
+**A13 ✅ y A14 ✅ (2026-12-09): xHCI + USB tablet y teclado en QEMU.** Commit pendiente: `cd ~/vibeOS; git add -A && git commit -m "x86: USB HID boot keyboard (A14 done)"`.
+
+**🎯 Objetivo final: hardware real (sección 2). A15 ✅ casi cerrada: MSI-X + xHCI funcionan en QEMU. AHORA: limpiar, commit y regresión.** Ejecutar:
+
+```
+cd ~/vibeOS; git add -A && git commit -m "x86: xHCI MSI-X handler fix (A15c)"
+python3 ~/apply-a15d-clean.py
+cargo xtask x86 --userland 2>&1 | grep -E "^error|^warning|-->|kernel.bin" | head -30
+# (1) INTx con el manejador nuevo:
+timeout 60 cargo xtask x86 --userland --run --gui --ps2 --cpu host --append "pci=nomsi debug res=1920x1080" --qemu "-enable-kvm -device qemu-xhci -device usb-tablet -device usb-kbd" < /dev/null > /tmp/x11.log 2>&1; pkill -f qemu-system-x86_64; grep -E "xhci:.*interrupts|PANIC|boot complete" /tmp/x11.log
+# (2) virtio con MSI-X (sin --ps2: añade virtio-keyboard y virtio-tablet):
+timeout 60 cargo xtask x86 --userland --run --gui --cpu host --append "debug res=1920x1080" --qemu "-enable-kvm" < /dev/null > /tmp/x12.log 2>&1; pkill -f qemu-system-x86_64; grep -E "virtio|msi-x|PANIC|boot complete" /tmp/x12.log | head -20
+```
+
+En (1) mover el ratón y teclear (USB por INTx); en (2) comprobar que el teclado/ratón virtio (MSI-X) responden y que `log_devices` marca `msi-x` en los virtio (`pci .. msi-x`). Si todo va: commit `x86: remove MSI-X diagnostics, A15 done`. **Después: `--selftest --append "test=pci"` (por si algún test supone `NoMsix` en x86), A16 `_PRT` de ACPI** (INTx real en VirtualBox/PC), y luego la prueba en VirtualBox.
 
 **A5. (2026-12-09) ✅ Resolución resuelta.** No hizo falta tocar el cargador: `res=WxH` en `--append` ya lo soportaba (`wanted_res`/`pick_mode`; sin `res=` se queda en `AUTO_MAX` 1920x1200). OVMF ofrece 2560x1440 (modo 28) y 1920x1080 (modo 22). Monitor del usuario: 1920x1080 → uso: `cargo xtask x86 --userland --run --gui --append "pci=nomsi debug res=1920x1080"`. QEMU GTK queda con `-display gtk,zoom-to-fit=on,grab-on-hover=on,full-screen=on` (arranca a pantalla completa; Ctrl+Alt+F sale) y `virtio-tablet-pci`. La ventana inicial pequeña no depende de `res=`.
 
@@ -1037,7 +1065,8 @@ Lectura: sin `v=43` ⇒ la IRQ no se entrega (redirección del IOAPIC, GSI mal c
 4. **VirtualBox.** Framebuffer UEFI GOP (VirtualBox no ofrece virtio-gpu), teclado/ratón PS/2 o USB,
    almacenamiento AHCI o NVMe, red Intel e1000 (o virtio-net si está disponible). Meta: arrancar en
    VirtualBox desde disco/ISO.
-5. **Personalización MaxOS.** Nombre, tema, apps propias.
+5. **Hardware real (OBJETIVO FINAL).** Arrancar desde USB en un PC físico: ACPI (`_PRT`, ventanas PCI, MADT), MSI/MSI-X, xHCI/AHCI/NVMe reales, red real, GOP, SMP. Meta: escritorio con teclado y ratón en un PC físico.
+6. **Personalización MaxOS.** Nombre, tema, apps propias.
 
 Siempre: un commit por hito, y `cargo xtask test` verde antes de seguir.
 
@@ -1152,6 +1181,8 @@ Siempre: un commit por hito, y `cargo xtask test` verde antes de seguir.
 
 57. **xHCI por etapas y sin IRQ al principio** (A13, tomada por la IA; revisable): el driver crece en 4 etapas (detección/reset, anillos y `No-Op`, enumeración, HID), con polling hasta que el tablet funcione y recién entonces INTx; el contexto de 32 o 64 bytes se lee de HCCPARAMS1.CSZ. Un dispositivo de entrada USB registrado antes de `ps2` evita que el PS/2 se active.
 58. **xHCI 4b: INTx compartido y eventos despachados desde `wait_event`** (A13-4b, tomada por la IA; revisable): la IRQ INTx (`register_intx`) drena el anillo de eventos y los informes HID perdidos mientras otro comando esperaba se despachan en `wait_event`; sin hilo propio. MSI/MSI-X queda para VirtualBox/hardware real.
+
+59. **El objetivo final es hardware real, no VirtualBox** (2026-12-09, pedida por el usuario): VirtualBox es solo un paso intermedio. Orden: MSI/MSI-X (+ `_PRT` para dispositivos solo-INTx) → VirtualBox → PC físico → SMP. Se evita añadir lógica que solo valga para q35 sin dejar anotado en el MD cómo se generaliza (la tabla `q35_intx_gsi` de la decisión 53 es la deuda conocida). Pendiente de comprobar: qué dispositivos de VirtualBox anuncian MSI (el e1000 82540EM probablemente solo INTx, por lo que `_PRT` acabará haciendo falta).
 
 
 ## 10. Preguntas abiertas
