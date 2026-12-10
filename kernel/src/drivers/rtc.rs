@@ -19,7 +19,8 @@ const PERIPH_ID0: usize = 0xfe0;
 const NS: i64 = 1_000_000_000;
 
 struct Rtc {
-    regs: MmioRegion,
+    /// `None` for the x86 CMOS clock (read once at boot).
+    regs: Option<MmioRegion>,
     /// Wall-clock ns minus monotonic ns.
     offset: SpinLock<i64>,
 }
@@ -30,6 +31,9 @@ static RTC: Once<Rtc> = Once::new();
 pub fn init() {
     let fdt = dtb::get();
     let Some(node) = fdt.find_compatible("arm,pl031").next() else {
+        #[cfg(target_arch = "x86_64")]
+        init_cmos();
+        #[cfg(not(target_arch = "x86_64"))]
         info!("rtc: no PL031, wall clock unavailable");
         return;
     };
@@ -54,7 +58,7 @@ pub fn init() {
     let secs = regs.read32(RTCDR) as i64;
     let mono = time::now_ns() as i64;
     let _ = RTC.set(Rtc {
-        regs,
+        regs: Some(regs),
         offset: SpinLock::new(secs * NS - mono),
     });
     let (y, mo, d, h, mi, s) = civil(secs as u64);
@@ -69,13 +73,15 @@ pub fn wall_ns() -> Option<u64> {
     let r = RTC.get()?;
     let mut off = r.offset.lock();
     let mono = time::now_ns() as i64;
-    let lo = r.regs.read32(RTCDR) as i64 * NS;
-    let hi = lo + NS - 1;
-    let est = mono + *off;
-    if est < lo {
-        *off = lo - mono;
-    } else if est > hi {
-        *off = hi - mono;
+    if let Some(regs) = &r.regs {
+        let lo = regs.read32(RTCDR) as i64 * NS;
+        let hi = lo + NS - 1;
+        let est = mono + *off;
+        if est < lo {
+            *off = lo - mono;
+        } else if est > hi {
+            *off = hi - mono;
+        }
     }
     Some((mono + *off) as u64)
 }
@@ -130,3 +136,77 @@ crate::ktest!(
         );
     }
 );
+
+/// Days since 1970-01-01 of a proleptic Gregorian date (Hinnant's `days_from_civil`).
+#[cfg(target_arch = "x86_64")]
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// PC CMOS real-time clock (ports 0x70/0x71), read once at boot and then advanced with the
+/// monotonic clock. The CMOS is assumed to hold UTC (QEMU's and VirtualBox's default).
+#[cfg(target_arch = "x86_64")]
+fn init_cmos() {
+    use crate::arch::cpu::{inb, outb};
+
+    fn rd(reg: u8) -> u8 {
+        outb(0x70, reg);
+        inb(0x71)
+    }
+    let read = || {
+        for _ in 0..1_000_000 {
+            if rd(0x0a) & 0x80 == 0 {
+                break; // no update in progress
+            }
+        }
+        [rd(0x00), rd(0x02), rd(0x04), rd(0x07), rd(0x08), rd(0x09), rd(0x32)]
+    };
+    let mut raw = read();
+    for _ in 0..5 {
+        let again = read();
+        if again == raw {
+            break;
+        }
+        raw = again;
+    }
+    let sb = rd(0x0b);
+    let bcd = sb & 4 == 0;
+    let conv = |v: u8| -> i64 {
+        if bcd {
+            ((v & 0x0f) + (v >> 4) * 10) as i64
+        } else {
+            v as i64
+        }
+    };
+    let pm = raw[2] & 0x80 != 0;
+    let mut hour = conv(raw[2] & 0x7f);
+    if sb & 2 == 0 {
+        hour = hour % 12 + if pm { 12 } else { 0 };
+    }
+    let century = match conv(raw[6]) {
+        c @ 19..=21 => c,
+        _ => 20,
+    };
+    let (sec, min) = (conv(raw[0]), conv(raw[1]));
+    let (day, mon, year) = (conv(raw[3]), conv(raw[4]), century * 100 + conv(raw[5]));
+    if !(1..=12).contains(&mon) || !(1..=31).contains(&day) || hour > 23 || min > 59 || sec > 60 {
+        warn!("rtc: CMOS holds an invalid date, wall clock unavailable");
+        return;
+    }
+    let secs = days_from_civil(year, mon, day) * 86_400 + hour * 3600 + min * 60 + sec;
+    let mono = time::now_ns() as i64;
+    let _ = RTC.set(Rtc {
+        regs: None,
+        offset: SpinLock::new(secs * NS - mono),
+    });
+    info!(
+        "rtc: CMOS, {:04}-{:02}-{:02} {:02}:{:02}:{:02} (taken as UTC)",
+        year, mon, day, hour, min, sec
+    );
+}
