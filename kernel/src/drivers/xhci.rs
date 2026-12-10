@@ -5,6 +5,7 @@
 use crate::drivers::virtio::dma::DmaBuf;
 use crate::mm::mmio::MmioRegion;
 use crate::{info, warn};
+use core::fmt::Write as _;
 use core::sync::atomic::{fence, Ordering};
 use core::time::Duration;
 
@@ -51,6 +52,7 @@ const TRB_STATUS: u32 = 4;
 const TRB_LINK: u32 = 6;
 const TRB_ENABLE_SLOT: u32 = 9;
 const TRB_ADDRESS_DEVICE: u32 = 11;
+const TRB_CONFIGURE_ENDPOINT: u32 = 12;
 const TRB_NOOP_CMD: u32 = 23;
 const EV_TRANSFER: u32 = 32;
 const EV_CMD_COMPLETION: u32 = 33;
@@ -72,7 +74,8 @@ const OUT_OFF: usize = 0x0000;
 const IN_OFF: usize = 0x1000;
 const TR_OFF: usize = 0x2000;
 const DATA_OFF: usize = 0x3000;
-const DEV_MEM_SIZE: usize = 0x4000;
+const INT_TR_OFF: usize = 0x4000; // interrupt IN endpoint transfer ring
+const DEV_MEM_SIZE: usize = 0x6000;
 
 /// Polls `done` every millisecond for up to one second.
 fn wait(mut done: impl FnMut() -> bool) -> bool {
@@ -109,6 +112,12 @@ fn put(mem: &mut DmaBuf, off: usize, param: u64, status: u32, control: u32) {
     mem.write(off + 8, status);
     fence(Ordering::SeqCst);
     mem.write(off + 12, control);
+}
+
+/// Reads one byte of DMA memory (through an aligned 32-bit read).
+fn rd8(mem: &DmaBuf, off: usize) -> u8 {
+    let w: u32 = mem.read(off & !3);
+    (w >> ((off & 3) * 8)) as u8
 }
 
 /// Appends a TRB to a ring of `RING_TRBS` entries whose last entry is a Link TRB.
@@ -277,12 +286,18 @@ impl Xhci {
         Ok((v >> 10) & 0xf)
     }
 
-    /// Control transfer with an IN data stage on EP0; returns the completion code.
-    fn control_in(&mut self, d: &mut Dev, setup: u64, len: u32) -> Result<u32, &'static str> {
+    /// Control transfer on EP0: an IN data stage if `len > 0`, otherwise none.
+    /// Returns the completion code (1 = success, 13 = short packet).
+    fn control(&mut self, d: &mut Dev, setup: u64, len: u32) -> Result<u32, &'static str> {
         let data_pa = d.mem.pa(DATA_OFF).as_usize() as u64;
-        ring_push(&mut d.mem, TR_OFF, &mut d.enq, &mut d.pcs, setup, 8, (TRB_SETUP << 10) | TRB_IDT | TRT_IN);
-        ring_push(&mut d.mem, TR_OFF, &mut d.enq, &mut d.pcs, data_pa, len, (TRB_DATA << 10) | TRB_DIR_IN);
-        ring_push(&mut d.mem, TR_OFF, &mut d.enq, &mut d.pcs, 0, 0, (TRB_STATUS << 10) | TRB_IOC);
+        if len > 0 {
+            ring_push(&mut d.mem, TR_OFF, &mut d.enq, &mut d.pcs, setup, 8, (TRB_SETUP << 10) | TRB_IDT | TRT_IN);
+            ring_push(&mut d.mem, TR_OFF, &mut d.enq, &mut d.pcs, data_pa, len, (TRB_DATA << 10) | TRB_DIR_IN);
+            ring_push(&mut d.mem, TR_OFF, &mut d.enq, &mut d.pcs, 0, 0, (TRB_STATUS << 10) | TRB_IOC);
+        } else {
+            ring_push(&mut d.mem, TR_OFF, &mut d.enq, &mut d.pcs, setup, 8, (TRB_SETUP << 10) | TRB_IDT);
+            ring_push(&mut d.mem, TR_OFF, &mut d.enq, &mut d.pcs, 0, 0, (TRB_STATUS << 10) | TRB_IOC | TRB_DIR_IN);
+        }
         fence(Ordering::SeqCst);
         self.bar.write32(self.db + 4 * d.slot as usize, 1); // doorbell: EP0 (DCI 1)
         let (_, status, _) = self.wait_event(EV_TRANSFER)?;
@@ -330,7 +345,7 @@ impl Xhci {
             return Err("Address Device failed");
         }
         // GET_DESCRIPTOR(device, 18 bytes): bmRequestType 0x80, bRequest 6, wValue 0x0100.
-        let code = self.control_in(&mut d, 0x0012_0000_0100_0680, 18)?;
+        let code = self.control(&mut d, 0x0012_0000_0100_0680, 18)?;
         if code != 1 && code != 13 {
             warn!("xhci: GET_DESCRIPTOR completion code {}", code);
             return Err("GET_DESCRIPTOR failed");
@@ -352,6 +367,134 @@ impl Xhci {
             w2 & 0xffff,
             w2 >> 16
         );
+        self.configure(&mut d, speed)
+    }
+
+    /// Reads the configuration descriptor, selects the configuration and configures the
+    /// interrupt IN endpoint of the first HID interface; dumps its report descriptor.
+    fn configure(&mut self, d: &mut Dev, speed: u32) -> Result<(), &'static str> {
+        // Header first (wTotalLength), then the whole configuration.
+        let code = self.control(d, 0x0009_0000_0200_0680, 9)?;
+        if code != 1 && code != 13 {
+            return Err("GET_DESCRIPTOR(config) failed");
+        }
+        let w0: u32 = d.mem.read(DATA_OFF);
+        let total = ((w0 >> 16) & 0xffff).min(0x200);
+        let code = self.control(d, 0x0000_0000_0200_0680 | ((total as u64) << 48), total)?;
+        if code != 1 && code != 13 {
+            return Err("GET_DESCRIPTOR(config, full) failed");
+        }
+        let mut raw = [0u8; 0x200];
+        for i in 0..total as usize {
+            raw[i] = rd8(&d.mem, DATA_OFF + i);
+        }
+        let cfg = &raw[..total as usize];
+        let mut conf_val = 0u8;
+        let mut iface: Option<(u8, u8, u8, u8)> = None; // number, class, subclass, protocol
+        let mut hid_len = 0u32;
+        let mut ep: Option<(u8, u32, u8)> = None; // address, max packet, interval
+        let mut in_hid = false;
+        let mut i = 0;
+        while i + 2 <= cfg.len() {
+            let len = cfg[i] as usize;
+            if len < 2 || i + len > cfg.len() {
+                break;
+            }
+            match cfg[i + 1] {
+                2 if len >= 6 => conf_val = cfg[i + 5],
+                4 if len >= 9 => {
+                    in_hid = iface.is_none() && cfg[i + 5] == 3;
+                    if in_hid {
+                        iface = Some((cfg[i + 2], cfg[i + 5], cfg[i + 6], cfg[i + 7]));
+                    }
+                }
+                0x21 if in_hid && len >= 9 => hid_len = cfg[i + 7] as u32 | ((cfg[i + 8] as u32) << 8),
+                5 if in_hid && len >= 7 && ep.is_none() => {
+                    let (addr, attr) = (cfg[i + 2], cfg[i + 3]);
+                    if addr & 0x80 != 0 && attr & 3 == 3 {
+                        let mps = (cfg[i + 4] as u32 | ((cfg[i + 5] as u32) << 8)) & 0x7ff;
+                        ep = Some((addr, mps, cfg[i + 6]));
+                    }
+                }
+                _ => {}
+            }
+            i += len;
+        }
+        let slot = d.slot;
+        let (iface_num, class, sub, proto) = match iface {
+            Some(v) => v,
+            None => {
+                info!("xhci: slot {}: no HID interface in configuration {}", slot, conf_val);
+                return Ok(());
+            }
+        };
+        let (ep_addr, mps, binterval) = match ep {
+            Some(v) => v,
+            None => {
+                info!("xhci: slot {}: HID interface {} has no interrupt IN endpoint", slot, iface_num);
+                return Ok(());
+            }
+        };
+        let dci = ((ep_addr & 0xf) as usize) * 2 + 1;
+        // SET_CONFIGURATION (no data stage).
+        let code = self.control(d, 0x0900 | ((conf_val as u64) << 16), 0)?;
+        if code != 1 {
+            warn!("xhci: SET_CONFIGURATION completion code {}", code);
+            return Err("SET_CONFIGURATION failed");
+        }
+        // Endpoint interval field (xHCI 6.2.3.6): exponent of 125 us units.
+        let interval: u32 = if speed >= 3 {
+            (binterval as u32).clamp(1, 16) - 1
+        } else {
+            let frames = (binterval as u32).max(1) * 8;
+            let mut e = 0;
+            while (1u32 << (e + 1)) <= frames {
+                e += 1;
+            }
+            e.clamp(3, 10)
+        };
+        let cs = self.ctx;
+        let tr_pa = d.mem.pa(INT_TR_OFF).as_usize() as u64;
+        put(&mut d.mem, INT_TR_OFF + (RING_TRBS - 1) * 16, tr_pa, 0, (TRB_LINK << 10) | LINK_TC);
+        d.mem.write(IN_OFF + 4, 1u32 | (1u32 << dci)); // add: slot context and this endpoint
+        d.mem.write(IN_OFF + cs, (speed << 20) | ((dci as u32) << 27));
+        let e = IN_OFF + (1 + dci) * cs;
+        d.mem.write(e, interval << 16);
+        d.mem.write(e + 4, (3u32 << 1) | (7 << 3) | (mps << 16)); // CErr 3, Interrupt IN
+        d.mem.write(e + 8, (tr_pa as u32) | 1);
+        d.mem.write(e + 12, (tr_pa >> 32) as u32);
+        d.mem.write(e + 16, mps | (mps << 16)); // average TRB length, max ESIT payload
+        let in_pa = d.mem.pa(IN_OFF).as_usize() as u64;
+        let (code, _) = self.command(in_pa, 0, (TRB_CONFIGURE_ENDPOINT << 10) | (slot << 24))?;
+        if code != 1 {
+            warn!("xhci: Configure Endpoint completion code {}", code);
+            return Err("Configure Endpoint failed");
+        }
+        info!(
+            "xhci: slot {}: HID interface {} class {}/{}/{}, interrupt IN endpoint {:#04x} (dci {}), max packet {}, interval {}, report descriptor {} bytes",
+            slot, iface_num, class, sub, proto, ep_addr, dci, mps, interval, hid_len
+        );
+        // HID report descriptor (GET_DESCRIPTOR, interface recipient, type 0x22).
+        let rlen = hid_len.min(0x200);
+        if rlen > 0 {
+            let setup = 0x81u64 | (6u64 << 8) | (0x2200u64 << 16) | ((iface_num as u64) << 32) | ((rlen as u64) << 48);
+            let code = self.control(d, setup, rlen)?;
+            if code != 1 && code != 13 {
+                warn!("xhci: GET_DESCRIPTOR(report) completion code {}", code);
+                return Ok(());
+            }
+            let mut rep = [0u8; 0x200];
+            for i in 0..rlen as usize {
+                rep[i] = rd8(&d.mem, DATA_OFF + i);
+            }
+            for chunk in rep[..rlen as usize].chunks(16) {
+                let mut line = alloc::string::String::new();
+                for b in chunk {
+                    let _ = write!(line, "{:02x} ", b);
+                }
+                info!("xhci:   {}", line);
+            }
+        }
         Ok(())
     }
 }
