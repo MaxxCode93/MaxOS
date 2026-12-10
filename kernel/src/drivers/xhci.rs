@@ -721,6 +721,8 @@ impl Xhci {
     /// Port reset, Enable Slot, Address Device and GET_DESCRIPTOR(device).
     fn enumerate(&mut self, port: usize) -> Result<(), &'static str> {
         let speed = self.reset_port(port)?;
+        // USB reset recovery: let the device settle before addressing it.
+        crate::sched::sleep(Duration::from_millis(30));
         let (code, slot) = self.command(0, 0, TRB_ENABLE_SLOT << 10)?;
         if code != 1 || slot == 0 {
             return Err("Enable Slot failed");
@@ -755,13 +757,23 @@ impl Xhci {
         d.mem.write(ep + 12, (tr_pa >> 32) as u32);
         d.mem.write(ep + 16, 8u32);
         let in_pa = d.mem.pa(IN_OFF).as_usize() as u64;
-        let (code, _) = self.command(in_pa, 0, (TRB_ADDRESS_DEVICE << 10) | (slot << 24))?;
+        let (code, _) = self
+            .command(in_pa, 0, (TRB_ADDRESS_DEVICE << 10) | (slot << 24))
+            .map_err(|e| {
+                warn!("xhci: port {} slot {}: address device: {}", port, slot, e);
+                e
+            })?;
         if code != 1 {
             warn!("xhci: Address Device completion code {}", code);
             return Err("Address Device failed");
         }
         // GET_DESCRIPTOR(device, 18 bytes): bmRequestType 0x80, bRequest 6, wValue 0x0100.
-        let code = self.control(&mut d, 0x0012_0000_0100_0680, 18)?;
+        let code = self
+            .control(&mut d, 0x0012_0000_0100_0680, 18)
+            .map_err(|e| {
+                warn!("xhci: port {} slot {}: get descriptor: {}", port, slot, e);
+                e
+            })?;
         if code != 1 && code != 13 {
             warn!("xhci: GET_DESCRIPTOR completion code {}", code);
             return Err("GET_DESCRIPTOR failed");
