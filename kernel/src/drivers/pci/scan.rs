@@ -103,6 +103,8 @@ pub struct Scan<'a> {
     depth: u8,
     /// Keep mode: everything the firmware left is usable.
     pub valid: bool,
+    /// Firmware resources are final: never fall back to reassigning them.
+    trust: bool,
 }
 
 /// Enumerates the hierarchy below a host bridge, keeping or (re)assigning resources (see the
@@ -154,6 +156,7 @@ impl<'a> Scan<'a> {
             next_bus: first_bus as u16 + 1,
             depth: 0,
             valid: true,
+            trust: false,
         }
     }
 
@@ -268,6 +271,9 @@ impl<'a> Scan<'a> {
         } else {
             cmd & !c::CMD_BUS_MASTER
         };
+        // The firmware's display keeps scanning out: restore its command word as it was.
+        let display = self.funcs[i].class >> 16 == 0x03;
+        let keep = if self.trust && display { cmd } else { keep };
         self.cfg
             .write16(a, c::COMMAND, if self.assign { 0 } else { keep });
     }
@@ -369,8 +375,13 @@ impl<'a> Scan<'a> {
         };
         match win.filter(|w| b.assigned && w.contains(b.pci, b.size)) {
             Some(w) => b.cpu = b.pci - w.pci + w.cpu,
+            None if self.trust && b.kind != BarKind::Io && b.pci != 0 => {
+                // x86 does not translate: a BAR outside the DT windows is still valid.
+                b.assigned = true;
+                b.cpu = b.pci;
+            }
             None => {
-                if b.kind != BarKind::Io {
+                if b.kind != BarKind::Io && !self.trust {
                     // An I/O BAR the firmware skipped is no reason to start over: nothing
                     // here uses port I/O.
                     self.valid = false;
@@ -399,7 +410,7 @@ impl<'a> Scan<'a> {
         if !self.assign {
             let (sec, sub) = ((nums >> 8) as u8, (nums >> 16) as u8);
             if sec <= a.bus || sub < sec || sec < self.first_bus || sub > self.last_bus {
-                self.valid = false;
+                self.valid = self.trust; // trusted: just skip this subtree
                 return;
             }
             self.bus(sec, Some(i), mem64_ok);
@@ -470,4 +481,18 @@ impl<'a> Scan<'a> {
             }
         }
     }
+}
+
+/// One pass that keeps whatever the firmware programmed (UEFI PCs). Reassigning there would
+/// move the display's framebuffer and turn off devices the platform still uses.
+pub fn enumerate_trusted(
+    cfg: &dyn ConfigAccess,
+    win: Windows,
+    first_bus: u8,
+    last_bus: u8,
+) -> Vec<Function> {
+    let mut s = Scan::new(cfg, win, first_bus, last_bus, false);
+    s.trust = true;
+    s.bus(first_bus, None, true);
+    s.funcs
 }

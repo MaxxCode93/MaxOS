@@ -335,10 +335,19 @@ pub fn init() {
             continue;
         };
         let (first, last) = h.ecam.bus_range();
-        let (funcs, firmware) = scan::enumerate(&h.ecam, h.windows, first, last);
+        crate::debug!("pci: scanning buses {}..{}", first, last);
+        let (funcs, firmware) = if cfg!(target_arch = "x86_64") {
+            (scan::enumerate_trusted(&h.ecam, h.windows, first, last), true)
+        } else {
+            scan::enumerate(&h.ecam, h.windows, first, last)
+        };
         let base = devs.len();
         let pins: Vec<u8> = funcs.iter().map(|f| f.pin).collect();
         for f in funcs {
+            crate::debug!(
+                "pci: {:02x}:{:02x}.{} {:04x}:{:04x} class {:06x}",
+                f.address.bus, f.address.dev, f.address.func, f.vendor, f.device, f.class
+            );
             devs.push(PciDevice {
                 address: f.address,
                 ids: Ids {
