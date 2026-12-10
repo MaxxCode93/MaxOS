@@ -1,7 +1,7 @@
 # MaxOS — Documento maestro (versión compacta)
 
 > **IA que retome esto:** lee este archivo y `CLAUDE.md` del repo. **Regla:** al acabar cada trabajo con cambios, entrega este archivo actualizado (sec. 5 y 6). Detalle histórico completo: `MaxOS_HISTORIAL.md` (NO lo leas salvo que haga falta; busca con `grep`).
-> Última actualización: 2026-12-10, A17 ✅; UI VirtualBox ✅; **hito en curso: A18 = arranque desde USB en PC físico + salida serie/diagnóstico.**
+> Última actualización: 2026-12-10, A17 ✅; UI VirtualBox ✅; **A18 en curso: prueba de arranque USB en PC físico (resultado pendiente) y log en pantalla del kernel.**
 
 ## 1. Qué es
 MaxOS = port x86_64 **personal, no comercial** de vibeOS (https://github.com/DimitriFourny/vibeOS; SO en Rust, antes solo arm64/QEMU). Licencia MIT (conservar avisos); fuentes Lato/Source Code Pro: SIL OFL 1.1.
@@ -51,6 +51,24 @@ Cargador+kernel arrancan; virtio (gpu/blk/net/input) por INTx y MSI-X; AHCI (`sd
 3. ~~`elf_accepts_valid`~~ hecho. Siguiente: UI en VirtualBox (ver abajo).
 4. **A18 (en curso): PC real.** Pasos: (a) imagen USB (`maxos.img` raw con GPT+ESP, escribir con Rufus modo DD o similar; Secure Boot OFF); (b) diagnóstico sin depender de COM: el kernel solo saca consola por E/S 0x3F8 y muchos PCs no tienen UART → añadir log en pantalla (framebuffer) y/o volcado a un fichero de la ESP desde el cargador; (c) probar y registrar el `_PRT` real (varios puentes, `If`, `LNKx`). **Riesgos conocidos:** `PCI_MEM32/64` están calculadas para OVMF q35 (si un BAR cae fuera, el kernel renumera y mueve el BAR del framebuffer GOP); drivers solo AHCI/xHCI/e1000/virtio/PS2 (sin NVMe ni USB-storage ni NIC Realtek); sin SMP. Después de A18: MSI en e1000; SMP (trampolín + TLB shootdown); personalización.
 
+### A18 prueba USB (2026-12-10): EN CURSO, resultado pendiente
+**Qué hace el usuario (sin código nuevo):** `~/mkvdi.sh "debug ps2"` (sin `res=`: modo nativo del GOP) → escribir `C:\vm\maxos.img` en un pendrive con Rufus (modo "Imagen DD") o balenaEtcher (borra el pendrive) → en el PC: Secure Boot OFF, solo UEFI (sin CSM), menú de arranque → "UEFI: <pendrive>". El usuario graba vídeo o fotos de la pantalla.
+**Resultado a registrar aquí (una opción):** (a) no arranca / vuelve a la BIOS; (b) se ven mensajes `MaxOS loader:` y se queda; (c) negro tras los mensajes del cargador; (d) llega al compositor. Anotar también: modelo del PC (o CPU y año), si tiene COM físico, última línea legible.
+**Análisis del código (2026-12-10):**
+- `print()` del cargador (`main.rs:~50`) no hace nada tras `EXITED`, y entre el último `GetMemoryMap` y `ExitBootServices` no se puede imprimir (`main.rs:~921`). No hay pausa ni espera de tecla en `main.rs`: los mensajes pasan demasiado rápido.
+- Tras `ExitBootServices` no hay escritura FAT: el log del kernel no puede ir a la ESP. Solo framebuffer (o COM).
+- Consola del kernel (`kernel/src/console/mod.rs`): solo `uart: Option<Uart16550>` en E/S 0x3F8, con ring y hilo de drenaje; sin UART los bytes se descartan; no hay un segundo destino de salida. Un adaptador USB-serie NO sirve (el kernel usa el puerto de E/S 0x3F8): solo un COM real de la placa.
+- Riesgo sin verificar: en un PC sin UART, 0x3F8 lee 0xFF; revisar que `uart16550.rs` no espere indefinidamente (THRE/LSR, bucles).
+**Plan del parche A18 (pendiente de escribir):** (1) cargador: pausa opcional antes de `ExitBootServices` con `loaderwait` en la línea de arranque; (2) kernel: copiar cada línea de log a un buffer y pintarlo por `simplefb` con una fuente mínima, antes del compositor y en un panic, sin tocar el ring del UART.
+**Salida pendiente de pegar para escribir ese parche:**
+```bash
+cd ~/vibeOS
+grep -n "pub fn\|pub struct" kernel/src/drivers/display/simplefb.rs 2>/dev/null | head -20 || grep -rn "simplefb" kernel/src --include=*.rs -l
+grep -n "fn kprint\|fn log_line\|fn emit\|pub fn write_line\|fn queue_line\|macro_rules" kernel/src/console/mod.rs | head
+grep -n "THRE\|LSR\|loop\|spin\|0x3f8\|fn probe\|fn init" kernel/src/console/uart16550.rs | head -20
+```
+
+
 ### Receta estándar (la IA debe dar SIEMPRE todos los comandos completos)
 **WSL** (parche + imagen):
 ```bash
@@ -74,6 +92,7 @@ QEMU: `cd ~/vibeOS && cargo xtask x86 --gui --ps2 --run`. Tests x86: `cargo xtas
 ## 7. Preguntas abiertas
 - ¿Hardware real traerá `_PRT` por rutas distintas (varios puentes, `If`, `LNKx`)? (no cubierto)
 - ¿`console_output_keeps_interrupt_latency_low` falla también en la base (`git stash`) o es el anfitrión WSL?
+- A18: ¿hasta dónde llega el arranque en el PC físico (a/b/c/d)? ¿`uart16550.rs` se cuelga si no hay UART?
 - `second_woken` intermitente; sin confirmar causa.
 - `utest` (tests de userland) pendientes de `system.img`.
 
