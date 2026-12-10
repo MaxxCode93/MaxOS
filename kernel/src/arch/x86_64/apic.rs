@@ -277,6 +277,17 @@ impl Apic {
         32 + GSI_COUNT
     }
 
+    /// Kernel intids `[lo, hi)` free for MSI: the GSI numbers above the IOAPIC's pins (those
+    /// have no pin, so `enable`/`disable`/`set_trigger` on them do nothing).
+    pub fn msi_intids(&self) -> (u32, u32) {
+        (32 + (self.gsi_base + self.pins).max(24), 32 + GSI_COUNT)
+    }
+
+    /// APIC ID MSIs are sent to: the boot CPU.
+    pub fn msi_dest(&self) -> u32 {
+        crate::percpu::get(0).hw_id() as u32
+    }
+
     /// Enables `intid`. IPIs and local interrupts are always on.
     pub fn enable(&self, intid: u32) {
         if let Some(pin) = self.pin(intid) {

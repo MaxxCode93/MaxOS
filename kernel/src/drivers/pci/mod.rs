@@ -90,6 +90,7 @@ pub enum PciError {
 
 struct HostState {
     host: Host,
+    #[cfg_attr(target_arch = "x86_64", allow(dead_code))]
     msi: Option<irq::MsiAlloc>,
 }
 
@@ -250,6 +251,33 @@ impl PciDevice {
         }
         let tbl = self.read32(c + 4);
         let table = self.map_bar_range((tbl & 7) as usize, (tbl & !7) as u64, 16 * n as usize)?;
+        let (first, db, data0) = self.msi_message(n)?;
+        const ENABLE: u16 = 1 << 15;
+        const FUNCTION_MASK: u16 = 1 << 14;
+        // Entries are programmed with the whole function masked, then unmasked at once.
+        self.write16(c + 2, ctrl | ENABLE | FUNCTION_MASK);
+        for i in 0..n as usize {
+            table.write32(16 * i, db as u32);
+            table.write32(16 * i + 4, (db >> 32) as u32);
+            table.write32(16 * i + 8, data0 + i as u32);
+            table.write32(16 * i + 12, 0);
+        }
+        let cmd = self.read16(config::COMMAND);
+        self.write16(config::COMMAND, cmd | config::CMD_INTX_DISABLE);
+        self.write16(c + 2, (ctrl | ENABLE) & !FUNCTION_MASK);
+        Ok(first)
+    }
+
+    /// Allocates `n` vectors: (first intid, message address, message data of entry 0; entry
+    /// `i` uses `data + i`). arm64: a GICv2m doorbell and the SPI number; x86: the LAPIC window
+    /// and the IDT vector (see [`irq::x86_msi`]).
+    #[cfg(target_arch = "x86_64")]
+    fn msi_message(&self, n: u16) -> Result<(u32, u64, u32), PciError> {
+        irq::x86_msi(n as u32)
+    }
+
+    #[cfg(not(target_arch = "x86_64"))]
+    fn msi_message(&self, n: u16) -> Result<(u32, u64, u32), PciError> {
         let alloc = PCI.get().expect("pci").hosts[self.host]
             .msi
             .as_ref()
@@ -257,21 +285,7 @@ impl PciDevice {
         let first = alloc
             .alloc(n as u32)
             .ok_or(PciError::Irq(IrqError::Unavailable))?;
-        const ENABLE: u16 = 1 << 15;
-        const FUNCTION_MASK: u16 = 1 << 14;
-        // Entries are programmed with the whole function masked, then unmasked at once.
-        self.write16(c + 2, ctrl | ENABLE | FUNCTION_MASK);
-        let db = alloc.frame.doorbell;
-        for i in 0..n as usize {
-            table.write32(16 * i, db as u32);
-            table.write32(16 * i + 4, (db >> 32) as u32);
-            table.write32(16 * i + 8, first + i as u32);
-            table.write32(16 * i + 12, 0);
-        }
-        let cmd = self.read16(config::COMMAND);
-        self.write16(config::COMMAND, cmd | config::CMD_INTX_DISABLE);
-        self.write16(c + 2, (ctrl | ENABLE) & !FUNCTION_MASK);
-        Ok(first)
+        Ok((first, alloc.frame.doorbell as u64, first))
     }
 
     pub fn msix_enabled(&self) -> bool {

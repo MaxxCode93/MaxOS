@@ -1031,18 +1031,38 @@ pub fn init() {
         let (op, rt, n) = (x.op, x.rt, x.hid.len());
         let x: &'static mut Xhci = alloc::boxed::Box::leak(alloc::boxed::Box::new(x));
         let ctx = x as *mut Xhci as usize;
-        match d.intx() {
-            Some(spec) => {
-                if crate::drivers::pci::register_intx(spec, xhci_irq, ctx).is_err() {
-                    warn!("xhci: pci {}: cannot register the interrupt", d.address);
+        // MSI-X (vector 0 = interrupter 0) unless `pci=nomsi`; the INTx line is the fallback.
+        let mut mode = "";
+        if crate::bootargs::value("pci") != Some("nomsi") && d.msix_vectors().is_some() {
+            match d.enable_msix(1) {
+                Ok(first) => match crate::drivers::pci::register_msi(first, xhci_irq, ctx) {
+                    Ok(()) => mode = "MSI-X",
+                    Err(e) => {
+                        warn!("xhci: pci {}: MSI-X handler: {:?}", d.address, e);
+                        d.disable_msix();
+                    }
+                },
+                Err(e) => info!("xhci: pci {}: MSI-X unavailable ({:?}), using INTx", d.address, e),
+            }
+        }
+        if mode.is_empty() {
+            match d.intx() {
+                Some(spec) => {
+                    if crate::drivers::pci::register_intx(spec, xhci_irq, ctx).is_err() {
+                        warn!("xhci: pci {}: cannot register the interrupt", d.address);
+                        continue;
+                    }
+                    mode = "INTx";
+                }
+                None => {
+                    warn!("xhci: pci {}: no interrupt route, HID input disabled", d.address);
                     continue;
                 }
-                // IP stays untouched so an event posted meanwhile still raises the line.
-                x.bar.write32(rt + RT_IR0 + IR_IMAN, IMAN_IE);
-                x.bar.write32(op + OP_USBCMD, CMD_RS | CMD_INTE);
-                info!("xhci: interrupts enabled, {} HID device(s) running", n);
             }
-            None => warn!("xhci: pci {}: no INTx route, HID input disabled", d.address),
         }
+        // IP stays untouched so an event posted meanwhile still raises the line.
+        x.bar.write32(rt + RT_IR0 + IR_IMAN, IMAN_IE);
+        x.bar.write32(op + OP_USBCMD, CMD_RS | CMD_INTE);
+        info!("xhci: {} interrupts enabled, {} HID device(s) running", mode, n);
     }
 }

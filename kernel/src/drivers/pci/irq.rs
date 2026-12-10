@@ -116,6 +116,32 @@ impl MsiAlloc {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
+static X86_MSI_USED: AtomicU32 = AtomicU32::new(0);
+
+/// x86: `n` consecutive MSI intids above the IOAPIC pins. Returns the first intid, the message
+/// address (LAPIC window, destination = boot CPU) and the message data of the first vector
+/// (edge, fixed delivery: the data is the vector; entry `i` uses `data + i`).
+#[cfg(target_arch = "x86_64")]
+pub fn x86_msi(n: u32) -> Result<(u32, u64, u32), super::PciError> {
+    use crate::arch::apic;
+    let none = super::PciError::Irq(IrqError::Unavailable);
+    let a = apic::try_get().ok_or(none)?;
+    let (lo, hi) = a.msi_intids();
+    let used = X86_MSI_USED
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |u| {
+            (lo + u + n <= hi).then_some(u + n)
+        })
+        .map_err(|_| none)?;
+    let intid = lo + used;
+    let vector = apic::vector_for(intid).ok_or(none)?;
+    let dest = a.msi_dest();
+    if dest > 0xff {
+        return Err(none); // xAPIC message format: 8-bit destination
+    }
+    Ok((intid, 0xFEE0_0000 | ((dest as u64) << 12), vector as u32))
+}
+
 /// Installs and enables the handler of an MSI vector.
 pub fn register_msi(intid: u32, handler: Handler, ctx: usize) -> Result<(), IrqError> {
     irq::register(intid, handler, ctx).map_err(|_| IrqError::Controller)?;
