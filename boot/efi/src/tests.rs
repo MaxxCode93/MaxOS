@@ -384,3 +384,14 @@ fn gop_mode_choice() {
     // Nothing usable: keep the current mode.
     assert_eq!(pick_mode(&[], 3, None), Some(3));
 }
+
+#[test]
+fn intx_gsi_prefers_prt() {
+    let mut p = [[u32::MAX; 4]; 32];
+    p[3] = [19, 20, 21, 22];
+    assert_eq!(crate::intx_gsi(Some(&p), 3, 1), 19);
+    assert_eq!(crate::intx_gsi(Some(&p), 3, 4), 22);
+    // slot without entry -> q35 rule (slot 5 pin A: 20 + ((5 + 0) & 3) = 21)
+    assert_eq!(crate::intx_gsi(Some(&p), 5, 1), 21);
+    assert_eq!(crate::intx_gsi(None, 3, 1), 20 + (3 & 3));
+}

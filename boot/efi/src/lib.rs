@@ -563,7 +563,7 @@ pub mod acpi {
 /// IOAPIC. Without a MADT the architectural defaults are used (LAPIC 0xFEE00000, one IOAPIC at
 /// 0xFEC00000, one CPU). Memory, initrd, bootargs and the framebuffer come from [`patch`].
 pub fn x86_tree(madt: Option<&acpi::Madt>) -> Tree {
-    x86_tree_pci(madt, &[])
+    x86_tree_pci(madt, &[], None)
 }
 
 /// Big-endian 32-bit cells of a device-tree property.
@@ -592,9 +592,21 @@ fn q35_intx_gsi(dev: u32, pin: u32) -> u32 {
     }
 }
 
+/// INTx GSI of `(slot, pin 1..=4)`: the ACPI `_PRT` table read by the loader (A17, decision 61)
+/// when it has a valid entry (GSI < 256), the q35 rule otherwise.
+pub fn intx_gsi(prt: Option<&[[u32; 4]; 32]>, dev: u32, pin: u32) -> u32 {
+    prt.and_then(|t| t.get(dev as usize).map(|s| s[(pin - 1) as usize & 3]))
+        .filter(|&g| g < 256)
+        .unwrap_or_else(|| q35_intx_gsi(dev, pin))
+}
+
 /// [`x86_tree`] plus a `pci-host-ecam-generic` node for the first MCFG range (INTx only,
 /// parent of the interrupt map = the first IOAPIC, GSI + 32 numbering of decision 14).
-pub fn x86_tree_pci(madt: Option<&acpi::Madt>, ecam: &[acpi::EcamRange]) -> Tree {
+pub fn x86_tree_pci(
+    madt: Option<&acpi::Madt>,
+    ecam: &[acpi::EcamRange],
+    prt: Option<&[[u32; 4]; 32]>,
+) -> Tree {
     let mut t = Tree::new();
     t.root.set_u32("#address-cells", 2);
     t.root.set_u32("#size-cells", 2);
@@ -678,7 +690,7 @@ pub fn x86_tree_pci(madt: Option<&acpi::Madt>, ecam: &[acpi::EcamRange]) -> Tree
         let mut map = Vec::new();
         for dev in 0..32u32 {
             for pin in 1..=4u32 {
-                let gsi = q35_intx_gsi(dev, pin);
+                let gsi = intx_gsi(prt, dev, pin);
                 // child unit address (3) + pin (1) + parent phandle (1) + parent specifier (3)
                 map.extend(cells(&[dev << 11, 0, 0, pin, 1, 0, gsi, 4]));
             }

@@ -444,19 +444,205 @@ fn acpi_table(pa: u64) -> Option<&'static [u8]> {
     }
 }
 
+/// AML integer constant (ZeroOp, OneOp, OnesOp, Byte/Word/DWord prefix) at `*p`.
+fn aml_int(d: &[u8], p: &mut usize) -> Option<u32> {
+    let b = |k: usize| d.get(*p + k).copied();
+    let (v, n) = match b(0)? {
+        0x00 => (0, 1),
+        0x01 => (1, 1),
+        0xff => (u32::MAX, 1),
+        0x0a => (b(1)? as u32, 2),
+        0x0b => (u16::from_le_bytes([b(1)?, b(2)?]) as u32, 3),
+        0x0c => (u32::from_le_bytes([b(1)?, b(2)?, b(3)?, b(4)?]), 5),
+        _ => return None,
+    };
+    *p += n;
+    Some(v)
+}
+
+/// AML PkgLength at `p`: (length counted from `p`, bytes the encoding uses).
+fn aml_pkglen(d: &[u8], p: usize) -> Option<(usize, usize)> {
+    let lead = *d.get(p)? as usize;
+    let extra = lead >> 6;
+    if extra == 0 {
+        return Some((lead & 0x3f, 1));
+    }
+    let mut len = lead & 0x0f;
+    for k in 0..extra {
+        len |= (*d.get(p + 1 + k)? as usize) << (4 + 8 * k);
+    }
+    Some((len, 1 + extra))
+}
+
+const NO_GSI: u32 = u32::MAX;
+
+/// A17 (decision 61): parses the `Package` at `at` (a `_PRT` table of constants:
+/// `{addr 0x000Sffff, pin, source = 0, GSI}`) into `[slot][pin A..D] -> GSI`.
+/// `None` if anything is not a plain constant (e.g. `PR00`, whose source is a `LNKx` name).
+fn parse_prt(d: &[u8], at: usize) -> Option<[[u32; 4]; 32]> {
+    let mut t = [[NO_GSI; 4]; 32];
+    if *d.get(at)? != 0x12 {
+        return None;
+    }
+    let (plen, pb) = aml_pkglen(d, at + 1)?;
+    let end = at + 1 + plen;
+    let count = *d.get(at + 1 + pb)? as usize;
+    let mut p = at + 2 + pb;
+    for _ in 0..count {
+        if *d.get(p)? != 0x12 {
+            return None;
+        }
+        let (elen, eb) = aml_pkglen(d, p + 1)?;
+        let eend = p + 1 + elen;
+        if eend > end || eend > d.len() {
+            return None;
+        }
+        let mut q = p + 1 + eb;
+        if *d.get(q)? != 4 {
+            return None;
+        }
+        q += 1;
+        let addr = aml_int(d, &mut q)?;
+        let pin = aml_int(d, &mut q)?;
+        let src = aml_int(d, &mut q)?;
+        let gsi = aml_int(d, &mut q)?;
+        if src != 0 || pin > 3 {
+            return None;
+        }
+        let slot = (addr >> 16) as usize;
+        if slot > 31 {
+            return None;
+        }
+        if addr & 0xffff == 0xffff {
+            t[slot][pin as usize] = gsi;
+        }
+        p = eend;
+    }
+    Some(t)
+}
+
+fn push_dec(s: &mut String, mut v: u32) {
+    let mut buf = [0u8; 10];
+    let mut n = 0;
+    loop {
+        buf[n] = b'0' + (v % 10) as u8;
+        n += 1;
+        v /= 10;
+        if v == 0 {
+            break;
+        }
+    }
+    while n > 0 {
+        n -= 1;
+        s.push(buf[n] as char);
+    }
+}
+
+/// A17: finds the first `Name(PRxx, Package..)` of the DSDT that parses and prints one line per
+/// slot (`ACPI: PRT slot N: g0 g1 g2 g3`, `-` = no entry). Returns whether one was found.
+fn prt_report(dsdt: &[u8]) -> Option<[[u32; 4]; 32]> {
+    let mut i = 36;
+    while i + 5 <= dsdt.len() {
+        if dsdt[i - 1] == 0x08 && &dsdt[i..i + 2] == b"PR" && dsdt[i + 4] == 0x12 {
+            if let Some(t) = parse_prt(dsdt, i + 4) {
+                let name = core::str::from_utf8(&dsdt[i..i + 4]).unwrap_or("?");
+                Msg::new("ACPI: PRT table ").s(name).s(" at DSDT offset ").x(i as u64).line();
+                for (slot, g) in t.iter().enumerate() {
+                    if g.iter().all(|&v| v == NO_GSI) {
+                        continue;
+                    }
+                    let mut h = String::new();
+                    push_dec(&mut h, slot as u32);
+                    h.push(':');
+                    for &v in g {
+                        h.push(' ');
+                        if v == NO_GSI {
+                            h.push('-');
+                        } else {
+                            push_dec(&mut h, v);
+                        }
+                    }
+                    Msg::new("ACPI: PRT slot ").s(&h).line();
+                }
+                return Some(t);
+            }
+            i += 4;
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+/// Diagnostic (A17): prints the first bytes of up to 3 `_PRT` occurrences found in the DSDT
+/// that the FADT points to, to see the real AML layout (VirtualBox, hardware).
+fn dump_prt(fadt: &[u8]) -> Option<[[u32; 4]; 32]> {
+    let rd32 = |o: usize| u32::from_le_bytes([fadt[o], fadt[o + 1], fadt[o + 2], fadt[o + 3]]) as u64;
+    let mut pa = 0u64;
+    if fadt.len() >= 148 {
+        pa = rd32(140) | (rd32(144) << 32);
+    }
+    if pa == 0 && fadt.len() >= 44 {
+        pa = rd32(40);
+    }
+    let Some(dsdt) = acpi_table(pa) else {
+        Msg::new("ACPI: FADT has no usable DSDT").line();
+        return None;
+    };
+    Msg::new("ACPI: DSDT at ").x(pa).s(", ").d(dsdt.len() as u64).s(" bytes").line();
+    if let Some(t) = prt_report(dsdt) {
+        return Some(t);
+    }
+    const D: &[u8; 16] = b"0123456789abcdef";
+    let hex = |what: &str, name: &str, at: usize, from: usize, n: usize| {
+        let end = (from + n).min(dsdt.len());
+        Msg::new("ACPI: ").s(what).s(name).s(" at DSDT offset ").x(at as u64).line();
+        for chunk in dsdt[from..end].chunks(32) {
+            let mut h = String::new();
+            for &b in chunk {
+                h.push(D[(b >> 4) as usize] as char);
+                h.push(D[(b & 15) as usize] as char);
+                h.push(' ');
+            }
+            Msg::new("ACPI:   ").s(&h).line();
+        }
+    };
+    let mut found = 0;
+    let mut i = 36;
+    while i + 5 <= dsdt.len() && found < 6 {
+        let t = &dsdt[i..i + 4];
+        if t == b"_PRT" {
+            found += 1;
+            hex("Method ", "_PRT", i, i.saturating_sub(4), 128);
+            i += 4;
+        } else if dsdt[i - 1] == 0x08 && &t[..2] == b"PR" && dsdt[i + 4] == 0x12 {
+            found += 1;
+            hex("Name ", core::str::from_utf8(t).unwrap_or("?"), i, i - 1, 128);
+            i += 4;
+        } else {
+            i += 1;
+        }
+    }
+    if found == 0 {
+        Msg::new("ACPI: no _PRT in the DSDT").line();
+    }
+    None
+}
+
 /// What ACPI tells us: the MADT (APIC layout) and the MCFG (PCI ECAM, only logged for now).
-fn probe_acpi() -> (Option<acpi::Madt>, Vec<acpi::EcamRange>) {
+fn probe_acpi() -> (Option<acpi::Madt>, Vec<acpi::EcamRange>, Option<[[u32; 4]; 32]>) {
     let mut madt = None;
     let mut ecam = Vec::new();
+    let mut prt: Option<[[u32; 4]; 32]> = None;
     let Some(rsdp) = config_table(&efi::ACPI_20_TABLE_GUID) else {
         Msg::new("ACPI: no RSDP in the configuration table, using default APIC addresses").line();
-        return (madt, ecam);
+        return (madt, ecam, prt);
     };
     // SAFETY: an ACPI 2.0 RSDP is 36 bytes, firmware memory.
     let rsdp = unsafe { core::slice::from_raw_parts(rsdp as *const u8, 36) };
     let Some(xsdt) = acpi::rsdp_xsdt(rsdp).and_then(acpi_table) else {
         Msg::new("ACPI: no usable XSDT, using default APIC addresses").line();
-        return (madt, ecam);
+        return (madt, ecam, prt);
     };
     for pa in acpi::xsdt_entries(xsdt) {
         let Some(t) = acpi_table(pa) else { continue };
@@ -464,9 +650,13 @@ fn probe_acpi() -> (Option<acpi::Madt>, Vec<acpi::EcamRange>) {
             madt = acpi::parse_madt(t);
         } else if &t[..4] == b"MCFG" {
             ecam = acpi::parse_mcfg(t);
+        } else if &t[..4] == b"FACP" {
+            if let Some(p) = dump_prt(t) {
+                prt = Some(p);
+            }
         }
     }
-    (madt, ecam)
+    (madt, ecam, prt)
 }
 
 // ---- x86_64 specifics: boot page tables, TSC, the jump -------------------------------------------
@@ -598,7 +788,7 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
         .line();
 
     // The device tree: built here from ACPI (the kernel never parses ACPI).
-    let (madt, ecam) = probe_acpi();
+    let (madt, ecam, prt) = probe_acpi();
     if let Some(m) = &madt {
         Msg::new("ACPI MADT: ")
             .d(m.cpus.len() as u64)
@@ -618,7 +808,7 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
             .d(e.end_bus as u64)
             .line();
     }
-    let mut tree = vibe_efi::x86_tree_pci(madt.as_ref(), &ecam);
+    let mut tree = vibe_efi::x86_tree_pci(madt.as_ref(), &ecam, prt.as_ref());
 
     // The volume we were loaded from.
     let li: *mut efi::LoadedImage =
