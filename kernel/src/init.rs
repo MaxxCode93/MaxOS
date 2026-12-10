@@ -33,6 +33,10 @@ pub static LATE_INIT: &[InitStage] = &[
         run: crate::drivers::ahci::init,
     },
     InitStage {
+        name: "ps2",
+        run: crate::drivers::ps2::init,
+    },
+    InitStage {
         name: "partitions",
         run: crate::drivers::partition::init,
     },

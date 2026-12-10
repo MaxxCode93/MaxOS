@@ -38,6 +38,7 @@ usage: cargo xtask x86 [options]
   --mem MIB          guest RAM for --run (default 512)
   --cpu MODEL        `-cpu` for --run (default: QEMU's own)
   --smp N            `-smp` for --run (default 1)
+  --ps2              with --gui: no virtio keyboard/tablet; the guest uses PS/2 (grab: Ctrl-Alt-G)
   --data IMG         with --run: attach IMG as a second SATA disk (q35 AHCI port ide.1)
   --qemu \"ARGS\"     extra qemu-system-x86_64 arguments for --run, split on whitespace (repeatable)
 ";
@@ -56,6 +57,7 @@ struct Opts {
     smp: u32,
     qemu: Vec<String>,
     data: Option<String>,
+    ps2: bool,
 }
 
 fn parse(args: &[String]) -> Result<Option<Opts>, String> {
@@ -73,6 +75,7 @@ fn parse(args: &[String]) -> Result<Option<Opts>, String> {
         smp: 1,
         qemu: Vec::new(),
         data: None,
+        ps2: false,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -101,6 +104,7 @@ fn parse(args: &[String]) -> Result<Option<Opts>, String> {
                     .filter(|&n| n >= 1)
                     .ok_or("--smp needs a count >= 1")?
             }
+            "--ps2" => o.ps2 = true,
             "--data" => o.data = Some(val("an image path")?.to_string()),
             "--qemu" => o.qemu.extend(val("a string")?.split_whitespace().map(String::from)),
             "--help" | "-h" => return Ok(None),
@@ -215,7 +219,9 @@ fn run(o: &Opts, esp: &Path) -> Result<ExitCode, String> {
     if o.gui {
         cmd.env("GDK_BACKEND", "x11");
         cmd.args(["-display", "gtk,zoom-to-fit=on,grab-on-hover=on,full-screen=on", "-serial", "stdio"]);
-        cmd.args(["-device", "virtio-keyboard-pci", "-device", "virtio-tablet-pci"]);
+        if !o.ps2 {
+            cmd.args(["-device", "virtio-keyboard-pci", "-device", "virtio-tablet-pci"]);
+        }
     } else {
         cmd.arg("-nographic");
     }

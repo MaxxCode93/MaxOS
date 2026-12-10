@@ -31,5 +31,6 @@ pub mod net;
 pub mod observer;
 pub mod partition;
 pub mod pci;
+pub mod ps2;
 pub mod rtc;
 pub mod virtio;
