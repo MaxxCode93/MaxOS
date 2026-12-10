@@ -57,12 +57,33 @@ fn pit_window<F: FnMut()>(mut start: F) {
     cpu::outb(0x61, cpu::inb(0x61) & 0xfe);
     cpu::outb(0x61, cpu::inb(0x61) | 1);
     start();
-    while cpu::inb(0x61) & 0x20 == 0 {
+    // Bounded: many laptops gate the PIT clock and OUT2 never rises.
+    let began = cpu::rdtsc();
+    while cpu::inb(0x61) & 0x20 == 0 && cpu::rdtsc() - began < 2_000_000_000 {
         core::hint::spin_loop();
     }
 }
 
+/// TSC frequency from CPUID (leaf 0x15, else 0x16), if the CPU reports it.
+fn cpuid_tsc_hz() -> Option<u64> {
+    use core::arch::x86_64::__cpuid;
+    // SAFETY: CPUID is always available in long mode and has no side effects.
+    #[allow(unused_unsafe)]
+    let (max, l15, l16) = unsafe { (__cpuid(0).eax, __cpuid(0x15), __cpuid(0x16)) };
+    if max >= 0x15 && l15.eax != 0 && l15.ebx != 0 && l15.ecx != 0 {
+        return Some(l15.ecx as u64 * l15.ebx as u64 / l15.eax as u64);
+    }
+    if max >= 0x16 && l16.eax & 0xffff != 0 {
+        return Some((l16.eax & 0xffff) as u64 * 1_000_000);
+    }
+    None
+}
+
 fn calibrate() {
+    if let Some(hz) = cpuid_tsc_hz() {
+        TSC_HZ.store(hz, Ordering::Relaxed);
+        return;
+    }
     let t0 = cpu::rdtsc();
     pit_window(|| {});
     let t1 = cpu::rdtsc();

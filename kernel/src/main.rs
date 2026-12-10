@@ -55,6 +55,7 @@ extern "C" fn kmain(dtb_pa: usize, kernel_pa: usize, entry_ticks: u64, _entry_el
     if bootargs::has("debug") {
         console::set_max_level(console::Level::Debug);
     }
+    console::screen::early();
     info!(
         "MaxOS: kernel at {:#x}, DTB at {:#x}, bootargs \"{}\"",
         kernel_pa,
@@ -76,10 +77,15 @@ extern "C" fn kmain(dtb_pa: usize, kernel_pa: usize, entry_ticks: u64, _entry_el
         );
     }
 
+    info!("stage: mm::init");
+    console::screen::detach();
     mm::init(fdt, kernel_pa);
+    console::screen::late();
     proc::usercopy::init();
     irq::init(fdt);
+    info!("stage: irq ok");
     time::timer::init(fdt);
+    info!("stage: timer ok");
     power::init(fdt);
     info!(
         "cpu0: signature {:#x}, apic id {}, timer {} Hz, power via {}",

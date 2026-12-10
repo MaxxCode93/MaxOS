@@ -96,6 +96,7 @@
 //! turn. The writers blocked on the console at once are few, and a woken one only reads
 //! [`ROOM_TURN`] before sleeping again, so the line keeps `wake_all`.
 
+pub mod screen;
 pub mod uart16550;
 #[cfg(feature = "selftest")]
 mod tests;
@@ -837,8 +838,11 @@ mod section {
 const FALLBACK_UART_PORT: u16 = 0x3F8;
 
 fn install(port: u16) {
-    RAW_BASE.store(port as usize, Ordering::Release);
     let uart = Uart16550::new(port);
+    if !uart.present() {
+        return;
+    }
+    RAW_BASE.store(port as usize, Ordering::Release);
     uart.init();
     let mut c = lock();
     c.imsc = uart.imsc();
@@ -964,6 +968,7 @@ pub fn log(level: Level, args: fmt::Arguments) {
     if !enabled(level) {
         return;
     }
+    screen::line(args);
     emit(Some(level), args);
 }
 
@@ -1409,6 +1414,7 @@ pub fn stats() -> Stats {
 /// Panic-path output: never blocks on the console lock (another CPU may hold it forever).
 /// The first call writes out what is still queued in the ring, if the lock can be had.
 pub fn panic_write(args: fmt::Arguments) {
+    screen::panic(args);
     static FLUSHED: AtomicBool = AtomicBool::new(false);
     if !FLUSHED.swap(true, Ordering::AcqRel) {
         PANICKING.store(true, Ordering::Release);

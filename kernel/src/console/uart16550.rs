@@ -40,6 +40,11 @@ pub struct Uart16550 {
 }
 
 impl Uart16550 {
+    /// An unclaimed I/O port reads 0xFF: there is no UART there.
+    pub fn present(&self) -> bool {
+        inb(self.base + LSR) != 0xff
+    }
+
     pub const fn new(base: u16) -> Self {
         Self { base }
     }
@@ -89,7 +94,7 @@ impl Uart16550 {
 
     /// Next received byte, if any (the RX interrupt clears once the FIFO is drained).
     pub fn read_byte(&self) -> Option<u8> {
-        if self.rd(LSR) & LSR_DR == 0 {
+        if !self.present() || self.rd(LSR) & LSR_DR == 0 {
             return None;
         }
         Some(self.rd(RBR_THR))

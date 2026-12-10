@@ -1,0 +1,290 @@
+//! Boot log painted on the firmware framebuffer, for PCs without a serial port.
+//! Enabled by the `screenlog` boot argument.
+
+use core::fmt::{self, Write};
+use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+use crate::drivers::display::{Framebuffer, ModeInfo, PixelFormat};
+use crate::{bootargs, dtb, info};
+
+static BASE: AtomicUsize = AtomicUsize::new(0);
+static STRIDE: AtomicUsize = AtomicUsize::new(0);
+static WIDTH: AtomicUsize = AtomicUsize::new(0);
+static HEIGHT: AtomicUsize = AtomicUsize::new(0);
+static COL: AtomicUsize = AtomicUsize::new(0);
+static ROW: AtomicUsize = AtomicUsize::new(0);
+static PAGE: AtomicUsize = AtomicUsize::new(1);
+static COLOR: AtomicUsize = AtomicUsize::new(0x00ff_ffff);
+
+const CW: usize = 12;
+const CH: usize = 18;
+
+/// (physical base, width, height, stride in bytes) of the simple-framebuffer node.
+fn node() -> Option<(u64, u32, u32, u32)> {
+    let n = dtb::get().find_compatible("simple-framebuffer").next()?;
+    let (base, _) = n.reg().next()?;
+    Some((base, n.prop_u32("width")?, n.prop_u32("height")?, n.prop_u32("stride")?))
+}
+
+fn attach(ptr: usize, w: u32, h: u32, stride: u32) {
+    STRIDE.store(stride as usize / 4, Relaxed);
+    WIDTH.store(w as usize, Relaxed);
+    HEIGHT.store(h as usize, Relaxed);
+    BASE.store(ptr, Relaxed);
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn map_early(_pa: u64, _len: u64) -> bool {
+    false
+}
+
+#[cfg(target_arch = "x86_64")]
+/// The boot tables only map RAM and the first 4 GiB: add a 1 GiB page for a high framebuffer.
+fn map_early(pa: u64, len: u64) -> bool {
+    use core::arch::x86_64::__cpuid;
+    const ADDR: u64 = 0x000f_ffff_ffff_f000;
+    let direct = crate::mm::layout::DIRECT_MAP_BASE as u64;
+    let (first, last) = (pa >> 30, (pa + len - 1) >> 30);
+    if last >= 512 {
+        return false;
+    }
+    // SAFETY: CPUID has no side effects. CR3 holds the loader's boot tables, which are in RAM
+    // and so reachable through the direct map; only non-present PDPT entries are written,
+    // before any other CPU or thread exists.
+    #[allow(unused_unsafe)]
+    unsafe {
+        let gib_pages = __cpuid(0x8000_0001).edx & (1 << 26) != 0;
+        let cr3: u64;
+        core::arch::asm!("mov {}, cr3", out(reg) cr3);
+        let pml4 = (direct + (cr3 & ADDR)) as *const u64;
+        let pdpt = (direct + (pml4.read_volatile() & ADDR)) as *mut u64;
+        for g in first..=last {
+            let e = pdpt.add(g as usize);
+            if e.read_volatile() & 1 == 0 {
+                if !gib_pages {
+                    return false;
+                }
+                // present, writable, uncached, 1 GiB
+                e.write_volatile((g << 30) | 1 | 2 | (1 << 4) | (1 << 7));
+            }
+        }
+    }
+    true
+}
+
+/// Before `mm::init`: through the boot tables.
+pub fn early() {
+    if !bootargs::has("screenlog") {
+        return;
+    }
+    let Some((pa, w, h, stride)) = node() else { return };
+    if map_early(pa, stride as u64 * h as u64) {
+        attach(crate::mm::layout::DIRECT_MAP_BASE + pa as usize, w, h, stride);
+        info!("screen: early log, framebuffer at {:#x}", pa);
+    }
+}
+
+/// The boot tables are about to be replaced.
+pub fn detach() {
+    BASE.store(0, Relaxed);
+}
+
+/// After `mm::init`: through a mapping of the kernel's own.
+pub fn late() {
+    if !bootargs::has("screenlog") {
+        return;
+    }
+    let Some((pa, width, height, stride)) = node() else { return };
+    let mode = ModeInfo { width, height, stride, format: PixelFormat::Xrgb8888 };
+    if let Ok(fb) = Framebuffer::firmware(pa, mode, false) {
+        attach(fb.as_ptr() as usize, width, height, stride);
+        core::mem::forget(fb); // keep the mapping for good
+        info!("screen: mm::init done, log remapped");
+    }
+}
+
+fn cell(col: usize, row: usize, glyph: u8) {
+    let base = BASE.load(Relaxed) as *mut u32;
+    let stride = STRIDE.load(Relaxed);
+    let g = &FONT[(glyph.clamp(32, 126) - 32) as usize];
+    let color = COLOR.load(Relaxed) as u32;
+    for y in 0..CH {
+        for x in 0..CW {
+            let on = x / 2 < 5 && y / 2 < 7 && g[x / 2] & (1 << (y / 2)) != 0;
+            let at = (row * CH + y) * stride + col * CW + x;
+            // SAFETY: callers keep `col`/`row` inside the mapped width and height.
+            unsafe { base.add(at).write_volatile(if on { color } else { 0 }) };
+        }
+    }
+}
+
+fn clear_row(row: usize) {
+    for col in 0..WIDTH.load(Relaxed) / CW {
+        cell(col, row, b' ');
+    }
+}
+
+/// Holds the full page on screen so it can be filmed, then wipes it.
+fn turn_page(rows: usize) {
+    let secs = bootargs::value("screenpause")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(10)
+        .min(60);
+    let end = crate::time::ticks() + secs * crate::time::frequency();
+    // Diagnostic only: a busy-wait, because this runs before there is a scheduler.
+    while crate::time::ticks() < end {
+        core::hint::spin_loop();
+    }
+    for r in 0..rows {
+        clear_row(r);
+    }
+    ROW.store(0, Relaxed);
+    COL.store(0, Relaxed);
+    let page = PAGE.fetch_add(1, Relaxed) + 1;
+    let _ = write!(Pen, "--- page {} ---", page);
+}
+
+fn newline() {
+    let rows = (HEIGHT.load(Relaxed) / CH).max(2);
+    if ROW.load(Relaxed) + 1 >= rows {
+        turn_page(rows);
+    }
+    let row = ROW.load(Relaxed) + 1;
+    ROW.store(row, Relaxed);
+    COL.store(0, Relaxed);
+    clear_row(row);
+}
+
+struct Pen;
+
+impl Write for Pen {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        for b in s.bytes() {
+            if b == b'\n' {
+                newline();
+                continue;
+            }
+            if COL.load(Relaxed) >= WIDTH.load(Relaxed) / CW {
+                newline();
+            }
+            cell(COL.load(Relaxed), ROW.load(Relaxed), b);
+            COL.fetch_add(1, Relaxed);
+        }
+        Ok(())
+    }
+}
+
+/// One log message on its own line.
+pub fn line(args: fmt::Arguments) {
+    if BASE.load(Relaxed) != 0 {
+        newline();
+        let _ = Pen.write_fmt(args);
+    }
+}
+
+/// Panic output, in red.
+pub fn panic(args: fmt::Arguments) {
+    if BASE.load(Relaxed) != 0 {
+        COLOR.store(0x00ff_4040, Relaxed);
+        let _ = Pen.write_fmt(args);
+    }
+}
+
+#[rustfmt::skip]
+static FONT: [[u8; 5]; 95] = [
+    [0x00, 0x00, 0x00, 0x00, 0x00],
+    [0x00, 0x00, 0x5f, 0x00, 0x00],
+    [0x00, 0x07, 0x00, 0x07, 0x00],
+    [0x14, 0x7f, 0x14, 0x7f, 0x14],
+    [0x24, 0x2a, 0x7f, 0x2a, 0x12],
+    [0x23, 0x13, 0x08, 0x64, 0x62],
+    [0x36, 0x49, 0x55, 0x22, 0x50],
+    [0x00, 0x05, 0x03, 0x00, 0x00],
+    [0x00, 0x1c, 0x22, 0x41, 0x00],
+    [0x00, 0x41, 0x22, 0x1c, 0x00],
+    [0x14, 0x08, 0x3e, 0x08, 0x14],
+    [0x08, 0x08, 0x3e, 0x08, 0x08],
+    [0x00, 0x50, 0x30, 0x00, 0x00],
+    [0x08, 0x08, 0x08, 0x08, 0x08],
+    [0x00, 0x60, 0x60, 0x00, 0x00],
+    [0x20, 0x10, 0x08, 0x04, 0x02],
+    [0x3e, 0x51, 0x49, 0x45, 0x3e],
+    [0x00, 0x42, 0x7f, 0x40, 0x00],
+    [0x42, 0x61, 0x51, 0x49, 0x46],
+    [0x21, 0x41, 0x45, 0x4b, 0x31],
+    [0x18, 0x14, 0x12, 0x7f, 0x10],
+    [0x27, 0x45, 0x45, 0x45, 0x39],
+    [0x3c, 0x4a, 0x49, 0x49, 0x30],
+    [0x01, 0x71, 0x09, 0x05, 0x03],
+    [0x36, 0x49, 0x49, 0x49, 0x36],
+    [0x06, 0x49, 0x49, 0x29, 0x1e],
+    [0x00, 0x36, 0x36, 0x00, 0x00],
+    [0x00, 0x56, 0x36, 0x00, 0x00],
+    [0x08, 0x14, 0x22, 0x41, 0x00],
+    [0x14, 0x14, 0x14, 0x14, 0x14],
+    [0x00, 0x41, 0x22, 0x14, 0x08],
+    [0x02, 0x01, 0x51, 0x09, 0x06],
+    [0x32, 0x49, 0x79, 0x41, 0x3e],
+    [0x7e, 0x11, 0x11, 0x11, 0x7e],
+    [0x7f, 0x49, 0x49, 0x49, 0x36],
+    [0x3e, 0x41, 0x41, 0x41, 0x22],
+    [0x7f, 0x41, 0x41, 0x22, 0x1c],
+    [0x7f, 0x49, 0x49, 0x49, 0x41],
+    [0x7f, 0x09, 0x09, 0x09, 0x01],
+    [0x3e, 0x41, 0x49, 0x49, 0x7a],
+    [0x7f, 0x08, 0x08, 0x08, 0x7f],
+    [0x00, 0x41, 0x7f, 0x41, 0x00],
+    [0x20, 0x40, 0x41, 0x3f, 0x01],
+    [0x7f, 0x08, 0x14, 0x22, 0x41],
+    [0x7f, 0x40, 0x40, 0x40, 0x40],
+    [0x7f, 0x02, 0x0c, 0x02, 0x7f],
+    [0x7f, 0x04, 0x08, 0x10, 0x7f],
+    [0x3e, 0x41, 0x41, 0x41, 0x3e],
+    [0x7f, 0x09, 0x09, 0x09, 0x06],
+    [0x3e, 0x41, 0x51, 0x21, 0x5e],
+    [0x7f, 0x09, 0x19, 0x29, 0x46],
+    [0x46, 0x49, 0x49, 0x49, 0x31],
+    [0x01, 0x01, 0x7f, 0x01, 0x01],
+    [0x3f, 0x40, 0x40, 0x40, 0x3f],
+    [0x1f, 0x20, 0x40, 0x20, 0x1f],
+    [0x3f, 0x40, 0x38, 0x40, 0x3f],
+    [0x63, 0x14, 0x08, 0x14, 0x63],
+    [0x07, 0x08, 0x70, 0x08, 0x07],
+    [0x61, 0x51, 0x49, 0x45, 0x43],
+    [0x00, 0x7f, 0x41, 0x41, 0x00],
+    [0x02, 0x04, 0x08, 0x10, 0x20],
+    [0x00, 0x41, 0x41, 0x7f, 0x00],
+    [0x04, 0x02, 0x01, 0x02, 0x04],
+    [0x40, 0x40, 0x40, 0x40, 0x40],
+    [0x00, 0x01, 0x02, 0x04, 0x00],
+    [0x20, 0x54, 0x54, 0x54, 0x78],
+    [0x7f, 0x48, 0x44, 0x44, 0x38],
+    [0x38, 0x44, 0x44, 0x44, 0x20],
+    [0x38, 0x44, 0x44, 0x48, 0x7f],
+    [0x38, 0x54, 0x54, 0x54, 0x18],
+    [0x08, 0x7e, 0x09, 0x01, 0x02],
+    [0x0c, 0x52, 0x52, 0x52, 0x3e],
+    [0x7f, 0x08, 0x04, 0x04, 0x78],
+    [0x00, 0x44, 0x7d, 0x40, 0x00],
+    [0x20, 0x40, 0x44, 0x3d, 0x00],
+    [0x7f, 0x10, 0x28, 0x44, 0x00],
+    [0x00, 0x41, 0x7f, 0x40, 0x00],
+    [0x7c, 0x04, 0x18, 0x04, 0x78],
+    [0x7c, 0x08, 0x04, 0x04, 0x78],
+    [0x38, 0x44, 0x44, 0x44, 0x38],
+    [0x7c, 0x14, 0x14, 0x14, 0x08],
+    [0x08, 0x14, 0x14, 0x18, 0x7c],
+    [0x7c, 0x08, 0x04, 0x04, 0x08],
+    [0x48, 0x54, 0x54, 0x54, 0x20],
+    [0x04, 0x3f, 0x44, 0x40, 0x20],
+    [0x3c, 0x40, 0x40, 0x20, 0x7c],
+    [0x1c, 0x20, 0x40, 0x20, 0x1c],
+    [0x3c, 0x40, 0x30, 0x40, 0x3c],
+    [0x44, 0x28, 0x10, 0x28, 0x44],
+    [0x0c, 0x50, 0x50, 0x50, 0x3c],
+    [0x44, 0x64, 0x54, 0x4c, 0x44],
+    [0x00, 0x08, 0x36, 0x41, 0x00],
+    [0x00, 0x00, 0x7f, 0x00, 0x00],
+    [0x00, 0x41, 0x36, 0x08, 0x00],
+    [0x10, 0x08, 0x08, 0x10, 0x08],
+];
