@@ -1,7 +1,7 @@
 # MaxOS — Documento maestro (versión compacta)
 
 > **IA que retome esto:** lee este archivo y `CLAUDE.md` del repo. **Regla:** al acabar cada trabajo con cambios, entrega este archivo actualizado (sec. 5 y 6). Detalle histórico completo: `MaxOS_HISTORIAL.md` (NO lo leas salvo que haga falta; busca con `grep`).
-> Última actualización: 2026-12-10, A17 ✅ completo; UI de VirtualBox ✅ resuelta (era el modo escalado de la ventana); pendiente el test de latencia de consola y siguiente hito (PC real / MSI e1000 / SMP).
+> Última actualización: 2026-12-10, A17 ✅; UI VirtualBox ✅; **hito en curso: A18 = arranque desde USB en PC físico + salida serie/diagnóstico.**
 
 ## 1. Qué es
 MaxOS = port x86_64 **personal, no comercial** de vibeOS (https://github.com/DimitriFourny/vibeOS; SO en Rust, antes solo arm64/QEMU). Licencia MIT (conservar avisos); fuentes Lato/Source Code Pro: SIL OFL 1.1.
@@ -49,7 +49,7 @@ Cargador+kernel arrancan; virtio (gpu/blk/net/input) por INTx y MSI-X; AHCI (`sd
 1. ~~Commit de 3b~~ y ~~UI de VirtualBox~~ hechos.
 2. ~~Paso 4~~ hecho.
 3. ~~`elf_accepts_valid`~~ hecho. Siguiente: UI en VirtualBox (ver abajo).
-4. Después: PC real (USB de arranque, serie); MSI en e1000; SMP (trampolín + TLB shootdown); personalización (nombre, tema, apps).
+4. **A18 (en curso): PC real.** Pasos: (a) imagen USB (`maxos.img` raw con GPT+ESP, escribir con Rufus modo DD o similar; Secure Boot OFF); (b) diagnóstico sin depender de COM: el kernel solo saca consola por E/S 0x3F8 y muchos PCs no tienen UART → añadir log en pantalla (framebuffer) y/o volcado a un fichero de la ESP desde el cargador; (c) probar y registrar el `_PRT` real (varios puentes, `If`, `LNKx`). **Riesgos conocidos:** `PCI_MEM32/64` están calculadas para OVMF q35 (si un BAR cae fuera, el kernel renumera y mueve el BAR del framebuffer GOP); drivers solo AHCI/xHCI/e1000/virtio/PS2 (sin NVMe ni USB-storage ni NIC Realtek); sin SMP. Después de A18: MSI en e1000; SMP (trampolín + TLB shootdown); personalización.
 
 ### Receta estándar (la IA debe dar SIEMPRE todos los comandos completos)
 **WSL** (parche + imagen):
