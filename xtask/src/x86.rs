@@ -38,6 +38,7 @@ usage: cargo xtask x86 [options]
   --mem MIB          guest RAM for --run (default 512)
   --cpu MODEL        `-cpu` for --run (default: QEMU's own)
   --smp N            `-smp` for --run (default 1)
+  --data IMG         with --run: attach IMG as a second SATA disk (q35 AHCI port ide.1)
   --qemu \"ARGS\"     extra qemu-system-x86_64 arguments for --run, split on whitespace (repeatable)
 ";
 
@@ -54,6 +55,7 @@ struct Opts {
     cpu: Option<String>,
     smp: u32,
     qemu: Vec<String>,
+    data: Option<String>,
 }
 
 fn parse(args: &[String]) -> Result<Option<Opts>, String> {
@@ -70,6 +72,7 @@ fn parse(args: &[String]) -> Result<Option<Opts>, String> {
         cpu: None,
         smp: 1,
         qemu: Vec::new(),
+        data: None,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -98,6 +101,7 @@ fn parse(args: &[String]) -> Result<Option<Opts>, String> {
                     .filter(|&n| n >= 1)
                     .ok_or("--smp needs a count >= 1")?
             }
+            "--data" => o.data = Some(val("an image path")?.to_string()),
             "--qemu" => o.qemu.extend(val("a string")?.split_whitespace().map(String::from)),
             "--help" | "-h" => return Ok(None),
             other => return Err(format!("unknown option '{other}'")),
@@ -222,6 +226,10 @@ fn run(o: &Opts, esp: &Path) -> Result<ExitCode, String> {
         .arg(&ovmf)
         .arg("-drive")
         .arg(format!("format=raw,file=fat:rw:{}", esp.display()));
+    if let Some(img) = &o.data {
+        cmd.args(["-drive", &format!("if=none,id=data0,format=raw,file={img}")]);
+        cmd.args(["-device", "ide-hd,drive=data0,bus=ide.1"]);
+    }
     if let Some(cpu) = &o.cpu {
         cmd.args(["-cpu", cpu]);
     }
