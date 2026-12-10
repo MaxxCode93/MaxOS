@@ -9,7 +9,7 @@
 //!   transmit-done interrupt is enabled only while the ring is full.
 
 use alloc::boxed::Box;
-use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use core::time::Duration;
 
 use crate::drivers::net::{self, NetDevice};
@@ -114,6 +114,19 @@ impl NetDevice for E1000 {
     }
 
     fn link_up(&self) -> bool {
+        let n = IRQS.load(Ordering::Relaxed);
+        let next = NEXT_LOG.load(Ordering::Relaxed);
+        if n >= next {
+            NEXT_LOG.store(next.saturating_mul(2), Ordering::Relaxed);
+            let id = LAST_INTID.load(Ordering::Relaxed);
+            info!(
+                "e1000: irqs {} last intid {} gsi {} icr_or {:x}",
+                n,
+                id,
+                id.wrapping_sub(32),
+                ICR_OR.load(Ordering::Relaxed)
+            );
+        }
         self.r.read32(STATUS) & STATUS_LU != 0
     }
 
@@ -206,10 +219,20 @@ impl NetDevice for E1000 {
     }
 }
 
-fn irq(_intid: u32, ctx: usize) {
+/// A17 diagnostic: IRQs received, last intid, OR of every ICR seen, next log threshold.
+/// Logged from `link_up` (task context), never from the handler.
+static IRQS: AtomicU32 = AtomicU32::new(0);
+static LAST_INTID: AtomicU32 = AtomicU32::new(0);
+static ICR_OR: AtomicU32 = AtomicU32::new(0);
+static NEXT_LOG: AtomicU32 = AtomicU32::new(1);
+
+fn irq(intid: u32, ctx: usize) {
     // SAFETY: registered by `probe` with a leaked `E1000`.
     let d = unsafe { &*(ctx as *const E1000) };
     let icr = d.r.read32(ICR); // reading clears the causes (and deasserts the level IRQ)
+    IRQS.fetch_add(1, Ordering::Relaxed);
+    LAST_INTID.store(intid, Ordering::Relaxed);
+    ICR_OR.fetch_or(icr, Ordering::Relaxed);
     if icr & ICR_TXDW != 0 {
         d.r.write32(IMC, ICR_TXDW);
         d.tx_waiting.store(false, Ordering::Release);
