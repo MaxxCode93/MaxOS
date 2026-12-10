@@ -30,7 +30,7 @@ fn tiny_elf() -> Vec<u8> {
     f[5] = 1;
     f[6] = 1;
     put16(&mut f, 0x10, 2);
-    put16(&mut f, 0x12, 183);
+    put16(&mut f, 0x12, NATIVE_EM);
     put32(&mut f, 0x14, 1);
     put64(&mut f, 0x18, 0x20_1000);
     put64(&mut f, 0x20, 64);
@@ -88,7 +88,7 @@ ktest!(
         bad(&|e| e[4] = 1); // 32-bit
         bad(&|e| e[5] = 2); // big endian
         bad(&|e| put16(e, 0x10, 3)); // ET_DYN
-        bad(&|e| put16(e, 0x12, 62)); // x86-64
+        bad(&|e| put16(e, 0x12, OTHER_EM)); // another architecture
         bad(&|e| put16(e, 0x36, 32)); // phentsize
         bad(&|e| put16(e, 0x38, 0)); // no headers
         bad(&|e| put16(e, 0x38, 1000)); // too many headers
@@ -282,3 +282,13 @@ ktest!(
         assert!(tf.is_from_user());
     }
 );
+
+// e_machine of this build's architecture, and one of a different architecture.
+#[cfg(target_arch = "aarch64")]
+const NATIVE_EM: u16 = 183;
+#[cfg(target_arch = "aarch64")]
+const OTHER_EM: u16 = 62;
+#[cfg(target_arch = "x86_64")]
+const NATIVE_EM: u16 = 62;
+#[cfg(target_arch = "x86_64")]
+const OTHER_EM: u16 = 183;

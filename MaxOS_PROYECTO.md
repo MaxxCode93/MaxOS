@@ -1,7 +1,7 @@
 # MaxOS — Documento maestro (versión compacta)
 
 > **IA que retome esto:** lee este archivo y `CLAUDE.md` del repo. **Regla:** al acabar cada trabajo con cambios, entrega este archivo actualizado (sec. 5 y 6). Detalle histórico completo: `MaxOS_HISTORIAL.md` (NO lo leas salvo que haga falta; busca con `grep`).
-> Última actualización: 2026-12-10, A17 paso 4 ✅ (e1000 por GSI 19 vía `_PRT`, enlace por IRQ LSC); UI en VirtualBox y `elf_accepts_valid` pendientes.
+> Última actualización: 2026-12-10, A17 ✅ completo (pasos 1-4); `elf_accepts_valid` arreglado; pendiente UI en VirtualBox (borrosa) y test de latencia de consola.
 
 ## 1. Qué es
 MaxOS = port x86_64 **personal, no comercial** de vibeOS (https://github.com/DimitriFourny/vibeOS; SO en Rust, antes solo arm64/QEMU). Licencia MIT (conservar avisos); fuentes Lato/Source Code Pro: SIL OFL 1.1.
@@ -43,12 +43,12 @@ Cargador+kernel arrancan; virtio (gpu/blk/net/input) por INTx y MSI-X; AHCI (`sd
 
 **UI en VirtualBox (aviso del usuario, 2026-12-10):** la última prueba (con `res=1280x800`) "se veía mal"; sin detallar. El log previo (sin `res=`) tenía GOP 1920x1200 y `simplefb 1920x1200`. Log verificado: GOP mode 5 = 1280x800, stride 5120, simplefb y compositor a 1280x800, sin errores; el fallo no está en modo/stride. Pendiente: que el usuario describa/capture qué se ve mal (escala de la ventana de VirtualBox, tema, texto…).
 
-**Tests rotos (hallazgo 2026-12-10):** `xtask x86 --selftest --append "test" --run` ya NO da 147/147 en el HEAD limpio: `proc::tests::elf_accepts_valid` (`kernel/src/proc/tests.rs:70`, `parse_bytes(&tiny_elf()).unwrap()`) falla en 2/3 pasadas sin el parche y 3/3 con él; otras pasadas caen por `irqwatch` (19 ms > 15 ms) o `periodic_sleeper_not_delayed_by_spinners` (tiempo, conocidos). **El parche 3b no es la causa** (comparado con `git stash`). El panic es `Result::unwrap()` sobre `Err(Error(18))`; pista (sin confirmar): `proc/elf.rs:25` `EM_NATIVE = 183 // EM_AARCH64`; mirar si hay `cfg` por arquitectura y qué `e_machine` usa `tiny_elf` en `proc/tests.rs`.
+**Tests (2026-12-10):** `elf_accepts_valid` fallaba porque `proc/tests.rs` fijaba `e_machine` 183 (aarch64); ahora usa `NATIVE_EM`/`OTHER_EM` por `cfg(target_arch)` y pasa. Tras el arreglo: 1 de 3 pasadas dio 147/147; las otras 2 fallaron en `console::tests::console_output_keeps_interrupt_latency_low` (latencia, anfitrión WSL; sin comparar con la base).
 
 ## 6. Siguiente paso
 1. ~~Commit de 3b~~ hecho (6b3f9ae). Diagnosticar la UI de VirtualBox (ver aviso arriba).
 2. ~~Paso 4~~ hecho.
-3. `elf_accepts_valid`: pegar `cargo xtask x86 --selftest --append "test" --run 2>&1 | grep -B3 -A6 "elf_accepts_valid"` y `git log --oneline -8`; comprobar `git branch`.
+3. ~~`elf_accepts_valid`~~ hecho. Siguiente: UI en VirtualBox (ver abajo).
 4. Después: PC real (USB de arranque, serie); MSI en e1000; SMP (trampolín + TLB shootdown); personalización (nombre, tema, apps).
 
 ### Receta estándar (la IA debe dar SIEMPRE todos los comandos completos)
@@ -73,10 +73,10 @@ QEMU: `cd ~/vibeOS && cargo xtask x86 --gui --ps2 --run`. Tests x86: `cargo xtas
 
 ## 7. Preguntas abiertas
 - ¿Hardware real traerá `_PRT` por rutas distintas (varios puentes, `If`, `LNKx`)? (no cubierto)
-- ¿Por qué falla `elf_accepts_valid` en el HEAD? ¿Regresión de un commit reciente o entorno?
+- ¿`console_output_keeps_interrupt_latency_low` falla también en la base (`git stash`) o es el anfitrión WSL?
 - `second_woken` intermitente; sin confirmar causa.
 - `utest` (tests de userland) pendientes de `system.img`.
-- ¿Qué mal se ve la UI en VirtualBox con `res=1280x800`?
+- UI en VirtualBox con `res=1280x800`: el usuario ve mal escala, textos y colores, y todo algo borroso. Hipótesis: escalado de VirtualBox/PPP de Windows; probar `EfiGraphicsResolution` 1280x800 y desactivar modo escalado/PPP altos; si los colores salen invertidos, revisar el orden BGR/RGB del GOP.
 
 ## 8. Plantilla para retomar con otra IA
 > Port vibeOS a x86_64 (MaxOS, uso personal). Adjunto `MaxOS_PROYECTO.md` y `CLAUDE.md`. WSL2 Debian como root en `~/vibeOS`. Sin agente de código: tú das comandos/parches, yo pego la salida. Lee, di en qué fase estamos y propón el siguiente paso pequeño y verificable. Al terminar, devuélveme el documento actualizado. Sé eficiente con los tokens.
