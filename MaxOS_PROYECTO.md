@@ -1186,7 +1186,7 @@ Siempre: un commit por hito, y `cargo xtask test` verde antes de seguir.
 59. **El objetivo final es hardware real, no VirtualBox** (2026-12-09, pedida por el usuario): VirtualBox es solo un paso intermedio. Orden: MSI/MSI-X (+ `_PRT` para dispositivos solo-INTx) → VirtualBox → PC físico → SMP. Se evita añadir lógica que solo valga para q35 sin dejar anotado en el MD cómo se generaliza (la tabla `q35_intx_gsi` de la decisión 53 es la deuda conocida). Pendiente de comprobar: qué dispositivos de VirtualBox anuncian MSI (el e1000 82540EM probablemente solo INTx, por lo que `_PRT` acabará haciendo falta).
 
 
-60. **El teclado PS/2 se activa aunque haya otros dispositivos de entrada** (2026-12-10, tomada por la IA; revisable): en laptops y PCs reales el teclado (y el touchpad) suelen ser PS/2 (i8042), y en VirtualBox el ratón llega por USB mientras el teclado puede ser PS/2. `ps2` debe adjuntarse si no hay ya un dispositivo de tipo Teclado, sin exigir el argumento `ps2`.
+60. **(hecha 2026-12-10, `ps2.rs:261`, probada en VirtualBox)** El teclado PS/2 se activa aunque haya otros dispositivos de entrada** (2026-12-10, tomada por la IA; revisable): en laptops y PCs reales el teclado (y el touchpad) suelen ser PS/2 (i8042), y en VirtualBox el ratón llega por USB mientras el teclado puede ser PS/2. `ps2` debe adjuntarse si no hay ya un dispositivo de tipo Teclado, sin exigir el argumento `ps2`.
 
 ## 10. Preguntas abiertas
 

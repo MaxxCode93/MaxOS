@@ -258,8 +258,10 @@ mod imp {
             info!("ps2: no i8042 controller");
             return;
         }
-        if !input::devices().is_empty() && !bootargs::has("ps2") {
-            info!("ps2: other input devices present, not attaching (add 'ps2' to force)");
+        if input::devices().iter().any(|d| matches!(d.kind, input::DeviceKind::Keyboard))
+            && !bootargs::has("ps2")
+        {
+            info!("ps2: a keyboard is already present, not attaching (add 'ps2' to force)");
             return;
         }
         cmd(0xad);
