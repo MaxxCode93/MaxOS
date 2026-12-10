@@ -5,6 +5,7 @@
 use crate::drivers::virtio::dma::DmaBuf;
 use crate::mm::mmio::MmioRegion;
 use crate::{info, warn};
+use crate::drivers::input::{self, AbsInfo, DeviceKind, InputDeviceInfo, InputEvent};
 use core::fmt::Write as _;
 use core::sync::atomic::{fence, Ordering};
 use core::time::Duration;
@@ -28,14 +29,19 @@ const OP_CONFIG: usize = 0x38;
 const OP_PORTS: usize = 0x400;
 // Interrupter 0 (offsets from the runtime registers).
 const RT_IR0: usize = 0x20;
+const IR_IMAN: usize = 0x00;
+const IMAN_IP: u32 = 1 << 0;
+const IMAN_IE: u32 = 1 << 1;
 const IR_ERSTSZ: usize = 0x08;
 const IR_ERSTBA: usize = 0x10;
 const IR_ERDP: usize = 0x18;
 
 const CMD_RS: u32 = 1 << 0;
 const CMD_HCRST: u32 = 1 << 1;
+const CMD_INTE: u32 = 1 << 2;
 const STS_HCH: u32 = 1 << 0;
 const STS_HSE: u32 = 1 << 2;
+const STS_EINT: u32 = 1 << 3;
 const STS_CNR: u32 = 1 << 11;
 const PORTSC_CCS: u32 = 1 << 0;
 const PORTSC_PED: u32 = 1 << 1;
@@ -46,6 +52,7 @@ const PORTSC_RW1C: u32 = PORTSC_PED | (0x7f << 17);
 const ERDP_EHB: u64 = 1 << 3;
 
 // TRB types and bits.
+const TRB_NORMAL: u32 = 1;
 const TRB_SETUP: u32 = 2;
 const TRB_DATA: u32 = 3;
 const TRB_STATUS: u32 = 4;
@@ -56,6 +63,7 @@ const TRB_CONFIGURE_ENDPOINT: u32 = 12;
 const TRB_NOOP_CMD: u32 = 23;
 const EV_TRANSFER: u32 = 32;
 const EV_CMD_COMPLETION: u32 = 33;
+const TRB_ISP: u32 = 1 << 2;
 const TRB_IOC: u32 = 1 << 5;
 const TRB_IDT: u32 = 1 << 6;
 const TRB_DIR_IN: u32 = 1 << 16;
@@ -75,6 +83,7 @@ const IN_OFF: usize = 0x1000;
 const TR_OFF: usize = 0x2000;
 const DATA_OFF: usize = 0x3000;
 const INT_TR_OFF: usize = 0x4000; // interrupt IN endpoint transfer ring
+const INT_BUF_OFF: usize = 0x5000; // interrupt IN report buffer
 const DEV_MEM_SIZE: usize = 0x6000;
 
 /// Polls `done` every millisecond for up to one second.
@@ -139,6 +148,276 @@ struct Dev {
     mem: DmaBuf,
     enq: usize,
     pcs: u32,
+    int_enq: usize,
+    int_pcs: u32,
+}
+
+const MAX_FIELDS: usize = 16;
+const K_X: u8 = 1;
+const K_Y: u8 = 2;
+const K_WHEEL: u8 = 3;
+const K_BTN: u8 = 16; // K_BTN + n = button n + 1
+
+/// One input field of a HID report: where it sits and what it means.
+#[derive(Clone, Copy, Default)]
+struct Field {
+    kind: u8,
+    off: u32,
+    size: u32,
+    signed: bool,
+    rel: bool,
+    min: i32,
+    max: i32,
+}
+
+/// Result of configuring a HID pointer endpoint.
+struct HidInfo {
+    dci: usize,
+    mps: u32,
+    fields: [Field; MAX_FIELDS],
+    nfields: usize,
+    bits: u32,
+}
+
+/// A running HID pointer.
+struct Hid {
+    dev: Dev,
+    dci: usize,
+    rep_len: usize,
+    id: u8,
+    kind: DeviceKind,
+    abs: [Option<AbsInfo>; 2],
+    fields: [Field; MAX_FIELDS],
+    nfields: usize,
+    x: i32,
+    y: i32,
+    btn: u32,
+}
+
+/// Minimal HID report descriptor parser: buttons, X, Y and wheel input fields.
+/// Returns the fields and the total report size in bits; `None` if report ids are used.
+fn parse_report(desc: &[u8]) -> Option<([Field; MAX_FIELDS], usize, u32)> {
+    let mut f = [Field::default(); MAX_FIELDS];
+    let mut nf = 0;
+    let (mut page, mut size, mut count) = (0u32, 0u32, 0u32);
+    let (mut lmin, mut lmax) = (0i32, 0i32);
+    let mut usages = [0u32; 8];
+    let mut nu = 0usize;
+    let (mut umin, mut umax) = (0u32, 0u32);
+    let mut off = 0u32;
+    let mut i = 0;
+    while i < desc.len() {
+        let b = desc[i];
+        if b == 0xfe {
+            // Long item: skip it.
+            if i + 1 >= desc.len() {
+                break;
+            }
+            i += 3 + desc[i + 1] as usize;
+            continue;
+        }
+        let sz = match b & 3 {
+            3 => 4,
+            n => n as usize,
+        };
+        if i + 1 + sz > desc.len() {
+            break;
+        }
+        let mut v = 0u32;
+        for k in 0..sz {
+            v |= (desc[i + 1 + k] as u32) << (8 * k);
+        }
+        let sv = match sz {
+            1 => v as u8 as i8 as i32,
+            2 => v as u16 as i16 as i32,
+            _ => v as i32,
+        };
+        i += 1 + sz;
+        match (b >> 2) & 3 {
+            0 => {
+                if b >> 4 == 8 {
+                    // Input item.
+                    for k in 0..count {
+                        let usage = if nu > 0 {
+                            usages[(k as usize).min(nu - 1)]
+                        } else if umin != 0 || umax != 0 {
+                            umin + k
+                        } else {
+                            0
+                        };
+                        let constant = v & 1 != 0;
+                        let kind = match (page, usage) {
+                            (9, u) if (1..=8).contains(&u) => K_BTN + (u - 1) as u8,
+                            (1, 0x30) => K_X,
+                            (1, 0x31) => K_Y,
+                            (1, 0x38) => K_WHEEL,
+                            _ => 0,
+                        };
+                        if !constant && kind != 0 && nf < MAX_FIELDS {
+                            f[nf] = Field {
+                                kind,
+                                off: off + k * size,
+                                size,
+                                signed: lmin < 0,
+                                rel: v & 4 != 0,
+                                min: lmin,
+                                max: lmax,
+                            };
+                            nf += 1;
+                        }
+                    }
+                    off += count * size;
+                }
+                // Local items are cleared after every main item.
+                nu = 0;
+                umin = 0;
+                umax = 0;
+            }
+            1 => match b >> 4 {
+                0 => page = v,
+                1 => lmin = sv,
+                2 => lmax = if lmin >= 0 { v as i32 } else { sv },
+                7 => size = v,
+                8 => return None, // report ids are not supported yet
+                9 => count = v,
+                _ => {}
+            },
+            2 => match b >> 4 {
+                0 => {
+                    if nu < 8 {
+                        usages[nu] = v;
+                        nu += 1;
+                    }
+                }
+                1 => umin = v,
+                2 => umax = v,
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    Some((f, nf, off))
+}
+
+/// Extracts `size` bits starting at bit `off` (little-endian bit order).
+fn get_bits(r: &[u8], off: u32, size: u32) -> u32 {
+    let mut v = 0u32;
+    for b in 0..size.min(32) {
+        let bit = off + b;
+        let byte = (bit / 8) as usize;
+        if byte < r.len() && (r[byte] >> (bit % 8)) & 1 != 0 {
+            v |= 1 << b;
+        }
+    }
+    v
+}
+
+fn mk(h: &Hid, now: u64, ev_type: u16, code: u16, value: i32, raw: i32) -> InputEvent {
+    InputEvent {
+        time_ns: now,
+        device: h.id,
+        kind: h.kind as u8,
+        ev_type,
+        code,
+        _reserved: 0,
+        value,
+        raw,
+    }
+}
+
+/// Decodes the report in the endpoint's buffer and publishes the changes as input events.
+fn report(h: &mut Hid) {
+    let n_bytes = h.rep_len.min(64);
+    let mut r = [0u8; 64];
+    for (i, b) in r.iter_mut().enumerate().take(n_bytes) {
+        *b = rd8(&h.dev.mem, INT_BUF_OFF + i);
+    }
+    let r = &r[..n_bytes];
+    let now = crate::time::now_ns();
+    let screen = crate::drivers::display::screen_size();
+    let mut batch = [InputEvent::default(); 16];
+    let mut n = 0;
+    let mut btn = 0u32;
+    for fi in 0..h.nfields {
+        let f = h.fields[fi];
+        let raw = get_bits(r, f.off, f.size);
+        let val = if f.signed && f.size > 0 && f.size < 32 {
+            ((raw << (32 - f.size)) as i32) >> (32 - f.size)
+        } else {
+            raw as i32
+        };
+        match f.kind {
+            K_X | K_Y => {
+                let is_x = f.kind == K_X;
+                if f.rel {
+                    if val != 0 && n < 14 {
+                        let code = if is_x { input::ev::REL_X } else { input::ev::REL_Y };
+                        batch[n] = mk(h, now, input::ev::EV_REL, code, val, val);
+                        n += 1;
+                    }
+                } else {
+                    let last = if is_x { h.x } else { h.y };
+                    if last != val && n < 14 {
+                        if is_x {
+                            h.x = val;
+                        } else {
+                            h.y = val;
+                        }
+                        let scaled = match (h.abs[if is_x { 0 } else { 1 }], screen) {
+                            (Some(info), Some((w, sh))) => input::scale_abs(val, &info, if is_x { w } else { sh }),
+                            _ => val,
+                        };
+                        let code = if is_x { input::ev::ABS_X } else { input::ev::ABS_Y };
+                        batch[n] = mk(h, now, input::ev::EV_ABS, code, scaled, val);
+                        n += 1;
+                    }
+                }
+            }
+            K_WHEEL => {
+                if val != 0 && n < 14 {
+                    batch[n] = mk(h, now, input::ev::EV_REL, input::ev::REL_WHEEL, val, val);
+                    n += 1;
+                }
+            }
+            k if k >= K_BTN => {
+                if val != 0 {
+                    btn |= 1 << (k - K_BTN);
+                }
+            }
+            _ => {}
+        }
+    }
+    let codes = [input::ev::BTN_LEFT, input::ev::BTN_RIGHT, input::ev::BTN_MIDDLE];
+    for (i, code) in codes.iter().enumerate() {
+        let bit = 1u32 << i;
+        if (btn ^ h.btn) & bit != 0 && n < 14 {
+            let v = (btn & bit != 0) as i32;
+            batch[n] = mk(h, now, input::ev::EV_KEY, *code, v, v);
+            n += 1;
+        }
+    }
+    h.btn = btn;
+    if n > 0 {
+        batch[n] = mk(h, now, input::ev::EV_SYN, input::ev::SYN_REPORT, 0, 0);
+        n += 1;
+        input::publish(&batch[..n]);
+    }
+}
+
+/// Shared level-triggered INTx handler: acknowledge, then consume every pending event.
+fn xhci_irq(_intid: u32, ctx: usize) {
+    // SAFETY: registered by `init` with a leaked `Xhci`; once interrupts are on, only this
+    // handler touches it.
+    let x: &mut Xhci = unsafe { &mut *(ctx as *mut Xhci) };
+    let ir = x.rt + RT_IR0;
+    if x.bar.read32(ir + IR_IMAN) & IMAN_IP == 0 {
+        return; // not ours (shared line)
+    }
+    x.bar.write32(x.op + OP_USBSTS, STS_EINT);
+    x.bar.write32(ir + IR_IMAN, IMAN_IP | IMAN_IE);
+    while let Some(ev) = x.next_event() {
+        x.dispatch(ev);
+    }
 }
 
 struct Xhci {
@@ -153,6 +432,7 @@ struct Xhci {
     cmd_pcs: u32,
     ev_deq: usize,
     ev_ccs: u32,
+    hid: alloc::vec::Vec<Hid>,
 }
 
 impl Xhci {
@@ -182,6 +462,7 @@ impl Xhci {
             cmd_pcs: 1,
             ev_deq: 0,
             ev_ccs: 1,
+            hid: alloc::vec::Vec::new(),
         };
         if scratch > 0 {
             if scratch > 512 {
@@ -254,6 +535,7 @@ impl Xhci {
                 if (ev.2 >> 10) & 0x3f == kind {
                     return Ok(ev);
                 }
+                self.dispatch(ev);
             }
             crate::sched::sleep(Duration::from_millis(1));
         }
@@ -304,6 +586,73 @@ impl Xhci {
         Ok(status >> 24)
     }
 
+    /// Handles an event nobody is waiting for: HID reports are decoded and the endpoint re-armed.
+    fn dispatch(&mut self, ev: (u64, u32, u32)) {
+        if (ev.2 >> 10) & 0x3f != EV_TRANSFER {
+            return;
+        }
+        let code = ev.1 >> 24;
+        let slot = ev.2 >> 24;
+        let Some(idx) = self.hid.iter().position(|h| h.dev.slot == slot) else {
+            return;
+        };
+        if code == 1 || code == 13 {
+            report(&mut self.hid[idx]);
+            self.queue_report(idx);
+        }
+    }
+
+    /// Queues one Normal TRB for the endpoint's next report and rings its doorbell.
+    fn queue_report(&mut self, idx: usize) {
+        let db = self.db;
+        let h = &mut self.hid[idx];
+        let pa = h.dev.mem.pa(INT_BUF_OFF).as_usize() as u64;
+        let len = h.rep_len as u32;
+        let control = (TRB_NORMAL << 10) | TRB_IOC | TRB_ISP;
+        ring_push(&mut h.dev.mem, INT_TR_OFF, &mut h.dev.int_enq, &mut h.dev.int_pcs, pa, len, control);
+        fence(Ordering::SeqCst);
+        self.bar.write32(db + 4 * h.dev.slot as usize, h.dci as u32);
+    }
+
+    /// Registers a configured HID pointer as an input device and arms its first report.
+    fn attach(&mut self, d: Dev, vid: u32, pid: u32, h: HidInfo) {
+        let mut abs: [Option<AbsInfo>; 2] = [None, None];
+        let mut buttons = 0u32;
+        for f in &h.fields[..h.nfields] {
+            if !f.rel && (f.kind == K_X || f.kind == K_Y) {
+                abs[(f.kind - K_X) as usize] = Some(AbsInfo { min: f.min, max: f.max, fuzz: 0, flat: 0, res: 0 });
+            }
+            if f.kind >= K_BTN {
+                buttons += 1;
+            }
+        }
+        let kind = if abs[0].is_some() { DeviceKind::Tablet } else { DeviceKind::Mouse };
+        let id = input::register_device(InputDeviceInfo {
+            id: 0,
+            kind,
+            name: alloc::format!("USB HID {:04x}:{:04x}", vid, pid),
+            abs,
+            keys: buttons,
+            ids: (3, vid as u16, pid as u16, 0x0100),
+        });
+        info!("xhci: input{} {:?} (USB {:04x}:{:04x}), {} buttons, report {} bytes", id, kind, vid, pid, buttons, (h.bits + 7) / 8);
+        self.hid.push(Hid {
+            dev: d,
+            dci: h.dci,
+            rep_len: ((h.bits + 7) / 8).min(h.mps) as usize,
+            id,
+            kind,
+            abs,
+            fields: h.fields,
+            nfields: h.nfields,
+            x: i32::MIN,
+            y: i32::MIN,
+            btn: 0,
+        });
+        let idx = self.hid.len() - 1;
+        self.queue_report(idx);
+    }
+
     /// Port reset, Enable Slot, Address Device and GET_DESCRIPTOR(device).
     fn enumerate(&mut self, port: usize) -> Result<(), &'static str> {
         let speed = self.reset_port(port)?;
@@ -316,6 +665,8 @@ impl Xhci {
             mem: DmaBuf::new(DEV_MEM_SIZE).ok_or("out of DMA memory")?,
             enq: 0,
             pcs: 1,
+            int_enq: 0,
+            int_pcs: 1,
         };
         let cs = self.ctx;
         let mps: u32 = match speed {
@@ -367,12 +718,18 @@ impl Xhci {
             w2 & 0xffff,
             w2 >> 16
         );
-        self.configure(&mut d, speed)
+        let (vid, pid) = (w2 & 0xffff, w2 >> 16);
+        match self.configure(&mut d, speed)? {
+            Some(h) => self.attach(d, vid, pid, h),
+            // Keep the slot's memory alive: the controller still knows it.
+            None => core::mem::forget(d),
+        }
+        Ok(())
     }
 
     /// Reads the configuration descriptor, selects the configuration and configures the
     /// interrupt IN endpoint of the first HID interface; dumps its report descriptor.
-    fn configure(&mut self, d: &mut Dev, speed: u32) -> Result<(), &'static str> {
+    fn configure(&mut self, d: &mut Dev, speed: u32) -> Result<Option<HidInfo>, &'static str> {
         // Header first (wTotalLength), then the whole configuration.
         let code = self.control(d, 0x0009_0000_0200_0680, 9)?;
         if code != 1 && code != 13 {
@@ -425,14 +782,14 @@ impl Xhci {
             Some(v) => v,
             None => {
                 info!("xhci: slot {}: no HID interface in configuration {}", slot, conf_val);
-                return Ok(());
+                return Ok(None);
             }
         };
         let (ep_addr, mps, binterval) = match ep {
             Some(v) => v,
             None => {
                 info!("xhci: slot {}: HID interface {} has no interrupt IN endpoint", slot, iface_num);
-                return Ok(());
+                return Ok(None);
             }
         };
         let dci = ((ep_addr & 0xf) as usize) * 2 + 1;
@@ -475,13 +832,14 @@ impl Xhci {
             slot, iface_num, class, sub, proto, ep_addr, dci, mps, interval, hid_len
         );
         // HID report descriptor (GET_DESCRIPTOR, interface recipient, type 0x22).
+        let mut hid: Option<HidInfo> = None;
         let rlen = hid_len.min(0x200);
         if rlen > 0 {
             let setup = 0x81u64 | (6u64 << 8) | (0x2200u64 << 16) | ((iface_num as u64) << 32) | ((rlen as u64) << 48);
             let code = self.control(d, setup, rlen)?;
             if code != 1 && code != 13 {
                 warn!("xhci: GET_DESCRIPTOR(report) completion code {}", code);
-                return Ok(());
+                return Ok(None);
             }
             let mut rep = [0u8; 0x200];
             for i in 0..rlen as usize {
@@ -494,8 +852,14 @@ impl Xhci {
                 }
                 info!("xhci:   {}", line);
             }
+            match parse_report(&rep[..rlen as usize]) {
+                Some((fields, nfields, bits)) if nfields > 0 => {
+                    hid = Some(HidInfo { dci, mps, fields, nfields, bits });
+                }
+                _ => info!("xhci: slot {}: report layout not supported yet (no pointer fields or report ids)", slot),
+            }
         }
-        Ok(())
+        Ok(hid)
     }
 }
 
@@ -584,6 +948,29 @@ pub fn init() {
         if x.bar.read32(op + OP_USBSTS) & STS_HSE != 0 {
             warn!("xhci: host system error flagged");
         }
-        x.stop();
+        if x.hid.is_empty() {
+            x.stop();
+            continue;
+        }
+        // Consume what arrived during enumeration, then switch to interrupts.
+        while let Some(ev) = x.next_event() {
+            x.dispatch(ev);
+        }
+        let (op, rt, n) = (x.op, x.rt, x.hid.len());
+        let x: &'static mut Xhci = alloc::boxed::Box::leak(alloc::boxed::Box::new(x));
+        let ctx = x as *mut Xhci as usize;
+        match d.intx() {
+            Some(spec) => {
+                if crate::drivers::pci::register_intx(spec, xhci_irq, ctx).is_err() {
+                    warn!("xhci: pci {}: cannot register the interrupt", d.address);
+                    continue;
+                }
+                // IP stays untouched so an event posted meanwhile still raises the line.
+                x.bar.write32(rt + RT_IR0 + IR_IMAN, IMAN_IE);
+                x.bar.write32(op + OP_USBCMD, CMD_RS | CMD_INTE);
+                info!("xhci: interrupts enabled, {} HID device(s) running", n);
+            }
+            None => warn!("xhci: pci {}: no INTx route, HID input disabled", d.address),
+        }
     }
 }
