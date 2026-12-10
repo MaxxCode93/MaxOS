@@ -265,16 +265,6 @@ impl PciDevice {
         let cmd = self.read16(config::COMMAND);
         self.write16(config::COMMAND, cmd | config::CMD_INTX_DISABLE);
         self.write16(c + 2, (ctrl | ENABLE) & !FUNCTION_MASK);
-        crate::info!(
-            "pci {}: msi-x ctrl {:#x} cmd {:#x}, entry0 addr {:#x}:{:#x} data {:#x} vctl {:#x}",
-            self.address,
-            self.read16(c + 2),
-            self.read16(config::COMMAND),
-            table.read32(4),
-            table.read32(0),
-            table.read32(8),
-            table.read32(12)
-        );
         Ok(first)
     }
 

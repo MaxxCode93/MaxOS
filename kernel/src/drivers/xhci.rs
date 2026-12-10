@@ -465,12 +465,6 @@ fn xhci_irq(_intid: u32, ctx: usize) {
     // handler touches it.
     let x: &mut Xhci = unsafe { &mut *(ctx as *mut Xhci) };
     let ir = x.rt + RT_IR0;
-    // A15b diag: log the first interrupts.
-    static IRQS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-    let nirq = IRQS.fetch_add(1, Ordering::Relaxed);
-    if nirq < 8 {
-        info!("xhci: irq #{} iman {:#x} usbsts {:#x}", nirq, x.bar.read32(ir + IR_IMAN), x.bar.read32(x.op + OP_USBSTS));
-    }
     // A15c: no IMAN.IP gate. With MSI-X the xHC clears IP itself, so it may read 0 here; on a
     // shared INTx line an empty drain is harmless. Acknowledge, clear EHB (so the next event
     // raises a new interrupt), then drain.
@@ -1072,12 +1066,5 @@ pub fn init() {
         x.bar.write32(rt + RT_IR0 + IR_IMAN, IMAN_IE);
         x.bar.write32(op + OP_USBCMD, CMD_RS | CMD_INTE);
         info!("xhci: {} interrupts enabled, {} HID device(s) running", mode, n);
-        info!(
-            "xhci: iman {:#x} usbcmd {:#x} usbsts {:#x} erdp {:#x}",
-            x.bar.read32(rt + RT_IR0 + IR_IMAN),
-            x.bar.read32(op + OP_USBCMD),
-            x.bar.read32(op + OP_USBSTS),
-            x.bar.read32(rt + RT_IR0 + IR_ERDP)
-        );
     }
 }
