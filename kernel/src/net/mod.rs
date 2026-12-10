@@ -490,7 +490,12 @@ fn worker() {
             }
             net.after(&mut g, now);
             net.log_changes(&mut g, now);
-            let d = g.stack.next_deadline();
+            let mut d = g.stack.next_deadline();
+            if net.dev.is_some() && !net.link_up() {
+                // The link-change IRQ is not reliable everywhere: poll while it is down.
+                let poll = now + 250_000_000;
+                d = Some(d.map_or(poll, |x| x.min(poll)));
+            }
             ARMED.store(d.unwrap_or(u64::MAX), Ordering::Release);
             d
         };
