@@ -1,7 +1,7 @@
 # MaxOS — Documento maestro (versión compacta)
 
 > **IA que retome esto:** lee este archivo y `CLAUDE.md` del repo. **Regla:** al acabar cada trabajo con cambios, entrega este archivo actualizado (sec. 5 y 6). Detalle histórico completo: `MaxOS_HISTORIAL.md` (NO lo leas salvo que haga falta; busca con `grep`).
-> Última actualización: 2026-12-10, A17 ✅ completo (pasos 1-4); `elf_accepts_valid` arreglado; pendiente UI en VirtualBox (borrosa) y test de latencia de consola.
+> Última actualización: 2026-12-10, A17 ✅ completo; UI de VirtualBox ✅ resuelta (era el modo escalado de la ventana); pendiente el test de latencia de consola y siguiente hito (PC real / MSI e1000 / SMP).
 
 ## 1. Qué es
 MaxOS = port x86_64 **personal, no comercial** de vibeOS (https://github.com/DimitriFourny/vibeOS; SO en Rust, antes solo arm64/QEMU). Licencia MIT (conservar avisos); fuentes Lato/Source Code Pro: SIL OFL 1.1.
@@ -19,7 +19,7 @@ Windows + WSL2 Debian como root, `~/vibeOS`. **Rama: `main`** (`origin/main` = 4
 - **`cargo xtask test` a secas no vale para x86** (compila el kernel para otro destino: errores `x86_64 in arch` / `unknown register ecx`). Para x86 usar `xtask x86 --selftest --append "test" --run`. (Falta confirmar cómo se pasa el destino a `xtask test`: `xtask/src/main.rs:658` y `:934`.)
 - Laboratorios en `~/maxos-lab/` (`hello-uefi`, `loader-lab`). **`~/mkvdi.sh "ARGS"`** (un solo argumento = línea de arranque; ya acepta un `--append` inicial y lo ignora) genera `/mnt/c/vm/maxos.img` (128 MiB) para VirtualBox.
 - Tests del cargador (host): `cargo test -p vibe-efi` (16 tests con `intx_gsi_prefers_prt`; ojo: no compila `main.rs`, eso lo hace `mkvdi.sh`).
-- **VirtualBox:** EFI64, **chipset ICH9 obligatorio** (PIIX3 no da xHCI), 1024 MiB, SATA (`maxos.vdi` p0, `data.vdi` p1), `--usbxhci on --mouse usbtablet --keyboard ps2`, COM1 → `maxos.log`.
+- **VirtualBox:** EFI64, **chipset ICH9 obligatorio** (PIIX3 no da xHCI), 1024 MiB, SATA (`maxos.vdi` p0, `data.vdi` p1), `--usbxhci on --mouse usbtablet --keyboard ps2`, COM1 → `maxos.log`. Ventana sin modo escalado (`GUI/Scale false`) y `EfiGraphicsResolution` = `res=` para ver nítido.
 
 ## 4. Arquitectura y decisiones esenciales
 - **Cargador** `boot/efi` (solo x86_64; `efi.rs`, `lib.rs` puro y probado en `tests.rs`, `main.rs` UEFI): lee ACPI (RSDP→XSDT→MADT, MCFG, FADT→DSDT), construye un **DT sintético** (`x86_tree_pci(madt, ecam, prt)` en `lib.rs`: `/serial@3f8` `maxos,uart16550`, `maxos,apic`, `maxos,ioapic` (+`gsi-base`,`id`; el 1º con phandle 1 = padre del `interrupt-map`), `/cpus`, nodo `pci-host-ecam-generic` con `ranges` e `interrupt-map` de 32 slots×4 pines, memoria/initrd/bootargs/fb vía `patch`). Entrega: modo largo, IRQ off, ExitBootServices hecho; tablas de arranque propias (2 MiB, identidad + mapa directo `0xffff_8000_0000_0000` + kernel `0xffff_ffff_8000_0000`); ABI `kmain` SysV `rdi`=dtb `rsi`=kernel_pa `rdx`=TSC. ESP: `\EFI\BOOT\BOOTX64.EFI`, `\maxos\kernel.bin` (cabecera `MAXOSKRN`), `cmdline.txt`, `system.img` opcional.
@@ -41,12 +41,12 @@ Cargador+kernel arrancan; virtio (gpu/blk/net/input) por INTx y MSI-X; AHCI (`sd
 - **Paso 3b ✅ (commit 6b3f9ae; compila, arranca en VirtualBox):** `prt_report`/`dump_prt` devuelven `Option<[[u32;4];32]>`, `probe_acpi` devuelve `(madt, ecam, prt)`, `x86_tree_pci(madt, ecam, prt.as_ref())`, `x86_tree` pasa `None`, test `intx_gsi_prefers_prt`. `cargo test -p vibe-efi` ok. En VirtualBox: `bootargs "debug res=1280x800 ps2"` llega bien (arreglo de `mkvdi.sh`), xHCI sigue con INTx y 2 HID, e1000 `link down` al arrancar y `link up` a ~6,9 s.
 - **Paso 4 ✅ (`apply-a17-paso4.py`):** en VirtualBox el e1000 recibe sus IRQs por GSI 19 (intid 51) gracias al `_PRT`; `icr_or`=0x8085 (LSC, TXDW, RXT0): el `link up` llega por IRQ LSC a ~5,6 s (antes ~6,9 s por sondeo). El diagnóstico (`IRQS`, log desde `link_up` al llegar a 1,2,4,8…) queda en `e1000.rs`.
 
-**UI en VirtualBox (aviso del usuario, 2026-12-10):** la última prueba (con `res=1280x800`) "se veía mal"; sin detallar. El log previo (sin `res=`) tenía GOP 1920x1200 y `simplefb 1920x1200`. Log verificado: GOP mode 5 = 1280x800, stride 5120, simplefb y compositor a 1280x800, sin errores; el fallo no está en modo/stride. Pendiente: que el usuario describa/capture qué se ve mal (escala de la ventana de VirtualBox, tema, texto…).
+**UI en VirtualBox ✅ (2026-12-10):** se veía borrosa y con escala rara por `GUI/Scale=true` (modo escalado de la ventana, con un tamaño guardado de proporción distinta a 1280x800), NO por el kernel (GOP/simplefb/compositor correctos a 1280x800, `x8r8g8b8`, stride 5120). Arreglo: `VBoxManage setextradata MaxOS GUI/Scale false` y borrar `GUI/LastNormalWindowPosition` y `GUI/LastScaleWindowPosition`; Ver → Modo escalado desmarcado; `VBoxInternal2/EfiGraphicsResolution` = `1280x800`. Si vuelve a verse mal, mirar esto antes de tocar el kernel.
 
 **Tests (2026-12-10):** `elf_accepts_valid` fallaba porque `proc/tests.rs` fijaba `e_machine` 183 (aarch64); ahora usa `NATIVE_EM`/`OTHER_EM` por `cfg(target_arch)` y pasa. Tras el arreglo: 1 de 3 pasadas dio 147/147; las otras 2 fallaron en `console::tests::console_output_keeps_interrupt_latency_low` (latencia, anfitrión WSL; sin comparar con la base).
 
 ## 6. Siguiente paso
-1. ~~Commit de 3b~~ hecho (6b3f9ae). Diagnosticar la UI de VirtualBox (ver aviso arriba).
+1. ~~Commit de 3b~~ y ~~UI de VirtualBox~~ hechos.
 2. ~~Paso 4~~ hecho.
 3. ~~`elf_accepts_valid`~~ hecho. Siguiente: UI en VirtualBox (ver abajo).
 4. Después: PC real (USB de arranque, serie); MSI en e1000; SMP (trampolín + TLB shootdown); personalización (nombre, tema, apps).
@@ -76,7 +76,6 @@ QEMU: `cd ~/vibeOS && cargo xtask x86 --gui --ps2 --run`. Tests x86: `cargo xtas
 - ¿`console_output_keeps_interrupt_latency_low` falla también en la base (`git stash`) o es el anfitrión WSL?
 - `second_woken` intermitente; sin confirmar causa.
 - `utest` (tests de userland) pendientes de `system.img`.
-- UI en VirtualBox con `res=1280x800`: el usuario ve mal escala, textos y colores, y todo algo borroso. Hipótesis: escalado de VirtualBox/PPP de Windows; probar `EfiGraphicsResolution` 1280x800 y desactivar modo escalado/PPP altos; si los colores salen invertidos, revisar el orden BGR/RGB del GOP.
 
 ## 8. Plantilla para retomar con otra IA
 > Port vibeOS a x86_64 (MaxOS, uso personal). Adjunto `MaxOS_PROYECTO.md` y `CLAUDE.md`. WSL2 Debian como root en `~/vibeOS`. Sin agente de código: tú das comandos/parches, yo pego la salida. Lee, di en qué fase estamos y propón el siguiente paso pequeño y verificable. Al terminar, devuélveme el documento actualizado. Sé eficiente con los tokens.
