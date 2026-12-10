@@ -58,6 +58,8 @@ const PCID_MASK: u64 = 0xfff;
 static PCID_ON: AtomicBool = AtomicBool::new(false);
 static INVPCID_ON: AtomicBool = AtomicBool::new(false);
 static HUGE_1G: AtomicBool = AtomicBool::new(false);
+/// PAT entry 1 (PWT only) was reprogrammed to write-combining: `UNCACHED` maps with it.
+static PAT_WC: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 /// Physical address of the kernel PML4 (upper half source for new user tables).
 static KERNEL_ROOT: AtomicUsize = AtomicUsize::new(0);
 
@@ -73,7 +75,8 @@ impl MapFlags {
     pub const USER: Self = Self(8);
     /// Device memory (MMIO): strongly uncacheable (PCD+PWT). Never executable.
     pub const DEVICE: Self = Self(16);
-    /// Uncached normal memory (PCD only, UC- with the default PAT).
+    /// Framebuffer memory: write-combining via PAT entry 1 (PWT only); plain UC- (PCD only)
+    /// if the CPU has no PAT.
     pub const UNCACHED: Self = Self(32);
 
     pub const RW: Self = Self(1 | 2);
@@ -252,7 +255,7 @@ impl PageTable {
         if flags.contains(MapFlags::DEVICE) {
             d |= PCD | PWT;
         } else if flags.contains(MapFlags::UNCACHED) {
-            d |= PCD;
+            d |= if PAT_WC.load(core::sync::atomic::Ordering::Relaxed) { PWT } else { PCD };
         }
         if flags.contains(MapFlags::WRITE) {
             d |= RW;
@@ -287,6 +290,8 @@ impl PageTable {
             } else {
                 MapFlags::UNCACHED
             };
+        } else if e & PWT != 0 {
+            f = f | MapFlags::UNCACHED;
         }
         f
     }
@@ -699,6 +704,7 @@ pub fn init_boot() {
 
 /// Per-CPU paging setup: global pages and, if used, PCID.
 pub fn init_cpu() {
+    init_pat();
     // SAFETY: PGE/PCIDE only change TLB tagging; CR3[11:0] is 0 here (boot tables), which
     // PCIDE requires when it is set.
     unsafe {
@@ -712,4 +718,19 @@ pub fn init_cpu() {
 
 pub fn pcid_enabled() -> bool {
     PCID_ON.load(Ordering::Relaxed)
+}
+
+/// Reprograms PAT entry 1 (PWT only, otherwise unused) from write-through to write-combining.
+/// Runs on every CPU; a no-op without PAT (CPUID.1:EDX bit 16).
+fn init_pat() {
+    use crate::arch::cpu::{has_feature_edx1, rdmsr, wrmsr};
+    const IA32_PAT: u32 = 0x277;
+    if !has_feature_edx1(16) {
+        return;
+    }
+    let pat = (rdmsr(IA32_PAT) & !0xff00) | 0x0100;
+    // SAFETY: IA32_PAT exists when CPUID reports PAT; entry 1 is not used by any mapping
+    // (the kernel maps with PCD, PCD|PWT or neither), so changing it is harmless.
+    unsafe { wrmsr(IA32_PAT, pat) };
+    PAT_WC.store(true, core::sync::atomic::Ordering::Relaxed);
 }

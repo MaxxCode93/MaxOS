@@ -135,6 +135,9 @@ struct Compositor {
     display: Display,
     input: InputQueue,
     fb: Framebuffer,
+    /// Off-screen frame the engine renders into (same layout as `fb`); only the damaged
+    /// rectangles are copied to `fb`, so the screen never shows a half-painted frame.
+    back: Vec<u32>,
     listener: Listener,
     timer: Timer,
     root: Option<Handle>,
@@ -314,6 +317,7 @@ fn main() -> i32 {
         enc: Vec::with_capacity(256),
         enc_h: Vec::new(),
         cursor: Box::new([0; 64 * 64]),
+        back: Vec::new(),
         first_frame: true,
         start_ns,
         wm_seen: (Vec::new(), false, false),
@@ -413,7 +417,11 @@ impl Compositor {
             self.fb.height() as i32,
             self.fb.stride(),
         );
-        let Some(mut canvas) = Canvas::new(self.fb.pixels(), w, h, stride) else {
+        if self.back.len() != stride * h as usize {
+            self.back.clear();
+            self.back.resize(stride * h as usize, 0);
+        }
+        let Some(mut canvas) = Canvas::new(&mut self.back, w, h, stride) else {
             return;
         };
         let damage = self.eng.render(now, &mut canvas);
@@ -425,6 +433,12 @@ impl Compositor {
         for r in damage.iter() {
             let r = r.intersect(&vibe_gfx::Rect::new(0, 0, w, h));
             if !r.is_empty() {
+                let fbp = self.fb.pixels();
+                for y in r.y..r.y + r.h {
+                    let o = y as usize * stride + r.x as usize;
+                    let n = r.w as usize;
+                    fbp[o..o + n].copy_from_slice(&self.back[o..o + n]);
+                }
                 self.rects.push(display::Rect::new(
                     r.x as u32, r.y as u32, r.w as u32, r.h as u32,
                 ));
@@ -780,6 +794,7 @@ impl Compositor {
             Ok(fb) => {
                 // The old mapping is unmapped here.
                 self.fb = fb;
+                self.back = Vec::new();
                 let size = Size::new(self.fb.width() as i32, self.fb.height() as i32);
                 let p = self.eng.pointer();
                 self.eng.resolution_changed(size);
