@@ -152,6 +152,55 @@ struct Dev {
     int_pcs: u32,
 }
 
+/// HID keyboard usage (0x04..) -> Linux key code; 0 = unmapped.
+const HID_KEYS: [u16; 102] = [0, 0, 0, 0, 30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 28, 1, 14, 15, 57, 12, 13, 26, 27, 43, 43, 39, 40, 41, 51, 52, 53, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 87, 88, 99, 70, 119, 110, 102, 104, 111, 107, 109, 106, 105, 108, 103, 69, 98, 55, 74, 78, 96, 79, 80, 81, 75, 76, 77, 71, 72, 73, 82, 83, 86, 127];
+/// Modifier bits of byte 0 (LCtrl, LShift, LAlt, LGui, RCtrl, RShift, RAlt, RGui) -> Linux codes.
+const HID_MODS: [u16; 8] = [29, 42, 56, 125, 97, 54, 100, 126];
+
+/// Boot-protocol keyboard report: modifiers, reserved, 6 keys. Publishes the differences
+/// against the previous report as EV_KEY (1 = press, 0 = release).
+fn report_kbd(h: &mut Hid) {
+    let mut r = [0u8; 8];
+    for (i, b) in r.iter_mut().enumerate() {
+        *b = rd8(&h.dev.mem, INT_BUF_OFF + i);
+    }
+    if r[2] == 1 {
+        return; // phantom state: too many keys held, keep the previous report
+    }
+    let now = crate::time::now_ns();
+    let mut batch = [InputEvent::default(); 32];
+    let mut n = 0;
+    for (i, code) in HID_MODS.iter().enumerate() {
+        let bit = 1u8 << i;
+        if (r[0] ^ h.prev[0]) & bit != 0 {
+            let v = (r[0] & bit != 0) as i32;
+            batch[n] = mk(h, now, input::ev::EV_KEY, *code, v, v);
+            n += 1;
+        }
+    }
+    for k in 2..8 {
+        let (old, new) = (h.prev[k], r[k]);
+        if old != 0 && !r[2..].contains(&old) {
+            if let Some(&c) = HID_KEYS.get(old as usize).filter(|&&c| c != 0) {
+                batch[n] = mk(h, now, input::ev::EV_KEY, c, 0, 0);
+                n += 1;
+            }
+        }
+        if new != 0 && !h.prev[2..].contains(&new) {
+            if let Some(&c) = HID_KEYS.get(new as usize).filter(|&&c| c != 0) {
+                batch[n] = mk(h, now, input::ev::EV_KEY, c, 1, 1);
+                n += 1;
+            }
+        }
+    }
+    h.prev = r;
+    if n > 0 {
+        batch[n] = mk(h, now, input::ev::EV_SYN, input::ev::SYN_REPORT, 0, 0);
+        n += 1;
+        input::publish(&batch[..n]);
+    }
+}
+
 const MAX_FIELDS: usize = 16;
 const K_X: u8 = 1;
 const K_Y: u8 = 2;
@@ -177,6 +226,7 @@ struct HidInfo {
     fields: [Field; MAX_FIELDS],
     nfields: usize,
     bits: u32,
+    kbd: bool,
 }
 
 /// A running HID pointer.
@@ -192,6 +242,8 @@ struct Hid {
     x: i32,
     y: i32,
     btn: u32,
+    kbd: bool,
+    prev: [u8; 8],
 }
 
 /// Minimal HID report descriptor parser: buttons, X, Y and wheel input fields.
@@ -327,6 +379,9 @@ fn mk(h: &Hid, now: u64, ev_type: u16, code: u16, value: i32, raw: i32) -> Input
 
 /// Decodes the report in the endpoint's buffer and publishes the changes as input events.
 fn report(h: &mut Hid) {
+    if h.kbd {
+        return report_kbd(h);
+    }
     let n_bytes = h.rep_len.min(64);
     let mut r = [0u8; 64];
     for (i, b) in r.iter_mut().enumerate().take(n_bytes) {
@@ -626,16 +681,22 @@ impl Xhci {
                 buttons += 1;
             }
         }
-        let kind = if abs[0].is_some() { DeviceKind::Tablet } else { DeviceKind::Mouse };
+        let kind = if h.kbd {
+            DeviceKind::Keyboard
+        } else if abs[0].is_some() {
+            DeviceKind::Tablet
+        } else {
+            DeviceKind::Mouse
+        };
         let id = input::register_device(InputDeviceInfo {
             id: 0,
             kind,
             name: alloc::format!("USB HID {:04x}:{:04x}", vid, pid),
             abs,
-            keys: buttons,
+            keys: if h.kbd { 104 } else { buttons },
             ids: (3, vid as u16, pid as u16, 0x0100),
         });
-        info!("xhci: input{} {:?} (USB {:04x}:{:04x}), {} buttons, report {} bytes", id, kind, vid, pid, buttons, (h.bits + 7) / 8);
+        info!("xhci: input{} {:?} (USB {:04x}:{:04x}), {} buttons, report {} bytes", id, kind, vid, pid, if h.kbd { 0 } else { buttons }, (h.bits + 7) / 8);
         self.hid.push(Hid {
             dev: d,
             dci: h.dci,
@@ -648,6 +709,8 @@ impl Xhci {
             x: i32::MIN,
             y: i32::MIN,
             btn: 0,
+            kbd: h.kbd,
+            prev: [0; 8],
         });
         let idx = self.hid.len() - 1;
         self.queue_report(idx);
@@ -793,11 +856,19 @@ impl Xhci {
             }
         };
         let dci = ((ep_addr & 0xf) as usize) * 2 + 1;
+        let kbd = sub == 1 && proto == 1;
         // SET_CONFIGURATION (no data stage).
         let code = self.control(d, 0x0900 | ((conf_val as u64) << 16), 0)?;
         if code != 1 {
             warn!("xhci: SET_CONFIGURATION completion code {}", code);
             return Err("SET_CONFIGURATION failed");
+        }
+        if kbd {
+            // SET_PROTOCOL(boot): bmRequestType 0x21, bRequest 0x0B, wValue 0, wIndex = interface.
+            let code = self.control(d, 0x0B21 | ((iface_num as u64) << 32), 0)?;
+            if code != 1 {
+                warn!("xhci: slot {}: SET_PROTOCOL(boot) completion code {}", slot, code);
+            }
         }
         // Endpoint interval field (xHCI 6.2.3.6): exponent of 125 us units.
         let interval: u32 = if speed >= 3 {
@@ -852,9 +923,10 @@ impl Xhci {
                 }
                 info!("xhci:   {}", line);
             }
-            match parse_report(&rep[..rlen as usize]) {
-                Some((fields, nfields, bits)) if nfields > 0 => {
-                    hid = Some(HidInfo { dci, mps, fields, nfields, bits });
+            let parsed = if kbd { Some(([Field::default(); MAX_FIELDS], 0, 64)) } else { parse_report(&rep[..rlen as usize]) };
+            match parsed {
+                Some((fields, nfields, bits)) if nfields > 0 || kbd => {
+                    hid = Some(HidInfo { dci, mps, fields, nfields, bits, kbd });
                 }
                 _ => info!("xhci: slot {}: report layout not supported yet (no pointer fields or report ids)", slot),
             }
