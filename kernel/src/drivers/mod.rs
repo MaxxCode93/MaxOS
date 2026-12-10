@@ -21,6 +21,7 @@
 pub mod ahci;
 pub mod block;
 pub mod display;
+pub mod e1000;
 pub mod entropy;
 pub mod fw_cfg;
 #[cfg(feature = "selftest")]
