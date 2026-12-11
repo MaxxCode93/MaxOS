@@ -77,17 +77,32 @@ fn shares(sp: &Spinners, settle: Duration, window: Duration) -> (Vec<u64>, Vec<u
 
 ktest!(
     fn spreads_cpu_bound_threads() {
+        // A vCPU the host deschedules during the window looks like a lost share (seen once under
+        // KVM on WSL: [99, 79, 99, 84]). A real balancing defect fails every attempt; host noise
+        // rarely hits three in a row, so one attempt within the bounds is enough.
+        const ATTEMPTS: usize = 3;
         let n = ncpu();
-        let sp = Spinners::start(n);
-        let (sh, idle, _) = shares(&sp, Duration::from_millis(60), Duration::from_millis(200));
-        drop(sp);
-        kprint!("  {} spinners on {} CPUs: share {:?} %, idle {:?} %\n", n, n, sh, idle);
-        for (i, s) in sh.iter().enumerate() {
-            assert!(*s >= 85, "spinner {i} got only {s}% of a CPU: {sh:?}");
+        let mut passed = false;
+        let mut last = (Vec::new(), Vec::new());
+        for attempt in 1..=ATTEMPTS {
+            let sp = Spinners::start(n);
+            let (sh, idle, _) = shares(&sp, Duration::from_millis(60), Duration::from_millis(200));
+            drop(sp);
+            kprint!(
+                "  attempt {}: {} spinners on {} CPUs: share {:?} %, idle {:?} %\n",
+                attempt, n, n, sh, idle
+            );
+            passed = sh.iter().all(|s| *s >= 85) && idle.iter().all(|s| *s <= 15);
+            last = (sh, idle);
+            if passed {
+                break;
+            }
         }
-        for (i, s) in idle.iter().enumerate() {
-            assert!(*s <= 15, "cpu{i} idled {s}% with a spinner per CPU: {idle:?}");
-        }
+        assert!(
+            passed,
+            "no attempt of {ATTEMPTS} gave every spinner >=85% of a CPU with idle <=15%: last share {:?}, idle {:?}",
+            last.0, last.1
+        );
     }
 );
 
