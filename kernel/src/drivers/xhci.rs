@@ -616,11 +616,21 @@ struct Hub {
     nports: u32,
     children: [u32; 16], // slot of the device on each port (0 = none)
     failed: u32,         // ports whose device failed to enumerate (bit = port)
+    dci: usize,          // A20-3c: status-change interrupt IN endpoint (0 = none: polling)
+    mps: u32,            // its max packet size
+    armed: bool,         // a Normal TRB is queued on it
+    mask: u32,           // ports with a pending change (bit = port; bit 0 = the hub)
 }
 
 static LAST_ENUM_SLOT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static HUBS_PRESENT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 static HUBWATCH_ON: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static HUBWATCH_EV: crate::sync::event::Event = crate::sync::event::Event::new();
+/// A hub without an interrupt endpoint exists: `usb-hubwatch` must poll.
+static HUBS_POLL: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// Slot of the hub being scanned (out of `Xhci.hubs`) and whether its endpoint reported meanwhile.
+static SCAN_SLOT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static SCAN_GOT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 fn usb_hubwatch_start() {
     if !HUBS_PRESENT.load(Ordering::Acquire) || HUBWATCH_ON.swap(true, Ordering::AcqRel) {
@@ -635,7 +645,13 @@ fn usb_hubwatch_start() {
 /// Polls the downstream ports of every hub twice a second (hub interrupt endpoint: later).
 fn usb_hubwatch() {
     loop {
-        crate::sched::sleep(Duration::from_millis(500));
+        if HUBS_POLL.load(Ordering::Acquire) {
+            crate::sched::sleep(Duration::from_millis(500)); // a hub without interrupt endpoint
+        } else {
+            HUBWATCH_EV.wait();
+            HUBWATCH_EV.reset();
+            crate::sched::sleep(Duration::from_millis(100)); // coalesce bursts
+        }
         for i in 0..XH_MAX {
             let p = XH_ALL[i].load(Ordering::Acquire);
             if p == 0 {
@@ -657,7 +673,7 @@ fn usb_hubwatch() {
             let x: &mut Xhci = unsafe { &mut *(p as *mut Xhci) };
             let n = x.hubs.len();
             for hi in 0..n {
-                x.hub_scan(hi);
+                x.hub_scan(hi, false);
             }
             let g = USB_IRQ_GUARD.lock();
             while let Some(ev) = x.next_event() {
@@ -1211,6 +1227,28 @@ impl Xhci {
         }
         let code = ev.1 >> 24;
         let slot = ev.2 >> 24;
+        let epid = (ev.2 >> 16) & 0x1f;
+        // A20-3c: status-change report of a hub (bitmap: bit n = port n changed).
+        if let Some(h) = self.hubs.iter_mut().find(|h| h.slot == slot) {
+            if h.dci != 0 && epid == h.dci as u32 {
+                h.armed = false;
+                if code == 1 || code == 13 {
+                    let mut m = 0u32;
+                    for k in 0..4 {
+                        m |= (rd8(&h.dev.mem, INT_BUF_OFF + k) as u32) << (8 * k);
+                    }
+                    h.mask |= m;
+                } else {
+                    h.mask |= 0xffff_fffe; // error: look at every port
+                }
+                HUBWATCH_EV.set();
+            }
+            return;
+        }
+        if slot == SCAN_SLOT.load(Ordering::Acquire) && epid != 1 {
+            SCAN_GOT.store(true, Ordering::Release);
+            return;
+        }
         let Some(idx) = self.hid.iter().position(|h| h.dev.slot == slot) else {
             return;
         };
@@ -1703,12 +1741,18 @@ impl Xhci {
     }
 
     /// Keeps a configured hub, scans its ports now and starts the watcher thread later.
-    fn hub_add(&mut self, d: Dev, speed: u32, port: usize, nports: u32) {
+    fn hub_add(&mut self, d: Dev, speed: u32, port: usize, nports: u32, dci: usize, mps: u32) {
         let slot = d.slot;
-        self.hubs.push(Hub { dev: d, slot, root_port: port, speed, nports, children: [0; 16], failed: 0 });
+        if dci != 0 {
+            info!("xhci: hub slot {}: status-change endpoint dci {} (max packet {}), no polling", slot, dci, mps);
+        } else {
+            warn!("xhci: hub slot {}: no interrupt endpoint, polling every 500 ms", slot);
+            HUBS_POLL.store(true, Ordering::Release);
+        }
+        self.hubs.push(Hub { dev: d, slot, root_port: port, speed, nports, children: [0; 16], failed: 0, dci, mps, armed: false, mask: 0 });
         HUBS_PRESENT.store(true, Ordering::Release);
         let hi = self.hubs.len() - 1;
-        self.hub_scan(hi);
+        self.hub_scan(hi, true);
     }
 
     /// GET_STATUS(port) of a hub: (wPortStatus, wPortChange).
@@ -1778,15 +1822,33 @@ impl Xhci {
         }
     }
 
+    /// Queues one Normal TRB on the hub's status-change endpoint and rings its doorbell.
+    fn hub_arm(&mut self, h: &mut Hub) {
+        let pa = h.dev.mem.pa(INT_BUF_OFF).as_usize() as u64;
+        h.dev.mem.write(INT_BUF_OFF, 0u32);
+        let control = (TRB_NORMAL << 10) | TRB_IOC | TRB_ISP;
+        ring_push(&mut h.dev.mem, INT_TR_OFF, &mut h.dev.int_enq, &mut h.dev.int_pcs, pa, h.mps, control);
+        fence(Ordering::SeqCst);
+        self.bar.write32(self.db + 4 * h.slot as usize, h.dci as u32);
+        h.armed = true;
+    }
+
     /// Looks at every port of hub number `hi`: new devices are enumerated, gone ones removed.
     /// USB_BUSY must be held (or the controller not yet running on interrupts).
-    fn hub_scan(&mut self, hi: usize) {
+    fn hub_scan(&mut self, hi: usize, full: bool) {
         if hi >= self.hubs.len() {
             return;
         }
         let mut h = self.hubs.remove(hi);
+        let full = full || h.dci == 0; // without an endpoint every pass looks at everything
+        let mask = core::mem::take(&mut h.mask);
+        SCAN_SLOT.store(h.slot, Ordering::Release);
+        SCAN_GOT.store(false, Ordering::Release);
         for p in 1..=(h.nports.min(15) as usize) {
             let bit = 1u32 << p;
+            if !full && mask & bit == 0 {
+                continue;
+            }
             let (st, ch) = match self.hub_status(&mut h, p as u64) {
                 Ok(v) => v,
                 Err(e) => {
@@ -1818,6 +1880,16 @@ impl Xhci {
                     h.failed |= bit;
                 }
             }
+        }
+        SCAN_SLOT.store(0, Ordering::Release);
+        if SCAN_GOT.swap(false, Ordering::AcqRel) {
+            // The hub reported while it was out of the list: look at every port again.
+            h.armed = false;
+            h.mask |= 0xffff_fffe;
+            HUBWATCH_EV.set();
+        }
+        if h.dci != 0 && !h.armed {
+            self.hub_arm(&mut h);
         }
         let at = hi.min(self.hubs.len());
         self.hubs.insert(at, h);
@@ -1993,7 +2065,7 @@ impl Xhci {
                 return Ok(());
             }
             match self.hub_probe(&mut d, speed, port) {
-                Ok(n) => self.hub_add(d, speed, port, n),
+                Ok((n, dci, mps)) => self.hub_add(d, speed, port, n, dci, mps),
                 Err(e) => {
                     warn!("xhci: slot {} port {}: hub: {}", slot, port, e);
                     // Keep the slot's memory alive: the controller still knows it.
@@ -2016,16 +2088,33 @@ impl Xhci {
 
     /// A20-3a: configures a hub attached to root-hub port `port`, logs its descriptor and the
     /// status of each downstream port. Does not enumerate the devices behind it yet.
-    fn hub_probe(&mut self, d: &mut Dev, speed: u32, port: usize) -> Result<u32, &'static str> {
+    fn hub_probe(&mut self, d: &mut Dev, speed: u32, port: usize) -> Result<(u32, usize, u32), &'static str> {
         const TRB_CFG_EP: u32 = 12; // Configure Endpoint command
         let slot = d.slot;
         let ss = speed >= 4;
-        // Configuration value = byte 5 of the configuration descriptor header.
-        let code = self.control(d, 0x0009_0000_0200_0680, 9)?;
-        if code != 1 && code != 13 {
-            return Err("GET_DESCRIPTOR(config) failed");
+        // Whole configuration: its value and the hub's interrupt IN endpoint (A20-3c).
+        let (raw, total) = self.read_config(d)?;
+        let conf = raw[5];
+        let mut hub_ep: Option<(u8, u32, u8)> = None; // address, max packet, bInterval
+        let mut i = 0;
+        while i + 2 <= total {
+            let len = raw[i] as usize;
+            if len < 2 || i + len > total {
+                break;
+            }
+            if raw[i + 1] == 5 && len >= 7 && hub_ep.is_none() {
+                let (addr, attr) = (raw[i + 2], raw[i + 3]);
+                if addr & 0x80 != 0 && attr & 3 == 3 {
+                    let mps = (raw[i + 4] as u32 | ((raw[i + 5] as u32) << 8)) & 0x7ff;
+                    hub_ep = Some((addr, mps.max(1), raw[i + 6]));
+                }
+            }
+            i += len;
         }
-        let conf = rd8(&d.mem, DATA_OFF + 5);
+        let (hub_dci, hub_mps, hub_int) = match hub_ep {
+            Some((a, m, b)) => ((((a & 0xf) as usize) * 2 + 1), m, b),
+            None => (0usize, 0u32, 0u8),
+        };
         // SET_CONFIGURATION: bmRequestType 0, bRequest 9, wValue = configuration.
         let code = self.control(d, 0x0900u64 | ((conf as u64) << 16), 0)?;
         if code != 1 {
@@ -2073,11 +2162,33 @@ impl Xhci {
         // not configured in this step.
         let cs = self.ctx;
         let ttt = if speed == 3 { (chars >> 5) & 3 } else { 0 };
+        let entries: u32 = if hub_dci != 0 { hub_dci as u32 } else { 1 };
         d.mem.write(IN_OFF, 0u32);
-        d.mem.write(IN_OFF + 4, 1u32);
-        d.mem.write(IN_OFF + cs, (speed << 20) | (1 << 26) | (1 << 27));
+        d.mem.write(IN_OFF + 4, 1u32 | if hub_dci != 0 { 1u32 << hub_dci } else { 0 });
+        d.mem.write(IN_OFF + cs, (speed << 20) | (1 << 26) | (entries << 27));
         d.mem.write(IN_OFF + cs + 4, ((port as u32) << 16) | (nports << 24));
         d.mem.write(IN_OFF + cs + 8, ttt << 16);
+        if hub_dci != 0 {
+            // Endpoint interval field (xHCI 6.2.3.6), as for a HID.
+            let interval: u32 = if speed >= 3 {
+                (hub_int as u32).clamp(1, 16) - 1
+            } else {
+                let frames = (hub_int as u32).max(1) * 8;
+                let mut e = 0;
+                while (1u32 << (e + 1)) <= frames {
+                    e += 1;
+                }
+                e.clamp(3, 10)
+            };
+            let tr_pa = d.mem.pa(INT_TR_OFF).as_usize() as u64;
+            put(&mut d.mem, INT_TR_OFF + (RING_TRBS - 1) * 16, tr_pa, 0, (TRB_LINK << 10) | LINK_TC);
+            let e = IN_OFF + (1 + hub_dci) * cs;
+            d.mem.write(e, interval << 16);
+            d.mem.write(e + 4, (3u32 << 1) | (7 << 3) | (hub_mps << 16)); // CErr 3, Interrupt IN
+            d.mem.write(e + 8, (tr_pa as u32) | 1);
+            d.mem.write(e + 12, (tr_pa >> 32) as u32);
+            d.mem.write(e + 16, hub_mps | (hub_mps << 16)); // average TRB length, max ESIT payload
+        }
         let in_pa = d.mem.pa(IN_OFF).as_usize() as u64;
         let (code, _) = self.command(in_pa, 0, (TRB_CFG_EP << 10) | (slot << 24))?;
         if code != 1 {
@@ -2112,7 +2223,7 @@ impl Xhci {
                 Err(e) => warn!("xhci: slot {}: hub port {}: GET_STATUS: {}", slot, p, e),
             }
         }
-        Ok(nports)
+        Ok((nports, hub_dci, hub_mps))
     }
 
     /// Reads the configuration descriptor, selects the configuration and configures the
