@@ -491,3 +491,130 @@ ktest!(
         assert_eq!(bad, 0, "free block overlaps a reserved range: {:x?}", first);
     }
 );
+
+/// TLB shootdown correctness: a CPU that has cached a kernel translation must not keep using it
+/// after another CPU unmaps/remaps the page. Reader (CPU b) and mapper (CPU a) hand off in
+/// lock-step; a stale entry shows up as the reader seeing the OLD frame's value (no page fault
+/// is ever provoked).
+mod shootdown {
+    use alloc::sync::Arc;
+    use core::sync::atomic::{AtomicUsize, Ordering};
+
+    use crate::mm::frame::PhysPages;
+    use crate::mm::{MapFlags, PAGE_SIZE, VirtAddr, kernel_space, vm};
+    use crate::{kprint, ktest, percpu, sched};
+
+    const ROUNDS: usize = 300;
+    const TAG_A: u32 = 0xAAAA_0000;
+    const TAG_B: u32 = 0xBBBB_0000;
+
+    struct Shared {
+        va: AtomicUsize,
+        go: AtomicUsize,
+        done: AtomicUsize,
+        stale: AtomicUsize,
+    }
+
+    /// Spins until `a >= v`. Busy-wait on purpose (both threads are pinned to different CPUs);
+    /// bounded so a lost hand-off fails the test instead of hanging it.
+    fn wait(a: &AtomicUsize, v: usize, what: &str) {
+        let mut n: u64 = 0;
+        while a.load(Ordering::Acquire) < v {
+            core::hint::spin_loop();
+            n += 1;
+            assert!(n < 2_000_000_000, "shootdown test: timed out waiting for {what}");
+        }
+    }
+
+    ktest!(
+        fn tlb_shootdown_reaches_other_cpus() {
+            if percpu::online_count() < 2 {
+                kprint!("tlb shootdown test skipped: needs 2 CPUs\n");
+                return;
+            }
+            let mut online = (0..percpu::MAX_CPUS).filter(|&c| percpu::get(c).is_online());
+            let a = online.next().expect("cpu a");
+            let b = online.next().expect("cpu b");
+
+            let sh = Arc::new(Shared {
+                va: AtomicUsize::new(0),
+                go: AtomicUsize::new(0),
+                done: AtomicUsize::new(0),
+                stale: AtomicUsize::new(0),
+            });
+
+            let rs = sh.clone();
+            let hb = sched::spawn_on(b, "sd-reader", move || {
+                for i in 0..ROUNDS {
+                    wait(&rs.go, 2 * i + 1, "mapper (first map)");
+                    let va = VirtAddr::new(rs.va.load(Ordering::Acquire));
+                    // SAFETY: the mapper has mapped this page RW to a frame it owns and keeps it
+                    // mapped until we acknowledge.
+                    let x = unsafe { va.as_ptr::<u32>().read_volatile() };
+                    if x != TAG_A | i as u32 {
+                        rs.stale.fetch_add(1, Ordering::Relaxed);
+                    }
+                    rs.done.store(2 * i + 1, Ordering::Release);
+
+                    wait(&rs.go, 2 * i + 2, "mapper (remap)");
+                    // SAFETY: as above, now mapped to the second frame.
+                    let y = unsafe { va.as_ptr::<u32>().read_volatile() };
+                    if y != TAG_B | i as u32 {
+                        rs.stale.fetch_add(1, Ordering::Relaxed);
+                    }
+                    rs.done.store(2 * i + 2, Ordering::Release);
+                }
+            })
+            .expect("spawn reader");
+
+            let ms = sh.clone();
+            let ha = sched::spawn_on(a, "sd-mapper", move || {
+                let f1 = PhysPages::zeroed(1).expect("frame 1");
+                let f2 = PhysPages::zeroed(1).expect("frame 2");
+                let va = vm::vmap_reserve(PAGE_SIZE).expect("vmap VA");
+                ms.va.store(va.as_usize(), Ordering::Release);
+                let p1 = f1.as_mut_ptr() as *mut u32;
+                let p2 = f2.as_mut_ptr() as *mut u32;
+                for i in 0..ROUNDS {
+                    // SAFETY: both frames are owned by this thread (direct-map pointers).
+                    unsafe {
+                        p1.write_volatile(TAG_A | i as u32);
+                        p2.write_volatile(TAG_B | i as u32);
+                    }
+                    kernel_space()
+                        .map(va, f1.pa(), PAGE_SIZE, MapFlags::RW)
+                        .expect("map f1");
+                    ms.go.store(2 * i + 1, Ordering::Release);
+                    wait(&ms.done, 2 * i + 1, "reader (first read)");
+
+                    // Remap the same VA to another frame: the reader's cached entry must die.
+                    kernel_space()
+                        .unmap(va, PAGE_SIZE, |_, _| {})
+                        .expect("unmap f1");
+                    kernel_space()
+                        .map(va, f2.pa(), PAGE_SIZE, MapFlags::RW)
+                        .expect("map f2");
+                    ms.go.store(2 * i + 2, Ordering::Release);
+                    wait(&ms.done, 2 * i + 2, "reader (second read)");
+
+                    kernel_space()
+                        .unmap(va, PAGE_SIZE, |_, _| {})
+                        .expect("unmap f2");
+                }
+            })
+            .expect("spawn mapper");
+
+            let _ = ha.join();
+            let _ = hb.join();
+            let stale = sh.stale.load(Ordering::Relaxed);
+            kprint!(
+                "tlb shootdown test: {} rounds between cpu{} and cpu{}, {} stale reads\n",
+                ROUNDS,
+                a,
+                b,
+                stale
+            );
+            assert_eq!(stale, 0, "a CPU kept using a stale TLB entry after remap");
+        }
+    );
+}
