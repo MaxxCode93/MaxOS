@@ -596,6 +596,115 @@ fn usb_watch() {
     }
 }
 
+// ---- A20-2: hot-plug of HID devices on root-hub ports ----
+static XH_PEND: [core::sync::atomic::AtomicU64; XH_MAX] =
+    [const { core::sync::atomic::AtomicU64::new(0) }; XH_MAX];
+/// Ports in use (bit = port number): boot devices and hot-plugged ones.
+static XH_KNOWN: [core::sync::atomic::AtomicU64; XH_MAX] =
+    [const { core::sync::atomic::AtomicU64::new(0) }; XH_MAX];
+static HOTPLUG_EV: crate::sync::event::Event = crate::sync::event::Event::new();
+static HOTPLUG_ON: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// Input ids of unplugged HIDs, reused by the next device of the same kind (the input layer
+/// has no way to remove a device).
+static FREE_IDS: crate::sync::SpinLock<alloc::vec::Vec<(core::mem::Discriminant<DeviceKind>, u8)>> =
+    crate::sync::SpinLock::new(alloc::vec::Vec::new());
+
+fn hid_id_take(kind: DeviceKind) -> Option<u8> {
+    let mut f = FREE_IDS.lock();
+    let k = f.iter().position(|e| e.0 == core::mem::discriminant(&kind))?;
+    Some(f.swap_remove(k).1)
+}
+
+fn hid_id_put(kind: DeviceKind, id: u8) {
+    FREE_IDS.lock().push((core::mem::discriminant(&kind), id));
+}
+
+/// Root-hub port of a running HID (slot context in the output device context).
+fn hid_port(h: &Hid) -> usize {
+    let v: u32 = h.dev.mem.read(OUT_OFF + 4);
+    ((v >> 16) & 0xff) as usize
+}
+
+/// From `dispatch` (any context): remembers the port and wakes the hot-plug thread.
+fn usb_port_event(ctx: usize, port: u32) {
+    if port == 0 || port > 63 {
+        return;
+    }
+    for i in 0..XH_MAX {
+        if XH_ALL[i].load(Ordering::Relaxed) == ctx {
+            XH_PEND[i].fetch_or(1u64 << port, Ordering::AcqRel);
+            HOTPLUG_EV.set();
+            return;
+        }
+    }
+}
+
+fn usb_hotplug_add(ctx: usize, known: u64) {
+    for i in 0..XH_MAX {
+        if XH_ALL[i].load(Ordering::Acquire) == ctx {
+            XH_KNOWN[i].store(known, Ordering::Release);
+            return;
+        }
+    }
+}
+
+fn usb_hotplug_start() {
+    if XH_ALL[0].load(Ordering::Acquire) == 0 || HOTPLUG_ON.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    match crate::sched::spawn("usb-hotplug", usb_hotplug) {
+        Ok(h) => core::mem::forget(h),
+        Err(_) => warn!("xhci: cannot start usb-hotplug"),
+    }
+}
+
+/// Sleeps on HOTPLUG_EV; handles the marked ports of each controller with USB_BUSY held
+/// (enumeration polls the event ring), then hands the ring back to the interrupt handler.
+fn usb_hotplug() {
+    loop {
+        HOTPLUG_EV.wait();
+        HOTPLUG_EV.reset();
+        // Connect debounce (USB: at least 100 ms) and coalescing of event bursts.
+        crate::sched::sleep(Duration::from_millis(150));
+        for i in 0..XH_MAX {
+            let p = XH_ALL[i].load(Ordering::Acquire);
+            if p == 0 {
+                continue;
+            }
+            let pend = XH_PEND[i].swap(0, Ordering::AcqRel);
+            if pend == 0 {
+                continue;
+            }
+            let mut tries = 0;
+            while USB_BUSY.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
+                tries += 1;
+                if tries > 400 {
+                    break;
+                }
+                crate::sched::sleep(Duration::from_millis(5));
+            }
+            if tries > 400 {
+                XH_PEND[i].fetch_or(pend, Ordering::AcqRel);
+                continue;
+            }
+            // SAFETY: `p` is a leaked `Xhci`; USB_BUSY (held) keeps `xhci_irq` and log flushes off
+            // the event ring until the drain below.
+            let x: &mut Xhci = unsafe { &mut *(p as *mut Xhci) };
+            for port in 1..64usize {
+                if pend & (1u64 << port) != 0 {
+                    x.hotplug_port(i, port);
+                }
+            }
+            let g = USB_IRQ_GUARD.lock();
+            while let Some(ev) = x.next_event() {
+                x.dispatch(ev);
+            }
+            USB_BUSY.store(false, Ordering::Release);
+            drop(g);
+        }
+    }
+}
+
 // ---- A19 paso 2c-B: kernel log copied to the USB log area ----
 const UL_CAP: usize = 65536;
 /// First log sector written by the continuous log (0 = marker, 1 = 2c-A test sector).
@@ -1001,6 +1110,11 @@ impl Xhci {
 
     /// Handles an event nobody is waiting for: HID reports are decoded and the endpoint re-armed.
     fn dispatch(&mut self, ev: (u64, u32, u32)) {
+        if (ev.2 >> 10) & 0x3f == 34 {
+            // A20-2: Port Status Change; the port id is in bits 31:24 of the parameter.
+            usb_port_event(self as *mut Xhci as usize, ((ev.0 >> 24) & 0xff) as u32);
+            return;
+        }
         if (ev.2 >> 10) & 0x3f != EV_TRANSFER {
             return;
         }
@@ -1047,14 +1161,15 @@ impl Xhci {
         } else {
             DeviceKind::Mouse
         };
-        let id = input::register_device(InputDeviceInfo {
+        let reused = hid_id_take(kind); // A20-2
+        let id = if let Some(id) = reused { id } else { input::register_device(InputDeviceInfo {
             id: 0,
             kind,
             name: alloc::format!("USB HID {:04x}:{:04x}", vid, pid),
             abs,
             keys: if h.kbd { 104 } else { buttons },
             ids: (3, vid as u16, pid as u16, 0x0100),
-        });
+        }) };
         info!("xhci: input{} {:?} (USB {:04x}:{:04x}), {} buttons, report {} bytes", id, kind, vid, pid, if h.kbd { 0 } else { buttons }, (h.bits + 7) / 8);
         self.hid.push(Hid {
             dev: d,
@@ -1452,6 +1567,43 @@ impl Xhci {
         drop(g);
     }
 
+    /// A20-2: a port flagged by a Port Status Change event (USB_BUSY held by the caller).
+    fn hotplug_port(&mut self, i: usize, port: usize) {
+        let reg = self.op + OP_PORTS + (port - 1) * 0x10;
+        let v = self.bar.read32(reg);
+        self.bar.write32(reg, (v & !PORTSC_RW1C) | (v & 0x00fe_0000)); // acknowledge changes
+        let bit = 1u64 << port;
+        let hid_idx = self.hid.iter().position(|h| hid_port(h) == port);
+        if v & PORTSC_CCS == 0 {
+            if let Some(k) = hid_idx {
+                let h = self.hid.swap_remove(k);
+                let slot = h.dev.slot;
+                const TRB_DISABLE_SLOT: u32 = 10;
+                match self.command(0, 0, (TRB_DISABLE_SLOT << 10) | (slot << 24)) {
+                    Ok((1, _)) => {}
+                    Ok((code, _)) => warn!("xhci: slot {}: Disable Slot completion code {}", slot, code),
+                    Err(e) => warn!("xhci: slot {}: Disable Slot: {}", slot, e),
+                }
+                self.mem.write(DCBAA_OFF + slot as usize * 8, 0u64);
+                hid_id_put(h.kind, h.id);
+                XH_KNOWN[i].fetch_and(!bit, Ordering::AcqRel);
+                info!("xhci: port {} disconnected: input{} removed (slot {})", port, h.id, slot);
+                drop(h); // the device's DMA memory, now that the slot is disabled
+            }
+            return;
+        }
+        if hid_idx.is_some() || XH_KNOWN[i].load(Ordering::Acquire) & bit != 0 {
+            return;
+        }
+        info!("xhci: port {} connected (hot-plug), portsc {:#010x}, speed id {}", port, v, (v >> 10) & 0xf);
+        match self.enumerate(port) {
+            Ok(()) => {
+                XH_KNOWN[i].fetch_or(bit, Ordering::AcqRel);
+            }
+            Err(e) => warn!("xhci: port {}: {}", port, e),
+        }
+    }
+
     /// Port reset, Enable Slot, Address Device and GET_DESCRIPTOR(device).
     fn enumerate(&mut self, port: usize) -> Result<(), &'static str> {
         let speed = self.reset_port(port)?;
@@ -1500,6 +1652,33 @@ impl Xhci {
         if code != 1 {
             warn!("xhci: Address Device completion code {}", code);
             return Err("Address Device failed");
+        }
+        // A20-1: a Full Speed ep0 is 8, 16, 32 or 64 bytes and was addressed as 8. Read the
+        // first 8 bytes (one packet whatever the size), then fix ep0 with Evaluate Context;
+        // otherwise a longer reply babbles (completion code 3).
+        if speed == 1 {
+            let code = self.control(&mut d, 0x0008_0000_0100_0680, 8).map_err(|e| {
+                warn!("xhci: port {} slot {}: get descriptor (8): {}", port, slot, e);
+                e
+            })?;
+            if code != 1 && code != 13 {
+                warn!("xhci: GET_DESCRIPTOR(8) completion code {}", code);
+                return Err("GET_DESCRIPTOR(8) failed");
+            }
+            let w1: u32 = d.mem.read(DATA_OFF + 4);
+            let real = (w1 >> 24) & 0xff;
+            if real != mps && matches!(real, 16 | 32 | 64) {
+                const TRB_EVALUATE_CONTEXT: u32 = 13;
+                d.mem.write(IN_OFF, 0u32); // drop flags
+                d.mem.write(IN_OFF + 4, 2u32); // add flags: EP0 only
+                d.mem.write(ep + 4, (3u32 << 1) | (4 << 3) | (real << 16));
+                let (code, _) = self.command(in_pa, 0, (TRB_EVALUATE_CONTEXT << 10) | (slot << 24))?;
+                if code != 1 {
+                    warn!("xhci: slot {}: Evaluate Context completion code {}", slot, code);
+                    return Err("Evaluate Context failed");
+                }
+                info!("xhci: slot {}: ep0 max packet {} -> {}", slot, mps, real);
+            }
         }
         // GET_DESCRIPTOR(device, 18 bytes): bmRequestType 0x80, bRequest 6, wValue 0x0100.
         let code = self
@@ -1844,12 +2023,24 @@ pub fn init() {
         }
         let irq_on = mode != "poll";
         usb_watch_add(ctx, !irq_on); // A19-3b
+        // A20-2: ports in use now; change bits cleared so later (dis)connects raise events.
+        let mut known = 0u64;
+        for pn in 0..ports.min(63) {
+            let reg = op + OP_PORTS + pn * 0x10;
+            let v = x.bar.read32(reg);
+            x.bar.write32(reg, (v & !PORTSC_RW1C) | (v & 0x00fe_0000));
+            if v & PORTSC_CCS != 0 {
+                known |= 1u64 << (pn + 1);
+            }
+        }
+        usb_hotplug_add(ctx, known);
         // IP stays untouched so an event posted meanwhile still raises the line.
         x.bar.write32(rt + RT_IR0 + IR_IMAN, if irq_on { IMAN_IE } else { 0 });
         x.bar.write32(op + OP_USBCMD, CMD_RS | if irq_on { CMD_INTE } else { 0 });
         info!("xhci: {} interrupts enabled, {} HID device(s) running", mode, n);
     }
     usb_watch_start();
+    usb_hotplug_start();
 }
 
 /// USB legacy support: ask the firmware to release the controller and stop its SMIs.
