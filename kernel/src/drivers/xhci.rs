@@ -596,6 +596,79 @@ fn usb_watch() {
     }
 }
 
+// ---- A20-3b: devices behind a USB hub (one level) ----
+/// Where a device behind a hub sits (for its slot context).
+#[derive(Clone, Copy)]
+struct HubVia {
+    speed: u32,    // xHCI speed id of the device (1 FS, 2 LS, 3 HS)
+    route: u32,    // route string (hub port in the low nibble)
+    hub_slot: u32, // slot of the hub (TT hub slot id)
+    hub_port: u32, // hub port number (TT port)
+    tt: bool,      // LS/FS device behind a high-speed hub: needs the transaction translator
+}
+
+/// A configured hub on a root-hub port; its `Dev` is kept to talk to its EP0.
+struct Hub {
+    dev: Dev,
+    slot: u32,
+    root_port: usize,
+    speed: u32,
+    nports: u32,
+    children: [u32; 16], // slot of the device on each port (0 = none)
+    failed: u32,         // ports whose device failed to enumerate (bit = port)
+}
+
+static LAST_ENUM_SLOT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static HUBS_PRESENT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static HUBWATCH_ON: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+fn usb_hubwatch_start() {
+    if !HUBS_PRESENT.load(Ordering::Acquire) || HUBWATCH_ON.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    match crate::sched::spawn("usb-hubwatch", usb_hubwatch) {
+        Ok(h) => core::mem::forget(h),
+        Err(_) => warn!("xhci: cannot start usb-hubwatch"),
+    }
+}
+
+/// Polls the downstream ports of every hub twice a second (hub interrupt endpoint: later).
+fn usb_hubwatch() {
+    loop {
+        crate::sched::sleep(Duration::from_millis(500));
+        for i in 0..XH_MAX {
+            let p = XH_ALL[i].load(Ordering::Acquire);
+            if p == 0 {
+                continue;
+            }
+            let mut tries = 0;
+            while USB_BUSY.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
+                tries += 1;
+                if tries > 400 {
+                    break;
+                }
+                crate::sched::sleep(Duration::from_millis(5));
+            }
+            if tries > 400 {
+                continue;
+            }
+            // SAFETY: `p` is a leaked `Xhci`; USB_BUSY (held) keeps `xhci_irq` and log flushes off
+            // the event ring until the drain below.
+            let x: &mut Xhci = unsafe { &mut *(p as *mut Xhci) };
+            let n = x.hubs.len();
+            for hi in 0..n {
+                x.hub_scan(hi);
+            }
+            let g = USB_IRQ_GUARD.lock();
+            while let Some(ev) = x.next_event() {
+                x.dispatch(ev);
+            }
+            USB_BUSY.store(false, Ordering::Release);
+            drop(g);
+        }
+    }
+}
+
 // ---- A20-2: hot-plug of HID devices on root-hub ports ----
 static XH_PEND: [core::sync::atomic::AtomicU64; XH_MAX] =
     [const { core::sync::atomic::AtomicU64::new(0) }; XH_MAX];
@@ -947,6 +1020,7 @@ struct Xhci {
     ev_ccs: u32,
     hid: alloc::vec::Vec<Hid>,
     storage: alloc::vec::Vec<Storage>,
+    hubs: alloc::vec::Vec<Hub>, // A20-3b
 }
 
 impl Xhci {
@@ -978,6 +1052,7 @@ impl Xhci {
             ev_ccs: 1,
             hid: alloc::vec::Vec::new(),
             storage: alloc::vec::Vec::new(),
+            hubs: alloc::vec::Vec::new(),
         };
         if scratch > 0 {
             if scratch > 512 {
@@ -1104,8 +1179,24 @@ impl Xhci {
         }
         fence(Ordering::SeqCst);
         self.bar.write32(self.db + 4 * d.slot as usize, 1); // doorbell: EP0 (DCI 1)
-        let (_, status, _) = self.wait_event(EV_TRANSFER)?;
+        let (_, status, _) = self.wait_transfer(d.slot, 1)?;
         Ok(status >> 24)
+    }
+
+    /// Waits (polling) for the Transfer Event of endpoint `dci` of `slot`; every other event
+    /// (HID reports, port changes...) goes to `dispatch`, so a report arriving in the middle of a
+    /// control transfer is never mistaken for its completion.
+    fn wait_transfer(&mut self, slot: u32, dci: u32) -> Result<(u64, u32, u32), &'static str> {
+        for _ in 0..1000 {
+            while let Some(ev) = self.next_event() {
+                if (ev.2 >> 10) & 0x3f == EV_TRANSFER && (ev.2 >> 24) == slot && (ev.2 >> 16) & 0x1f == dci {
+                    return Ok(ev);
+                }
+                self.dispatch(ev);
+            }
+            crate::sched::sleep(Duration::from_millis(1));
+        }
+        Err("event timed out")
     }
 
     /// Handles an event nobody is waiting for: HID reports are decoded and the endpoint re-armed.
@@ -1123,6 +1214,9 @@ impl Xhci {
         let Some(idx) = self.hid.iter().position(|h| h.dev.slot == slot) else {
             return;
         };
+        if (ev.2 >> 16) & 0x1f != self.hid[idx].dci as u32 {
+            return; // not the interrupt endpoint (e.g. a late EP0 completion)
+        }
         if code == 1 || code == 13 {
             HID_REPORTS.fetch_add(1, Ordering::Relaxed); // A19-3
             report(&mut self.hid[idx]);
@@ -1567,12 +1661,177 @@ impl Xhci {
         drop(g);
     }
 
+    // ---- A20-3b ----
+
+    /// Disable Slot (the controller forgets the device); the caller frees its memory afterwards.
+    fn disable_slot(&mut self, slot: u32) {
+        const TRB_DISABLE_SLOT: u32 = 10;
+        match self.command(0, 0, (TRB_DISABLE_SLOT << 10) | (slot << 24)) {
+            Ok((1, _)) => {}
+            Ok((code, _)) => warn!("xhci: slot {}: Disable Slot completion code {}", slot, code),
+            Err(e) => warn!("xhci: slot {}: Disable Slot: {}", slot, e),
+        }
+        self.mem.write(DCBAA_OFF + slot as usize * 8, 0u64);
+    }
+
+    /// Removes the device in `slot` (a HID is freed and its input id kept for reuse).
+    fn remove_slot(&mut self, slot: u32) {
+        self.disable_slot(slot);
+        if let Some(k) = self.hid.iter().position(|h| h.dev.slot == slot) {
+            let h = self.hid.swap_remove(k);
+            hid_id_put(h.kind, h.id);
+            info!("xhci: slot {} removed: input{}", slot, h.id);
+        } else {
+            info!("xhci: slot {} disabled", slot);
+        }
+    }
+
+    /// The hub on root port `port` was unplugged: its devices and the hub itself go.
+    fn hub_gone(&mut self, i: usize, port: usize) {
+        while let Some(k) = self.hubs.iter().position(|h| h.root_port == port) {
+            let h = self.hubs.remove(k);
+            for p in 1..16 {
+                if h.children[p] != 0 {
+                    self.remove_slot(h.children[p]);
+                }
+            }
+            self.disable_slot(h.slot);
+            XH_KNOWN[i].fetch_and(!(1u64 << port), Ordering::AcqRel);
+            info!("xhci: port {} disconnected: hub slot {} removed", port, h.slot);
+            drop(h);
+        }
+    }
+
+    /// Keeps a configured hub, scans its ports now and starts the watcher thread later.
+    fn hub_add(&mut self, d: Dev, speed: u32, port: usize, nports: u32) {
+        let slot = d.slot;
+        self.hubs.push(Hub { dev: d, slot, root_port: port, speed, nports, children: [0; 16], failed: 0 });
+        HUBS_PRESENT.store(true, Ordering::Release);
+        let hi = self.hubs.len() - 1;
+        self.hub_scan(hi);
+    }
+
+    /// GET_STATUS(port) of a hub: (wPortStatus, wPortChange).
+    fn hub_status(&mut self, h: &mut Hub, p: u64) -> Result<(u32, u32), &'static str> {
+        let code = self.control(&mut h.dev, 0x0004_0000_0000_00a3u64 | (p << 32), 4)?;
+        if code != 1 && code != 13 {
+            return Err("hub GET_STATUS failed");
+        }
+        let v: u32 = h.dev.mem.read(DATA_OFF);
+        Ok((v & 0xffff, v >> 16))
+    }
+
+    /// A hub class request without a data stage (SET/CLEAR_FEATURE).
+    fn hub_req(&mut self, h: &mut Hub, setup: u64) -> Result<(), &'static str> {
+        let code = self.control(&mut h.dev, setup, 0)?;
+        if code != 1 {
+            return Err("hub request failed");
+        }
+        Ok(())
+    }
+
+    /// Resets hub port `p`, reads the device speed and enumerates it. Returns its slot.
+    fn hub_enum_port(&mut self, h: &mut Hub, p: usize) -> Result<u32, &'static str> {
+        if h.speed >= 4 {
+            return Err("ports of SuperSpeed hubs not supported yet");
+        }
+        let pp = p as u64;
+        self.hub_req(h, 0x0004_0323u64 | (pp << 32))?; // SET_FEATURE PORT_RESET
+        let mut done = false;
+        for _ in 0..50 {
+            crate::sched::sleep(Duration::from_millis(10));
+            let (_, ch) = self.hub_status(h, pp)?;
+            if ch & 0x10 != 0 {
+                done = true;
+                break;
+            }
+        }
+        if !done {
+            return Err("hub port reset timed out");
+        }
+        self.hub_req(h, 0x0014_0123u64 | (pp << 32))?; // CLEAR_FEATURE C_PORT_RESET
+        let (st, _) = self.hub_status(h, pp)?;
+        if st & 2 == 0 {
+            return Err("hub port not enabled after reset");
+        }
+        let speed = if st & 0x200 != 0 {
+            2
+        } else if st & 0x400 != 0 {
+            3
+        } else {
+            1
+        };
+        crate::sched::sleep(Duration::from_millis(30)); // reset recovery
+        info!("xhci: hub slot {} port {}: device status {:#06x}, speed id {}", h.slot, p, st, speed);
+        let via = HubVia {
+            speed,
+            route: (p as u32) & 0xf,
+            hub_slot: h.slot,
+            hub_port: p as u32,
+            tt: h.speed == 3 && speed < 3,
+        };
+        LAST_ENUM_SLOT.store(0, Ordering::Release);
+        self.enumerate_at(h.root_port, Some(via))?;
+        match LAST_ENUM_SLOT.load(Ordering::Acquire) {
+            0 => Err("no slot after enumeration"),
+            s => Ok(s),
+        }
+    }
+
+    /// Looks at every port of hub number `hi`: new devices are enumerated, gone ones removed.
+    /// USB_BUSY must be held (or the controller not yet running on interrupts).
+    fn hub_scan(&mut self, hi: usize) {
+        if hi >= self.hubs.len() {
+            return;
+        }
+        let mut h = self.hubs.remove(hi);
+        for p in 1..=(h.nports.min(15) as usize) {
+            let bit = 1u32 << p;
+            let (st, ch) = match self.hub_status(&mut h, p as u64) {
+                Ok(v) => v,
+                Err(e) => {
+                    warn!("xhci: hub slot {} port {}: {}", h.slot, p, e);
+                    continue;
+                }
+            };
+            if ch & 1 != 0 {
+                // CLEAR_FEATURE C_PORT_CONNECTION (16)
+                let _ = self.hub_req(&mut h, 0x0010_0123u64 | ((p as u64) << 32));
+            }
+            if st & 1 == 0 {
+                h.failed &= !bit;
+                let s = h.children[p];
+                if s != 0 {
+                    h.children[p] = 0;
+                    info!("xhci: hub slot {} port {}: device removed", h.slot, p);
+                    self.remove_slot(s);
+                }
+                continue;
+            }
+            if h.children[p] != 0 || h.failed & bit != 0 {
+                continue;
+            }
+            match self.hub_enum_port(&mut h, p) {
+                Ok(s) => h.children[p] = s,
+                Err(e) => {
+                    warn!("xhci: hub slot {} port {}: {}", h.slot, p, e);
+                    h.failed |= bit;
+                }
+            }
+        }
+        let at = hi.min(self.hubs.len());
+        self.hubs.insert(at, h);
+    }
+
     /// A20-2: a port flagged by a Port Status Change event (USB_BUSY held by the caller).
     fn hotplug_port(&mut self, i: usize, port: usize) {
         let reg = self.op + OP_PORTS + (port - 1) * 0x10;
         let v = self.bar.read32(reg);
         self.bar.write32(reg, (v & !PORTSC_RW1C) | (v & 0x00fe_0000)); // acknowledge changes
         let bit = 1u64 << port;
+        if v & PORTSC_CCS == 0 {
+            self.hub_gone(i, port); // A20-3b
+        }
         let hid_idx = self.hid.iter().position(|h| hid_port(h) == port);
         if v & PORTSC_CCS == 0 {
             if let Some(k) = hid_idx {
@@ -1599,6 +1858,7 @@ impl Xhci {
         match self.enumerate(port) {
             Ok(()) => {
                 XH_KNOWN[i].fetch_or(bit, Ordering::AcqRel);
+                usb_hubwatch_start(); // A20-3b
             }
             Err(e) => warn!("xhci: port {}: {}", port, e),
         }
@@ -1606,13 +1866,22 @@ impl Xhci {
 
     /// Port reset, Enable Slot, Address Device and GET_DESCRIPTOR(device).
     fn enumerate(&mut self, port: usize) -> Result<(), &'static str> {
-        let speed = self.reset_port(port)?;
+        self.enumerate_at(port, None)
+    }
+
+    /// `port` is the root-hub port; `via` is set for a device behind a hub (already reset).
+    fn enumerate_at(&mut self, port: usize, via: Option<HubVia>) -> Result<(), &'static str> {
+        let speed = match via {
+            Some(v) => v.speed,
+            None => self.reset_port(port)?,
+        };
         // USB reset recovery: let the device settle before addressing it.
         crate::sched::sleep(Duration::from_millis(30));
         let (code, slot) = self.command(0, 0, TRB_ENABLE_SLOT << 10)?;
         if code != 1 || slot == 0 {
             return Err("Enable Slot failed");
         }
+        LAST_ENUM_SLOT.store(slot, Ordering::Release); // A20-3b
         let mut d = Dev {
             slot,
             mem: DmaBuf::new(DEV_MEM_SIZE).ok_or("out of DMA memory")?,
@@ -1633,9 +1902,16 @@ impl Xhci {
         put(&mut d.mem, TR_OFF + (RING_TRBS - 1) * 16, tr_pa, 0, (TRB_LINK << 10) | LINK_TC);
         // Input control context: add the slot (A0) and EP0 (A1) contexts.
         d.mem.write(IN_OFF + 4, 3u32);
-        // Slot context: speed, one context entry, root hub port.
-        d.mem.write(IN_OFF + cs, (speed << 20) | (1 << 27));
+        // Slot context: route string, speed, one context entry, root hub port.
+        let route = via.map_or(0, |v| v.route);
+        d.mem.write(IN_OFF + cs, (speed << 20) | (1 << 27) | route);
         d.mem.write(IN_OFF + cs + 4, (port as u32) << 16);
+        if let Some(v) = via {
+            if v.tt {
+                // A20-3b: TT hub slot id and TT port of the high-speed hub.
+                d.mem.write(IN_OFF + cs + 8, v.hub_slot | (v.hub_port << 8));
+            }
+        }
         // EP0 context: control endpoint, CErr 3, max packet size, dequeue pointer with DCS.
         let ep = IN_OFF + 2 * cs;
         d.mem.write(ep + 4, (3u32 << 1) | (4 << 3) | (mps << 16));
@@ -1711,11 +1987,19 @@ impl Xhci {
         let (vid, pid) = (w2 & 0xffff, w2 >> 16);
         // A20-3a: a hub (class 9) is configured and probed; its downstream ports are only logged.
         if w1 & 0xff == 9 {
-            if let Err(e) = self.hub_probe(&mut d, speed, port) {
-                warn!("xhci: slot {} port {}: hub: {}", slot, port, e);
+            if via.is_some() {
+                warn!("xhci: slot {}: hubs behind hubs are not supported yet", slot);
+                core::mem::forget(d);
+                return Ok(());
             }
-            // Keep the slot's memory alive: the controller still knows it.
-            core::mem::forget(d);
+            match self.hub_probe(&mut d, speed, port) {
+                Ok(n) => self.hub_add(d, speed, port, n),
+                Err(e) => {
+                    warn!("xhci: slot {} port {}: hub: {}", slot, port, e);
+                    // Keep the slot's memory alive: the controller still knows it.
+                    core::mem::forget(d);
+                }
+            }
             return Ok(());
         }
         // A19 paso 2b: Bulk-Only mass storage (read-only probe); other devices go on to HID.
@@ -1732,7 +2016,7 @@ impl Xhci {
 
     /// A20-3a: configures a hub attached to root-hub port `port`, logs its descriptor and the
     /// status of each downstream port. Does not enumerate the devices behind it yet.
-    fn hub_probe(&mut self, d: &mut Dev, speed: u32, port: usize) -> Result<(), &'static str> {
+    fn hub_probe(&mut self, d: &mut Dev, speed: u32, port: usize) -> Result<u32, &'static str> {
         const TRB_CFG_EP: u32 = 12; // Configure Endpoint command
         let slot = d.slot;
         let ss = speed >= 4;
@@ -1828,7 +2112,7 @@ impl Xhci {
                 Err(e) => warn!("xhci: slot {}: hub port {}: GET_STATUS: {}", slot, p, e),
             }
         }
-        Ok(())
+        Ok(nports)
     }
 
     /// Reads the configuration descriptor, selects the configuration and configures the
@@ -2071,7 +2355,7 @@ pub fn init() {
         if x.bar.read32(op + OP_USBSTS) & STS_HSE != 0 {
             warn!("xhci: host system error flagged");
         }
-        if x.hid.is_empty() && x.storage.is_empty() {
+        if x.hid.is_empty() && x.storage.is_empty() && x.hubs.is_empty() {
             x.stop();
             continue;
         }
@@ -2151,6 +2435,7 @@ pub fn init() {
     }
     usb_watch_start();
     usb_hotplug_start();
+    usb_hubwatch_start(); // A20-3b
 }
 
 /// USB legacy support: ask the firmware to release the controller and stop its SMIs.
