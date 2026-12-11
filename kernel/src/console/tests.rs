@@ -572,6 +572,9 @@ ktest!(
             let l = alloc::vec![b'c'; 4096];
             for _ in 0..4 {
                 assert_eq!(write_bytes(&l), l.len());
+                // Each 4 KiB write of B counts, like A's: the bound on wake-ups is per write
+                // and `busy_writer_and` only adds the last one.
+                STARVE_WRITES.fetch_add(1, Ordering::Relaxed);
             }
             assert_eq!(write_bytes(b"\n"), 1);
         });
