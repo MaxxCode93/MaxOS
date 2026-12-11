@@ -1709,6 +1709,15 @@ impl Xhci {
             w2 >> 16
         );
         let (vid, pid) = (w2 & 0xffff, w2 >> 16);
+        // A20-3a: a hub (class 9) is configured and probed; its downstream ports are only logged.
+        if w1 & 0xff == 9 {
+            if let Err(e) = self.hub_probe(&mut d, speed, port) {
+                warn!("xhci: slot {} port {}: hub: {}", slot, port, e);
+            }
+            // Keep the slot's memory alive: the controller still knows it.
+            core::mem::forget(d);
+            return Ok(());
+        }
         // A19 paso 2b: Bulk-Only mass storage (read-only probe); other devices go on to HID.
         if let Ok(Some(ms)) = self.read_storage_info(&mut d) {
             return self.attach_storage(d, speed, vid, pid, ms);
@@ -1717,6 +1726,107 @@ impl Xhci {
             Some(h) => self.attach(d, vid, pid, h),
             // Keep the slot's memory alive: the controller still knows it.
             None => core::mem::forget(d),
+        }
+        Ok(())
+    }
+
+    /// A20-3a: configures a hub attached to root-hub port `port`, logs its descriptor and the
+    /// status of each downstream port. Does not enumerate the devices behind it yet.
+    fn hub_probe(&mut self, d: &mut Dev, speed: u32, port: usize) -> Result<(), &'static str> {
+        const TRB_CFG_EP: u32 = 12; // Configure Endpoint command
+        let slot = d.slot;
+        let ss = speed >= 4;
+        // Configuration value = byte 5 of the configuration descriptor header.
+        let code = self.control(d, 0x0009_0000_0200_0680, 9)?;
+        if code != 1 && code != 13 {
+            return Err("GET_DESCRIPTOR(config) failed");
+        }
+        let conf = rd8(&d.mem, DATA_OFF + 5);
+        // SET_CONFIGURATION: bmRequestType 0, bRequest 9, wValue = configuration.
+        let code = self.control(d, 0x0900u64 | ((conf as u64) << 16), 0)?;
+        if code != 1 {
+            warn!("xhci: slot {}: SET_CONFIGURATION completion code {}", slot, code);
+            return Err("SET_CONFIGURATION failed");
+        }
+        // Hub descriptor: class request, bmRequestType 0xA0, bRequest 6, wValue type<<8
+        // (0x29 hub, 0x2A SuperSpeed hub). The fields used sit at the same offsets in both.
+        let (setup, len) = if ss {
+            (0x000c_0000_2a00_06a0u64, 12u32)
+        } else {
+            (0x0009_0000_2900_06a0u64, 9u32)
+        };
+        let code = self.control(d, setup, len)?;
+        if code != 1 && code != 13 {
+            warn!("xhci: slot {}: hub descriptor completion code {}", slot, code);
+            return Err("GET_DESCRIPTOR(hub) failed");
+        }
+        let nports = rd8(&d.mem, DATA_OFF + 2) as u32;
+        let chars = rd8(&d.mem, DATA_OFF + 3) as u32 | ((rd8(&d.mem, DATA_OFF + 4) as u32) << 8);
+        let pwr_good = rd8(&d.mem, DATA_OFF + 5) as u32; // units of 2 ms
+        let cur = rd8(&d.mem, DATA_OFF + 6);
+        info!(
+            "xhci: slot {} port {}: hub ({}), {} ports, characteristics {:#06x}, power-on-to-good {} ms, controller current {} mA",
+            slot,
+            port,
+            if ss { "SuperSpeed" } else { "USB 2" },
+            nports,
+            chars,
+            pwr_good * 2,
+            cur
+        );
+        if nports == 0 || nports > 15 {
+            return Err("unsupported number of hub ports");
+        }
+        if ss {
+            // SET_HUB_DEPTH: bmRequestType 0x20, bRequest 12, wValue = depth (0: on a root port).
+            let code = self.control(d, 0x0c20u64, 0)?;
+            if code != 1 {
+                warn!("xhci: slot {}: SET_HUB_DEPTH completion code {}", slot, code);
+            }
+        }
+        // Slot context with Hub = 1, number of ports and (high-speed hubs) TT think time;
+        // add flags: A0 only. Context entries stay 1 (EP0): the hub interrupt endpoint is
+        // not configured in this step.
+        let cs = self.ctx;
+        let ttt = if speed == 3 { (chars >> 5) & 3 } else { 0 };
+        d.mem.write(IN_OFF, 0u32);
+        d.mem.write(IN_OFF + 4, 1u32);
+        d.mem.write(IN_OFF + cs, (speed << 20) | (1 << 26) | (1 << 27));
+        d.mem.write(IN_OFF + cs + 4, ((port as u32) << 16) | (nports << 24));
+        d.mem.write(IN_OFF + cs + 8, ttt << 16);
+        let in_pa = d.mem.pa(IN_OFF).as_usize() as u64;
+        let (code, _) = self.command(in_pa, 0, (TRB_CFG_EP << 10) | (slot << 24))?;
+        if code != 1 {
+            warn!("xhci: slot {}: Configure Endpoint (hub) completion code {}", slot, code);
+            return Err("Configure Endpoint (hub) failed");
+        }
+        // Power every downstream port (SET_FEATURE PORT_POWER: 0x23, 3, wValue 8, wIndex = port),
+        // wait for power-on-to-good plus the 100 ms a device needs to signal presence.
+        for p in 1..=nports as u64 {
+            match self.control(d, 0x0008_0323u64 | (p << 32), 0) {
+                Ok(1) => {}
+                Ok(c) => warn!("xhci: slot {}: hub port {}: PORT_POWER completion code {}", slot, p, c),
+                Err(e) => warn!("xhci: slot {}: hub port {}: PORT_POWER: {}", slot, p, e),
+            }
+        }
+        crate::sched::sleep(Duration::from_millis(((pwr_good * 2).max(20) + 100) as u64));
+        // GET_STATUS(port): 0xA3, 0, wValue 0, wIndex = port, 4 bytes (wPortStatus, wPortChange).
+        for p in 1..=nports as u64 {
+            match self.control(d, 0x0004_0000_0000_00a3u64 | (p << 32), 4) {
+                Ok(1) | Ok(13) => {
+                    let v: u32 = d.mem.read(DATA_OFF);
+                    info!(
+                        "xhci: slot {} hub port {}: status {:#06x} change {:#06x}{}",
+                        slot,
+                        p,
+                        v & 0xffff,
+                        v >> 16,
+                        if v & 1 != 0 { " (device connected)" } else { "" }
+                    );
+                }
+                Ok(c) => warn!("xhci: slot {}: hub port {}: GET_STATUS completion code {}", slot, p, c),
+                Err(e) => warn!("xhci: slot {}: hub port {}: GET_STATUS: {}", slot, p, e),
+            }
         }
         Ok(())
     }
