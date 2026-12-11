@@ -1,4 +1,4 @@
-# MaxOS — Documento maestro (versión compacta)
+# MaxOS — Documento maestro (versión compacta) 
 
 > **IA que retome esto:** lee este archivo y `CLAUDE.md` del repo. **Regla (del usuario, permanente): en cuanto haya cualquier cambio (parche, prueba, decisión, resultado) la IA entrega este archivo actualizado (sec. 5 y 6) en esa misma respuesta.** Detalle histórico completo: `MaxOS_HISTORIAL.md` (NO lo leas salvo que haga falta; busca con `grep`).
 > Última actualización: 2026-12-11 (madrugada). A17 ✅; UI VirtualBox ✅; A18 ✅ escritorio en PC físico; A19 ✅ (USB mass storage, log del kernel en la USB, ratón USB por MSI en el portátil); **A20 en curso: 1 ✅ (QEMU), 2 ✅ (el usuario confirma la prueba en caliente), 3a ✅ QEMU (hub en puerto raíz), 3b ✅ en QEMU en el arranque (teclado tras hub enumerado y funcionando; falta probar el hot-plug tras el hub).** Commit de A20-1..3b: aún sin hacer.
