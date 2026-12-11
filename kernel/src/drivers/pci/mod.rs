@@ -288,6 +288,45 @@ impl PciDevice {
         Ok((first, alloc.frame.doorbell as u64, first))
     }
 
+    /// A19-3: plain MSI with one vector (functions without MSI-X, such as Intel's xHCI).
+    /// Disables INTx. Returns the vector's INTID; nothing is raised until [`register_msi`].
+    pub fn enable_msi(&self) -> Result<u32, PciError> {
+        let c = self.find_capability(0x05).ok_or(PciError::NoMsix)?;
+        let ctrl = self.read16(c + 2);
+        let (first, addr, data) = self.msi_message(1)?;
+        let is64 = ctrl & (1 << 7) != 0;
+        if !is64 && addr >> 32 != 0 {
+            return Err(PciError::NoMsix);
+        }
+        // Off while programming; Multiple Message Enable = 0 (one vector).
+        self.write16(c + 2, ctrl & !((7 << 4) | 1));
+        self.write32(c + 4, addr as u32);
+        let data_off = if is64 {
+            self.write32(c + 8, (addr >> 32) as u32);
+            c + 12
+        } else {
+            c + 8
+        };
+        self.write16(data_off, data as u16);
+        if ctrl & (1 << 8) != 0 {
+            self.write32(data_off + 4, 0); // per-vector mask bits
+        }
+        let cmd = self.read16(config::COMMAND);
+        self.write16(config::COMMAND, cmd | config::CMD_INTX_DISABLE);
+        self.write16(c + 2, (ctrl & !(7 << 4)) | 1);
+        Ok(first)
+    }
+
+    /// Plain MSI off again, INTx back on (after a failed setup). The vector stays allocated.
+    pub fn disable_msi(&self) {
+        if let Some(c) = self.find_capability(0x05) {
+            let ctrl = self.read16(c + 2);
+            self.write16(c + 2, ctrl & !1);
+            let cmd = self.read16(config::COMMAND);
+            self.write16(config::COMMAND, cmd & !config::CMD_INTX_DISABLE);
+        }
+    }
+
     pub fn msix_enabled(&self) -> bool {
         self.msix_cap()
             .is_some_and(|c| self.read16(c + 2) & (1 << 15) != 0)

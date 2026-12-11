@@ -465,6 +465,7 @@ fn xhci_irq(_intid: u32, ctx: usize) {
     // handler touches it.
     let x: &mut Xhci = unsafe { &mut *(ctx as *mut Xhci) };
     let ir = x.rt + RT_IR0;
+    usb_count_irq(ctx); // A19-3
     if USB_BUSY.load(Ordering::Acquire) {
         // A19 paso 2c-B: a log flush is polling this event ring; only acknowledge.
         x.bar.write32(x.op + OP_USBSTS, STS_EINT);
@@ -480,6 +481,96 @@ fn xhci_irq(_intid: u32, ctx: usize) {
     x.write64(ir + IR_ERDP, erdp);
     while let Some(ev) = x.next_event() {
         x.dispatch(ev);
+    }
+}
+
+// ---- A19-3: xhci-watch (missed-interrupt rescue, diagnostics, periodic log flush) ----
+const XH_MAX: usize = 4;
+static XH_ALL: [core::sync::atomic::AtomicUsize; XH_MAX] =
+    [const { core::sync::atomic::AtomicUsize::new(0) }; XH_MAX];
+static XH_IRQS: [core::sync::atomic::AtomicU32; XH_MAX] =
+    [const { core::sync::atomic::AtomicU32::new(0) }; XH_MAX];
+static XH_RESCUED: [core::sync::atomic::AtomicU32; XH_MAX] =
+    [const { core::sync::atomic::AtomicU32::new(0) }; XH_MAX];
+static HID_REPORTS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static WATCH_ON: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+fn usb_count_irq(ctx: usize) {
+    for i in 0..XH_MAX {
+        if XH_ALL[i].load(Ordering::Relaxed) == ctx {
+            XH_IRQS[i].fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+    }
+}
+
+fn usb_watch_add(ctx: usize) {
+    for slot in &XH_ALL {
+        if slot.compare_exchange(0, ctx, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            return;
+        }
+    }
+}
+
+fn usb_watch_start() {
+    if XH_ALL[0].load(Ordering::Acquire) == 0 || WATCH_ON.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    match crate::sched::spawn("xhci-watch", usb_watch) {
+        Ok(h) => core::mem::forget(h),
+        Err(_) => warn!("xhci: cannot start xhci-watch"),
+    }
+}
+
+/// Drains events no interrupt delivered, logs counters every 2 s when they change and flushes
+/// the USB log (A19 2c-C). Temporary diagnostic: it polls (8 ms while rescuing, else 50 ms).
+fn usb_watch() {
+    let mut last = ([0u32; XH_MAX], [0u32; XH_MAX], 0u32);
+    let (mut now, mut fast_until, mut since, mut lines) = (0u64, 0u64, 0u64, 0u32);
+    loop {
+        let mut got = false;
+        for i in 0..XH_MAX {
+            let p = XH_ALL[i].load(Ordering::Acquire);
+            if p == 0 || USB_BUSY.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
+                continue;
+            }
+            let g = USB_IRQ_GUARD.lock();
+            // SAFETY: `p` is a leaked `Xhci`. USB_BUSY keeps log flushes away and the guard masks
+            // local IRQs (SMP is off), so `xhci_irq` cannot touch the event ring meanwhile.
+            let x: &mut Xhci = unsafe { &mut *(p as *mut Xhci) };
+            let mut k = 0u32;
+            while let Some(ev) = x.next_event() {
+                x.dispatch(ev);
+                k += 1;
+            }
+            if k > 0 {
+                let erdp = x.pa(EV_OFF + x.ev_deq * 16) | ERDP_EHB;
+                x.write64(x.rt + RT_IR0 + IR_ERDP, erdp);
+                XH_RESCUED[i].fetch_add(k, Ordering::Relaxed);
+                got = true;
+            }
+            USB_BUSY.store(false, Ordering::Release);
+            drop(g);
+        }
+        if got {
+            fast_until = now + 2000;
+        }
+        let ms = if now < fast_until { 8 } else { 50 };
+        since += ms;
+        if since >= 2000 {
+            since = 0;
+            let irqs: [u32; XH_MAX] = core::array::from_fn(|i| XH_IRQS[i].load(Ordering::Relaxed));
+            let resc: [u32; XH_MAX] = core::array::from_fn(|i| XH_RESCUED[i].load(Ordering::Relaxed));
+            let hid = HID_REPORTS.load(Ordering::Relaxed);
+            if (irqs, resc, hid) != last && lines < 300 {
+                lines += 1;
+                info!("xhci-watch: irqs {:?} rescued {:?} hid reports {}", irqs, resc, hid);
+                last = (irqs, resc, hid);
+            }
+            usblog_flush();
+        }
+        crate::sched::sleep(Duration::from_millis(ms));
+        now += ms;
     }
 }
 
@@ -897,6 +988,7 @@ impl Xhci {
             return;
         };
         if code == 1 || code == 13 {
+            HID_REPORTS.fetch_add(1, Ordering::Relaxed); // A19-3
             report(&mut self.hid[idx]);
             self.queue_report(idx);
         }
@@ -1682,9 +1774,14 @@ pub fn init() {
         if !x.storage.is_empty() {
             XHCI_ST.store(ctx, Ordering::Release); // A19 paso 2c-B
         }
-        // MSI-X (vector 0 = interrupter 0) unless `pci=nomsi`; the INTx line is the fallback.
+        // A19-3: MSI-X, then plain MSI, then INTx, else polling by `xhci-watch` (which also
+        // rescues events any mode failed to deliver). `xhci=msix|msi|intx|poll` forces one;
+        // `pci=nomsi` skips both MSI kinds.
+        let force = crate::bootargs::value("xhci");
+        let nomsi = crate::bootargs::value("pci") == Some("nomsi");
+        let want = |m: &str| force.is_none() || force == Some(m);
         let mut mode = "";
-        if crate::bootargs::value("pci") != Some("nomsi") && d.msix_vectors().is_some() {
+        if !nomsi && want("msix") && d.msix_vectors().is_some() {
             match d.enable_msix(1) {
                 Ok(first) => match crate::drivers::pci::register_msi(first, xhci_irq, ctx) {
                     Ok(()) => mode = "MSI-X",
@@ -1693,29 +1790,44 @@ pub fn init() {
                         d.disable_msix();
                     }
                 },
-                Err(e) => info!("xhci: pci {}: MSI-X unavailable ({:?}), using INTx", d.address, e),
+                Err(e) => info!("xhci: pci {}: MSI-X unavailable ({:?})", d.address, e),
             }
         }
-        if mode.is_empty() {
+        if mode.is_empty() && !nomsi && want("msi") {
+            match d.enable_msi() {
+                Ok(first) => match crate::drivers::pci::register_msi(first, xhci_irq, ctx) {
+                    Ok(()) => mode = "MSI",
+                    Err(e) => {
+                        warn!("xhci: pci {}: MSI handler: {:?}", d.address, e);
+                        d.disable_msi();
+                    }
+                },
+                Err(e) => info!("xhci: pci {}: MSI unavailable ({:?})", d.address, e),
+            }
+        }
+        if mode.is_empty() && want("intx") {
             match d.intx() {
                 Some(spec) => {
                     if crate::drivers::pci::register_intx(spec, xhci_irq, ctx).is_err() {
-                        warn!("xhci: pci {}: cannot register the interrupt", d.address);
-                        continue;
+                        warn!("xhci: pci {}: cannot register INTx", d.address);
+                    } else {
+                        mode = "INTx";
                     }
-                    mode = "INTx";
                 }
-                None => {
-                    warn!("xhci: pci {}: no interrupt route, HID input disabled", d.address);
-                    continue;
-                }
+                None => warn!("xhci: pci {}: no INTx route", d.address),
             }
         }
+        if mode.is_empty() {
+            mode = "poll";
+        }
+        usb_watch_add(ctx);
+        let irq_on = mode != "poll";
         // IP stays untouched so an event posted meanwhile still raises the line.
-        x.bar.write32(rt + RT_IR0 + IR_IMAN, IMAN_IE);
-        x.bar.write32(op + OP_USBCMD, CMD_RS | CMD_INTE);
+        x.bar.write32(rt + RT_IR0 + IR_IMAN, if irq_on { IMAN_IE } else { 0 });
+        x.bar.write32(op + OP_USBCMD, CMD_RS | if irq_on { CMD_INTE } else { 0 });
         info!("xhci: {} interrupts enabled, {} HID device(s) running", mode, n);
     }
+    usb_watch_start();
 }
 
 /// USB legacy support: ask the firmware to release the controller and stop its SMIs.
