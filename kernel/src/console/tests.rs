@@ -944,6 +944,9 @@ ktest!(
 );
 
 static MASKED_NS: AtomicU64 = AtomicU64::new(0);
+/// How long the masked line may take, in ns: set by the test from the measured cost of one
+/// line (see `a_masked_synchronous_holder_writes_only_what_was_queued`).
+static MASKED_BOUND_NS: AtomicU64 = AtomicU64::new(20_000_000);
 
 ktest!(
     fn a_masked_synchronous_holder_writes_only_what_was_queued() {
@@ -963,11 +966,24 @@ ktest!(
                 .map(|c| c.id())
                 .find(|&c| c != cpu)
                 .unwrap();
+            // What one line costs depends on the UART: ~0.14 ms under TCG, ~1 ms under KVM
+            // (one port write exits to QEMU per byte), ~5 ms at 115200 baud. The masked line
+            // writes what was queued (up to ~9 lines here): measured 20-25 ms under KVM with
+            // 4 CPUs, whatever the flood's length, against 10 ms for its section alone
+            // (irqwatch). So the bound is 50 lines (at least 20 ms), and the flood lasts five
+            // times that (at least 200 ms), so an unbounded holder still fails.
+            let t0 = Instant::now();
+            crate::info!("console-sync: measuring what one line costs");
+            let line_ns = t0.elapsed().as_nanos() as u64;
+            MASKED_BOUND_NS.store((50 * line_ns).max(20_000_000), Ordering::Relaxed);
             // The flood ends by its own clock: an unbounded holder keeps its CPU's interrupts
             // masked for as long as the flood goes on, timer interrupts included.
             let flooder = crate::sched::spawn_on(other, "ktest-sync-flood", || {
+                let flood = Duration::from_nanos(
+                    (5 * MASKED_BOUND_NS.load(Ordering::Relaxed)).max(200_000_000),
+                );
                 let t0 = Instant::now();
-                while t0.elapsed() < Duration::from_millis(200) {
+                while t0.elapsed() < flood {
                     if QUEUED.load(Ordering::Acquire) < 512 {
                         super::lock().push(
                             b"console-sync: flood line, queued and left to the transmitter's holder\n",
@@ -996,11 +1012,17 @@ ktest!(
             holder.join();
         });
         let ns = MASKED_NS.load(Ordering::Acquire);
-        crate::kprint!("  the masked line took {} us\n", ns / 1000);
+        let bound = MASKED_BOUND_NS.load(Ordering::Relaxed);
+        crate::kprint!(
+            "  the masked line took {} us (bound {} us)\n",
+            ns / 1000,
+            bound / 1000
+        );
         assert!(
-            ns < 20_000_000,
-            "a line logged with interrupts masked kept them masked {} us",
-            ns / 1000
+            ns < bound,
+            "a line logged with interrupts masked kept them masked {} us (bound {} us)",
+            ns / 1000,
+            bound / 1000
         );
     }
 );
