@@ -114,10 +114,11 @@ pub fn late() {
     }
 }
 
-/// Opt-in for now (S2a): `splash` shows the splash instead of the on-screen log. `screenlog`
-/// (text wanted) and `nosplash` win over it.
+/// On by default: the splash replaces the on-screen log. `screenlog` (text wanted) and
+/// `nosplash` turn it off.
 fn splash_wanted() -> bool {
-    bootargs::has("splash") && !bootargs::has("screenlog") && !bootargs::has("nosplash")
+    // dec. 81 (S2b): on by default; the old `splash` argument is accepted and does nothing.
+    !bootargs::has("screenlog") && !bootargs::has("nosplash")
 }
 
 /// The framebuffer is needed for the log or for the splash.
@@ -141,6 +142,10 @@ fn splash_show() {
     SPLASH.store(true, Relaxed);
     let us = (crate::time::ticks() - t0) * 1_000_000 / crate::time::frequency().max(1);
     info!("splash: first frame {}x{} drawn in {} us", w, h, us);
+    // Test only: the panic must take the splash down and show its text.
+    if bootargs::has("splashpanic") {
+        panic!("splashpanic: test panic with the splash on screen");
+    }
 }
 
 /// A panic must be readable: take the splash down and blank the screen for the text.
@@ -180,7 +185,7 @@ fn clear_row(row: usize) {
 fn turn_page(rows: usize) {
     let secs = bootargs::value("screenpause")
         .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(10)
+        .unwrap_or(0) // dec. 81: no pause unless `screenpause=N` asks for it
         .min(60);
     let end = crate::time::ticks() + secs * crate::time::frequency();
     // Diagnostic only: a busy-wait, because this runs before there is a scheduler.
@@ -349,6 +354,10 @@ static FONT: [[u8; 5]; 95] = [
 
 /// Leaves the last page up before the desktop covers it, then stops painting.
 pub fn hold() {
+    // dec. 81 (S2b): no final pause with the splash, nor without an explicit `screenpause`.
+    if SPLASH.load(Relaxed) || !bootargs::has("screenpause") {
+        return;
+    }
     if BASE.load(Relaxed) == 0 {
         return;
     }
