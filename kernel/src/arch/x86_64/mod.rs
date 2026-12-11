@@ -15,5 +15,6 @@ pub mod fpu;
 pub mod mmu;
 pub mod power;
 pub mod timer;
+pub mod trampoline;
 
 pub use exceptions::TrapFrame;

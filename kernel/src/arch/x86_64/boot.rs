@@ -76,6 +76,15 @@ unsafe extern "C" {
     fn secondary_main(index: usize) -> !;
 }
 
+unsafe extern "C" {
+    fn secondary_entry();
+}
+
+/// Virtual address (kernel image) of `secondary_entry`: where the AP trampoline jumps in long mode.
+pub fn secondary_entry_va() -> u64 {
+    secondary_entry as *const () as usize as u64
+}
+
 global_asm!(
     r#"
 .section .text.head,"ax"
