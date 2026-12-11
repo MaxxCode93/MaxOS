@@ -134,6 +134,9 @@ fn turn_page(rows: usize) {
     // Diagnostic only: a busy-wait, because this runs before there is a scheduler.
     while crate::time::ticks() < end {
         core::hint::spin_loop();
+        // Answer TLB shootdowns while waiting (this CPU may have IRQs masked).
+        #[cfg(target_arch = "x86_64")]
+        crate::arch::mmu::poll_shootdown();
     }
     for r in 0..rows {
         clear_row(r);
@@ -299,6 +302,9 @@ pub fn hold() {
     // Diagnostic only (`screenlog`); other threads keep running and logging.
     while crate::time::ticks() < end {
         core::hint::spin_loop();
+        // Answer TLB shootdowns while waiting (this CPU may have IRQs masked).
+        #[cfg(target_arch = "x86_64")]
+        crate::arch::mmu::poll_shootdown();
     }
     detach();
 }

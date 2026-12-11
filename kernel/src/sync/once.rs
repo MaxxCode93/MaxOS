@@ -61,6 +61,9 @@ impl<T> Once<T> {
                 return v;
             }
             core::hint::spin_loop();
+            // Answer TLB shootdowns while waiting (this CPU may have IRQs masked).
+            #[cfg(target_arch = "x86_64")]
+            crate::arch::mmu::poll_shootdown();
         }
     }
 
