@@ -11,6 +11,7 @@
 
 use alloc::boxed::Box;
 use core::ptr::{copy_nonoverlapping, read_volatile, write_bytes, write_volatile};
+use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering, fence};
 use core::time::Duration;
 
@@ -39,6 +40,42 @@ static PING_ACKS: [AtomicU32; MAX_CPUS] = [const { AtomicU32::new(0) }; MAX_CPUS
 /// `Ipi::Ping` handler (IRQ context): just counts.
 pub fn ipi_ping() {
     PING_ACKS[percpu::id()].fetch_add(1, Ordering::Release);
+}
+
+static STRESS_DONE: AtomicU32 = AtomicU32::new(0);
+
+/// A few threads broadcast TLB shootdowns at the same time (they spread over the CPUs): checks
+/// that nobody deadlocks and prints the average cost. `smptest` only.
+fn tlb_stress() {
+    const THREADS: u32 = 4;
+    const ITER: u32 = 300;
+    let t0 = time::now_ns();
+    let hs: Vec<_> = (0..THREADS)
+        .filter_map(|_| {
+            sched::spawn("tlbtest", || {
+                for _ in 0..ITER {
+                    mmu::flush_tlb_asid(1);
+                }
+                STRESS_DONE.fetch_add(1, Ordering::Release);
+            })
+            .ok()
+        })
+        .collect();
+    while STRESS_DONE.load(Ordering::Acquire) < hs.len() as u32 {
+        if time::now_ns() - t0 > 30_000_000_000 {
+            warn!("smp: TLB shootdown stress did not finish within 30 s");
+            return;
+        }
+        sched::sleep(Duration::from_millis(1));
+    }
+    let dt = time::now_ns() - t0;
+    info!(
+        "smp: {} threads x {} TLB shootdowns in {} ms ({} us each)",
+        hs.len(),
+        ITER,
+        dt / 1_000_000,
+        dt / 1000 / (hs.len() as u64 * ITER as u64).max(1)
+    );
 }
 
 /// Sends a ping to every other online CPU and waits (short, bounded busy-wait, boot time only)
@@ -113,6 +150,7 @@ pub fn init() {
     }
     info!("smp: {} CPUs online", percpu::online_count());
     ping_test();
+    tlb_stress();
 }
 
 /// Physical base of the loader's trampoline pages, if they are usable: a sane address below

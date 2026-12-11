@@ -581,11 +581,14 @@ impl PageTable {
         } else {
             invpcid(0, self.asid as u64 & PCID_MASK, va as u64);
         }
+        // A21-5: the other CPUs may cache this translation too.
+        sh_broadcast(SH_PAGE, self.asid, self.kernel, va);
     }
 
     fn flush_all(&self) {
         if self.kernel {
             flush_tlb_all();
+            sh_broadcast(SH_ALL, 0, true, 0);
         } else {
             flush_tlb_asid(self.asid);
         }
@@ -642,7 +645,7 @@ pub fn flush_tlb_all() {
 }
 
 /// Invalidates all non-global TLB entries tagged with `asid` on this CPU.
-pub fn flush_tlb_asid(asid: u16) {
+pub fn flush_tlb_asid_local(asid: u16) {
     if PCID_ON.load(Ordering::Relaxed) {
         invpcid(1, asid as u64 & PCID_MASK, 0);
     } else {
@@ -733,4 +736,107 @@ fn init_pat() {
     // (the kernel maps with PCD, PCD|PWT or neither), so changing it is harmless.
     unsafe { wrmsr(IA32_PAT, pat) };
     PAT_WC.store(true, core::sync::atomic::Ordering::Relaxed);
+}
+
+
+// ---- TLB shootdown (A21-5) ----------------------------------------------------------------
+// One request at a time (SH_BUSY). The initiator flushes locally, publishes the request, sends
+// `Ipi::TlbShootdown` to every other online CPU and waits until each cleared its bit in
+// SH_PENDING. Whoever waits (for SH_BUSY or for the acks) keeps servicing its own pending bit
+// (`sh_poll`), and so does every `SpinLock` spin loop, so two CPUs that shoot at each other with
+// IRQs masked cannot deadlock. Known gap: a CPU that already runs on the final tables but is not
+// yet `online` is not targeted (it only caches what it touched in that window).
+use core::sync::atomic::{AtomicU32 as ShU32, AtomicU64 as ShU64};
+
+const SH_PAGE: u32 = 1;
+const SH_ASID: u32 = 2;
+const SH_ALL: u32 = 3;
+static SH_BUSY: AtomicBool = AtomicBool::new(false);
+static SH_PENDING: ShU32 = ShU32::new(0);
+static SH_KIND: ShU32 = ShU32::new(0);
+static SH_ASID_V: ShU32 = ShU32::new(0);
+static SH_GLOBAL: ShU32 = ShU32::new(0);
+static SH_VA: ShU64 = ShU64::new(0);
+
+/// Local TLB maintenance for the published request, if this CPU still owes an ack.
+fn sh_service() {
+    let bit = 1u32 << crate::percpu::id();
+    if SH_PENDING.load(Ordering::Acquire) & bit == 0 {
+        return;
+    }
+    match SH_KIND.load(Ordering::Acquire) {
+        SH_PAGE => {
+            let va = SH_VA.load(Ordering::Relaxed) as usize;
+            // SAFETY: TLB maintenance only.
+            unsafe { asm!("invlpg [{0}]", in(reg) va, options(nostack, preserves_flags)) };
+            if PCID_ON.load(Ordering::Relaxed) && SH_GLOBAL.load(Ordering::Relaxed) == 0 {
+                invpcid(0, SH_ASID_V.load(Ordering::Relaxed) as u64 & PCID_MASK, va as u64);
+            }
+        }
+        SH_ASID => flush_tlb_asid_local(SH_ASID_V.load(Ordering::Relaxed) as u16),
+        _ => flush_tlb_all(),
+    }
+    SH_PENDING.fetch_and(!bit, Ordering::Release);
+}
+
+/// Cheap check used by spin loops: serve a pending shootdown request, if any.
+#[inline]
+pub fn poll_shootdown() {
+    if SH_PENDING.load(Ordering::Relaxed) != 0 {
+        sh_service();
+    }
+}
+
+/// `Ipi::TlbShootdown` handler (IRQ context).
+pub fn shootdown_ipi() {
+    sh_service();
+}
+
+fn sh_broadcast(kind: u32, asid: u16, global: bool, va: usize) {
+    if crate::percpu::online_count() <= 1 {
+        return;
+    }
+    let _irq = crate::sync::irq::IrqGuard::new();
+    while SH_BUSY
+        .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
+        poll_shootdown();
+        core::hint::spin_loop();
+    }
+    let me = crate::percpu::id();
+    let mut mask = 0u32;
+    for c in crate::percpu::online_cpus() {
+        if c.id() != me {
+            mask |= 1 << c.id();
+        }
+    }
+    SH_KIND.store(kind, Ordering::Relaxed);
+    SH_ASID_V.store(asid as u32, Ordering::Relaxed);
+    SH_GLOBAL.store(global as u32, Ordering::Relaxed);
+    SH_VA.store(va as u64, Ordering::Relaxed);
+    SH_PENDING.store(mask, Ordering::SeqCst);
+    for c in crate::percpu::online_cpus() {
+        if c.id() != me {
+            crate::irq::send_ipi(c.id(), crate::irq::Ipi::TlbShootdown);
+        }
+    }
+    let t0 = crate::time::now_ns();
+    while SH_PENDING.load(Ordering::Acquire) != 0 {
+        poll_shootdown();
+        core::hint::spin_loop();
+        if crate::time::now_ns() - t0 > 5_000_000_000 {
+            panic!(
+                "tlb shootdown: CPU mask {:#x} did not acknowledge within 5 s",
+                SH_PENDING.load(Ordering::Relaxed)
+            );
+        }
+    }
+    SH_BUSY.store(false, Ordering::Release);
+}
+
+/// Invalidates all non-global TLB entries tagged with `asid` on every online CPU.
+pub fn flush_tlb_asid(asid: u16) {
+    flush_tlb_asid_local(asid);
+    sh_broadcast(SH_ASID, asid, false, 0);
 }

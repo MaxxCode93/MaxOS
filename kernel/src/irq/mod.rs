@@ -27,6 +27,8 @@ pub enum Ipi {
     Stop = 1,
     /// Test IPI: the target counts it (`smp::ipi_ping`).
     Ping = 3,
+    /// TLB shootdown request (`arch::mmu`).
+    TlbShootdown = 2,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +66,7 @@ pub fn init(fdt: &Fdt) {
     .expect("IPI slot");
     register(Ipi::Stop as u32, |_, _| crate::arch::cpu::halt(), 0).expect("IPI slot");
     register(Ipi::Ping as u32, |_, _| crate::smp::ipi_ping(), 0).expect("IPI slot");
+    register(Ipi::TlbShootdown as u32, |_, _| crate::arch::mmu::shootdown_ipi(), 0).expect("IPI slot");
 }
 
 /// Per-CPU interrupt controller setup for a secondary CPU.

@@ -111,6 +111,10 @@ impl<T: ?Sized> SpinLock<T> {
         let ticket = self.next.fetch_add(1, Ordering::Relaxed);
         while self.serving.load(Ordering::Acquire) != ticket {
             core::hint::spin_loop();
+            // A CPU spinning here with IRQs masked must still answer TLB shootdowns, or the CPU
+            // holding this lock (and waiting for our ack) would deadlock with us.
+            #[cfg(target_arch = "x86_64")]
+            crate::arch::mmu::poll_shootdown();
         }
     }
 
