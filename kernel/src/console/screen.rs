@@ -2,10 +2,15 @@
 //! Enabled by the `screenlog` boot argument.
 
 use core::fmt::{self, Write};
-use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 
 use crate::drivers::display::{Framebuffer, ModeInfo, PixelFormat};
 use crate::{bootargs, dtb, info};
+
+// B1 (boot splash). `allow(dead_code)` until S3 uses the pulse and the bar.
+#[allow(dead_code)]
+#[path = "splash_render.rs"]
+mod splash_render;
 
 static BASE: AtomicUsize = AtomicUsize::new(0);
 static STRIDE: AtomicUsize = AtomicUsize::new(0);
@@ -15,6 +20,8 @@ static COL: AtomicUsize = AtomicUsize::new(0);
 static ROW: AtomicUsize = AtomicUsize::new(0);
 static PAGE: AtomicUsize = AtomicUsize::new(1);
 static COLOR: AtomicUsize = AtomicUsize::new(0x00ff_ffff);
+/// The splash is on screen: `line` paints nothing, `panic` clears it first.
+static SPLASH: AtomicBool = AtomicBool::new(false);
 
 const CW: usize = 12;
 const CH: usize = 18;
@@ -74,13 +81,17 @@ fn map_early(pa: u64, len: u64) -> bool {
 
 /// Before `mm::init`: through the boot tables.
 pub fn early() {
-    if !bootargs::has("screenlog") {
+    if !wants_screen() {
         return;
     }
     let Some((pa, w, h, stride)) = node() else { return };
     if map_early(pa, stride as u64 * h as u64) {
         attach(crate::mm::layout::DIRECT_MAP_BASE + pa as usize, w, h, stride);
-        info!("screen: early log, framebuffer at {:#x}", pa);
+        if splash_wanted() {
+            splash_show();
+        } else {
+            info!("screen: early log, framebuffer at {:#x}", pa);
+        }
     }
 }
 
@@ -91,7 +102,7 @@ pub fn detach() {
 
 /// After `mm::init`: through a mapping of the kernel's own.
 pub fn late() {
-    if !bootargs::has("screenlog") {
+    if !wants_screen() {
         return;
     }
     let Some((pa, width, height, stride)) = node() else { return };
@@ -101,6 +112,47 @@ pub fn late() {
         core::mem::forget(fb); // keep the mapping for good
         info!("screen: mm::init done, log remapped");
     }
+}
+
+/// Opt-in for now (S2a): `splash` shows the splash instead of the on-screen log. `screenlog`
+/// (text wanted) and `nosplash` win over it.
+fn splash_wanted() -> bool {
+    bootargs::has("splash") && !bootargs::has("screenlog") && !bootargs::has("nosplash")
+}
+
+/// The framebuffer is needed for the log or for the splash.
+fn wants_screen() -> bool {
+    bootargs::has("screenlog") || splash_wanted()
+}
+
+/// Draws the splash's first frame on the mapped framebuffer and hides the log from now on.
+fn splash_show() {
+    let base = BASE.load(Relaxed) as *mut u32;
+    let (w, h, stride) = (WIDTH.load(Relaxed), HEIGHT.load(Relaxed), STRIDE.load(Relaxed));
+    if base.is_null() || w == 0 || h == 0 || stride < w {
+        return;
+    }
+    let t0 = crate::time::ticks();
+    // SAFETY: `attach` recorded a mapping of `stride * height` pixels; nothing else draws on it
+    // while the splash is up (`line` is muted), and the renderer only writes.
+    let px = unsafe { core::slice::from_raw_parts_mut(base, stride * h) };
+    let mut surface = splash_render::Surface { px, width: w, height: h, stride };
+    splash_render::draw_all(&mut surface, 0, 0);
+    SPLASH.store(true, Relaxed);
+    let us = (crate::time::ticks() - t0) * 1_000_000 / crate::time::frequency().max(1);
+    info!("splash: first frame {}x{} drawn in {} us", w, h, us);
+}
+
+/// A panic must be readable: take the splash down and blank the screen for the text.
+fn splash_reveal() {
+    let base = BASE.load(Relaxed) as *mut u32;
+    let n = STRIDE.load(Relaxed) * HEIGHT.load(Relaxed);
+    for i in 0..n {
+        // SAFETY: `attach` recorded a mapping of `stride * height` pixels.
+        unsafe { base.add(i).write_volatile(0) };
+    }
+    ROW.store(0, Relaxed);
+    COL.store(0, Relaxed);
 }
 
 fn cell(col: usize, row: usize, glyph: u8) {
@@ -179,7 +231,7 @@ impl Write for Pen {
 
 /// One log message on its own line.
 pub fn line(args: fmt::Arguments) {
-    if BASE.load(Relaxed) != 0 {
+    if BASE.load(Relaxed) != 0 && !SPLASH.load(Relaxed) {
         newline();
         let _ = Pen.write_fmt(args);
     }
@@ -188,6 +240,9 @@ pub fn line(args: fmt::Arguments) {
 /// Panic output, in red.
 pub fn panic(args: fmt::Arguments) {
     if BASE.load(Relaxed) != 0 {
+        if SPLASH.swap(false, Relaxed) {
+            splash_reveal();
+        }
         COLOR.store(0x00ff_4040, Relaxed);
         let _ = Pen.write_fmt(args);
     }
