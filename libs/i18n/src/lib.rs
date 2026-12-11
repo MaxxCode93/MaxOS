@@ -35,7 +35,7 @@ mod es;
 pub use es::ES;
 
 /// A supported interface language.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Lang {
     /// English: the key language, no catalogue.
     #[default]

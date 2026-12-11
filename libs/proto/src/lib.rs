@@ -136,6 +136,8 @@ pub const MAX_CLIPBOARD: usize = 4000;
 pub const NO_ICON: u16 = 0xFFFF;
 /// Maximum length of a keyboard layout name in [`Settings`] / [`Setting::Layout`], in bytes.
 pub const MAX_LAYOUT_NAME: usize = 16;
+/// Maximum length of an interface language code in [`Settings`] / [`Setting::Language`], in bytes.
+pub const MAX_LANG_NAME: usize = 8;
 /// Smallest time zone offset accepted by [`Setting::TzMinutes`] (UTC−12:00).
 pub const TZ_MIN_MINUTES: i32 = -12 * 60;
 /// Largest time zone offset accepted by [`Setting::TzMinutes`] (UTC+14:00).
@@ -666,6 +668,10 @@ pub struct Settings {
     /// The display cannot change mode (a firmware framebuffer): only the current resolution
     /// is offered, and [`Setting::Resolution`] accepts nothing else.
     pub fixed_resolution: bool,
+    /// Interface language: lower-case code (`"en"`, `"es"`), at most [`MAX_LANG_NAME`] bytes.
+    /// Carried by [`Event::FullSettings`] only: [`Event::Settings`] (the version-1 fields)
+    /// decodes it as `"en"`.
+    pub language: String,
 }
 
 impl Default for Settings {
@@ -682,6 +688,7 @@ impl Default for Settings {
             resolution: Resolution::default(),
             boot_resolution: Resolution::default(),
             fixed_resolution: false,
+            language: String::from("en"),
         }
     }
 }
@@ -697,6 +704,7 @@ impl Settings {
             Setting::Clock24h(v) => self.clock_24h = *v,
             Setting::Scale(v) => self.scale = *v,
             Setting::Resolution { w, h } => self.resolution = Resolution::new(*w, *h),
+            Setting::Language(v) => self.language = v.clone(),
         }
     }
 
@@ -716,6 +724,8 @@ pub enum Setting {
     Dark(bool),
     /// Keyboard layout by short name (`"us"`, `"fr"`; unknown names are rejected).
     Layout(String),
+    /// Interface language by code (`"en"`, `"es"`; unknown codes are rejected).
+    Language(String),
     /// Time zone, minutes east of UTC, in [`TZ_MIN_MINUTES`]`..=`[`TZ_MAX_MINUTES`].
     TzMinutes(i32),
     /// Animations off (`true`) or on.
@@ -1290,6 +1300,10 @@ impl Setting {
                 w.u8(5);
                 w.u16(*v);
             }
+            Setting::Language(v) => {
+                w.u8(7);
+                w.str(v, MAX_LANG_NAME)?;
+            }
             Setting::Resolution { w: width, h } => {
                 w.u8(6);
                 w.u16(*width);
@@ -1308,6 +1322,7 @@ impl Setting {
             4 => Setting::Clock24h(r.bool()?),
             5 => Setting::Scale(r.u16()?),
             6 => Setting::Resolution { w: r.u16()?, h: r.u16()? },
+            7 => Setting::Language(r.str(MAX_LANG_NAME)?),
             _ => return Err(DecodeError::BadValue),
         })
     }
@@ -1673,6 +1688,7 @@ impl Event {
                 w.u16(settings.boot_resolution.width);
                 w.u16(settings.boot_resolution.height);
                 w.bool(settings.fixed_resolution);
+                w.str(&settings.language, MAX_LANG_NAME)?;
             }
         }
         Ok(())
@@ -1743,6 +1759,7 @@ impl Event {
                     resolution: Resolution::new(r.u16()?, r.u16()?),
                     boot_resolution: Resolution::new(r.u16()?, r.u16()?),
                     fixed_resolution: r.bool()?,
+                    language: r.str(MAX_LANG_NAME)?,
                 },
             },
             op => return Err(DecodeError::UnknownOpcode(op)),

@@ -479,6 +479,7 @@ name = "vibe-wm"
 version = "0.1.0"
 dependencies = [
  "vibe-gfx",
+ "vibe-i18n",
  "vibe-proto",
  "vibe-ui",
 ]

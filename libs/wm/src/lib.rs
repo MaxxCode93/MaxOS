@@ -159,6 +159,7 @@ use alloc::vec::Vec;
 pub use cursor::{CursorImage, CursorKind, CursorSet};
 pub use engine::{Engine, Stats, WindowInfo};
 pub use keymap::{KeyEvent, Keyboard, Layout};
+pub use vibe_i18n::Lang;
 pub use vibe_gfx::{Point, Rect, Region, Size};
 pub use vibe_ui::{Fonts, Icon};
 pub use window::Mode;
@@ -245,6 +246,8 @@ pub struct Config {
     pub tz_minutes: i32,
     /// 24-hour panel clock (`false`: 12-hour with AM/PM).
     pub clock_24h: bool,
+    /// Interface language (the desktop's own texts are not translated yet).
+    pub language: Lang,
     /// Delay before key auto-repeat (ms).
     pub repeat_delay_ms: u16,
     /// Auto-repeat interval (ms).
@@ -269,6 +272,7 @@ impl Default for Config {
             clock: true,
             tz_minutes: 0,
             clock_24h: true,
+            language: Lang::En,
             repeat_delay_ms: 500,
             repeat_interval_ms: 33,
             apps: Vec::new(),

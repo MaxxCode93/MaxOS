@@ -42,6 +42,8 @@ const MAX_LINE: usize = 512;
 pub const KEY_THEME: &str = "theme";
 /// Key of the keyboard layout.
 pub const KEY_KEYBOARD: &str = "keyboard";
+/// Key of the interface language.
+pub const KEY_LANGUAGE: &str = "language";
 /// Key of the time zone.
 pub const KEY_TIMEZONE: &str = "timezone";
 /// Key of reduce motion.
@@ -277,6 +279,7 @@ pub fn entry(s: &Setting) -> (&'static str, String) {
     match s {
         Setting::Dark(d) => (KEY_THEME, String::from(if *d { "dark" } else { "light" })),
         Setting::Layout(l) => (KEY_KEYBOARD, l.to_ascii_lowercase()),
+        Setting::Language(l) => (KEY_LANGUAGE, l.to_ascii_lowercase()),
         Setting::TzMinutes(m) => (KEY_TIMEZONE, format_offset(*m)),
         Setting::ReduceMotion(v) => (KEY_REDUCE_MOTION, b(*v)),
         Setting::Clock24h(v) => (KEY_CLOCK_24H, b(*v)),
@@ -306,6 +309,12 @@ pub fn apply_file(p: &Prefs, s: &mut Settings, warnings: &mut Vec<String>) {
         match Layout::from_code(v) {
             Some(l) => s.layout = l.code().to_string(),
             None => bad(KEY_KEYBOARD, v),
+        }
+    }
+    if let Some(v) = p.get(KEY_LANGUAGE) {
+        match vibe_i18n::Lang::from_code(&v.to_ascii_lowercase()) {
+            Some(l) => s.language = l.code().to_string(),
+            None => bad(KEY_LANGUAGE, v),
         }
     }
     if let Some(v) = p.get(KEY_TIMEZONE) {
@@ -364,6 +373,8 @@ pub struct Overrides {
     pub dark: Option<bool>,
     /// `kbd=us|fr`.
     pub layout: Option<Layout>,
+    /// `lang=en|es`.
+    pub language: Option<vibe_i18n::Lang>,
     /// `tz=<minutes>`: explicit zone (wins over the file).
     pub tz_minutes: Option<i32>,
     /// `hosttz=<minutes>`: the host's zone, used only when the file sets none.
@@ -395,6 +406,10 @@ impl Overrides {
                 Some(("kbd", v)) => match Layout::from_code(v) {
                     Some(l) => o.layout = Some(l),
                     None => warnings.push(format!("unknown keyboard layout '{}'", v)),
+                },
+                Some(("lang", v)) => match vibe_i18n::Lang::from_code(v) {
+                    Some(l) => o.language = Some(l),
+                    None => warnings.push(format!("unknown language '{}' (en or es)", v)),
                 },
                 Some(("theme", v)) => match v {
                     "dark" => o.dark = Some(true),
@@ -458,6 +473,9 @@ pub fn resolve(file: Option<&[u8]>, o: &Overrides) -> Resolved {
     }
     if let Some(l) = o.layout {
         s.layout = l.code().to_string();
+    }
+    if let Some(l) = o.language {
+        s.language = l.code().to_string();
     }
     if let Some(m) = o.tz_minutes {
         s.tz_minutes = m;
@@ -524,6 +542,27 @@ mod tests {
         assert_eq!(p.get("theme"), Some("light"));
         p.set("theme", "dark");
         assert_eq!(p.to_text(), "x = 1\ntheme = dark\n");
+    }
+
+    #[test]
+    fn language_from_file_and_command_line() {
+        let r = resolve(Some(b"language = ES\n"), &Overrides::default());
+        assert!(r.file_warnings.is_empty(), "{:?}", r.file_warnings);
+        assert_eq!(r.settings.language, "es");
+        assert_eq!(resolve(None, &Overrides::default()).settings.language, "en");
+        // A bad value warns once and keeps the default.
+        let r = resolve(Some(b"language = klingon\n"), &Overrides::default());
+        assert_eq!(r.file_warnings.len(), 1);
+        assert_eq!(r.settings.language, "en");
+        // The command line beats the file; a bad token only warns.
+        let mut w = Vec::new();
+        let o = Overrides::parse("lang=en lang=xx".split(' '), &mut w);
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert_eq!(resolve(Some(b"language = es\n"), &o).settings.language, "en");
+        // Saving normalizes to the canonical lower-case code.
+        let mut p = Prefs::default();
+        store(&mut p, &Setting::Language("ES".into()));
+        assert_eq!(p.get("language"), Some("es"));
     }
 
     #[test]

@@ -40,6 +40,8 @@ fn requests() -> Vec<Request> {
         Request::SetSetting { setting: Setting::Dark(true) },
         Request::SetSetting { setting: Setting::Layout("fr".to_string()) },
         Request::SetSetting { setting: Setting::Layout("x".repeat(MAX_LAYOUT_NAME)) },
+        Request::SetSetting { setting: Setting::Language("es".to_string()) },
+        Request::SetSetting { setting: Setting::Language("x".repeat(MAX_LANG_NAME)) },
         Request::SetSetting { setting: Setting::TzMinutes(-345) },
         Request::SetSetting { setting: Setting::TzMinutes(i32::MIN) },
         Request::SetSetting { setting: Setting::ReduceMotion(false) },
@@ -88,6 +90,7 @@ fn events() -> Vec<Event> {
                 resolution: Resolution::new(2560, 1600),
                 boot_resolution: Resolution::new(1280, 800),
                 fixed_resolution: true,
+                language: "es".to_string(),
             },
         },
     ]
@@ -273,10 +276,15 @@ fn settings_messages() {
     assert_eq!(b, [17, 2, 60, 0, 0, 0]);
     Request::GetSettings.encode(&mut b, &mut h).unwrap();
     assert_eq!(b, [16]);
+    // Wire layout of SetSetting(Language("es")): opcode, tag 7, u16 length, bytes.
+    Request::SetSetting { setting: Setting::Language("es".to_string()) }.encode(&mut b, &mut h).unwrap();
+    assert_eq!(b, [17, 7, 2, 0, b'e', b's']);
     // Unknown setting tag, bad bool, over-long layout name.
-    assert_eq!(Request::decode(&[17, 7, 0], &[]), Err(DecodeError::BadValue));
+    assert_eq!(Request::decode(&[17, 8, 0], &[]), Err(DecodeError::BadValue));
     assert_eq!(Request::decode(&[17, 0, 2], &[]), Err(DecodeError::BadValue));
     let long = Request::SetSetting { setting: Setting::Layout("x".repeat(MAX_LAYOUT_NAME + 1)) };
+    assert_eq!(long.encode(&mut b, &mut h), Err(EncodeError::TooLong));
+    let long = Request::SetSetting { setting: Setting::Language("x".repeat(MAX_LANG_NAME + 1)) };
     assert_eq!(long.encode(&mut b, &mut h), Err(EncodeError::TooLong));
     let mut m = vec![17, 1];
     m.extend_from_slice(&((MAX_LAYOUT_NAME + 1) as u16).to_le_bytes());
@@ -294,6 +302,7 @@ fn settings_messages() {
         Setting::Clock24h(false),
         Setting::Scale(125),
         Setting::Resolution { w: 1440, h: 900 },
+        Setting::Language("es".to_string()),
     ] {
         s.apply(&c);
     }
@@ -309,6 +318,7 @@ fn settings_messages() {
             resolution: Resolution::new(1440, 900),
             boot_resolution: Resolution::default(),
             fixed_resolution: false,
+            language: "es".to_string(),
         }
     );
     // Settings events are not about a window.

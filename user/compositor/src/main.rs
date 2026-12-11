@@ -258,11 +258,13 @@ fn main() -> i32 {
         software_cursor: opts.sw_cursor,
         tz_minutes: settings.tz_minutes,
         clock_24h: settings.clock_24h,
+        language: vibe_wm::Lang::from_code(&settings.language).unwrap_or_default(),
         apps,
         ..Config::default()
     };
     let napps = cfg.apps.len();
     let eng = Engine::new(cfg, fonts);
+    println!("compositor: language {}", eng.language().code());
     let t_engine = Instant::now().as_nanos();
     println!(
         "compositor: {}x{}, {} apps, layout {}, {} theme, tz {:+} min, scale {} %{}{}{} (setup {} us, engine {} us)",

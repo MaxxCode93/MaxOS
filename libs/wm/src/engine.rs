@@ -68,6 +68,7 @@ pub struct Engine {
     pub(crate) show_clock: bool,
     pub(crate) tz_minutes: i32,
     pub(crate) clock_24h: bool,
+    pub(crate) language: vibe_i18n::Lang,
 
     pub(crate) fonts: Fonts,
     pub(crate) look: Look,
@@ -208,6 +209,7 @@ impl Engine {
             show_clock: cfg.clock,
             tz_minutes: cfg.tz_minutes,
             clock_24h: cfg.clock_24h,
+            language: cfg.language,
             fonts,
             look,
             glyphs: GlyphCache::new(glyph_budget(scale)),
@@ -515,6 +517,20 @@ impl Engine {
         self.broadcast_settings();
     }
 
+    /// The interface language.
+    pub fn language(&self) -> vibe_i18n::Lang {
+        self.language
+    }
+
+    /// Sets the interface language and tells the subscribed clients.
+    pub fn set_language(&mut self, l: vibe_i18n::Lang) {
+        if l == self.language {
+            return;
+        }
+        self.language = l;
+        self.broadcast_settings();
+    }
+
     /// The current desktop settings.
     pub fn settings(&self) -> vibe_proto::Settings {
         vibe_proto::Settings {
@@ -527,6 +543,7 @@ impl Engine {
             resolution: res_of(self.screen),
             boot_resolution: res_of(self.boot_screen),
             fixed_resolution: self.fixed_resolution,
+            language: String::from(self.language.code()),
         }
     }
 
@@ -565,6 +582,12 @@ impl Engine {
                 self.set_clock_24h(*v);
                 c
             }
+            Setting::Language(name) => {
+                let Some(l) = vibe_i18n::Lang::from_code(name) else { return false };
+                let c = l != self.language;
+                self.set_language(l);
+                c
+            }
             Setting::Scale(v) => {
                 let Some(k) = Scale::new(*v).filter(|_| vibe_proto::scale_allowed(res_of(self.screen), *v)) else { return false };
                 let c = k != self.look.s;
@@ -590,6 +613,7 @@ impl Engine {
             // Normalized (e.g. "AZERTY" → "fr") so the host persists the canonical value.
             let setting = match s {
                 Setting::Layout(_) => Setting::Layout(String::from(self.kbd.layout().code())),
+                Setting::Language(_) => Setting::Language(String::from(self.language.code())),
                 other => other,
             };
             self.actions.push_back(HostAction::SettingChanged { setting });
