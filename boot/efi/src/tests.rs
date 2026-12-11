@@ -280,6 +280,7 @@ fn info() -> BootInfo {
         reserved: reserved_ranges(&edk2_like()),
         ram: ram_ranges(&edk2_like()),
         loader_ticks: 123_456,
+        trampoline: 0,
     }
 }
 

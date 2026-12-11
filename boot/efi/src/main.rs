@@ -204,6 +204,18 @@ fn alloc_pages(bytes: u64, at: Option<u64>) -> Result<u64, Status> {
     if s == efi::SUCCESS { Ok(addr) } else { Err(s) }
 }
 
+/// Allocates `bytes` of memory whose last byte is at or below `max` (UEFI `AllocateMaxAddress`):
+/// memory a real-mode CPU can reach. The pages are `LOADER_DATA`.
+fn alloc_pages_below(bytes: u64, max: u64) -> Result<u64, Status> {
+    let pages = bytes.div_ceil(PAGE) as usize;
+    let mut addr = max;
+    // SAFETY: boot-services call with a valid out pointer.
+    let s = unsafe {
+        (bs().allocate_pages)(efi::ALLOCATE_MAX_ADDRESS, LOADER_DATA, pages, &mut addr)
+    };
+    if s == efi::SUCCESS { Ok(addr) } else { Err(s) }
+}
+
 /// A raw memory map in `buf`: `(bytes used, map key, descriptor size)`. Allocates only to
 /// grow `buf` (then the map is fetched again), so the key is valid when this returns.
 fn raw_map(buf: &mut Vec<u8>) -> Result<(usize, usize, usize), Status> {
@@ -891,6 +903,16 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
         .map_err(|s| fail("no memory for the boot page tables", s))?;
     let extra = [(0u64, MIB), (tpa, tpa + tlen)];
 
+    // A21-1: four pages below 640 KiB for the secondary CPUs' real-mode trampoline and its
+    // temporary page tables (page 0 = trampoline, 1 = PML4, 2 = PDPT, 3 = PD). The low MiB is
+    // already reserved from the kernel (`extra`). Optional: without them the kernel stays on
+    // one CPU.
+    let tramp = match alloc_pages_below(4 * PAGE, 0x9_ffff) {
+        Ok(a) if a >= 0x1000 && a + 4 * PAGE <= 0xa_0000 => a,
+        _ => 0,
+    };
+    Msg::new("AP trampoline pages at ").x(tramp).line();
+
     Msg::new("kernel ")
         .d(ksize / 1024)
         .s(" KiB (")
@@ -915,6 +937,7 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
         reserved: Vec::new(),
         ram: Vec::new(),
         loader_ticks: t0,
+        trampoline: tramp,
     };
     // The patched tree depends on the memory map, which our own allocations change: patch,
     // re-read the map, and only exit once the reservations in the tree match the final map.

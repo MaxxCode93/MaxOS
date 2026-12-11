@@ -334,6 +334,9 @@ pub struct BootInfo {
     pub ram: Vec<(u64, u64)>,
     /// TSC value when the loader started (`/chosen/vibeos,loader-ticks`).
     pub loader_ticks: u64,
+    /// Physical base of 4 pages below 640 KiB reserved for the AP trampoline
+    /// (`/cpus/maxos,trampoline`); 0 = none.
+    pub trampoline: u64,
 }
 
 /// Applies `info` to the firmware's tree (see the module docs). Existing `/chosen` initrd,
@@ -352,6 +355,9 @@ pub fn patch(tree: &mut Tree, info: &BootInfo) {
         m.set_str("device_type", "memory");
         let regs: Vec<(u64, u64)> = info.ram.iter().map(|&(s, e)| (s, e - s)).collect();
         m.set_prop("reg", &reg(ac, sc, &regs));
+    }
+    if info.trampoline != 0 {
+        tree.ensure("/cpus").set_u64("maxos,trampoline", info.trampoline);
     }
     let ch = tree.ensure("/chosen");
     ch.remove_children("framebuffer");
@@ -742,5 +748,23 @@ mod q35_intx_gsi_tests {
                 assert!((16..=23).contains(&g), "dev {dev} pin {pin} -> {g}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod trampoline_prop_tests {
+    use super::*;
+
+    #[test]
+    fn patch_publishes_the_trampoline_pages_only_when_there_are_some() {
+        let mut t = x86_tree(None);
+        patch(&mut t, &BootInfo::default());
+        assert!(t.ensure("/cpus").prop("maxos,trampoline").is_none());
+        let info = BootInfo { trampoline: 0x9_c000, ..Default::default() };
+        patch(&mut t, &info);
+        assert_eq!(
+            t.ensure("/cpus").prop("maxos,trampoline").map(|v| v.to_vec()),
+            Some(0x9_c000u64.to_be_bytes().to_vec())
+        );
     }
 }
