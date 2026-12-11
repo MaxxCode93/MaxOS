@@ -43,6 +43,13 @@ impl RunQueue {
         self.q.front()
     }
 
+    /// The first queued thread that was woken and has not run since (`burst` is reset at
+    /// wake-up and grows at every switch-out). In queue order, so the earliest due of them,
+    /// even behind threads that have already run.
+    pub fn first_woken(&self) -> Option<&Arc<Thread>> {
+        self.q.iter().find(|t| t.burst.load(Ordering::Relaxed) == 0)
+    }
+
     pub fn back(&self) -> Option<&Arc<Thread>> {
         self.q.back()
     }

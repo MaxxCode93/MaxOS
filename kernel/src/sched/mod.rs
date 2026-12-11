@@ -250,12 +250,6 @@ impl Default for CpuSched {
     }
 }
 
-/// The front of `rq` if it was woken and has not run since (`burst` is reset at wake-up and
-/// grows at every switch-out): the earliest due of the woken threads not stored as the buddy.
-fn woken_front(rq: &RunQueue) -> Option<&Arc<Thread>> {
-    rq.front().filter(|f| f.burst.load(Ordering::Relaxed) == 0)
-}
-
 fn vruntime(t: &Thread) -> u64 {
     t.vruntime.load(Ordering::Relaxed)
 }
@@ -438,9 +432,9 @@ unsafe fn schedule_locked(cpu: &'static PerCpu, yielding: bool) {
     let gran = tune(&TUNE.gran);
     let stored = s.buddy.swap(ptr::null_mut(), Ordering::Relaxed);
     let handoff = s.handoff.swap(false, Ordering::Relaxed) && rq.get(stored).is_some();
-    // The thread to watch: the buddy the wake-up path stored, else a woken thread at the front
-    // (the earliest due of the others: due order is virtual-runtime order).
-    let (buddy_ptr, buddy_v) = match rq.get(stored).or_else(|| woken_front(rq)) {
+    // The thread to watch: the buddy the wake-up path stored, else the first woken thread in
+    // the queue (the earliest due of the others: due order is virtual-runtime order).
+    let (buddy_ptr, buddy_v) = match rq.get(stored).or_else(|| rq.first_woken()) {
         Some(b) => (Arc::as_ptr(b), Some(vruntime(b))),
         None => (ptr::null(), None),
     };
@@ -544,12 +538,12 @@ unsafe fn schedule_locked(cpu: &'static PerCpu, yielding: bool) {
     s.slice_start.store(now, Ordering::Relaxed);
     s.update_min_vruntime(rq, now);
     s.publish(rq);
-    // Watch the buddy that did not run, else the next woken thread at the front, against the
+    // Watch the buddy that did not run, else the first woken thread queued, against the
     // incoming thread (its virtual runtime is its live one: its slice starts now).
     let mut end = if rq.is_empty() { 0 } else { now + slice };
     let watch = match rq.get(buddy_ptr) {
         Some(b) if !pick_buddy => Some(b),
-        _ => woken_front(rq),
+        _ => rq.first_woken(),
     };
     if let Some(b) = watch {
         s.buddy.store(Arc::as_ptr(b) as *mut _, Ordering::Relaxed);
