@@ -479,6 +479,11 @@ impl PageTable {
         let mut v = start;
         let mut freed = 0u64;
         let mut result = Ok(());
+        // A21-6a: up to UNMAP_BATCH (va, entry) pairs, on the stack (no heap: the heap may map
+        // pages while the kernel_space lock is held). Callbacks run only after the batch was
+        // flushed on every CPU, because callers free the frame inside the callback.
+        let mut batch = [(0usize, 0u64); UNMAP_BATCH];
+        let mut nb = 0usize;
         while v < end {
             match self.walk_or_hole(v) {
                 Err(span) => v = (v & !(span - 1)).saturating_add(span),
@@ -493,17 +498,25 @@ impl PageTable {
                     if !self.kernel {
                         self.release_path(v, level, &mut freed);
                     }
-                    // INVLPG also drops paging-structure caches for this address.
                     if npages <= TLB_FLUSH_ALL_THRESHOLD {
-                        self.flush_page(v);
+                        // Small range: every leaf is a 4 KiB page (a block would not fit).
+                        batch[nb] = (v, e);
+                        nb += 1;
+                        if nb == UNMAP_BATCH {
+                            self.drain_unmap_batch(&batch[..nb], &mut f);
+                            nb = 0;
+                        }
+                    } else {
+                        f(VirtAddr::new(v), PhysAddr::new((e & ADDR_MASK) as usize));
                     }
-                    f(VirtAddr::new(v), PhysAddr::new((e & ADDR_MASK) as usize));
                     v += size;
                 }
             }
         }
         if npages > TLB_FLUSH_ALL_THRESHOLD {
             self.flush_all();
+        } else {
+            self.drain_unmap_batch(&batch[..nb], &mut f);
         }
         // No CPU can walk through the unlinked tables any more.
         while freed != 0 {
@@ -575,7 +588,8 @@ impl PageTable {
         Some((PhysAddr::new(pa + (v & (size - 1))), Self::decode_flags(e)))
     }
 
-    fn flush_page(&self, va: usize) {
+    /// Flushes one page on this CPU only.
+    fn flush_page_local(&self, va: usize) {
         let current = cpu::read_cr3() & ADDR_MASK == self.root.as_usize() as u64;
         if self.kernel || current || !PCID_ON.load(Ordering::Relaxed) {
             // SAFETY: TLB maintenance only. Also right for a user table that is not loaded:
@@ -584,8 +598,33 @@ impl PageTable {
         } else {
             invpcid(0, self.asid as u64 & PCID_MASK, va as u64);
         }
+    }
+
+    fn flush_page(&self, va: usize) {
+        self.flush_page_local(va);
         // A21-5: the other CPUs may cache this translation too.
         sh_broadcast(SH_PAGE, self.asid, self.kernel, va);
+    }
+
+    /// Flushes `n` consecutive pages from `va`: locally one by one, on the other CPUs with a
+    /// single broadcast (A21-6a).
+    fn flush_range(&self, va: usize, n: usize) {
+        for i in 0..n {
+            self.flush_page_local(va + i * PAGE_SIZE);
+        }
+        sh_broadcast_n(SH_PAGE, self.asid, self.kernel, va, n);
+    }
+
+    /// Flushes the pages of an unmap batch (ascending VAs, at most one small range) on every
+    /// CPU and only then reports them to the callback.
+    fn drain_unmap_batch(&self, batch: &[(usize, u64)], f: &mut impl FnMut(VirtAddr, PhysAddr)) {
+        let (Some(first), Some(last)) = (batch.first(), batch.last()) else {
+            return;
+        };
+        self.flush_range(first.0, (last.0 - first.0) / PAGE_SIZE + 1);
+        for &(v, e) in batch {
+            f(VirtAddr::new(v), PhysAddr::new((e & ADDR_MASK) as usize));
+        }
     }
 
     fn flush_all(&self) {
@@ -760,6 +799,10 @@ static SH_KIND: ShU32 = ShU32::new(0);
 static SH_ASID_V: ShU32 = ShU32::new(0);
 static SH_GLOBAL: ShU32 = ShU32::new(0);
 static SH_VA: ShU64 = ShU64::new(0);
+/// Pages in an `SH_PAGE` request (A21-6a); 1 for a single page.
+static SH_LEN: ShU32 = ShU32::new(1);
+/// Pages per `unmap` batch: one shootdown round trip per this many pages.
+const UNMAP_BATCH: usize = 16;
 
 /// Local TLB maintenance for the published request, if this CPU still owes an ack.
 fn sh_service() {
@@ -769,11 +812,17 @@ fn sh_service() {
     }
     match SH_KIND.load(Ordering::Acquire) {
         SH_PAGE => {
-            let va = SH_VA.load(Ordering::Relaxed) as usize;
-            // SAFETY: TLB maintenance only.
-            unsafe { asm!("invlpg [{0}]", in(reg) va, options(nostack, preserves_flags)) };
-            if PCID_ON.load(Ordering::Relaxed) && SH_GLOBAL.load(Ordering::Relaxed) == 0 {
-                invpcid(0, SH_ASID_V.load(Ordering::Relaxed) as u64 & PCID_MASK, va as u64);
+            let base = SH_VA.load(Ordering::Relaxed) as usize;
+            let len = SH_LEN.load(Ordering::Relaxed).max(1) as usize;
+            let pcid = PCID_ON.load(Ordering::Relaxed) && SH_GLOBAL.load(Ordering::Relaxed) == 0;
+            let asid = SH_ASID_V.load(Ordering::Relaxed) as u64 & PCID_MASK;
+            for i in 0..len {
+                let va = base + i * PAGE_SIZE;
+                // SAFETY: TLB maintenance only.
+                unsafe { asm!("invlpg [{0}]", in(reg) va, options(nostack, preserves_flags)) };
+                if pcid {
+                    invpcid(0, asid, va as u64);
+                }
             }
         }
         SH_ASID => flush_tlb_asid_local(SH_ASID_V.load(Ordering::Relaxed) as u16),
@@ -796,6 +845,10 @@ pub fn shootdown_ipi() {
 }
 
 fn sh_broadcast(kind: u32, asid: u16, global: bool, va: usize) {
+    sh_broadcast_n(kind, asid, global, va, 1);
+}
+
+fn sh_broadcast_n(kind: u32, asid: u16, global: bool, va: usize, len: usize) {
     if crate::percpu::online_count() <= 1 {
         return;
     }
@@ -818,6 +871,7 @@ fn sh_broadcast(kind: u32, asid: u16, global: bool, va: usize) {
     SH_ASID_V.store(asid as u32, Ordering::Relaxed);
     SH_GLOBAL.store(global as u32, Ordering::Relaxed);
     SH_VA.store(va as u64, Ordering::Relaxed);
+    SH_LEN.store(len as u32, Ordering::Relaxed);
     SH_PENDING.store(mask, Ordering::SeqCst);
     for c in crate::percpu::online_cpus() {
         if c.id() != me {

@@ -617,4 +617,139 @@ mod shootdown {
             assert_eq!(stale, 0, "a CPU kept using a stale TLB entry after remap");
         }
     );
+
+    // ---- multi-page unmap (A21-6a: batches of 16 pages, one broadcast per batch) ----------
+    /// Page counts per round: below, at and above one batch (16), at the batched limit (32,
+    /// `TLB_FLUSH_ALL_THRESHOLD`) and above it (single `flush_all` path).
+    const SIZES: [usize; 6] = [1, 5, 16, 17, 32, 40];
+    const MAXN: usize = 40;
+    const MROUNDS: usize = 180;
+
+    struct Multi {
+        va: AtomicUsize,
+        len: AtomicUsize,
+        go: AtomicUsize,
+        done: AtomicUsize,
+        stale: AtomicUsize,
+    }
+
+    /// Value stored in page `k` of the frame set of round `i`.
+    fn tag(base: u32, i: usize, k: usize) -> u32 {
+        base | ((i as u32 & 0xff) << 8) | k as u32
+    }
+
+    ktest!(
+        fn tlb_shootdown_covers_multipage_unmap() {
+            if percpu::online_count() < 2 {
+                kprint!("tlb multipage shootdown test skipped: needs 2 CPUs\n");
+                return;
+            }
+            let mut online = (0..percpu::MAX_CPUS).filter(|&c| percpu::get(c).is_online());
+            let a = online.next().expect("cpu a");
+            let b = online.next().expect("cpu b");
+
+            let sh = Arc::new(Multi {
+                va: AtomicUsize::new(0),
+                len: AtomicUsize::new(0),
+                go: AtomicUsize::new(0),
+                done: AtomicUsize::new(0),
+                stale: AtomicUsize::new(0),
+            });
+
+            let rs = sh.clone();
+            let hb = sched::spawn_on(b, "sdm-reader", move || {
+                for i in 0..MROUNDS {
+                    wait(&rs.go, 2 * i + 1, "mapper (first map)");
+                    let va = rs.va.load(Ordering::Acquire);
+                    let n = rs.len.load(Ordering::Acquire);
+                    for k in 0..n {
+                        let p = (va + k * PAGE_SIZE) as *const u32;
+                        // SAFETY: the mapper mapped `n` pages RW from `va` to frames it owns
+                        // and keeps them mapped until we acknowledge.
+                        let x = unsafe { p.read_volatile() };
+                        if x != tag(TAG_A, i, k) {
+                            rs.stale.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                    rs.done.store(2 * i + 1, Ordering::Release);
+
+                    wait(&rs.go, 2 * i + 2, "mapper (remap)");
+                    for k in 0..n {
+                        let p = (va + k * PAGE_SIZE) as *const u32;
+                        // SAFETY: as above, now mapped to the second frame set.
+                        let y = unsafe { p.read_volatile() };
+                        if y != tag(TAG_B, i, k) {
+                            rs.stale.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                    rs.done.store(2 * i + 2, Ordering::Release);
+                }
+            })
+            .expect("spawn reader");
+
+            let ms = sh.clone();
+            let ha = sched::spawn_on(a, "sdm-mapper", move || {
+                let f1 = PhysPages::zeroed(MAXN).expect("frames 1");
+                let f2 = PhysPages::zeroed(MAXN).expect("frames 2");
+                let (b1, b2) = (f1.pa().as_usize(), f2.pa().as_usize());
+                let va = vm::vmap_reserve(MAXN * PAGE_SIZE).expect("vmap VA");
+                ms.va.store(va.as_usize(), Ordering::Release);
+                for i in 0..MROUNDS {
+                    let n = SIZES[i % SIZES.len()];
+                    for k in 0..n {
+                        // SAFETY: both frame sets are owned by this thread (direct-map
+                        // pointers); `k < n <= MAXN` stays inside them.
+                        unsafe {
+                            let q1 = (f1.as_mut_ptr() as *mut u8).add(k * PAGE_SIZE) as *mut u32;
+                            let q2 = (f2.as_mut_ptr() as *mut u8).add(k * PAGE_SIZE) as *mut u32;
+                            q1.write_volatile(tag(TAG_A, i, k));
+                            q2.write_volatile(tag(TAG_B, i, k));
+                        }
+                    }
+                    ms.len.store(n, Ordering::Release);
+                    kernel_space()
+                        .map(va, f1.pa(), n * PAGE_SIZE, MapFlags::RW)
+                        .expect("map f1");
+                    ms.go.store(2 * i + 1, Ordering::Release);
+                    wait(&ms.done, 2 * i + 1, "reader (first read)");
+
+                    // One unmap of n pages (batched), then the same VAs to other frames.
+                    let mut got = 0usize;
+                    kernel_space()
+                        .unmap(va, n * PAGE_SIZE, |v, pa| {
+                            assert_eq!(
+                                pa.as_usize(),
+                                b1 + (v.as_usize() - va.as_usize()),
+                                "unmap reported the wrong frame"
+                            );
+                            got += 1;
+                        })
+                        .expect("unmap f1");
+                    assert_eq!(got, n, "unmap called the callback a wrong number of times");
+                    kernel_space()
+                        .map(va, crate::mm::PhysAddr::new(b2), n * PAGE_SIZE, MapFlags::RW)
+                        .expect("map f2");
+                    ms.go.store(2 * i + 2, Ordering::Release);
+                    wait(&ms.done, 2 * i + 2, "reader (second read)");
+
+                    kernel_space()
+                        .unmap(va, n * PAGE_SIZE, |_, _| {})
+                        .expect("unmap f2");
+                }
+            })
+            .expect("spawn mapper");
+
+            let _ = ha.join();
+            let _ = hb.join();
+            let stale = sh.stale.load(Ordering::Relaxed);
+            kprint!(
+                "tlb multipage shootdown test: {} rounds (1..40 pages) between cpu{} and cpu{}, {} stale reads\n",
+                MROUNDS,
+                a,
+                b,
+                stale
+            );
+            assert_eq!(stale, 0, "a CPU kept a stale TLB entry after a multi-page unmap");
+        }
+    );
 }
