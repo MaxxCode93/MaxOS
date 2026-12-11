@@ -401,6 +401,10 @@ name = "vibe-http"
 version = "0.1.0"
 
 [[package]]
+name = "vibe-i18n"
+version = "0.1.0"
+
+[[package]]
 name = "vibe-json"
 version = "0.1.0"
 

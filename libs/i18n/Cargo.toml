@@ -1,0 +1,6 @@
+[package]
+name = "vibe-i18n"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
