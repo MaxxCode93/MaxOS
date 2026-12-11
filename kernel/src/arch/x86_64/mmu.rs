@@ -14,8 +14,11 @@
 //! points to holds, in software-available bits (11:9 and 58:52 = 10 bits), so unmapping frees
 //! a table as soon as it becomes empty without scanning it.
 //!
-//! TLB shootdown across CPUs is NOT done yet (needs the APIC IPI path, Fase 2/SMP): the flush
-//! functions act on the calling CPU only.
+//! Cross-CPU TLB shootdown is done (A21-5, see the "TLB shootdown" section below): `flush_page`,
+//! `flush_all` and `flush_tlb_asid` invalidate on the calling CPU and then broadcast the request
+//! to every other online CPU, waiting for their acknowledgements (`flush_tlb_all` alone is
+//! local). Known gap: a CPU that already runs on the final tables but is not yet `online` is
+//! not targeted.
 
 use core::arch::asm;
 use core::fmt;
