@@ -11,7 +11,7 @@
 
 use alloc::boxed::Box;
 use core::ptr::{copy_nonoverlapping, read_volatile, write_bytes, write_volatile};
-use core::sync::atomic::{Ordering, fence};
+use core::sync::atomic::{AtomicU32, Ordering, fence};
 use core::time::Duration;
 
 use crate::arch::boot::{SecondaryBoot, secondary_entry_va};
@@ -32,6 +32,42 @@ static ONLINE_SIGNAL: Semaphore = Semaphore::new(0);
 /// How many secondaries `init` starts (A21-2: one; A21-3 raises it to all).
 const START_LIMIT: usize = MAX_CPUS;
 const PAGE: u64 = 4096;
+
+/// IPIs of kind `Ipi::Ping` received, per CPU.
+static PING_ACKS: [AtomicU32; MAX_CPUS] = [const { AtomicU32::new(0) }; MAX_CPUS];
+
+/// `Ipi::Ping` handler (IRQ context): just counts.
+pub fn ipi_ping() {
+    PING_ACKS[percpu::id()].fetch_add(1, Ordering::Release);
+}
+
+/// Sends a ping to every other online CPU and waits (short, bounded busy-wait, boot time only)
+/// for each to count it.
+fn ping_test() {
+    let me = percpu::id();
+    for c in percpu::online_cpus() {
+        let i = c.id();
+        if i == me {
+            continue;
+        }
+        let before = PING_ACKS[i].load(Ordering::Acquire);
+        let t0 = time::now_ns();
+        irq::send_ipi(i, irq::Ipi::Ping);
+        let mut ok = false;
+        while time::now_ns() - t0 < 100_000_000 {
+            if PING_ACKS[i].load(Ordering::Acquire) != before {
+                ok = true;
+                break;
+            }
+            arch::cpu::pause();
+        }
+        if ok {
+            info!("smp: IPI ping to cpu{} acknowledged after {} us", i, (time::now_ns() - t0) / 1000);
+        } else {
+            warn!("smp: IPI ping to cpu{} NOT acknowledged within 100 ms", i);
+        }
+    }
+}
 
 /// Starts the secondary CPUs (only with `smptest`, see the module docs).
 pub fn init() {
@@ -76,6 +112,7 @@ pub fn init() {
         }
     }
     info!("smp: {} CPUs online", percpu::online_count());
+    ping_test();
 }
 
 /// Physical base of the loader's trampoline pages, if they are usable: a sane address below
