@@ -758,6 +758,9 @@ fn state() -> alloc::string::String {
 static SYNC_STOP: AtomicBool = AtomicBool::new(false);
 static SYNC_ARMED: AtomicBool = AtomicBool::new(false);
 static SYNC_PROGRESS: AtomicUsize = AtomicUsize::new(0);
+/// Period of the timer interrupt that logs in `sync_irq_line`, in us: set by the test from the
+/// measured cost of one line (see `synchronous_lines_from_an_interrupt_handler_and_its_thread`).
+static SYNC_PERIOD_US: AtomicU64 = AtomicU64::new(300);
 static SYNC_FINISHED: AtomicBool = AtomicBool::new(false);
 static SYNC_LOCK: crate::sync::SpinLock<u32> = crate::sync::SpinLock::new(0);
 const SYNC_LINES: usize = 400;
@@ -765,12 +768,13 @@ const SYNC_LINES: usize = 400;
 /// Timer callback (IRQ context), every 300 us until stopped.
 fn sync_irq_line(_: usize) {
     crate::info!("console-sync: a line from a timer interrupt");
-    SYNC_PROGRESS.fetch_add(1, Ordering::Relaxed);
+    // Not counted in SYNC_PROGRESS: `sync_watchdog` watches it to see whether the phase moves
+    // on, and a timer that keeps firing must not hide a hung thread.
     if SYNC_STOP.load(Ordering::Acquire) {
         SYNC_ARMED.store(false, Ordering::Release);
     } else {
         timer::add(
-            Instant::now() + Duration::from_micros(300),
+            Instant::now() + Duration::from_micros(SYNC_PERIOD_US.load(Ordering::Relaxed)),
             TimerAction::Call(sync_irq_line, 0),
         );
     }
@@ -879,10 +883,20 @@ ktest!(
         }
         synchronously(|cpu| {
             crate::sched::spawn_on(cpu, "ktest-sync", || {
+                // What one line costs depends on the UART: ~0.14 ms under TCG, ~1 ms under KVM
+                // (one port write exits to QEMU per byte), ~5 ms at 115200 baud. The period of
+                // the interrupt must be a multiple of it: a holder writes until the ring is
+                // empty, and lines the interrupt queues faster than it writes keep it at that
+                // for good (the thread never gets back here).
+                let t0 = Instant::now();
+                crate::info!("console-sync: measuring what one line costs");
+                let line_us = t0.elapsed().as_micros() as u64;
+                SYNC_PERIOD_US.store((line_us * 6).max(300), Ordering::Relaxed);
                 SYNC_STOP.store(false, Ordering::Release);
                 SYNC_ARMED.store(true, Ordering::Release);
                 timer::add(
-                    Instant::now() + Duration::from_micros(300),
+                    Instant::now()
+                        + Duration::from_micros(SYNC_PERIOD_US.load(Ordering::Relaxed)),
                     TimerAction::Call(sync_irq_line, 0),
                 );
                 for i in 0..SYNC_LINES {
