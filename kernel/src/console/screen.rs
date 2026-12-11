@@ -138,7 +138,8 @@ fn splash_show() {
     // while the splash is up (`line` is muted), and the renderer only writes.
     let px = unsafe { core::slice::from_raw_parts_mut(base, stride * h) };
     let mut surface = splash_render::Surface { px, width: w, height: h, stride };
-    splash_render::draw_all(&mut surface, 0, 0);
+    splash_render::clear(&mut surface);
+    splash_render::draw_mark(&mut surface, 0); // no loading bar (dec. 83)
     SPLASH.store(true, Relaxed);
     let us = (crate::time::ticks() - t0) * 1_000_000 / crate::time::frequency().max(1);
     info!("splash: first frame {}x{} drawn in {} us", w, h, us);
@@ -158,6 +159,76 @@ fn splash_reveal() {
     }
     ROW.store(0, Relaxed);
     COL.store(0, Relaxed);
+}
+
+/// The node's pulse runs on its own thread until the compositor takes the screen. Atomics only:
+/// a panic must never wait for the splash. `DRAWING` guards the painter, `ANIM` is the on/off.
+static ANIM: AtomicBool = AtomicBool::new(false);
+static DRAWING: AtomicBool = AtomicBool::new(false);
+static PULSE_TIMED: AtomicBool = AtomicBool::new(false);
+/// One pulse cycle, in nanoseconds; the phase comes from the clock, so the rhythm does not
+/// depend on how long a frame takes.
+const PULSE_NS: u64 = 1_200_000_000;
+
+/// Paints one frame of the node's pulse (only its box, no background clear).
+fn splash_pulse(now_ns: u64) {
+    use core::sync::atomic::Ordering::SeqCst;
+    if !SPLASH.load(Relaxed) || !ANIM.load(SeqCst) {
+        return;
+    }
+    let base = BASE.load(Relaxed) as *mut u32;
+    let (w, h, stride) = (WIDTH.load(Relaxed), HEIGHT.load(Relaxed), STRIDE.load(Relaxed));
+    if base.is_null() || w == 0 || h == 0 || stride < w {
+        return; // between `detach` and `late` the framebuffer is unmapped
+    }
+    if DRAWING.swap(true, SeqCst) {
+        return;
+    }
+    // `splash_stop` clears ANIM and then waits for DRAWING: look again now that we hold it.
+    if ANIM.load(SeqCst) {
+        let t0 = crate::time::ticks();
+        let phase = ((now_ns % PULSE_NS) * 256 / PULSE_NS) as u32;
+        // SAFETY: the mapping `splash_show` draws on; `DRAWING` makes this the only painter and
+        // `line` paints nothing while `SPLASH` is set.
+        let px = unsafe { core::slice::from_raw_parts_mut(base, stride * h) };
+        let mut surface = splash_render::Surface { px, width: w, height: h, stride };
+        splash_render::draw_pulse(&mut surface, phase);
+        if !PULSE_TIMED.swap(true, Relaxed) {
+            let us = (crate::time::ticks() - t0) * 1_000_000 / crate::time::frequency().max(1);
+            info!("splash: first pulse frame drawn in {} us", us);
+        }
+    }
+    DRAWING.store(false, SeqCst);
+}
+
+fn splash_thread() {
+    while SPLASH.load(Relaxed) && ANIM.load(core::sync::atomic::Ordering::SeqCst) {
+        splash_pulse(crate::time::now_ns() as u64);
+        crate::sched::sleep(core::time::Duration::from_millis(33));
+    }
+}
+
+/// Starts the pulse (once the scheduler runs). Not with the self-tests: they time threads.
+pub fn splash_animate() {
+    if SPLASH.load(Relaxed) && !bootargs::has("test") {
+        ANIM.store(true, core::sync::atomic::Ordering::SeqCst);
+        let _ = crate::sched::spawn("splash", splash_thread);
+    }
+}
+
+/// The compositor is about to draw: stop the pulse and wait for a frame in flight to end, so
+/// nothing of the splash lands on the desktop. The splash itself stays muted-on (`line` paints
+/// nothing) and a later panic still blanks the screen for its text.
+pub fn splash_stop() {
+    use core::sync::atomic::Ordering::SeqCst;
+    if !ANIM.swap(false, SeqCst) {
+        return;
+    }
+    let mut spins = 0;
+    while DRAWING.load(SeqCst) && spins < 1000 {
+        crate::sched::yield_now();
+        spins += 1;
+    }
 }
 
 fn cell(col: usize, row: usize, glyph: u8) {

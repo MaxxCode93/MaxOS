@@ -265,6 +265,7 @@ impl Display {
     /// A VMO over the current framebuffer pages (kept alive by the VMO). `cache`:
     /// `vibe_abi::display::CACHE_*`.
     pub fn framebuffer_vmo(&self, cache: u32) -> KResult<Arc<Vmo>> {
+        crate::console::screen::splash_stop();
         let fb = self.dev.framebuffer();
         let flags = match cache {
             // Framebuffer memory outside RAM (a firmware one) is never mapped cacheable.
@@ -280,6 +281,7 @@ impl Display {
 
     /// `DISPLAY_PRESENT` on behalf of `pid`.
     pub fn present(&self, rects: &[Rect], pid: u64) -> KResult<u64> {
+        crate::console::screen::splash_stop();
         let seq = self.dev.present(rects).map_err(dev_err);
         self.claim(pid);
         let seq = seq?;
