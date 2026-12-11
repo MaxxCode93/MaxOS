@@ -123,6 +123,21 @@ pub fn init() {
         warn!("smp: no /cpus node; running on the boot CPU");
         return;
     };
+    // `maxcpus=N`: N CPUs in total, boot CPU included (like Linux); `maxcpus=1` starts no secondary.
+    let limit = match bootargs::value("maxcpus") {
+        Some(v) => match v.parse::<usize>() {
+            Ok(n) => n.saturating_sub(1).min(START_LIMIT),
+            Err(_) => {
+                warn!("smp: bad maxcpus={}, starting all CPUs", v);
+                START_LIMIT
+            }
+        },
+        None => START_LIMIT,
+    };
+    if limit == 0 {
+        info!("smp: maxcpus=1, running on the boot CPU");
+        return;
+    }
     let me = arch::cpu::hw_id();
     let mut index = 0usize;
     let mut started = 0usize;
@@ -136,7 +151,7 @@ pub fn init() {
         if id == me {
             continue;
         }
-        if started >= START_LIMIT {
+        if started >= limit {
             break;
         }
         index += 1;
@@ -202,7 +217,12 @@ fn start_cpu(index: usize, apic_id: u32, tpa: u64) -> bool {
         return false;
     }
     if ONLINE_SIGNAL.acquire_timeout(Duration::from_secs(1)) {
-        return true;
+        // A secondary that timed out earlier may have signalled late: confirm it is this one.
+        if percpu::online_cpus().any(|c| c.id() == index) {
+            return true;
+        }
+        warn!("smp: cpu{} (apic id {:#x}): online signal came from another CPU", index, apic_id);
+        return false;
     }
     // SAFETY: same pages as above; STAGE is a u32 the AP writes (1 real, 2 protected, 3 long).
     let stage = unsafe { read_volatile(page.add(tramp::OFF_STAGE) as *const u32) };
