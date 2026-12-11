@@ -504,16 +504,29 @@ fn usb_count_irq(ctx: usize) {
     }
 }
 
-fn usb_watch_add(ctx: usize) {
-    for slot in &XH_ALL {
-        if slot.compare_exchange(0, ctx, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+// A19-3b: controllers left without an interrupt (polled every 8 ms).
+static XH_POLL: [core::sync::atomic::AtomicBool; XH_MAX] =
+    [const { core::sync::atomic::AtomicBool::new(false) }; XH_MAX];
+
+fn usb_watch_add(ctx: usize, poll: bool) {
+    for i in 0..XH_MAX {
+        if XH_ALL[i].compare_exchange(0, ctx, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            XH_POLL[i].store(poll, Ordering::Release);
             return;
         }
     }
 }
 
+fn usb_watch_diag() -> bool {
+    crate::bootargs::value("xhcidiag") == Some("1")
+}
+
+/// The thread only exists when needed: a controller without an interrupt, the USB log
+/// (`usblog=`) or `xhcidiag=1`.
 fn usb_watch_start() {
-    if XH_ALL[0].load(Ordering::Acquire) == 0 || WATCH_ON.swap(true, Ordering::AcqRel) {
+    let poll = (0..XH_MAX).any(|i| XH_ALL[i].load(Ordering::Acquire) != 0 && XH_POLL[i].load(Ordering::Acquire));
+    let need = poll || XHCI_ST.load(Ordering::Acquire) != 0 || usb_watch_diag();
+    if !need || WATCH_ON.swap(true, Ordering::AcqRel) {
         return;
     }
     match crate::sched::spawn("xhci-watch", usb_watch) {
@@ -522,16 +535,24 @@ fn usb_watch_start() {
     }
 }
 
-/// Drains events no interrupt delivered, logs counters every 2 s when they change and flushes
-/// the USB log (A19 2c-C). Temporary diagnostic: it polls (8 ms while rescuing, else 50 ms).
+/// Polls the controllers without an interrupt every 8 ms; otherwise wakes every 5 s for a
+/// safety drain of all controllers (events found there mean lost interrupts: warned once),
+/// the USB log flush (A19 2c-C) and, with `xhcidiag=1`, the counters.
 fn usb_watch() {
+    let diag = usb_watch_diag();
+    let poll = (0..XH_MAX).any(|i| XH_POLL[i].load(Ordering::Acquire));
+    let ms: u64 = if poll { 8 } else { 5000 };
     let mut last = ([0u32; XH_MAX], [0u32; XH_MAX], 0u32);
-    let (mut now, mut fast_until, mut since, mut lines) = (0u64, 0u64, 0u64, 0u32);
+    let (mut since, mut lines, mut warned) = (0u64, 0u32, false);
     loop {
-        let mut got = false;
+        since += ms;
+        let slow = since >= 5000;
         for i in 0..XH_MAX {
             let p = XH_ALL[i].load(Ordering::Acquire);
-            if p == 0 || USB_BUSY.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
+            if p == 0 || !(slow || XH_POLL[i].load(Ordering::Relaxed)) {
+                continue;
+            }
+            if USB_BUSY.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
                 continue;
             }
             let g = USB_IRQ_GUARD.lock();
@@ -547,30 +568,31 @@ fn usb_watch() {
                 let erdp = x.pa(EV_OFF + x.ev_deq * 16) | ERDP_EHB;
                 x.write64(x.rt + RT_IR0 + IR_ERDP, erdp);
                 XH_RESCUED[i].fetch_add(k, Ordering::Relaxed);
-                got = true;
             }
             USB_BUSY.store(false, Ordering::Release);
             drop(g);
         }
-        if got {
-            fast_until = now + 2000;
-        }
-        let ms = if now < fast_until { 8 } else { 50 };
-        since += ms;
-        if since >= 2000 {
+        if slow {
             since = 0;
-            let irqs: [u32; XH_MAX] = core::array::from_fn(|i| XH_IRQS[i].load(Ordering::Relaxed));
-            let resc: [u32; XH_MAX] = core::array::from_fn(|i| XH_RESCUED[i].load(Ordering::Relaxed));
-            let hid = HID_REPORTS.load(Ordering::Relaxed);
-            if (irqs, resc, hid) != last && lines < 300 {
-                lines += 1;
-                info!("xhci-watch: irqs {:?} rescued {:?} hid reports {}", irqs, resc, hid);
-                last = (irqs, resc, hid);
+            let lost = (0..XH_MAX)
+                .any(|i| !XH_POLL[i].load(Ordering::Relaxed) && XH_RESCUED[i].load(Ordering::Relaxed) >= 16);
+            if lost && !warned {
+                warned = true;
+                warn!("xhci: events found without an interrupt (lost IRQs?)");
+            }
+            if diag && lines < 300 {
+                let irqs: [u32; XH_MAX] = core::array::from_fn(|i| XH_IRQS[i].load(Ordering::Relaxed));
+                let resc: [u32; XH_MAX] = core::array::from_fn(|i| XH_RESCUED[i].load(Ordering::Relaxed));
+                let hid = HID_REPORTS.load(Ordering::Relaxed);
+                if (irqs, resc, hid) != last {
+                    lines += 1;
+                    info!("xhci-watch: irqs {:?} rescued {:?} hid reports {}", irqs, resc, hid);
+                    last = (irqs, resc, hid);
+                }
             }
             usblog_flush();
         }
         crate::sched::sleep(Duration::from_millis(ms));
-        now += ms;
     }
 }
 
@@ -1820,8 +1842,8 @@ pub fn init() {
         if mode.is_empty() {
             mode = "poll";
         }
-        usb_watch_add(ctx);
         let irq_on = mode != "poll";
+        usb_watch_add(ctx, !irq_on); // A19-3b
         // IP stays untouched so an event posted meanwhile still raises the line.
         x.bar.write32(rt + RT_IR0 + IR_IMAN, if irq_on { IMAN_IE } else { 0 });
         x.bar.write32(op + OP_USBCMD, CMD_RS | if irq_on { CMD_INTE } else { 0 });
