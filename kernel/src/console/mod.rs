@@ -969,6 +969,15 @@ pub fn log(level: Level, args: fmt::Arguments) {
         return;
     }
     screen::line(args);
+    // A19 paso 2c-B: copy to the USB log buffer (RAM only).
+    let tag = match level {
+        Level::Warn => "W",
+        Level::Info => "I",
+        Level::Debug => "D",
+        #[allow(unreachable_patterns)]
+        _ => "E",
+    };
+    crate::drivers::xhci::usblog_capture(tag, args);
     emit(Some(level), args);
 }
 
@@ -1415,6 +1424,7 @@ pub fn stats() -> Stats {
 /// The first call writes out what is still queued in the ring, if the lock can be had.
 pub fn panic_write(args: fmt::Arguments) {
     screen::panic(args);
+    crate::drivers::xhci::usblog_panic(args); // A19 paso 2c-B
     static FLUSHED: AtomicBool = AtomicBool::new(false);
     if !FLUSHED.swap(true, Ordering::AcqRel) {
         PANICKING.store(true, Ordering::Release);

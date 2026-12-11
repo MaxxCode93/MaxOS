@@ -247,6 +247,12 @@ mod imp {
             if s & 0x20 != 0 {
                 st.mouse_byte(b, &mut out);
             } else {
+                // Diagnostic: the first few bytes prove the keyboard IRQ arrives.
+                static SEEN: core::sync::atomic::AtomicU32 =
+                    core::sync::atomic::AtomicU32::new(0);
+                if SEEN.fetch_add(1, core::sync::atomic::Ordering::Relaxed) < 12 {
+                    info!("ps2: key byte {:#04x}", b);
+                }
                 st.kbd_byte(b, &mut out);
             }
         }

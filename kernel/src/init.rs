@@ -80,6 +80,7 @@ pub fn init_thread_main() {
             stage.name,
             t.elapsed().as_micros()
         );
+        crate::drivers::xhci::usblog_flush(); // A19 paso 2c-B
     }
     info!(
         "init: boot complete at {} ms",
@@ -88,6 +89,7 @@ pub fn init_thread_main() {
     if bootargs::has("test") {
         test::run_all();
     }
+    crate::drivers::xhci::usblog_flush(); // A19 paso 2c-B
     crate::console::screen::hold();
     crate::proc::start_init();
 }
