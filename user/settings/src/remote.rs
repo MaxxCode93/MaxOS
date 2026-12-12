@@ -626,10 +626,7 @@ impl RemotePage {
         let forced = if forced_on_off {
             let v = self.boot().unwrap_or("");
             let shown = if v.is_empty() { "sshd" } else { v };
-            format!(
-                "Set by the boot argument sshd={shown}, which wins over this page for this start. \
-                 Changes here are saved for starts without it."
-            )
+            tr_fmt("Set by the boot argument sshd={0}, which wins over this page for this start. Changes here are saved for starts without it.", &[shown])
         } else {
             String::new()
         };
@@ -651,7 +648,7 @@ impl RemotePage {
         let line = match addr {
             Some(a) if port == 22 => format!("ssh vibe@{a}"),
             Some(a) => format!("ssh -p {port} vibe@{a}"),
-            None => String::from("No network address: connect the network first."),
+            None => String::from(tr("No network address: connect the network first.")),
         };
         ui.set_text(self.ids.connect, &line);
         let conns = st.map_or(0, |s| s.conns);
@@ -659,19 +656,19 @@ impl RemotePage {
         ui.set_text(
             self.ids.sessions,
             &match conns {
-                0 => String::from("None"),
-                1 => String::from("1 remote session"),
-                n => format!("{n} remote sessions"),
+                0 => String::from(tr("None")),
+                1 => String::from(tr("1 remote session")),
+                n => tr_fmt("{0} remote sessions", &[format!("{n}").as_str()]),
             },
         );
         // Port controls.
         ui.set_enabled(self.ids.port_field, self.may_manage() && !forced_port);
         let note = match self.managed {
             Managed::NoCapability => {
-                "Turning Remote Login on or off needs permission: open Settings from the launcher. Keys can still be managed here."
+                tr("Turning Remote Login on or off needs permission: open Settings from the launcher. Keys can still be managed here.")
             }
             Managed::NoAnswer => {
-                "Remote Login cannot be managed here: the system did not answer. Keys can still be managed here."
+                tr("Remote Login cannot be managed here: the system did not answer. Keys can still be managed here.")
             }
             _ => "",
         };
@@ -723,93 +720,82 @@ impl RemotePage {
 
     /// The status line and, for a failure, the reason (red).
     fn status_text(&self, wanted: Option<(bool, u16)>) -> (String, String) {
-        let s = String::from;
         if let ConfFile::Bad(why) = &self.conf {
             return (
-                s("Cannot read its settings"),
-                format!(
-                    "{}: {}. Fix or remove the file to manage Remote Login here.",
-                    conf::PATH,
-                    why
-                ),
+                String::from(tr("Cannot read its settings")),
+                tr_fmt("{0}: {1}. Fix or remove the file to manage Remote Login here.", &[conf::PATH, why.as_str()]),
             );
         }
         let Some(st) = self.state.filter(|_| self.managed == Managed::Yes) else {
             return match self.managed {
-                Managed::Checking => (s("Checking\u{2026}"), String::new()),
+                Managed::Checking => (String::from(tr("Checking\u{2026}")), String::new()),
                 _ => match wanted {
                     Some((true, p)) => {
-                        (format!("Set to start at boot, on port {p}"), String::new())
+                        let p = format!("{p}");
+                        (tr_fmt("Set to start at boot, on port {0}", &[p.as_str()]), String::new())
                     }
-                    _ => (s("Off"), String::new()),
+                    _ => (String::from(tr("Off")), String::new()),
                 },
             };
         };
         let want_on = wanted.is_some_and(|w| w.0);
         match st.phase {
             Phase::Off if self.forced().0 && !want_on => (
-                s("Off: turned off by the boot argument for this start"),
+                String::from(tr("Off: turned off by the boot argument for this start")),
                 String::new(),
             ),
-            Phase::Off => (s("Off"), String::new()),
-            Phase::Starting if want_on => (s("Starting\u{2026}"), String::new()),
+            Phase::Off => (String::from(tr("Off")), String::new()),
+            Phase::Starting if want_on => (String::from(tr("Starting\u{2026}")), String::new()),
             Phase::Starting | Phase::Stopping if !want_on => {
-                (s("Turning off\u{2026}"), String::new())
+                (String::from(tr("Turning off\u{2026}")), String::new())
             }
             Phase::Starting | Phase::Stopping => {
-                (s("Applying the new settings\u{2026}"), String::new())
+                (String::from(tr("Applying the new settings\u{2026}")), String::new())
             }
             Phase::Running if st.port != 0 => {
-                (format!("On: listening on port {}", st.port), String::new())
+                let p = format!("{}", st.port);
+                (tr_fmt("On: listening on port {0}", &[p.as_str()]), String::new())
             }
             // Counted as started after the start limit, never reported listening.
-            Phase::Running => (s("Starting (not reported)"), String::new()),
-            Phase::Failed => (s("Could not start"), self.failure_text(&st)),
-            Phase::Restarting => (
-                s("Stopped unexpectedly"),
-                format!(
-                    "The server ended (exit code {}); it starts again in {} s.",
-                    st.exit_code, st.retry_secs
-                ),
-            ),
-            Phase::GaveUp => (
-                s("Stopped"),
-                format!(
-                    "The server crashed {} times in a row and is not restarted. Turn Remote Login off and on to try again.",
-                    st.restarts
-                ),
-            ),
+            Phase::Running => (String::from(tr("Starting (not reported)")), String::new()),
+            Phase::Failed => (String::from(tr("Could not start")), self.failure_text(&st)),
+            Phase::Restarting => {
+                let (code, secs) = (format!("{}", st.exit_code), format!("{}", st.retry_secs));
+                (
+                    String::from(tr("Stopped unexpectedly")),
+                    tr_fmt("The server ended (exit code {0}); it starts again in {1} s.", &[code.as_str(), secs.as_str()]),
+                )
+            }
+            Phase::GaveUp => {
+                let n = format!("{}", st.restarts);
+                (
+                    String::from(tr("Stopped")),
+                    tr_fmt("The server crashed {0} times in a row and is not restarted. Turn Remote Login off and on to try again.", &[n.as_str()]),
+                )
+            }
             Phase::Unavailable => (
-                s("Not available"),
-                s("The SSH server program (/bin/sshd) could not be started."),
+                String::from(tr("Not available")),
+                String::from(tr("The SSH server program (/bin/sshd) could not be started.")),
             ),
         }
     }
 
     fn failure_text(&self, st: &SshdState) -> String {
-        let arg = st.reason_arg;
+        let arg = format!("{}", st.reason_arg);
         match st.reason {
             // (A file the page itself cannot read shows its own message before this.)
-            reason::CONF_LINE => format!("Line {arg} of {} is not valid.", conf::PATH),
-            reason::CONF_UNREADABLE => format!("{} cannot be read.", conf::PATH),
-            reason::BOOT_ARG => {
-                String::from("The boot argument sshd= is not on, off or a port number.")
-            }
-            reason::NO_ENTROPY => String::from(
-                "This computer has no source of random numbers (a virtio-rng device), which SSH keys need.",
-            ),
-            reason::HOST_KEY_CORRUPT => String::from(
-                "The host key file is damaged. Remove /data/etc/ssh/host_ed25519_key to make a new key (clients will then warn that the key changed).",
-            ),
-            reason::HOST_KEY_UNREADABLE => String::from("The host key file cannot be read."),
-            reason::HOST_KEY_WRITE => {
-                String::from("The host key cannot be saved: is a /data disk attached and writable?")
-            }
-            reason::PORT_IN_USE => format!("Port {arg} is already in use by another program."),
-            reason::LISTEN_FAILED => format!("It cannot listen on port {arg}."),
-            reason::ARGUMENTS => String::from("It was started with bad arguments."),
-            _ if st.exit_code == 2 => String::from("Its settings are not valid."),
-            _ => format!("It refused to start (exit code {}).", st.exit_code),
+            reason::CONF_LINE => tr_fmt("Line {0} of {1} is not valid.", &[arg.as_str(), conf::PATH]),
+            reason::CONF_UNREADABLE => tr_fmt("{0} cannot be read.", &[conf::PATH]),
+            reason::BOOT_ARG => String::from(tr("The boot argument sshd= is not on, off or a port number.")),
+            reason::NO_ENTROPY => String::from(tr("This computer has no source of random numbers (a virtio-rng device), which SSH keys need.")),
+            reason::HOST_KEY_CORRUPT => String::from(tr("The host key file is damaged. Remove /data/etc/ssh/host_ed25519_key to make a new key (clients will then warn that the key changed).")),
+            reason::HOST_KEY_UNREADABLE => String::from(tr("The host key file cannot be read.")),
+            reason::HOST_KEY_WRITE => String::from(tr("The host key cannot be saved: is a /data disk attached and writable?")),
+            reason::PORT_IN_USE => tr_fmt("Port {0} is already in use by another program.", &[arg.as_str()]),
+            reason::LISTEN_FAILED => tr_fmt("It cannot listen on port {0}.", &[arg.as_str()]),
+            reason::ARGUMENTS => String::from(tr("It was started with bad arguments.")),
+            _ if st.exit_code == 2 => String::from(tr("Its settings are not valid.")),
+            _ => tr_fmt("It refused to start (exit code {0}).", &[format!("{}", st.exit_code).as_str()]),
         }
     }
 
@@ -1256,7 +1242,7 @@ fn key_row(b: &mut Builder<'_, Msg>, k: usize, r: &KeyRow, editable: bool) {
                     b.label(&r.detail).small().tone(Tone::Danger).wrap();
                 }
             });
-            b.button("Remove")
+            b.button(tr("Remove"))
                 .enabled(editable)
                 .on_click(msg(RemoteMsg::Remove(k)));
         });
