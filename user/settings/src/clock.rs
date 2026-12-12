@@ -3,6 +3,7 @@
 use alloc::format;
 use alloc::string::String;
 
+use vibe_i18n::{tr, tr_fmt};
 use vibe_rt::time::DateTime;
 
 /// Named fixed offsets offered in the zone dropdown (minutes east of UTC). There is no zone
@@ -36,11 +37,28 @@ pub fn offset_text(minutes: i32) -> String {
     format!("UTC{}{:02}:{:02}", sign, a / 60, a % 60)
 }
 
+/// Translated zone name (`ZONES` is a const, so it cannot call `tr`).
+fn zone_name(name: &'static str) -> &'static str {
+    match name {
+        "Los Angeles" => tr("Los Angeles"),
+        "New York" => tr("New York"),
+        "London, UTC" => tr("London, UTC"),
+        "Paris, Berlin" => tr("Paris, Berlin"),
+        "Athens, Cairo" => tr("Athens, Cairo"),
+        "Moscow, Istanbul" => tr("Moscow, Istanbul"),
+        "Mumbai" => tr("Mumbai"),
+        "Singapore, Beijing" => tr("Singapore, Beijing"),
+        "Tokyo" => tr("Tokyo"),
+        "Sydney" => tr("Sydney"),
+        other => other,
+    }
+}
+
 /// Dropdown entries: "Paris, Berlin (UTC+01:00)", ..., "Custom offset".
 pub fn zone_items() -> [String; ZONES.len() + 1] {
     core::array::from_fn(|i| match ZONES.get(i) {
-        Some((m, name)) => format!("{} ({})", name, offset_text(*m)),
-        None => String::from("Custom offset"),
+        Some((m, name)) => format!("{} ({})", zone_name(*name), offset_text(*m)),
+        None => String::from(tr("Custom offset")),
     })
 }
 
@@ -55,7 +73,7 @@ pub fn zone_index(minutes: i32) -> usize {
 /// The zone caption under the clock: "Paris, Berlin · UTC+01:00".
 pub fn zone_caption(minutes: i32) -> String {
     match ZONES.iter().find(|(m, _)| *m == minutes) {
-        Some((_, name)) => format!("{} \u{b7} {}", name, offset_text(minutes)),
+        Some((_, name)) => format!("{} \u{b7} {}", zone_name(*name), offset_text(minutes)),
         None => offset_text(minutes),
     }
 }
@@ -79,34 +97,33 @@ pub fn time_text(t: &DateTime, h24: bool) -> String {
 
 /// "Monday 30 November 2026".
 pub fn date_text(t: &DateTime) -> String {
-    const DAYS: [&str; 7] = [
-        "Monday",
-        "Tuesday",
-        "Wednesday",
-        "Thursday",
-        "Friday",
-        "Saturday",
-        "Sunday",
+    let days = [
+        tr("Monday"),
+        tr("Tuesday"),
+        tr("Wednesday"),
+        tr("Thursday"),
+        tr("Friday"),
+        tr("Saturday"),
+        tr("Sunday"),
     ];
-    const MONTHS: [&str; 12] = [
-        "January",
-        "February",
-        "March",
-        "April",
-        "May",
-        "June",
-        "July",
-        "August",
-        "September",
-        "October",
-        "November",
-        "December",
+    let months = [
+        tr("January"),
+        tr("February"),
+        tr("March"),
+        tr("April"),
+        tr("May"),
+        tr("June"),
+        tr("July"),
+        tr("August"),
+        tr("September"),
+        tr("October"),
+        tr("November"),
+        tr("December"),
     ];
-    format!(
-        "{} {} {} {}",
-        DAYS[t.weekday as usize % 7],
-        t.day,
-        MONTHS[(t.month as usize + 11) % 12],
-        t.year
-    )
+    tr_fmt("{0} {1} {2} {3}", &[
+        days[t.weekday as usize % 7],
+        &format!("{}", t.day),
+        months[(t.month as usize + 11) % 12],
+        &format!("{}", t.year),
+    ])
 }
