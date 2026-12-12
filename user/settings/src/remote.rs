@@ -31,6 +31,7 @@
 //! * **Live without polling**: init's snapshots arrive on a watched channel, the address in
 //!   the "how to connect" line follows the Network page's net watch.
 
+use vibe_i18n::{tr, tr_fmt};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -120,8 +121,8 @@ fn msg(m: RemoteMsg) -> Msg {
 pub fn build(b: &mut Builder<'_, Msg>, ids: &mut RemoteIds) -> WidgetId {
     page(
         b,
-        "Remote Login",
-        "Lets another computer open a shell here over SSH, with a key you have authorized. Changes apply at once.",
+        tr("Remote Login"),
+        tr("Lets another computer open a shell here over SSH, with a key you have authorized. Changes apply at once."),
         |b| {
             b.card().spacing(10).children(|b| {
                 b.row()
@@ -131,8 +132,8 @@ pub fn build(b: &mut Builder<'_, Msg>, ids: &mut RemoteIds) -> WidgetId {
                     .children(|b| {
                         b.icon(Icon::Terminal, 32).tone(Tone::Accent);
                         b.column().spacing(2).fill().children(|b| {
-                            b.heading("Remote Login");
-                            b.caption("Checking\u{2026}").wrap().bind(&mut ids.status);
+                            b.heading(tr("Remote Login"));
+                            b.caption(tr("Checking\u{2026}")).wrap().bind(&mut ids.status);
                             b.label("")
                                 .small()
                                 .tone(Tone::Danger)
@@ -160,7 +161,7 @@ pub fn build(b: &mut Builder<'_, Msg>, ids: &mut RemoteIds) -> WidgetId {
                         .min_height(30)
                         .align_items(Align::Center)
                         .children(|b| {
-                            b.label("To connect").dim().width(120);
+                            b.label(tr("To connect")).dim().width(120);
                             b.label("").mono().fill().bind(&mut ids.connect);
                         });
                     ids.sessions_row =
@@ -169,16 +170,15 @@ pub fn build(b: &mut Builder<'_, Msg>, ids: &mut RemoteIds) -> WidgetId {
                             .min_height(26)
                             .visible(false)
                             .children(|b| {
-                                b.label("Open sessions").dim().width(120);
+                                b.label(tr("Open sessions")).dim().width(120);
                                 b.label("").fill().bind(&mut ids.sessions);
                             });
                 });
             });
             b.card().spacing(10).children(|b| {
-                b.heading("Authorized keys");
+                b.heading(tr("Authorized keys"));
                 b.caption(
-                    "Only these keys can log in (ssh-ed25519). There are no passwords. \
-                     Removing a key does not end sessions already open with it.",
+                    tr("Only these keys can log in (ssh-ed25519). There are no passwords. Removing a key does not end sessions already open with it."),
                 )
                 .wrap();
                 ids.keys_box = b.column().spacing(0).children(|_| {});
@@ -189,33 +189,33 @@ pub fn build(b: &mut Builder<'_, Msg>, ids: &mut RemoteIds) -> WidgetId {
                     .align_items(Align::Center)
                     .children(|b| {
                         b.icon(Icon::Warning, 18).tone(Tone::Warning);
-                        b.label("Remote Login is on, but no key is authorized: nobody can log in.")
+                        b.label(tr("Remote Login is on, but no key is authorized: nobody can log in."))
                             .wrap()
                             .fill();
                     });
                 b.separator();
-                b.label("Add a key");
+                b.label(tr("Add a key"));
                 b.row()
                     .spacing(10)
                     .align_items(Align::Center)
                     .children(|b| {
                         b.text_field("")
-                            .placeholder("Paste a public key: ssh-ed25519 AAAA\u{2026} name")
+                            .placeholder(tr("Paste a public key: ssh-ed25519 AAAA\u{2026} name"))
                             .fill()
                             .on_change(msg(RemoteMsg::AddEdited))
                             .on_submit(msg(RemoteMsg::Add))
                             .bind(&mut ids.add_field);
-                        b.button("Add")
+                        b.button(tr("Add"))
                             .primary()
                             .enabled(false)
                             .on_click(msg(RemoteMsg::Add))
                             .bind(&mut ids.add_button);
                     });
                 b.row().children(|b| {
-                    b.caption("Or choose the .pub file of a key (never the private one).")
+                    b.caption(tr("Or choose the .pub file of a key (never the private one)."))
                         .wrap()
                         .fill();
-                    b.button("Choose File\u{2026}")
+                    b.button(tr("Choose File\u{2026}"))
                         .icon(Icon::Folder)
                         .on_click(msg(RemoteMsg::Choose))
                         .bind(&mut ids.choose_button);
@@ -233,20 +233,20 @@ pub fn build(b: &mut Builder<'_, Msg>, ids: &mut RemoteIds) -> WidgetId {
                     .bind(&mut ids.add_error);
             });
             b.card().spacing(8).children(|b| {
-                b.heading("Port");
+                b.heading(tr("Port"));
                 b.row()
                     .spacing(16)
                     .min_height(36)
                     .align_items(Align::Center)
                     .children(|b| {
-                        b.label("Port").width(120);
+                        b.label(tr("Port")).width(120);
                         b.text_field("")
                             .placeholder("22")
                             .width(90)
                             .on_change(msg(RemoteMsg::PortEdited))
                             .on_submit(msg(RemoteMsg::ApplyPort))
                             .bind(&mut ids.port_field);
-                        b.button("Apply")
+                        b.button(tr("Apply"))
                             .enabled(false)
                             .on_click(msg(RemoteMsg::ApplyPort))
                             .bind(&mut ids.port_apply);
@@ -258,18 +258,18 @@ pub fn build(b: &mut Builder<'_, Msg>, ids: &mut RemoteIds) -> WidgetId {
                     .wrap()
                     .visible(false)
                     .bind(&mut ids.port_error);
-                b.caption("Changing the port restarts the server: open remote sessions end.")
+                b.caption(tr("Changing the port restarts the server: open remote sessions end."))
                     .wrap()
                     .bind(&mut ids.port_note);
             });
             b.card().spacing(8).children(|b| {
-                b.heading("Host key");
+                b.heading(tr("Host key"));
                 b.row()
                     .spacing(16)
                     .min_height(28)
                     .align_items(Align::Center)
                     .children(|b| {
-                        b.label("Fingerprint").dim().width(120);
+                        b.label(tr("Fingerprint")).dim().width(120);
                         b.label("").mono().wrap().fill().bind(&mut ids.host_fp);
                     });
                 b.caption("").wrap().bind(&mut ids.host_note);
@@ -493,8 +493,8 @@ impl RemotePage {
             RemoteMsg::Choose => dialogs.file(
                 ui,
                 FileDialog::open()
-                    .title("Choose a Public Key")
-                    .filter("Public keys", &["pub"]),
+                    .title(tr("Choose a Public Key"))
+                    .filter(tr("Public keys"), &["pub"]),
                 |p| msg(RemoteMsg::Chosen(p)),
             ),
             RemoteMsg::Chosen(Some(path)) => self.add_file(ui, &path),
@@ -504,14 +504,14 @@ impl RemotePage {
                     return;
                 };
                 let mut text = if row.ok {
-                    format!("{} will no longer be able to log in.", row.title)
+                    tr_fmt("{0} will no longer be able to log in.", &[&row.title])
                 } else {
-                    format!("Line {} will be removed from authorized_keys.", row.line)
+                    let n = format!("{}", row.line);
+                    tr_fmt("Line {0} will be removed from authorized_keys.", &[n.as_str()])
                 };
                 if self.state.is_some_and(|s| s.conns > 0) {
-                    text.push_str(
-                        " Sessions already open with it stay open: turn Remote Login off and on to close them.",
-                    );
+                    text.push(' ');
+                    text.push_str(tr("Sessions already open with it stay open: turn Remote Login off and on to close them."));
                 }
                 self.pending = Some(Pending::Remove {
                     line: row.line,
@@ -519,10 +519,10 @@ impl RemotePage {
                 });
                 dialogs.message(
                     ui,
-                    MessageBox::new("Remove this key?", &text)
+                    MessageBox::new(tr("Remove this key?"), &text)
                         .icon(Icon::Warning)
-                        .destructive("Remove")
-                        .cancel("Cancel"),
+                        .destructive(tr("Remove"))
+                        .cancel(tr("Cancel")),
                     |a| msg(RemoteMsg::RemoveAnswer(a)),
                 );
             }
