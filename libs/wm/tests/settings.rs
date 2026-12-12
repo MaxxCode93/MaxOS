@@ -111,19 +111,19 @@ fn get_subscribes_and_set_applies_validates_and_broadcasts() {
     r.req(
         sub,
         Request::SetSetting {
-            setting: Setting::Clock24h(false),
+            setting: Setting::Clock24h(true),
         },
     );
     assert_eq!(
         (r.eng.timezone(), r.eng.reduce_motion(), r.eng.clock_24h()),
-        (-330, true, false)
+        (-330, true, true)
     );
     assert_eq!(
         changed(&mut r),
         vec![
             Setting::TzMinutes(-330),
             Setting::ReduceMotion(true),
-            Setting::Clock24h(false)
+            Setting::Clock24h(true)
         ]
     );
     assert_eq!(settings_events(&r.take(sub)).len(), 3);
@@ -134,7 +134,7 @@ fn get_subscribes_and_set_applies_validates_and_broadcasts() {
             layout: "fr".into(),
             tz_minutes: -330,
             reduce_motion: true,
-            clock_24h: false,
+            clock_24h: true,
             scale: 100,
             resolution: vibe_proto::Resolution::new(1280, 800),
             boot_resolution: vibe_proto::Resolution::new(1280, 800),
@@ -271,10 +271,10 @@ fn timezone_and_clock_format_move_the_wall_clock() {
         Some(dl0),
         "the next minute keeps its phase"
     );
-    // 12-hour format repaints the clock; same value again does nothing.
-    r.eng.change_setting(Setting::Clock24h(false));
+    // 24-hour format repaints the clock; same value again does nothing.
+    r.eng.change_setting(Setting::Clock24h(true));
     assert!(!r.frame().is_empty());
-    r.eng.change_setting(Setting::Clock24h(false));
+    r.eng.change_setting(Setting::Clock24h(true));
     assert!(r.frame().is_empty());
 }
 

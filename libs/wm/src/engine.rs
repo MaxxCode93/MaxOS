@@ -209,7 +209,10 @@ impl Engine {
             show_clock: cfg.clock,
             tz_minutes: cfg.tz_minutes,
             clock_24h: cfg.clock_24h,
-            language: cfg.language,
+            language: {
+                vibe_i18n::set(cfg.language);
+                cfg.language
+            },
             fonts,
             look,
             glyphs: GlyphCache::new(glyph_budget(scale)),
@@ -528,6 +531,7 @@ impl Engine {
             return;
         }
         self.language = l;
+        vibe_i18n::set(l);
         self.broadcast_settings();
     }
 

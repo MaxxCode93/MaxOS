@@ -5,6 +5,7 @@
 //! Each element owns a small cached surface re-rendered only when its state changes; the
 //! compositor blits it every frame it is damaged.
 
+use vibe_i18n::tr;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write;
@@ -132,14 +133,14 @@ impl ClockFace {
                 } else {
                     let _ = write!(a, "{:02}:{:02}", m / 60, m % 60);
                 }
-                const WD: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
-                const MO: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+                let wd = [tr("Thu"), tr("Fri"), tr("Sat"), tr("Sun"), tr("Mon"), tr("Tue"), tr("Wed")];
+                let mo_names = [tr("Jan"), "Feb", "Mar", tr("Apr"), "May", "Jun", "Jul", tr("Aug"), "Sep", "Oct", "Nov", tr("Dec")];
                 let (_, mo, d) = civil(days);
-                let _ = write!(b, "{} {} {}", WD[days.rem_euclid(7) as usize], d, MO[(mo as usize - 1) % 12]);
+                let _ = write!(b, "{} {} {}", wd[days.rem_euclid(7) as usize], d, mo_names[(mo as usize - 1) % 12]);
             }
             ClockFace::Uptime(min) => {
                 let _ = write!(a, "{}:{:02}", min / 60, min % 60);
-                let _ = write!(b, "uptime");
+                let _ = write!(b, "{}", tr("uptime"));
             }
         }
         (a, b)
@@ -585,7 +586,7 @@ pub(crate) fn render_launcher(l: &mut Launcher, apps: &[AppEntry], look: &Look, 
     let s = style(look, 15.0, colors.text);
     let by = baseline(&s, field.y, field.h);
     let w = if l.query.is_empty() {
-        draw_text(&mut c, g, &style(look, 15.0, colors.text_dim), Point::new(tx + px(4), by), "Search apps");
+        draw_text(&mut c, g, &style(look, 15.0, colors.text_dim), Point::new(tx + px(4), by), tr("Search apps"));
         0.0
     } else {
         draw_text_elided(&mut c, g, &s, Point::new(tx, by), &l.query, (field.right() - px(20) - tx) as f32)
@@ -595,13 +596,13 @@ pub(crate) fn render_launcher(l: &mut Launcher, apps: &[AppEntry], look: &Look, 
     c.fill_rect(Rect::new(tx + w as i32 + lw, field.y + m12, px(2), field.h - 2 * m12), colors.accent);
     // Section caption.
     let cap = style(look, 12.0, colors.text_dim);
-    let caption = if l.query.is_empty() { "Applications" } else { "Results" };
+    let caption = if l.query.is_empty() { tr("Applications") } else { tr("Results") };
     draw_text(&mut c, g, &cap, Point::new(px(L_PAD + 2), px(98)), caption);
     // Grid.
     if matches.is_empty() {
         let r = Rect::new(0, px(L_GRID_Y), size.w, L_ROWS * px(L_TILE.h));
         let mut msg: Buf<96> = Buf::new();
-        let _ = write!(msg, "No app matches \u{201C}{}\u{201D}", l.query);
+        let _ = write!(msg, "{} \u{201C}{}\u{201D}", tr("No app matches"), l.query);
         text_centered(&mut c, g, &style(look, 14.0, colors.text_dim), r, msg.as_str());
     }
     for (k, (&app, t)) in matches.iter().zip(&tiles).enumerate() {
@@ -637,7 +638,7 @@ pub(crate) fn render_launcher(l: &mut Launcher, apps: &[AppEntry], look: &Look, 
     icons.draw_centered(&mut c, Icon::User, avatar, px(18), colors.on_accent);
     let n1 = style(look, 14.0, colors.text);
     draw_text(&mut c, g, &n1, Point::new(avatar.right() + px(10), fy + px(26)), "vibeOS");
-    draw_text(&mut c, g, &style(look, 11.5, colors.text_dim), Point::new(avatar.right() + px(10), fy + px(43)), "Lagoon desktop");
+    draw_text(&mut c, g, &style(look, 11.5, colors.text_dim), Point::new(avatar.right() + px(10), fy + px(43)), tr("Lagoon desktop"));
     if hover == Some(LauncherHit::Power) {
         c.fill_rounded_rect(power, pxf(10.0), look.btn_hover);
     }
@@ -772,12 +773,12 @@ pub(crate) fn render_menu(m: &mut Menu, st: &MenuState, look: &Look, g: &mut Gly
         }
         let danger = item == MenuItem::PowerOff;
         let (icon, label) = match item {
-            MenuItem::Dark => (if st.dark { Icon::Moon } else { Icon::Sun }, "Dark appearance"),
-            MenuItem::Layout => (Icon::More, "Keyboard layout"),
-            MenuItem::Motion => (Icon::Eye, "Reduce motion"),
-            MenuItem::Settings => (Icon::Settings, "All settings\u{2026}"),
-            MenuItem::Restart => (Icon::Refresh, "Restart"),
-            MenuItem::PowerOff => (Icon::Power, "Shut down"),
+            MenuItem::Dark => (if st.dark { Icon::Moon } else { Icon::Sun }, tr("Dark appearance")),
+            MenuItem::Layout => (Icon::More, tr("Keyboard layout")),
+            MenuItem::Motion => (Icon::Eye, tr("Reduce motion")),
+            MenuItem::Settings => (Icon::Settings, tr("All settings\u{2026}")),
+            MenuItem::Restart => (Icon::Refresh, tr("Restart")),
+            MenuItem::PowerOff => (Icon::Power, tr("Shut down")),
         };
         let fg = if danger { colors.danger } else { colors.text };
         let ir = Rect::new(r.x + px(10), r.y, px(18), r.h);

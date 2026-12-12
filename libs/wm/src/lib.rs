@@ -271,7 +271,7 @@ impl Default for Config {
             frame_interval_ms: 16,
             clock: true,
             tz_minutes: 0,
-            clock_24h: true,
+            clock_24h: false,
             language: Lang::En,
             repeat_delay_ms: 500,
             repeat_interval_ms: 33,

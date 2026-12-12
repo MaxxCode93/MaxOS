@@ -9,7 +9,7 @@
 //! | `keyboard` | `us`, `fr` (also `qwerty`, `azerty`) | `us` |
 //! | `timezone` | offset from UTC: `+01:00`, `-05:30` or minutes (`60`) | `+00:00` |
 //! | `reduce_motion` | `true`/`false` (`yes`/`no`, `on`/`off`, `1`/`0`) | `false` |
-//! | `clock_24h` | the same booleans | `true` |
+//! | `clock_24h` | the same booleans | `false` |
 //! | `scale` | UI scale in percent: `100`, `125`, `150`, `175`, `200` | `100` |
 //! | `resolution` | screen mode `WIDTHxHEIGHT` (`1920x1200`) | the mode the display booted in |
 //!
