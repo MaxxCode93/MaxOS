@@ -240,7 +240,7 @@ impl SettingsApp {
             ui.set_text(self.ids.theme_caption, theme_caption(s.dark));
         }
         ui.set_checked(self.ids.motion, s.reduce_motion);
-        ui.set_selected(self.ids.layout, Some(if s.layout == "fr" { 1 } else { 0 }));
+        ui.set_selected(self.ids.layout, Some(match s.layout.as_str() { "fr" => 1, "latam" => 2, _ => 0 }));
         ui.set_text(self.ids.layout_hint, layout_hint(&s.layout));
         let li = vibe_i18n::Lang::ALL.iter().position(|l| l.code() == s.language.as_str()).unwrap_or(0);
         ui.set_selected(self.ids.language, Some(li));
@@ -452,6 +452,8 @@ fn theme_caption(dark: bool) -> &'static str {
 fn layout_hint(layout: &str) -> &'static str {
     if layout == "fr" {
         tr("AZERTY: the top row reads A Z E R T Y; AltGr types the third symbol of a key (\u{20ac}, @, #...).")
+    } else if layout == "latam" {
+        tr("Latin American: includes \u{f1}; AltGr+Q types @; for accents press \u{b4}, then the vowel.")
     } else {
         tr("QWERTY: the US layout. Right Alt behaves like Alt.")
     }
@@ -492,10 +494,10 @@ impl App for SettingsApp {
             }
             Msg::Tile(dark, ev) => self.tile_event(ui, dark, ev),
             Msg::Motion(on) => self.set(Setting::ReduceMotion(on)),
-            Msg::Layout(i) => self.set(Setting::Layout(String::from(if i == 1 {
-                "fr"
-            } else {
-                "us"
+            Msg::Layout(i) => self.set(Setting::Layout(String::from(match i {
+                1 => "fr",
+                2 => "latam",
+                _ => "us",
             }))),
             Msg::Language(i) => {
                 if let Some(l) = vibe_i18n::Lang::ALL.get(i) {

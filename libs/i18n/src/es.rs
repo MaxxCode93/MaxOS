@@ -46,6 +46,7 @@ pub static ES: &[(&str, &str)] = &[
     ("Keyboard layout", "Distribución del teclado"),
     ("Lagoon desktop", "Escritorio Lagoon"),
     ("Language", "Idioma"),
+    ("Latin American: includes \u{f1}; AltGr+Q types @; for accents press \u{b4}, then the vowel.", "Latinoamericano: incluye la \u{f1}; AltGr+Q escribe @; para acentuar, pulsa \u{b4} y luego la vocal."),
     ("Layout", "Distribución de teclado"),
     ("Light", "Claro"),
     ("Light: bright and airy, best in a lit room.", "Claro: luminoso y aireado, ideal en una habitación iluminada."),

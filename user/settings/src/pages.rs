@@ -282,6 +282,7 @@ fn keyboard(b: &mut Builder<'_, Msg>, ids: &mut Ids) -> WidgetId {
                     &[
                         "English (US) \u{2014} QWERTY",
                         "Fran\u{e7}ais \u{2014} AZERTY",
+                        "Espa\u{f1}ol (Latinoam\u{e9}rica) \u{2014} QWERTY",
                     ],
                     Some(0),
                 )
