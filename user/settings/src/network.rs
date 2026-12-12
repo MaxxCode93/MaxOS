@@ -17,6 +17,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use vibe_app::{Context, SourceId};
+use vibe_i18n::{tr, tr_fmt};
 use vibe_rt::net::{self, Interface, Ipv4Addr, conf};
 use vibe_rt::{Error, Handle, println};
 use vibe_ui::*;
@@ -65,7 +66,18 @@ pub struct NetIds {
     note: WidgetId,
 }
 
-const DETAIL_ROWS: [&str; 4] = ["IP address", "Gateway", "DNS servers", "MAC address"];
+/// Number of rows of the details block (see `detail_values`).
+const DETAIL_ROWS: usize = 4;
+
+/// The name of detail row `k` (a function: `tr` cannot run in a `const`).
+fn detail_row(k: usize) -> &'static str {
+    match k {
+        0 => tr("IP address"),
+        1 => tr("Gateway"),
+        2 => tr("DNS servers"),
+        _ => tr("MAC address"),
+    }
+}
 
 /// A form row: title, field, a note beside it; the field's error message below.
 fn field_row(
@@ -115,8 +127,8 @@ fn field_row(
 pub fn build(b: &mut Builder<'_, Msg>, ids: &mut NetIds) -> WidgetId {
     page(
         b,
-        "Network",
-        "The wired network connection (IPv4). Changes apply when you press Apply.",
+        tr("Network"),
+        tr("The wired network connection (IPv4). Changes apply when you press Apply."),
         |b| {
             b.card().spacing(12).children(|b| {
                 b.row()
@@ -130,16 +142,16 @@ pub fn build(b: &mut Builder<'_, Msg>, ids: &mut NetIds) -> WidgetId {
                             .on_event(|e| Msg::Net(NetMsg::Glyph(e)))
                             .bind(&mut ids.glyph);
                         b.column().spacing(2).fill().children(|b| {
-                            b.heading("Network").bind(&mut ids.title);
+                            b.heading(tr("Network")).bind(&mut ids.title);
                             b.caption("").wrap().bind(&mut ids.caption);
                         });
                         b.label("").dim().bind(&mut ids.method);
                     });
                 ids.details = b.column().spacing(0).children(|b| {
                     b.separator();
-                    for (k, name) in DETAIL_ROWS.iter().enumerate() {
+                    for k in 0..DETAIL_ROWS {
                         b.row().spacing(16).min_height(26).children(|b| {
-                            b.label(name).dim().width(120);
+                            b.label(detail_row(k)).dim().width(120);
                             b.label("").fill().bind(&mut ids.values[k]);
                         });
                     }
@@ -147,22 +159,22 @@ pub fn build(b: &mut Builder<'_, Msg>, ids: &mut NetIds) -> WidgetId {
                 });
             });
             ids.config = b.card().spacing(10).children(|b| {
-                b.heading("Configuration");
-                b.segmented(&["Automatic (DHCP)", "Manual"], 0)
+                b.heading(tr("Configuration"));
+                b.segmented(&[tr("Automatic (DHCP)"), tr("Manual")], 0)
                     .on_select(|i| Msg::Net(NetMsg::Mode(i)))
                     .bind(&mut ids.mode);
                 b.caption(
-                    "The network's DHCP server assigns the address, the gateway and the DNS server.",
+                    tr("The network's DHCP server assigns the address, the gateway and the DNS server."),
                 )
                 .wrap()
                 .bind(&mut ids.auto_hint);
                 ids.manual = b.column().spacing(2).visible(false).children(|b| {
                     let [fa, fp, fg, fd] = &mut ids.fields;
                     let [ea, ep, eg, ed] = &mut ids.errors;
-                    field_row(b, "IP address", "192.168.1.20", 200, fa, ea, None);
-                    field_row(b, "Prefix length", "24", 64, fp, ep, Some(&mut ids.netmask));
-                    field_row(b, "Gateway", "Optional", 200, fg, eg, None);
-                    field_row(b, "DNS server", "Optional", 200, fd, ed, None);
+                    field_row(b, tr("IP address"), "192.168.1.20", 200, fa, ea, None);
+                    field_row(b, tr("Prefix length"), "24", 64, fp, ep, Some(&mut ids.netmask));
+                    field_row(b, tr("Gateway"), tr("Optional"), 200, fg, eg, None);
+                    field_row(b, tr("DNS server"), tr("Optional"), 200, fd, ed, None);
                 });
                 b.separator();
                 b.row()
@@ -170,10 +182,10 @@ pub fn build(b: &mut Builder<'_, Msg>, ids: &mut NetIds) -> WidgetId {
                     .min_height(40)
                     .align_items(Align::Center)
                     .children(|b| {
-                        b.caption("Saved in /data/etc/net.conf and used again at every start.")
+                        b.caption(tr("Saved in /data/etc/net.conf and used again at every start."))
                             .wrap()
                             .fill();
-                        b.button("Apply")
+                        b.button(tr("Apply"))
                             .primary()
                             .enabled(false)
                             .on_click(Msg::Net(NetMsg::Apply))
@@ -348,7 +360,7 @@ impl NetPage {
             match (i.present && !i.disabled, i.dhcp.is_some()) {
                 (false, _) => "",
                 (true, true) => "DHCP",
-                (true, false) if i.addr.is_some() => "Manual",
+                (true, false) if i.addr.is_some() => tr("Manual"),
                 (true, false) => "",
             },
         );
@@ -397,7 +409,7 @@ impl NetPage {
     fn note(&self) -> &'static str {
         let Some(i) = &self.iface else { return "" };
         if self.resource.is_none() && i.present && !i.disabled {
-            "Changing the network needs permission: open Settings from the launcher."
+            tr("Changing the network needs permission: open Settings from the launcher.")
         } else {
             ""
         }
@@ -407,11 +419,7 @@ impl NetPage {
         let r = &i.raw;
         ui.set_text(
             self.ids.traffic,
-            &format!(
-                "Received {} \u{b7} sent {}",
-                bytes_text(r.rx_bytes),
-                bytes_text(r.tx_bytes)
-            ),
+            &tr_fmt("Received {0} \u{b7} sent {1}", &[bytes_text(r.rx_bytes).as_str(), bytes_text(r.tx_bytes).as_str()]),
         );
     }
 
@@ -476,7 +484,10 @@ impl NetPage {
         ui.set_text(
             self.ids.netmask,
             &prefix.map_or(String::new(), |p| {
-                format!("Netmask {}", conf::fmt_ip(conf::netmask(p)))
+                {
+                    let mask = format!("{}", conf::fmt_ip(conf::netmask(p)));
+                    tr_fmt("Netmask {0}", &[mask.as_str()])
+                }
             }),
         );
         for k in 0..FIELDS {
@@ -535,25 +546,24 @@ impl NetPage {
         let (text, failed) = match net::apply_conf(res, &c) {
             Err(e) => {
                 println!("settings: network {} failed: {:?}", what, e);
-                (format!("Could not apply it: {}.", net::error_text(e)), true)
+                (tr_fmt("Could not apply it: {0}.", &[net::error_text(e)]), true)
             }
             Ok(()) => match net::save_conf(&c) {
                 Ok(()) => {
                     println!("settings: network {} applied and saved", what);
                     (
-                        String::from("Applied, and saved for the next start."),
+                        String::from(tr("Applied, and saved for the next start.")),
                         false,
                     )
                 }
                 Err(e) => {
                     println!("settings: network {} applied, not saved: {:?}", what, e);
                     let why = if e == Error::NOT_FOUND {
-                        "there is no /data disk"
+                        tr("there is no /data disk")
                     } else {
-                        "/data cannot be written"
+                        tr("/data cannot be written")
                     };
-                    let t =
-                        format!("Applied until the next restart: it could not be saved ({why}).");
+                    let t = tr_fmt("Applied until the next restart: it could not be saved ({0}).", &[why]);
                     (t, true)
                 }
             },
@@ -592,62 +602,50 @@ fn describe(c: &conf::NetConf) -> String {
 fn status_text(i: &Interface) -> (&'static str, String) {
     if i.disabled {
         return (
-            "Networking is off",
-            String::from(
-                "Started with net=off: only this computer itself (127.0.0.1) can be reached.",
-            ),
+            tr("Networking is off"),
+            String::from(tr("Started with net=off: only this computer itself (127.0.0.1) can be reached.")),
         );
     }
     if !i.present {
         return (
-            "No network adapter",
-            String::from(
-                "This computer has no network card. Start it with one (cargo xtask run adds one unless --no-net) to connect.",
-            ),
+            tr("No network adapter"),
+            String::from(tr("This computer has no network card. Start it with one (cargo xtask run adds one unless --no-net) to connect.")),
         );
     }
     if !i.link_up {
         return (
-            "Disconnected",
-            String::from(
-                "The network link is down: the cable is unplugged or the link was turned off.",
-            ),
+            tr("Disconnected"),
+            String::from(tr("The network link is down: the cable is unplugged or the link was turned off.")),
         );
     }
     match (i.addr, i.dhcp) {
         (Some(_), Some(_)) if i.lease_secs > 0 => (
-            "Connected",
-            format!(
-                "Wired \u{b7} address assigned by DHCP ({} lease)",
-                lease_text(i.lease_secs)
-            ),
+            tr("Connected"),
+            tr_fmt("Wired \u{b7} address assigned by DHCP ({0} lease)", &[lease_text(i.lease_secs).as_str()]),
         ),
         (Some(_), Some(_)) => (
-            "Connected",
-            String::from("Wired \u{b7} address assigned by DHCP"),
+            tr("Connected"),
+            String::from(tr("Wired \u{b7} address assigned by DHCP")),
         ),
-        (Some(_), None) => ("Connected", String::from("Wired \u{b7} manual address")),
+        (Some(_), None) => (tr("Connected"), String::from(tr("Wired \u{b7} manual address"))),
         (None, Some(_)) => (
-            "Connecting\u{2026}",
-            String::from("Asking the network for an address (DHCP)\u{2026}"),
+            tr("Connecting\u{2026}"),
+            String::from(tr("Asking the network for an address (DHCP)\u{2026}")),
         ),
         (None, None) => (
-            "No address",
-            String::from("Choose Automatic, or enter an address below."),
+            tr("No address"),
+            String::from(tr("Choose Automatic, or enter an address below.")),
         ),
     }
 }
 
 /// Values of [`DETAIL_ROWS`].
 fn detail_values(i: &Interface) -> [String; 4] {
-    let none = || String::from("None");
+    let none = || String::from(tr("None"));
     let addr = i.addr.map_or_else(none, |(a, p)| {
-        format!(
-            "{} / {}  (netmask {})",
-            ip(a),
-            p,
-            conf::fmt_ip(conf::netmask(p))
-        )
+        let (ia, pp) = (ip(a), format!("{p}"));
+        let nm = format!("{}", conf::fmt_ip(conf::netmask(p)));
+        tr_fmt("{0} / {1}  (netmask {2})", &[ia.as_str(), pp.as_str(), nm.as_str()])
     });
     let gw = i.gateway.map_or_else(none, ip);
     let dns = if i.dns.is_empty() {
@@ -664,6 +662,14 @@ fn lease_text(s: u32) -> String {
         0..=119 => format!("{s} s"),
         120..=7199 => format!("{} min", s / 60),
         7200..=172_799 => format!("{} h", s / 3600),
-        _ => format!("{} day", s / 86_400),
+        _ => {
+            let n = s / 86_400;
+            let days = format!("{n}");
+            if n == 1 {
+                tr_fmt("{0} day", &[days.as_str()])
+            } else {
+                tr_fmt("{0} days", &[days.as_str()])
+            }
+        }
     }
 }
