@@ -54,7 +54,6 @@ const DATE_TIME: usize = 5;
 const STORAGE: usize = 6;
 
 /// The translated name of sidebar section `i` (`SECTIONS` is a constant, so it cannot call `tr`).
-#[allow(dead_code)] // used by the sidebar in the next step (I3a-4)
 pub fn section_title(i: usize) -> &'static str {
     match i {
         0 => tr("Appearance"),

@@ -103,7 +103,10 @@ pub fn build(ui: &mut Ui<Msg>, s: &Settings) -> Ids {
     let mut ids = Ids::default();
     let items = SECTIONS
         .iter()
-        .map(|(name, icon)| ListItem::new(name).icon(*icon, Tone::Accent))
+        .enumerate()
+        .map(|(i, (_, icon))| {
+            ListItem::new(&crate::section_title(i)).icon(*icon, Tone::Accent)
+        })
         .collect();
     ui.build(|b| {
         b.row()
@@ -399,7 +402,7 @@ fn storage(b: &mut Builder<'_, Msg>, ids: &mut Ids) -> WidgetId {
                         b.icon(Icon::Folder, 32).tone(Tone::Accent);
                         b.column().spacing(2).fill().children(|b| {
                             b.heading(tr("Data volume"));
-                            b.caption("Mounted at /data \u{b7} vibe-fs, copy-on-write");
+                            b.caption(tr("Mounted at /data \u{b7} vibe-fs, copy-on-write"));
                         });
                         b.label(tr("Writable")).dim().bind(&mut ids.disk_state);
                     });
@@ -428,10 +431,8 @@ fn storage(b: &mut Builder<'_, Msg>, ids: &mut Ids) -> WidgetId {
                             b.caption(tr("There is no /data volume on this machine."));
                         });
                     });
-                b.label(
-                    "Settings still apply right away, but they last only until the next reboot. \
-                 Start the machine with a disk (cargo xtask run attaches one) to keep them.",
-                )
+                b.label(tr("Settings still apply right away, but they last only until the next reboot. \
+                 Start the machine with a disk (cargo xtask run attaches one) to keep them."))
                 .wrap();
             });
             b.row().children(|b| {
@@ -461,21 +462,18 @@ fn about(b: &mut Builder<'_, Msg>) -> WidgetId {
                         b.icon(Icon::Info, 44).tone(Tone::Accent);
                         b.column().spacing(2).fill().children(|b| {
                             b.title("vibeOS");
-                            b.caption(&format!(
-                                "Version {} \u{b7} arm64 \u{b7} QEMU virt",
-                                env!("CARGO_PKG_VERSION")
-                            ));
+                            b.caption(&vibe_i18n::tr_fmt("Version {0} \u{b7} arm64 \u{b7} QEMU virt", &[env!("CARGO_PKG_VERSION")]));
                         });
                     });
                 b.separator();
                 for (k, v) in [
                     (
                         tr("Processor"),
-                        format!(
-                            "{} \u{d7} arm64 CPU{}",
-                            cpus,
-                            if cpus == 1 { "" } else { "s" }
-                        ),
+                        if cpus == 1 {
+                            vibe_i18n::tr_fmt("{0} \u{d7} arm64 CPU", &[&format!("{}", cpus)])
+                        } else {
+                            vibe_i18n::tr_fmt("{0} \u{d7} arm64 CPUs", &[&format!("{}", cpus)])
+                        },
                     ),
                     (tr("Memory"), format!("{} MiB", mem)),
                 ] {
@@ -487,7 +485,7 @@ fn about(b: &mut Builder<'_, Msg>) -> WidgetId {
             });
             b.row().children(|b| {
                 b.spacer();
-                b.button("More about this system\u{2026}")
+                b.button(tr("More about this system\u{2026}"))
                     .icon(Icon::Info)
                     .on_click(Msg::OpenAbout);
             });
