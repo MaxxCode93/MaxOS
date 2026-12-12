@@ -10,7 +10,7 @@ use vibe_rt::time::DateTime;
 /// database: daylight-saving time is not applied.
 pub const ZONES: [(i32, &str); 12] = [
     (-480, "Los Angeles"),
-    (-300, "New York"),
+    (-300, "Havana, New York"),
     (-180, "S\u{e3}o Paulo"),
     (0, "London, UTC"),
     (60, "Paris, Berlin"),
@@ -41,7 +41,7 @@ pub fn offset_text(minutes: i32) -> String {
 fn zone_name(name: &'static str) -> &'static str {
     match name {
         "Los Angeles" => tr("Los Angeles"),
-        "New York" => tr("New York"),
+        "Havana, New York" => tr("Havana, New York"),
         "London, UTC" => tr("London, UTC"),
         "Paris, Berlin" => tr("Paris, Berlin"),
         "Athens, Cairo" => tr("Athens, Cairo"),
