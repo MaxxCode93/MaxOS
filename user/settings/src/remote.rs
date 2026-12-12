@@ -809,22 +809,18 @@ impl RemotePage {
             // Back to "on" until confirmed.
             ui.set_checked(self.ids.switch, true);
             self.pending = Some(Pending::Off);
-            let text = format!(
-                "{} open: turning Remote Login off closes {}. Programs started from {} keep running.",
-                sessions_text(conns),
-                if conns == 1 {
-                    "that SSH connection"
-                } else {
-                    "those SSH connections"
-                },
-                if conns == 1 { "it" } else { "them" }
-            );
+            let text = if conns == 1 {
+                String::from(tr("1 remote session is open: turning Remote Login off closes that SSH connection. Programs started from it keep running."))
+            } else {
+                let n = format!("{conns}");
+                tr_fmt("{0} remote sessions are open: turning Remote Login off closes those SSH connections. Programs started from them keep running.", &[n.as_str()])
+            };
             dialogs.message(
                 ui,
-                MessageBox::new("Turn off Remote Login?", &text)
+                MessageBox::new(tr("Turn off Remote Login?"), &text)
                     .icon(Icon::Warning)
-                    .destructive("Turn Off")
-                    .cancel("Cancel"),
+                    .destructive(tr("Turn Off"))
+                    .cancel(tr("Cancel")),
                 |a| msg(RemoteMsg::ToggleAnswer(a)),
             );
             return;
@@ -1199,14 +1195,6 @@ impl RemotePage {
         }
         self.read_keys();
         self.show_keys(ui);
-    }
-}
-
-fn sessions_text(n: u16) -> String {
-    if n == 1 {
-        String::from("1 remote session is")
-    } else {
-        format!("{n} remote sessions are")
     }
 }
 
