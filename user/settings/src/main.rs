@@ -105,11 +105,6 @@ struct SettingsApp {
 impl SettingsApp {
     fn new(ui: &mut Ui<Msg>, cx: &Context<Msg>) -> SettingsApp {
         let fonts = vibe_app::fonts().ok();
-        // Texts are translated while the widgets are built, so the language must be known first.
-        // (Stop-gap: `vibe_app::run` will set it for every app.)
-        if let Some(s) = cx.settings() {
-            vibe_i18n::set(vibe_i18n::Lang::from_code(&s.language).unwrap_or_default());
-        }
         let (light, dark) = match fonts {
             Some(f) => (Theme::light(f).colors, Theme::dark(f).colors),
             None => (ui.theme().colors, ui.theme().colors),

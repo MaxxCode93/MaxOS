@@ -165,6 +165,11 @@ where
     // The UI scale must be known before the window is created (its size is logical).
     let _ = conn.fetch_settings()?;
     let k = conn.scale;
+    // Apps translate their texts while they build their widgets, so the interface language
+    // (a desktop setting) is fixed once here, before `build`.
+    if let Some(s) = &conn.settings {
+        vibe_i18n::set(vibe_i18n::Lang::from_code(&s.language).unwrap_or_default());
+    }
     let win = conn.create_window(&physical(opts, k))?;
     let cx = Context::new(conn.dark, conn.screen, start_ms);
     {
