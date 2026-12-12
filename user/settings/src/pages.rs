@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 
 use vibe_app::{Resolution, Settings};
 use vibe_rt::sysinfo;
+use vibe_i18n::tr;
 use vibe_ui::*;
 
 use crate::clock;
@@ -122,7 +123,7 @@ pub fn build(ui: &mut Ui<Msg>, s: &Settings) -> Ids {
                             .align_items(Align::Center)
                             .children(|b| {
                                 b.icon(Icon::Settings, 22).tone(Tone::Accent);
-                                b.heading("Settings");
+                                b.heading(tr("Settings"));
                             });
                         b.list(VecModel { items })
                             .transparent()
@@ -157,14 +158,14 @@ pub fn build(ui: &mut Ui<Msg>, s: &Settings) -> Ids {
 fn appearance(b: &mut Builder<'_, Msg>, ids: &mut Ids, s: &Settings) -> WidgetId {
     page(
         b,
-        "Appearance",
-        "How the desktop and every app look. Changes apply at once.",
+        tr("Appearance"),
+        tr("How the desktop and every app look. Changes apply at once."),
         |b| {
             b.card().spacing(12).children(|b| {
-                b.heading("Theme");
+                b.heading(tr("Theme"));
                 b.row().spacing(18).children(|b| {
                     for (k, (name, dark)) in
-                        [("Light", false), ("Dark", true)].into_iter().enumerate()
+                        [(tr("Light"), false), (tr("Dark"), true)].into_iter().enumerate()
                     {
                         // Tiles share the width (up to 220 px each) at a fixed height.
                         b.column()
@@ -193,11 +194,11 @@ fn appearance(b: &mut Builder<'_, Msg>, ids: &mut Ids, s: &Settings) -> WidgetId
                     .bind(&mut ids.theme_caption);
             });
             b.card().children(|b| {
-                b.heading("Motion");
+                b.heading(tr("Motion"));
                 setting_row(
                     b,
-                    "Reduce motion",
-                    "Windows, menus and the launcher appear without animating.",
+                    tr("Reduce motion"),
+                    tr("Windows, menus and the launcher appear without animating."),
                     |b| {
                         b.switch(s.reduce_motion)
                             .on_toggle(Msg::Motion)
@@ -217,15 +218,15 @@ fn display(b: &mut Builder<'_, Msg>, ids: &mut Ids, s: &Settings) -> WidgetId {
     let current = SCALES.iter().position(|&p| p == s.scale).unwrap_or(0);
     page(
         b,
-        "Display",
-        "Screen resolution and the size of everything on it. Changes apply at once.",
+        tr("Display"),
+        tr("Screen resolution and the size of everything on it. Changes apply at once."),
         |b| {
             b.card().children(|b| {
-                b.heading("Resolution");
+                b.heading(tr("Resolution"));
                 setting_row(
                     b,
-                    "Screen resolution",
-                    "More pixels: sharper text at a larger scale, or more room at 100 %.",
+                    tr("Screen resolution"),
+                    tr("More pixels: sharper text at a larger scale, or more room at 100 %."),
                     |b| {
                         b.dropdown(&refs, 0)
                             .width(190)
@@ -241,8 +242,8 @@ fn display(b: &mut Builder<'_, Msg>, ids: &mut Ids, s: &Settings) -> WidgetId {
                     .bind(&mut ids.display_error);
             });
             b.card().spacing(10).children(|b| {
-                b.heading("Scale");
-                b.caption("Makes text, controls and windows larger without blurring them.")
+                b.heading(tr("Scale"));
+                b.caption(tr("Makes text, controls and windows larger without blurring them."))
                     .wrap();
                 b.segmented(&scale_refs, current)
                     .on_select(Msg::Scale)
@@ -260,20 +261,20 @@ fn display(b: &mut Builder<'_, Msg>, ids: &mut Ids, s: &Settings) -> WidgetId {
 fn keyboard(b: &mut Builder<'_, Msg>, ids: &mut Ids) -> WidgetId {
     page(
         b,
-        "Keyboard",
-        "The layout applies to every app from the next key you press.",
+        tr("Keyboard"),
+        tr("The layout applies to every app from the next key you press."),
         |b| {
             b.card().spacing(10).children(|b| {
-                b.heading("Language");
+                b.heading(tr("Language"));
                 let names = vibe_i18n::Lang::ALL.map(|l| l.native_name());
                 b.radio(&names, Some(0))
                     .on_select(Msg::Language)
                     .bind(&mut ids.language);
-                b.caption("Choose the language of the interface. Translations are added app by app; texts that are not translated yet stay in English.")
+                b.caption(tr("Choose the language of the interface. Translations are added app by app; texts that are not translated yet stay in English."))
                     .wrap();
             });
             b.card().spacing(10).children(|b| {
-                b.heading("Layout");
+                b.heading(tr("Layout"));
                 b.radio(
                     &[
                         "English (US) \u{2014} QWERTY",
@@ -288,13 +289,13 @@ fn keyboard(b: &mut Builder<'_, Msg>, ids: &mut Ids) -> WidgetId {
                     .bind(&mut ids.layout_hint);
             });
             b.card().spacing(10).children(|b| {
-                b.heading("Try it");
+                b.heading(tr("Try it"));
                 b.text_field("")
-                    .placeholder("Type here to test the layout")
+                    .placeholder(tr("Type here to test the layout"))
                     .on_change(Msg::Typed)
                     .bind(&mut ids.test_field);
                 b.caption(
-                    "Tip: the layout chip on the panel, next to the clock, switches layouts too.",
+                    tr("Tip: the layout chip on the panel, next to the clock, switches layouts too."),
                 )
                 .wrap();
             });
@@ -307,8 +308,8 @@ fn date_time(b: &mut Builder<'_, Msg>, ids: &mut Ids, s: &Settings) -> WidgetId 
     let refs: Vec<&str> = items.iter().map(String::as_str).collect();
     page(
         b,
-        "Date & time",
-        "The panel clock and every app use this time zone.",
+        tr("Date & time"),
+        tr("The panel clock and every app use this time zone."),
         |b| {
             b.card().spacing(4).children(|b| {
                 b.row()
@@ -327,11 +328,11 @@ fn date_time(b: &mut Builder<'_, Msg>, ids: &mut Ids, s: &Settings) -> WidgetId 
                     });
             });
             b.card().children(|b| {
-                b.heading("Time zone");
+                b.heading(tr("Time zone"));
                 setting_row(
                     b,
-                    "Region",
-                    "Fixed offsets: daylight saving time is not applied.",
+                    tr("Region"),
+                    tr("Fixed offsets: daylight saving time is not applied."),
                     |b| {
                         b.dropdown(&refs, clock::zone_index(s.tz_minutes))
                             .width(230)
@@ -347,8 +348,8 @@ fn date_time(b: &mut Builder<'_, Msg>, ids: &mut Ids, s: &Settings) -> WidgetId 
                     .children(|b| {
                         b.row().spacing(12).children(|b| {
                             b.column().spacing(2).fill().children(|b| {
-                                b.label("Offset from UTC");
-                                b.caption("Drag, or use the arrow keys: 15-minute steps.")
+                                b.label(tr("Offset from UTC"));
+                                b.caption(tr("Drag, or use the arrow keys: 15-minute steps."))
                                     .wrap();
                             });
                             b.label(&clock::offset_text(s.tz_minutes))
@@ -368,11 +369,11 @@ fn date_time(b: &mut Builder<'_, Msg>, ids: &mut Ids, s: &Settings) -> WidgetId 
                     });
             });
             b.card().children(|b| {
-                b.heading("Clock");
+                b.heading(tr("Clock"));
                 setting_row(
                     b,
                     "24-hour time",
-                    "Off: 12-hour time with AM and PM.",
+                    tr("Off: 12-hour time with AM and PM."),
                     |b| {
                         b.switch(s.clock_24h)
                             .on_toggle(Msg::Clock24)
@@ -387,8 +388,8 @@ fn date_time(b: &mut Builder<'_, Msg>, ids: &mut Ids, s: &Settings) -> WidgetId 
 fn storage(b: &mut Builder<'_, Msg>, ids: &mut Ids) -> WidgetId {
     page(
         b,
-        "Storage",
-        "The persistent data volume, where your files and settings live.",
+        tr("Storage"),
+        tr("The persistent data volume, where your files and settings live."),
         |b| {
             ids.disk_box = b.card().spacing(10).children(|b| {
                 b.row()
@@ -397,7 +398,7 @@ fn storage(b: &mut Builder<'_, Msg>, ids: &mut Ids) -> WidgetId {
                     .children(|b| {
                         b.icon(Icon::Folder, 32).tone(Tone::Accent);
                         b.column().spacing(2).fill().children(|b| {
-                            b.heading("Data volume");
+                            b.heading(tr("Data volume"));
                             b.caption("Mounted at /data \u{b7} vibe-fs, copy-on-write");
                         });
                         b.label("Writable").dim().bind(&mut ids.disk_state);
@@ -409,7 +410,7 @@ fn storage(b: &mut Builder<'_, Msg>, ids: &mut Ids) -> WidgetId {
                 });
                 ids.ro_box = b.row().spacing(10).visible(false).children(|b| {
                     b.icon(Icon::Warning, 18).tone(Tone::Warning);
-                    b.label("The volume is read-only: changes apply now but are lost at reboot.")
+                    b.label(tr("The volume is read-only: changes apply now but are lost at reboot."))
                         .wrap()
                         .fill();
                 });
@@ -423,8 +424,8 @@ fn storage(b: &mut Builder<'_, Msg>, ids: &mut Ids) -> WidgetId {
                     .children(|b| {
                         b.icon(Icon::Warning, 32).tone(Tone::Warning);
                         b.column().spacing(2).fill().children(|b| {
-                            b.heading("No disk attached");
-                            b.caption("There is no /data volume on this machine.");
+                            b.heading(tr("No disk attached"));
+                            b.caption(tr("There is no /data volume on this machine."));
                         });
                     });
                 b.label(
@@ -435,7 +436,7 @@ fn storage(b: &mut Builder<'_, Msg>, ids: &mut Ids) -> WidgetId {
             });
             b.row().children(|b| {
                 b.spacer();
-                b.button("Refresh")
+                b.button(tr("Refresh"))
                     .icon(Icon::Refresh)
                     .on_click(Msg::Refresh);
             });
@@ -449,8 +450,8 @@ fn about(b: &mut Builder<'_, Msg>) -> WidgetId {
     let mem = si.map_or(0, |s| s.total_ram / (1024 * 1024));
     page(
         b,
-        "About",
-        "This computer and the system running on it.",
+        tr("About"),
+        tr("This computer and the system running on it."),
         |b| {
             b.card().spacing(12).children(|b| {
                 b.row()
@@ -469,14 +470,14 @@ fn about(b: &mut Builder<'_, Msg>) -> WidgetId {
                 b.separator();
                 for (k, v) in [
                     (
-                        "Processor",
+                        tr("Processor"),
                         format!(
                             "{} \u{d7} arm64 CPU{}",
                             cpus,
                             if cpus == 1 { "" } else { "s" }
                         ),
                     ),
-                    ("Memory", format!("{} MiB", mem)),
+                    (tr("Memory"), format!("{} MiB", mem)),
                 ] {
                     b.row().spacing(16).min_height(28).children(|b| {
                         b.label(k).dim().width(110);

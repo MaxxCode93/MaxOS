@@ -1,10 +1,52 @@
 //! Spanish catalogue. Sorted by key in **byte order** and without duplicates (a test checks
 //! both); the value keeps exactly the `{N}` holes of its key. Native names (`Français`) and
-//! technical names are not translated.
+//! technical names are not translated. `tests/sources.rs` checks it against the `tr("…")` calls
+//! of the migrated sources (nothing missing, nothing unused).
 
 /// `(English key, Spanish text)`.
 pub static ES: &[(&str, &str)] = &[
+    ("About", "Acerca de"),
+    ("Appearance", "Apariencia"),
+    ("Choose the language of the interface. Translations are added app by app; texts that are not translated yet stay in English.", "Elige el idioma de la interfaz. Las traducciones se añaden app por app; los textos que aún no están traducidos siguen en inglés."),
+    ("Clock", "Reloj"),
+    ("Dark", "Oscuro"),
+    ("Data volume", "Volumen de datos"),
+    ("Date & time", "Fecha y hora"),
+    ("Display", "Pantalla"),
+    ("Drag, or use the arrow keys: 15-minute steps.", "Arrastra, o usa las teclas de flecha: pasos de 15 minutos."),
+    ("Fixed offsets: daylight saving time is not applied.", "Desfases fijos: no se aplica el horario de verano."),
+    ("How the desktop and every app look. Changes apply at once.", "Cómo se ven el escritorio y todas las apps. Los cambios se aplican al instante."),
+    ("Keyboard", "Teclado"),
+    ("Language", "Idioma"),
     ("Layout", "Distribución de teclado"),
+    ("Light", "Claro"),
+    ("Makes text, controls and windows larger without blurring them.", "Hace más grandes el texto, los controles y las ventanas sin desenfocarlos."),
+    ("Memory", "Memoria"),
+    ("More pixels: sharper text at a larger scale, or more room at 100 %.", "Más píxeles: texto más nítido con una escala mayor, o más espacio al 100 %."),
+    ("Motion", "Movimiento"),
+    ("No disk attached", "Ningún disco conectado"),
+    ("Off: 12-hour time with AM and PM.", "Desactivado: hora de 12 horas con AM y PM."),
+    ("Offset from UTC", "Desfase respecto a UTC"),
+    ("Processor", "Procesador"),
+    ("Reduce motion", "Reducir movimiento"),
+    ("Refresh", "Actualizar"),
+    ("Region", "Región"),
+    ("Resolution", "Resolución"),
+    ("Scale", "Escala"),
+    ("Screen resolution", "Resolución de pantalla"),
+    ("Screen resolution and the size of everything on it. Changes apply at once.", "Resolución de la pantalla y tamaño de todo lo que se ve en ella. Los cambios se aplican al instante."),
+    ("Settings", "Ajustes"),
+    ("Storage", "Almacenamiento"),
+    ("The layout applies to every app from the next key you press.", "La distribución se aplica a todas las apps desde la siguiente tecla que pulses."),
+    ("The panel clock and every app use this time zone.", "El reloj del panel y todas las apps usan esta zona horaria."),
+    ("The persistent data volume, where your files and settings live.", "El volumen de datos persistente, donde viven tus archivos y ajustes."),
+    ("The volume is read-only: changes apply now but are lost at reboot.", "El volumen es de solo lectura: los cambios se aplican ahora pero se pierden al reiniciar."),
+    ("Theme", "Tema"),
+    ("There is no /data volume on this machine.", "Este equipo no tiene volumen /data."),
+    ("This computer and the system running on it.", "Este equipo y el sistema que se ejecuta en él."),
+    ("Time zone", "Zona horaria"),
+    ("Tip: the layout chip on the panel, next to the clock, switches layouts too.", "Consejo: el indicador de distribución del panel, junto al reloj, también cambia la distribución."),
     ("Try it", "Pruébalo"),
     ("Type here to test the layout", "Escribe aquí para probar la distribución"),
+    ("Windows, menus and the launcher appear without animating.", "Las ventanas, los menús y el lanzador aparecen sin animación."),
 ];
