@@ -235,8 +235,16 @@ impl SettingsApp {
         let first = !self.known;
         self.known = true;
         let old = core::mem::replace(&mut self.settings, s);
+        // Another language: every text is rebuilt now (open windows follow at once).
+        let rebuilt = !first && old.language != self.settings.language;
+        if rebuilt {
+            if let Some(l) = vibe_i18n::Lang::from_code(&self.settings.language) {
+                vibe_i18n::set(l);
+            }
+            self.rebuild_language(ui);
+        }
         let s = &self.settings;
-        if first || old.dark != s.dark {
+        if first || rebuilt || old.dark != s.dark {
             ui.set_text(self.ids.theme_caption, theme_caption(s.dark));
         }
         ui.set_checked(self.ids.motion, s.reduce_motion);
@@ -263,6 +271,26 @@ impl SettingsApp {
                 ui.set_text(self.ids.date, &clock::date_text(&t));
             }
         }
+    }
+
+    /// Rebuilds the whole window after a language change. `NetPage` and `RemotePage` are
+    /// kept (they hold start-up handles that can be taken only once and their watches):
+    /// they only get the new widget ids and repaint, without connecting again.
+    fn rebuild_language(&mut self, ui: &mut Ui<Msg>) {
+        let root = ui.root();
+        ui.rebuild(root, |_| {});
+        let mut ids = pages::build(ui, &self.settings);
+        self.net.ids = core::mem::take(&mut ids.net);
+        self.remote.ids = core::mem::take(&mut ids.remote);
+        self.ids = ids;
+        // The dropdown and tiles are new widgets: refill them from the settings.
+        self.modes.clear();
+        self.hover = [false; 2];
+        self.focus = [false; 2];
+        self.net.init(ui);
+        self.remote.refresh(ui);
+        ui.set_selected(self.ids.sidebar, Some(self.section));
+        self.show_section(ui);
     }
 
     fn set(&mut self, s: Setting) {
