@@ -241,7 +241,7 @@ fn shell_switches_are_user_changes() {
         }
     }
     assert!(chip.is_some(), "layout chip not found");
-    assert_eq!(changed(&mut r), vec![Setting::Layout("us".into())]);
+    assert_eq!(changed(&mut r), vec![Setting::Layout("latam".into()), Setting::Layout("us".into())]);
 }
 
 #[test]
