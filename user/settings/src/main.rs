@@ -61,6 +61,7 @@ pub enum Msg {
     Tile(bool, CanvasEvent),
     Motion(bool),
     Layout(usize),
+    Language(usize),
     Typed,
     Zone(usize),
     Offset(f32),
@@ -226,6 +227,8 @@ impl SettingsApp {
         ui.set_checked(self.ids.motion, s.reduce_motion);
         ui.set_selected(self.ids.layout, Some(if s.layout == "fr" { 1 } else { 0 }));
         ui.set_text(self.ids.layout_hint, layout_hint(&s.layout));
+        let li = vibe_i18n::Lang::ALL.iter().position(|l| l.code() == s.language.as_str()).unwrap_or(0);
+        ui.set_selected(self.ids.language, Some(li));
         ui.set_selected(self.ids.zone, Some(clock::zone_index(s.tz_minutes)));
         ui.set_value(self.ids.offset, s.tz_minutes as f32);
         ui.set_text(self.ids.offset_value, &clock::offset_text(s.tz_minutes));
@@ -472,6 +475,11 @@ impl App for SettingsApp {
             } else {
                 "us"
             }))),
+            Msg::Language(i) => {
+                if let Some(l) = vibe_i18n::Lang::ALL.get(i) {
+                    self.set(Setting::Language(String::from(l.code())));
+                }
+            }
             // Logged so automated checks can see which layout produced the text.
             Msg::Typed => {
                 vibe_rt::println!("settings: test field {:?}", ui.text(self.ids.test_field))

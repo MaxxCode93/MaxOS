@@ -221,6 +221,7 @@ dependencies = [
  "vibe-app",
  "vibe-crypto",
  "vibe-gfx",
+ "vibe-i18n",
  "vibe-proto",
  "vibe-rt",
  "vibe-ssh",

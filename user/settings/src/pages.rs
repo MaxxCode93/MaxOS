@@ -21,6 +21,7 @@ pub struct Ids {
     pub motion: WidgetId,
     pub layout: WidgetId,
     pub layout_hint: WidgetId,
+    pub language: WidgetId,
     pub test_field: WidgetId,
     pub time: WidgetId,
     pub date: WidgetId,
@@ -262,6 +263,15 @@ fn keyboard(b: &mut Builder<'_, Msg>, ids: &mut Ids) -> WidgetId {
         "Keyboard",
         "The layout applies to every app from the next key you press.",
         |b| {
+            b.card().spacing(10).children(|b| {
+                b.heading("Language");
+                let names = vibe_i18n::Lang::ALL.map(|l| l.native_name());
+                b.radio(&names, Some(0))
+                    .on_select(Msg::Language)
+                    .bind(&mut ids.language);
+                b.caption("Choose the language of the interface. Translations are added app by app; texts that are not translated yet stay in English.")
+                    .wrap();
+            });
             b.card().spacing(10).children(|b| {
                 b.heading("Layout");
                 b.radio(
