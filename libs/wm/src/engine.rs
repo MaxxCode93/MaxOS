@@ -532,6 +532,11 @@ impl Engine {
         }
         self.language = l;
         vibe_i18n::set(l);
+        self.panel.dirty = true;
+        self.launcher.dirty = true;
+        self.menu.dirty = true;
+        self.switcher.dirty = true;
+        self.damage_all();
         self.broadcast_settings();
     }
 
