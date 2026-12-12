@@ -25,6 +25,7 @@ mod remote;
 
 use alloc::format;
 use alloc::string::String;
+use vibe_i18n::{tr, tr_fmt};
 
 use vibe_app::dialogs::{DialogMsg, Dialogs};
 use vibe_app::{Context, Resolution, Setting, Settings, WindowOptions};
@@ -51,6 +52,21 @@ const NETWORK: usize = 2;
 const REMOTE: usize = 3;
 const DATE_TIME: usize = 5;
 const STORAGE: usize = 6;
+
+/// The translated name of sidebar section `i` (`SECTIONS` is a constant, so it cannot call `tr`).
+#[allow(dead_code)] // used by the sidebar in the next step (I3a-4)
+pub fn section_title(i: usize) -> &'static str {
+    match i {
+        0 => tr("Appearance"),
+        1 => tr("Display"),
+        2 => tr("Network"),
+        3 => tr("Remote Login"),
+        4 => tr("Keyboard"),
+        5 => tr("Date & time"),
+        6 => tr("Storage"),
+        _ => tr("About"),
+    }
+}
 
 #[derive(Clone)]
 pub enum Msg {
@@ -184,8 +200,8 @@ impl SettingsApp {
     /// Updates the clock texts and schedules the next tick just after the next second.
     fn tick(&mut self, ui: &mut Ui<Msg>) {
         let Ok(ns) = vibe_rt::time::wall_clock_ns() else {
-            ui.set_text(self.ids.time, "No clock");
-            ui.set_text(self.ids.date, "This machine has no real-time clock");
+            ui.set_text(self.ids.time, tr("No clock"));
+            ui.set_text(self.ids.date, tr("This machine has no real-time clock"));
             self.ticking = false;
             return;
         };
@@ -282,7 +298,7 @@ impl SettingsApp {
         );
         ui.set_text(
             self.ids.looks_like,
-            &format!("Looks like {} \u{d7} {}", lw, lh),
+            &tr_fmt("Looks like {0} \u{d7} {1}", &[num(lw).as_str(), num(lh).as_str()]),
         );
         let blocked = pages::SCALES
             .iter()
@@ -296,10 +312,13 @@ impl SettingsApp {
                 let need_h = vibe_proto::MIN_LOGICAL_H * p as u32 / 100;
                 ui.set_text(
                     self.ids.scale_note,
-                    &format!(
-                        "{} % and above need a screen of at least {} \u{d7} {}, so that it stays at least {} \u{d7} {} at that size.",
-                        p, need_w, need_h, vibe_proto::MIN_LOGICAL_W, vibe_proto::MIN_LOGICAL_H
-                    ),
+                    &tr_fmt("{0} % and above need a screen of at least {1} \u{d7} {2}, so that it stays at least {3} \u{d7} {4} at that size.", &[
+                            num(p).as_str(),
+                            num(need_w).as_str(),
+                            num(need_h).as_str(),
+                            num(vibe_proto::MIN_LOGICAL_W).as_str(),
+                            num(vibe_proto::MIN_LOGICAL_H).as_str(),
+                        ]),
                 );
                 ui.set_visible(self.ids.scale_note, true);
             }
@@ -310,11 +329,10 @@ impl SettingsApp {
             if failed {
                 ui.set_text(
                     self.ids.display_error,
-                    &format!(
-                        "Could not switch to {}: the display stays at {}.",
-                        pages::res_text(want),
-                        pages::res_text(res)
-                    ),
+                    &tr_fmt("Could not switch to {0}: the display stays at {1}.", &[
+                            pages::res_text(want).as_str(),
+                            pages::res_text(res).as_str(),
+                        ]),
                 );
                 vibe_rt::println!(
                     "settings: resolution {}x{} refused",
@@ -328,7 +346,7 @@ impl SettingsApp {
             // The dropdown offers only the current mode: say why.
             ui.set_text(
                 self.ids.display_error,
-                "This display's resolution is set by the firmware and cannot be changed here.",
+                tr("This display's resolution is set by the firmware and cannot be changed here."),
             );
             ui.set_visible(self.ids.display_error, true);
             static NOTED: core::sync::atomic::AtomicBool =
@@ -388,30 +406,30 @@ impl SettingsApp {
         ui.set_value(ids.usage, frac);
         ui.set_text(
             ids.usage_text,
-            &format!("{} used of {}", size_text(used), size_text(total)),
+            &tr_fmt("{0} used of {1}", &[size_text(used).as_str(), size_text(total).as_str()]),
         );
-        ui.set_text(ids.free_text, &format!("{} available", size_text(avail)));
+        ui.set_text(ids.free_text, &tr_fmt("{0} available", &[size_text(avail).as_str()]));
         let ro = st.read_only() || st.has_errors();
         ui.set_visible(ids.ro_box, ro);
         ui.set_text(
             ids.disk_state,
             if st.has_errors() {
-                "Read-only after an error"
+                tr("Read-only after an error")
             } else if ro {
-                "Read-only"
+                tr("Read-only")
             } else {
-                "Writable"
+                tr("Writable")
             },
         );
         let saved = fs::exists(PREFS);
         ui.set_text(
             ids.prefs_text,
             if saved && ro {
-                "Your settings were last saved in /data/etc/desktop.conf."
+                tr("Your settings were last saved in /data/etc/desktop.conf.")
             } else if saved {
-                "Your settings are saved in /data/etc/desktop.conf."
+                tr("Your settings are saved in /data/etc/desktop.conf.")
             } else {
-                "Your settings will be saved in /data/etc/desktop.conf."
+                tr("Your settings will be saved in /data/etc/desktop.conf.")
             },
         );
     }
@@ -419,19 +437,24 @@ impl SettingsApp {
 
 const PREFS: &str = "/data/etc/desktop.conf";
 
+/// A number as text, for the `{N}` holes of `tr_fmt`.
+fn num(n: impl core::fmt::Display) -> String {
+    format!("{}", n)
+}
+
 fn theme_caption(dark: bool) -> &'static str {
     if dark {
-        "Dark: deep lagoon colours, easy on the eyes at night."
+        tr("Dark: deep lagoon colours, easy on the eyes at night.")
     } else {
-        "Light: bright and airy, best in a lit room."
+        tr("Light: bright and airy, best in a lit room.")
     }
 }
 
 fn layout_hint(layout: &str) -> &'static str {
     if layout == "fr" {
-        "AZERTY: the top row reads A Z E R T Y; AltGr types the third symbol of a key (\u{20ac}, @, #...)."
+        tr("AZERTY: the top row reads A Z E R T Y; AltGr types the third symbol of a key (\u{20ac}, @, #...).")
     } else {
-        "QWERTY: the US layout. Right Alt behaves like Alt."
+        tr("QWERTY: the US layout. Right Alt behaves like Alt.")
     }
 }
 

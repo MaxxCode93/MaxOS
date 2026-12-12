@@ -401,7 +401,7 @@ fn storage(b: &mut Builder<'_, Msg>, ids: &mut Ids) -> WidgetId {
                             b.heading(tr("Data volume"));
                             b.caption("Mounted at /data \u{b7} vibe-fs, copy-on-write");
                         });
-                        b.label("Writable").dim().bind(&mut ids.disk_state);
+                        b.label(tr("Writable")).dim().bind(&mut ids.disk_state);
                     });
                 b.progress(0.0).bind(&mut ids.usage);
                 b.row().children(|b| {
