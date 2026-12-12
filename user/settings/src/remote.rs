@@ -840,7 +840,7 @@ impl RemotePage {
         ui.set_text(
             self.ids.port_error,
             if err {
-                "Enter a port number from 1 to 65535."
+                tr("Enter a port number from 1 to 65535.")
             } else {
                 ""
             },
@@ -872,17 +872,19 @@ impl RemotePage {
         let conns = self.state.map_or(0, |s| s.conns);
         if conns > 0 && self.wanted().is_some_and(|w| w.0) {
             self.pending = Some(Pending::Port(p));
-            let text = format!(
-                "The server restarts on port {p}: {} open, and closed by the restart. Programs started from {} keep running.",
-                sessions_text(conns),
-                if conns == 1 { "it" } else { "them" }
-            );
+            let port = format!("{p}");
+            let text = if conns == 1 {
+                tr_fmt("The server restarts on port {0}: 1 remote session is open, and closed by the restart. Programs started from it keep running.", &[port.as_str()])
+            } else {
+                let n = format!("{conns}");
+                tr_fmt("The server restarts on port {0}: {1} remote sessions are open, and closed by the restart. Programs started from them keep running.", &[port.as_str(), n.as_str()])
+            };
             dialogs.message(
                 ui,
-                MessageBox::new("Change the port?", &text)
+                MessageBox::new(tr("Change the port?"), &text)
                     .icon(Icon::Warning)
-                    .destructive("Change Port")
-                    .cancel("Cancel"),
+                    .destructive(tr("Change Port"))
+                    .cancel(tr("Cancel")),
                 |a| msg(RemoteMsg::PortAnswer(a)),
             );
             return;
@@ -915,13 +917,9 @@ impl RemotePage {
             .and_then(|out| {
                 fs::write_atomic(conf::PATH, out.as_bytes()).map_err(|e| {
                     if e == Error::NOT_FOUND || !fs::exists("/data") {
-                        String::from("There is no /data disk to save the setting on.")
+                        String::from(tr("There is no /data disk to save the setting on."))
                     } else {
-                        format!(
-                            "{} cannot be written ({}).",
-                            conf::PATH,
-                            vibe_app::dialogs::describe(e)
-                        )
+                        tr_fmt("{0} cannot be written ({1}).", &[conf::PATH, vibe_app::dialogs::describe(e)])
                     }
                 })
             });
@@ -933,11 +931,11 @@ impl RemotePage {
                     Some(Err(e)) => {
                         println!("settings: remote login: reload not sent ({:?})", e);
                         Some(String::from(
-                            "Saved, but not applied now: the system did not take the request. It applies at the next start.",
+                            tr("Saved, but not applied now: the system did not take the request. It applies at the next start."),
                         ))
                     }
                     None => Some(String::from(
-                        "Saved: it applies at the next start (Remote Login is not managed here).",
+                        tr("Saved: it applies at the next start (Remote Login is not managed here)."),
                     )),
                 }
             }
@@ -968,22 +966,20 @@ impl RemotePage {
                     Ok(_) => {
                         let c = e.comment();
                         let t = if c.is_empty() {
-                            String::from("Key without a name")
+                            String::from(tr("Key without a name"))
                         } else {
                             shown(c, 60)
                         };
                         (t, e.fingerprint().unwrap_or_default())
                     }
                     Err(why) => {
-                        let mut t = format!("Line {}", e.line);
+                        let mut t = tr_fmt("Line {0}", &[format!("{}", e.line).as_str()]);
                         let ty = e.key_type();
                         if !ty.is_empty() {
                             t.push_str(": ");
                             t.push_str(&shown(ty, 24));
                         }
-                        let mut d = String::from("Refused by the server: ");
-                        d.push_str(skipped_text(*why));
-                        d.push('.');
+                        let d = tr_fmt("Refused by the server: {0}.", &[skipped_text(*why)]);
                         (t, d)
                     }
                 };
@@ -1029,7 +1025,7 @@ impl RemotePage {
                 return;
             }
             if rows.is_empty() {
-                b.label("No keys yet: add one below.").dim();
+                b.label(tr("No keys yet: add one below.")).dim();
                 return;
             }
             for (k, r) in rows.iter().enumerate() {
@@ -1068,19 +1064,19 @@ impl RemotePage {
         };
         let text = match &fp {
             Some(f) => f.as_str(),
-            None if fs::exists(HOST_KEY_PUB) => "Unreadable",
-            None => "Not created yet",
+            None if fs::exists(HOST_KEY_PUB) => tr("Unreadable"),
+            None => tr("Not created yet"),
         };
         ui.set_text(self.ids.host_fp, text);
         let note = match (&fp, self.host_live) {
             (Some(_), true) => {
-                "ED25519, as the running server reports it. Check that ssh shows this fingerprint the first time you connect: then you know it is this computer."
+                tr("ED25519, as the running server reports it. Check that ssh shows this fingerprint the first time you connect: then you know it is this computer.")
             }
             (Some(_), false) => {
-                "ED25519, from the server's last start (its .pub file): shown as the server's own once it is running."
+                tr("ED25519, from the server's last start (its .pub file): shown as the server's own once it is running.")
             }
-            (None, _) if fs::exists(HOST_KEY_PUB) => "The public host key file cannot be read.",
-            (None, _) => "The host key is created when the server first starts.",
+            (None, _) if fs::exists(HOST_KEY_PUB) => tr("The public host key file cannot be read."),
+            (None, _) => tr("The host key is created when the server first starts."),
         };
         ui.set_text(self.ids.host_note, note);
         let mut line = String::new();
@@ -1115,7 +1111,7 @@ impl RemotePage {
             return (false, private_text);
         };
         let Ok(input) = core::str::from_utf8(bytes) else {
-            self.result(ui, None, Some("This is not a text public key line."));
+            self.result(ui, None, Some(tr("This is not a text public key line.")));
             return (false, false);
         };
         let added = authorized::add(file, input).and_then(|out| {
@@ -1127,7 +1123,8 @@ impl RemotePage {
             Ok((out, fp)) => match write_keys(&out) {
                 Ok(()) => {
                     println!("settings: remote key added {}", fp);
-                    self.result(ui, Some(&format!("Added {fp}.")), None);
+                    let added_fp = format!("{fp}");
+                    self.result(ui, Some(&tr_fmt("Added {0}.", &[added_fp.as_str()])), None);
                     true
                 }
                 Err(why) => {
@@ -1162,10 +1159,10 @@ impl RemotePage {
                 b.zeroize();
             }
             Err(Error::TOO_BIG) => {
-                self.result(ui, None, Some("This file is too large to be a public key."))
+                self.result(ui, None, Some(tr("This file is too large to be a public key.")))
             }
             Err(e) => {
-                let t = format!("Cannot read it ({}).", vibe_app::dialogs::describe(e));
+                let t = tr_fmt("Cannot read it ({0}).", &[vibe_app::dialogs::describe(e)]);
                 self.result(ui, None, Some(&t));
             }
         }
@@ -1187,7 +1184,7 @@ impl RemotePage {
                         .and_then(Entry::fingerprint)
                         .unwrap_or_else(|| format!("line {line}"));
                     println!("settings: remote key removed {}", fp);
-                    self.result(ui, Some("Removed."), None);
+                    self.result(ui, Some(tr("Removed.")), None);
                 }
                 Err(why) => self.result(ui, None, Some(why)),
             },
@@ -1196,7 +1193,7 @@ impl RemotePage {
                 self.result(
                     ui,
                     None,
-                    Some("Nothing removed: the list changed in the meantime. Here is what it holds now."),
+                    Some(tr("Nothing removed: the list changed in the meantime. Here is what it holds now.")),
                 )
             }
         }
@@ -1250,11 +1247,11 @@ fn key_row(b: &mut Builder<'_, Msg>, k: usize, r: &KeyRow, editable: bool) {
 
 fn skipped_text(s: Skipped) -> &'static str {
     match s {
-        Skipped::Options => "key options are not supported",
-        Skipped::UnsupportedType => "only ssh-ed25519 keys are supported",
-        Skipped::Malformed => "not a valid key",
-        Skipped::TooMany => "more than 64 keys",
-        Skipped::NotText => "not valid text (UTF-8)",
+        Skipped::Options => tr("key options are not supported"),
+        Skipped::UnsupportedType => tr("only ssh-ed25519 keys are supported"),
+        Skipped::Malformed => tr("not a valid key"),
+        Skipped::TooMany => tr("more than 64 keys"),
+        Skipped::NotText => tr("not valid text (UTF-8)"),
     }
 }
 
@@ -1285,10 +1282,10 @@ fn read_capped(path: &str, max: usize) -> Result<Vec<u8>, Error> {
 fn read_conf() -> ConfFile {
     match read_capped(conf::PATH, conf::MAX_LEN) {
         Err(Error::NOT_FOUND) => ConfFile::Missing,
-        Err(Error::TOO_BIG) => ConfFile::Bad(String::from("larger than 4 KiB")),
+        Err(Error::TOO_BIG) => ConfFile::Bad(String::from(tr("larger than 4 KiB"))),
         Err(e) => ConfFile::Bad(String::from(vibe_app::dialogs::describe(e))),
         Ok(b) => match String::from_utf8(b) {
-            Err(_) => ConfFile::Bad(String::from("not text (UTF-8)")),
+            Err(_) => ConfFile::Bad(String::from(tr("not text (UTF-8)"))),
             Ok(t) => match SshdConf::from_file(&t) {
                 Ok(c) => ConfFile::Ok(t, c),
                 Err(e) => ConfFile::Bad(format!("{e}")),
@@ -1301,9 +1298,9 @@ fn read_keys() -> KeysFile {
     match read_capped(AUTHORIZED_KEYS, authorized::MAX_LEN) {
         Err(Error::NOT_FOUND) => KeysFile::Ok(Vec::new()),
         Err(Error::TOO_BIG) => KeysFile::Bad(
-            "authorized_keys is larger than 64 KiB: the server reads no key from it. Edit it by hand.",
+            tr("authorized_keys is larger than 64 KiB: the server reads no key from it. Edit it by hand."),
         ),
-        Err(_) => KeysFile::Bad("authorized_keys cannot be read."),
+        Err(_) => KeysFile::Bad(tr("authorized_keys cannot be read.")),
         // Bytes, as sshd reads them: a line that is not text is listed as refused.
         Ok(b) => KeysFile::Ok(b),
     }
@@ -1311,7 +1308,7 @@ fn read_keys() -> KeysFile {
 
 fn write_keys(bytes: &[u8]) -> Result<(), &'static str> {
     if !fs::exists("/data") {
-        return Err("There is no /data disk to save the key on.");
+        return Err(tr("There is no /data disk to save the key on."));
     }
-    fs::write_atomic(AUTHORIZED_KEYS, bytes).map_err(|_| "authorized_keys cannot be written.")
+    fs::write_atomic(AUTHORIZED_KEYS, bytes).map_err(|_| tr("authorized_keys cannot be written."))
 }
