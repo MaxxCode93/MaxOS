@@ -493,7 +493,7 @@ impl Launcher {
         self.matches.clear();
         let q = self.query.as_str();
         for (i, a) in apps.iter().enumerate() {
-            if q.is_empty() || contains_ci(&a.name, q) {
+            if q.is_empty() || contains_ci(&a.name, q) || contains_ci(app_name(&a.name), q) {
                 self.matches.push(i);
             }
         }
@@ -549,6 +549,19 @@ impl Launcher {
 
 /// Case-insensitive (ASCII + Latin-1 lower-casing via `char::to_lowercase`) substring test,
 /// without allocating.
+/// Translated name of a stock app (`apps.conf` holds the English one).
+fn app_name(name: &str) -> &str {
+    match name {
+        "About vibeOS" => tr("About vibeOS"),
+        "Agent" => tr("Agent"),
+        "Files" => tr("Files"),
+        "Calculator" => tr("Calculator"),
+        "System Monitor" => tr("System Monitor"),
+        "Settings" => tr("Settings"),
+        other => other,
+    }
+}
+
 fn contains_ci(hay: &str, needle: &str) -> bool {
     let lower = |c: char| c.to_lowercase().next().unwrap_or(c);
     let hs: Vec<char> = hay.chars().map(lower).collect();
@@ -621,7 +634,7 @@ pub(crate) fn render_launcher(l: &mut Launcher, apps: &[AppEntry], look: &Look, 
         c.fill_rounded_rect(badge, pxf(15.0), bg);
         icons.draw_centered(&mut c, a.icon, badge, px(26), fg);
         let name = Rect::new(cell.x + i4, badge.bottom() + px(6), cell.w - 2 * i4, px(20));
-        text_centered(&mut c, g, &style(look, 13.0, colors.text), name, &a.name);
+        text_centered(&mut c, g, &style(look, 13.0, colors.text), name, app_name(&a.name));
     }
     // Footer.
     let foot = px(L_FOOT);

@@ -71,9 +71,10 @@ const DEAD_CIRC: char = '\u{F000}';
 const DEAD_DIAER: char = '\u{F001}';
 const DEAD_GRAVE: char = '\u{F002}';
 const DEAD_TILDE: char = '\u{F003}';
+const DEAD_ACUTE: char = '\u{F004}';
 
 fn is_dead(c: char) -> bool {
-    ('\u{F000}'..='\u{F003}').contains(&c)
+    ('\u{F000}'..='\u{F004}').contains(&c)
 }
 
 /// The visible accent a dead key produces on its own (dead key + space, or twice).
@@ -82,6 +83,7 @@ fn spacing(dead: char) -> char {
         DEAD_CIRC => '^',
         DEAD_DIAER => '¨',
         DEAD_GRAVE => '`',
+        DEAD_ACUTE => '´',
         _ => '~',
     }
 }
@@ -105,7 +107,10 @@ fn compose(dead: char, c: char) -> Option<char> {
     const GRAVE: [(char, char); 10] =
         [('a', 'à'), ('e', 'è'), ('i', 'ì'), ('o', 'ò'), ('u', 'ù'), ('A', 'À'), ('E', 'È'), ('I', 'Ì'), ('O', 'Ò'), ('U', 'Ù')];
     const TILDE: [(char, char); 6] = [('a', 'ã'), ('n', 'ñ'), ('o', 'õ'), ('A', 'Ã'), ('N', 'Ñ'), ('O', 'Õ')];
+    const ACUTE: [(char, char); 12] =
+        [('a', 'á'), ('e', 'é'), ('i', 'í'), ('o', 'ó'), ('u', 'ú'), ('y', 'ý'), ('A', 'Á'), ('E', 'É'), ('I', 'Í'), ('O', 'Ó'), ('U', 'Ú'), ('Y', 'Ý')];
     let t: &[(char, char)] = match dead {
+        DEAD_ACUTE => &ACUTE,
         DEAD_CIRC => &CIRC,
         DEAD_DIAER => &DIAER,
         DEAD_GRAVE => &GRAVE,
@@ -247,6 +252,58 @@ static FR: &[(u16, Levels)] = &[
     (53, l3('!', '§', '\0')),
 ];
 
+/// Latin American Spanish (xkb `latam`): `ñ`, dead acute/diaeresis, `¿ ¡`.
+static LATAM: &[(u16, Levels)] = &[
+    (41, l3('|', '°', '¬')),
+    (2, l3('1', '!', '|')),
+    (3, l3('2', '"', '@')),
+    (4, l3('3', '#', '·')),
+    (5, l3('4', '$', '~')),
+    (6, l2('5', '%')),
+    (7, l3('6', '&', '¬')),
+    (8, l3('7', '/', '{')),
+    (9, l3('8', '(', '[')),
+    (10, l3('9', ')', ']')),
+    (11, l3('0', '=', '}')),
+    (12, ['\'', '?', '\\', '¿']),
+    (13, l2('¿', '¡')),
+    (16, l3('q', 'Q', '@')),
+    (17, l2('w', 'W')),
+    (18, l3('e', 'E', '€')),
+    (19, l2('r', 'R')),
+    (20, l2('t', 'T')),
+    (21, l2('y', 'Y')),
+    (22, l2('u', 'U')),
+    (23, l2('i', 'I')),
+    (24, l2('o', 'O')),
+    (25, l2('p', 'P')),
+    (26, l2(DEAD_ACUTE, DEAD_DIAER)),
+    (27, l3('+', '*', '~')),
+    (30, l2('a', 'A')),
+    (31, l2('s', 'S')),
+    (32, l2('d', 'D')),
+    (33, l2('f', 'F')),
+    (34, l2('g', 'G')),
+    (35, l2('h', 'H')),
+    (36, l2('j', 'J')),
+    (37, l2('k', 'K')),
+    (38, l2('l', 'L')),
+    (39, l2('ñ', 'Ñ')),
+    (40, l3('{', '[', DEAD_CIRC)),
+    (43, l3('}', ']', DEAD_GRAVE)),
+    (KEY_102ND, l2('<', '>')),
+    (44, l2('z', 'Z')),
+    (45, l2('x', 'X')),
+    (46, l2('c', 'C')),
+    (47, l2('v', 'V')),
+    (48, l2('b', 'B')),
+    (49, l2('n', 'N')),
+    (50, l3('m', 'M', 'µ')),
+    (51, l2(',', ';')),
+    (52, l2('.', ':')),
+    (53, l2('-', '_')),
+];
+
 /// A keyboard layout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Layout {
@@ -255,17 +312,20 @@ pub enum Layout {
     Us,
     /// French AZERTY. Right Alt is AltGr; dead circumflex/diaeresis on the key right of P.
     Fr,
+    /// Latin American Spanish. Right Alt is AltGr; dead acute right of P.
+    Latam,
 }
 
 impl Layout {
     /// Every shipped layout.
-    pub const ALL: [Layout; 2] = [Layout::Us, Layout::Fr];
+    pub const ALL: [Layout; 3] = [Layout::Us, Layout::Fr, Layout::Latam];
 
     /// Short label for the panel ("US", "FR").
     pub fn short_name(self) -> &'static str {
         match self {
             Layout::Us => "US",
             Layout::Fr => "FR",
+            Layout::Latam => "LA",
         }
     }
 
@@ -274,6 +334,7 @@ impl Layout {
         match self {
             Layout::Us => "us",
             Layout::Fr => "fr",
+            Layout::Latam => "latam",
         }
     }
 
@@ -284,6 +345,8 @@ impl Layout {
             Some(Layout::Us)
         } else if s.eq_ignore_ascii_case("fr") || s.eq_ignore_ascii_case("azerty") {
             Some(Layout::Fr)
+        } else if s.eq_ignore_ascii_case("latam") {
+            Some(Layout::Latam)
         } else {
             None
         }
@@ -294,6 +357,7 @@ impl Layout {
         match self {
             Layout::Us => "English (US)",
             Layout::Fr => "Français (AZERTY)",
+            Layout::Latam => "Español (Latinoamérica)",
         }
     }
 
@@ -301,11 +365,12 @@ impl Layout {
         match self {
             Layout::Us => US,
             Layout::Fr => FR,
+            Layout::Latam => LATAM,
         }
     }
 
     fn has_altgr(self) -> bool {
-        self == Layout::Fr
+        matches!(self, Layout::Fr | Layout::Latam)
     }
 
     fn levels(self, code: u16) -> Option<Levels> {
@@ -316,7 +381,8 @@ impl Layout {
     pub fn next(self) -> Layout {
         match self {
             Layout::Us => Layout::Fr,
-            Layout::Fr => Layout::Us,
+            Layout::Fr => Layout::Latam,
+            Layout::Latam => Layout::Us,
         }
     }
 }
@@ -729,6 +795,30 @@ mod tests {
         seq.extend(tap(49)); // ñ
         assert_eq!(type_keys(&mut kb, &seq), "êï^^xñ");
         assert_eq!(kb.logical(26), Key::Char('^'));
+    }
+
+    #[test]
+    fn latam_spanish() {
+        let mut kb = Keyboard::new(Layout::Latam);
+        let mut seq = alloc::vec::Vec::new();
+        seq.extend(tap(39)); // ñ
+        seq.push((KEY_LEFTSHIFT, true));
+        seq.extend(tap(39)); // Ñ
+        seq.push((KEY_LEFTSHIFT, false));
+        seq.extend(tap(26)); // dead acute
+        seq.extend(tap(30)); // á
+        seq.push((KEY_LEFTSHIFT, true));
+        seq.extend(tap(26)); // dead diaeresis
+        seq.push((KEY_LEFTSHIFT, false));
+        seq.extend(tap(22)); // ü
+        seq.extend(tap(13)); // ¿
+        seq.push((KEY_LEFTSHIFT, true));
+        seq.extend(tap(13)); // ¡
+        seq.push((KEY_LEFTSHIFT, false));
+        seq.push((KEY_RIGHTALT, true));
+        seq.extend(tap(16)); // @
+        seq.push((KEY_RIGHTALT, false));
+        assert_eq!(type_keys(&mut kb, &seq), "ñÑáü¿¡@");
     }
 
     #[test]
