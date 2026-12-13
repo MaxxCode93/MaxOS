@@ -21,7 +21,10 @@ use crate::{info, warn};
 
 const VENDOR_INTEL: u16 = 0x8086;
 /// 82542, 82543GC, 82544EI, 82540EM (QEMU/VirtualBox default), 82545EM, 82546EB.
-const DEVICE_IDS: [u16; 8] = [0x1000, 0x1001, 0x1004, 0x1008, 0x100c, 0x100e, 0x100f, 0x1010];
+const DEVICE_IDS: [u16; 9] = [
+    0x1000, 0x1001, 0x1004, 0x1008, 0x100c, 0x100e, 0x100f, 0x1010,
+    0x10d3, // 82574L, QEMU `-device e1000e`
+];
 
 const CTRL: usize = 0x0000;
 const STATUS: usize = 0x0008;
@@ -315,9 +318,24 @@ fn probe(d: &'static PciDevice) -> Result<(), &'static str> {
         tx_waiting: AtomicBool::new(false),
     }));
 
-    let spec = d.intx().ok_or("no INTx routing")?;
-    crate::irq::register_spec(spec, irq, dev as *const E1000 as usize)
-        .map_err(|_| "cannot register IRQ")?;
+    // Dec. 158: MSI when the device has it (not the 82540), INTx otherwise or with `pci=nomsi`.
+    let ctx = dev as *const E1000 as usize;
+    let msi = crate::bootargs::value("pci") != Some("nomsi")
+        && match d.enable_msi() {
+            Ok(n) => match crate::drivers::pci::register_msi(n, irq, ctx) {
+                Ok(()) => true,
+                Err(_) => {
+                    d.disable_msi();
+                    false
+                }
+            },
+            Err(_) => false,
+        };
+    if !msi {
+        let spec = d.intx().ok_or("no INTx routing")?;
+        crate::irq::register_spec(spec, irq, ctx).map_err(|_| "cannot register IRQ")?;
+    }
+    info!("e1000: irq via {}", if msi { "MSI" } else { "INTx" });
 
     r.write32(RCTL, RCTL_EN | RCTL_BAM | RCTL_MPE | RCTL_SECRC);
     r.write32(TCTL, TCTL_EN | TCTL_PSP | (0x10 << 4) | (0x40 << 12));
@@ -338,8 +356,47 @@ fn probe(d: &'static PciDevice) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Intel I219 (Tiger Lake PCH), the laptop's wired NIC.
+const I219_TGL: u16 = 0x15fc;
+
+/// Dec. 157, step 1: look, do not touch. No reset, no register writes, no network device.
+fn probe_i219(d: &'static PciDevice) -> Result<(), &'static str> {
+    d.claim("e1000").map_err(|_| "already claimed")?;
+    d.enable().map_err(|_| "enable failed")?;
+    let r = d.map_bar(0).map_err(|_| "BAR0 not usable")?;
+    let status = r.read32(STATUS);
+    let ral = r.read32(RAL0).to_le_bytes();
+    let rah = r.read32(RAH0).to_le_bytes();
+    info!(
+        "e1000: i219 pci {} mac {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} link {}",
+        d.address,
+        ral[0],
+        ral[1],
+        ral[2],
+        ral[3],
+        rah[0],
+        rah[1],
+        if status & STATUS_LU != 0 { "up" } else { "down" }
+    );
+    info!(
+        "e1000: i219 ctrl {:08x} status {:08x} ctrl_ext {:08x} fwsm {:08x} rah {:08x}",
+        r.read32(CTRL),
+        status,
+        r.read32(0x0018),
+        r.read32(0x5b54),
+        u32::from_le_bytes(rah)
+    );
+    Ok(())
+}
+
 pub fn init() {
     for d in pci::devices() {
+        if d.ids.vendor == VENDOR_INTEL && d.ids.device == I219_TGL {
+            if let Err(e) = probe_i219(d) {
+                warn!("e1000: i219 pci {}: {}", d.address, e);
+            }
+            continue;
+        }
         if d.ids.vendor != VENDOR_INTEL || !DEVICE_IDS.contains(&d.ids.device) {
             continue;
         }
