@@ -774,7 +774,7 @@ impl Files {
                     tr("this kind of file") } else { kinds::label(ty) };
                 self.info(
                     ui,
-                    &tr_fmt("vibeOS has no app to open {0} ({1}).", &[quoted(name).as_str(), kind]),
+                    &tr_fmt("MaxOS has no app to open {0} ({1}).", &[quoted(name).as_str(), kind]),
                     false,
                 );
             }

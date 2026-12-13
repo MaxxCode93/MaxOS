@@ -462,7 +462,7 @@ fn about(b: &mut Builder<'_, Msg>) -> WidgetId {
                     .children(|b| {
                         b.icon(Icon::Info, 44).tone(Tone::Accent);
                         b.column().spacing(2).fill().children(|b| {
-                            b.title("vibeOS");
+                            b.title("MaxOS");
                             b.caption(&vibe_i18n::tr_fmt("Version {0} \u{b7} {1}", &[env!("CARGO_PKG_VERSION"), about_platform()]));
                         });
                     });

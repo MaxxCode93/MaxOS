@@ -552,7 +552,7 @@ impl Launcher {
 /// Translated name of a stock app (`apps.conf` holds the English one).
 fn app_name(name: &str) -> &str {
     match name {
-        "About vibeOS" => tr("About vibeOS"),
+        "About MaxOS" => tr("About MaxOS"),
         "Agent" => tr("Agent"),
         "Files" => tr("Files"),
         "Calculator" => tr("Calculator"),

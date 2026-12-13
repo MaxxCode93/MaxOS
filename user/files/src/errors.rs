@@ -21,7 +21,7 @@ fn known(e: Error) -> Option<&'static str> {
         Error::ACCESS => tr("permission was denied."),
         Error::NO_MEMORY => tr("the system is out of memory."),
         Error::IO => tr("the disk reported an error."),
-        Error::BAD_ELF => tr("it is not a program vibeOS can run."),
+        Error::BAD_ELF => tr("it is not a program MaxOS can run."),
         Error::CROSS_DEVICE => tr("it is on another disk."),
         Error::LIMIT => tr("a system limit was reached."),
         _ => return None,

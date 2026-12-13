@@ -1,4 +1,4 @@
-//! about: the "About vibeOS" window — OS version, CPUs, memory, live uptime (a periodic
+//! about: the "About MaxOS" window — OS version, CPUs, memory, live uptime (a periodic
 //! source of the event loop), process count, display, kernel command line; copy it all to the
 //! clipboard or close.
 
@@ -100,14 +100,14 @@ impl About {
         };
         let screen = cx.screen_size();
         // The title given to `WindowOptions` is written before the language is set.
-        ui.set_title(tr("About vibeOS"));
+        ui.set_title(tr("About MaxOS"));
         ui.build(|b| {
             b.column().fill().children(|b| {
                 b.column().fill().padding(24).spacing(18).children(|b| {
                     b.row().spacing(16).children(|b| {
                         b.icon(Icon::Info, 48).tone(Tone::Accent);
                         b.column().spacing(2).fill().children(|b| {
-                            b.title("vibeOS");
+                            b.title("MaxOS");
                             b.caption(&tr_fmt("Version {0} \u{b7} {1}", &[env!("CARGO_PKG_VERSION"), platform()]));
                         });
                     });
@@ -178,7 +178,7 @@ impl About {
     fn summary(&self) -> String {
         let s = sysinfo::system().ok();
         format!(
-            "vibeOS {} ({})\nCPUs: {}\nMemory: {} MiB\nUptime: {}\nCommand line: {}\n",
+            "MaxOS {} ({})\nCPUs: {}\nMemory: {} MiB\nUptime: {}\nCommand line: {}\n",
             env!("CARGO_PKG_VERSION"),
             machine(),
             self.cpus,
@@ -207,7 +207,7 @@ impl App for About {
 
 fn main() -> i32 {
     vibe_app::run(
-        WindowOptions::new("About vibeOS", 460, 440)
+        WindowOptions::new("About MaxOS", 460, 440)
             .app("About", Icon::Info)
             .min_size(380, 400)
             .centered(),
