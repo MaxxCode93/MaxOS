@@ -48,9 +48,9 @@ pub fn grouped(n: u64) -> String {
 /// `Empty`, `1 item`, `12 items` (the size column of a folder: its entry count).
 pub fn items(n: u64) -> String {
     match n {
-        0 => String::from("Empty"),
-        1 => String::from("1 item"),
-        n => format!("{n} items"),
+        0 => String::from(vibe_i18n::tr("Empty")),
+        1 => String::from(vibe_i18n::tr("1 item")),
+        n => vibe_i18n::tr_fmt("{0} items", &[format!("{n}").as_str()]),
     }
 }
 
@@ -63,32 +63,47 @@ pub fn count(n: u64, one: &str, many: &str) -> String {
     }
 }
 
-const MONTHS: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
-const MONTHS_LONG: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-const DAYS: [&str; 7] = [
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-    "Sunday",
-];
+/// The name of month `m` (1..=12) in the current language.
+fn month_name(m: u32) -> &'static str {
+    use vibe_i18n::tr;
+    match m {
+        1 => tr("January"),
+        2 => tr("February"),
+        3 => tr("March"),
+        4 => tr("April"),
+        5 => tr("May"),
+        6 => tr("June"),
+        7 => tr("July"),
+        8 => tr("August"),
+        9 => tr("September"),
+        10 => tr("October"),
+        11 => tr("November"),
+        12 => tr("December"),
+        _ => "",
+    }
+}
+
+/// The short month: the first three letters of its name (`Jan`, `ene`).
+fn month_abbr(m: u32) -> &'static str {
+    let n = month_name(m);
+    let end = n.char_indices().nth(3).map_or(n.len(), |(i, _)| i);
+    &n[..end]
+}
+
+/// The name of weekday `d` (0 = Monday) in the current language.
+fn day_name(d: usize) -> &'static str {
+    use vibe_i18n::tr;
+    match d {
+        0 => tr("Monday"),
+        1 => tr("Tuesday"),
+        2 => tr("Wednesday"),
+        3 => tr("Thursday"),
+        4 => tr("Friday"),
+        5 => tr("Saturday"),
+        6 => tr("Sunday"),
+        _ => "",
+    }
+}
 
 /// (year, month 1..=12, day 1..=31) of a day number since 1970-01-01.
 fn civil(days: i64) -> (i64, u32, u32) {
@@ -188,33 +203,36 @@ impl Clock {
         }
         let (day, sec) = self.local(ns);
         if day == self.today {
-            return format!("Today, {}", self.time(sec, false));
+            return vibe_i18n::tr_fmt("Today, {0}", &[self.time(sec, false).as_str()]);
         }
         if day == self.today - 1 {
-            return format!("Yesterday, {}", self.time(sec, false));
+            return vibe_i18n::tr_fmt("Yesterday, {0}", &[self.time(sec, false).as_str()]);
         }
         let (y, mo, d) = civil(day);
         let (ty, _, _) = civil(self.today);
         if y == ty {
-            format!("{d} {}, {}", MONTHS[mo as usize - 1], self.time(sec, false))
+            format!("{d} {}, {}", month_abbr(mo), self.time(sec, false))
         } else {
-            format!("{d} {} {y}", MONTHS[mo as usize - 1])
+            format!("{d} {} {y}", month_abbr(mo))
         }
     }
 
     /// The properties dialog: `Monday 30 November 2026, 14:03:22`, or `Unknown`.
     pub fn long(&self, ns: u64) -> String {
         if ns == 0 {
-            return String::from("Unknown");
+            return String::from(vibe_i18n::tr("Unknown"));
         }
         let (day, sec) = self.local(ns);
         let (y, mo, d) = civil(day);
         let wd = (day + 3).rem_euclid(7) as usize; // 1970-01-01 was a Thursday
-        format!(
-            "{} {d} {} {y}, {}",
-            DAYS[wd],
-            MONTHS_LONG[mo as usize - 1],
-            self.time(sec, true)
+        vibe_i18n::tr_fmt("{0} {1} {2} {3}, {4}",
+            &[
+                day_name(wd),
+                format!("{d}").as_str(),
+                month_name(mo),
+                format!("{y}").as_str(),
+                self.time(sec, true).as_str(),
+            ],
         )
     }
 }

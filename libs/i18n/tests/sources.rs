@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use vibe_i18n::ES;
 
 /// Directories (relative to the repository root) whose sources are checked.
-const SCANNED: &[&str] = &["user/settings/src", "libs/wm/src", "user/about/src", "user/widgets/src", "user/monitor/src", "user/terminal/src", "user/calc/src", "user/editor/src", "user/files/src"];
+const SCANNED: &[&str] = &["user/settings/src", "libs/wm/src", "user/about/src", "user/widgets/src", "user/monitor/src", "user/terminal/src", "user/calc/src", "user/editor/src", "user/files/src", "libs/app/src"];
 
 fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = fs::read_dir(dir) else { return };

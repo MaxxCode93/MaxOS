@@ -16,6 +16,7 @@ use files_core::path::{file_name, is_within, join, parent, resolve};
 use files_core::plan::{self, Choice, Mode, PlanError, Source, Step};
 use vibe_app::Context;
 use vibe_app::dialogs::{DialogMsg, Dialogs, MessageBox};
+use vibe_i18n::{tr, tr_fmt};
 use vibe_rt::channel::Channel;
 use vibe_rt::error::Error;
 use vibe_rt::fs::{self, File};
@@ -27,7 +28,7 @@ use vibe_ui::*;
 use crate::errors;
 use crate::jobs::{self, Job, LoadState, SizeState, Waker};
 use crate::ops::{self, OpKind, OpState};
-use crate::places::{HOME, Places};
+use crate::places::{self, HOME, Places};
 use crate::view::{self, SIDEBAR_W, W};
 
 /// The text editor, by convention: `/bin/editor <path>`.
@@ -208,9 +209,9 @@ fn quoted(s: &str) -> String {
 /// The name shown for a folder (title, messages).
 fn display_name(path: &str) -> &str {
     match path {
-        "/" => "System",
-        "/data" => "Data disk",
-        HOME => "Home",
+        "/" => tr("System"),
+        "/data" => tr("Data disk"),
+        HOME => tr("Home"),
         p => file_name(p),
     }
 }
@@ -299,10 +300,8 @@ impl Files {
                         return f;
                     }
                     Err(e) => {
-                        note = Some(format!(
-                            "Can\u{2019}t open {}: {}",
-                            quoted(&p),
-                            errors::reason(e)
+                        note = Some(tr_fmt("Can\u{2019}t open {0}: {1}",
+                            &[quoted(&p).as_str(), errors::reason(e).as_str()],
                         ));
                         if home {
                             String::from(HOME)
@@ -321,7 +320,7 @@ impl Files {
         } else if !data {
             f.info(
                 ui,
-                "No data disk is attached: only the read-only system is available.",
+                tr("No data disk is attached: only the read-only system is available."),
                 false,
             );
         }
@@ -399,7 +398,7 @@ impl Files {
     /// Path field, title, buttons, sidebar highlight, volume info.
     fn chrome(&mut self, ui: &mut Ui<Msg>) {
         ui.set_text(self.w.path, &self.cwd);
-        ui.set_title(&format!("Files \u{2014} {}", display_name(&self.cwd)));
+        ui.set_title(&tr_fmt("Files \u{2014} {0}", &[display_name(&self.cwd)]));
         ui.set_enabled(self.w.back, self.history.can_back());
         ui.set_enabled(self.w.forward, self.history.can_forward());
         ui.set_enabled(self.w.up, parent(&self.cwd).is_some());
@@ -420,14 +419,12 @@ impl Files {
                 self.ro = s.read_only();
                 let total = s.total_bytes();
                 let text = if self.ro && s.has_errors() {
-                    String::from("Read-only (disk error)")
+                    String::from(tr("Read-only (disk error)"))
                 } else if self.ro {
-                    format!("Read-only \u{b7} {}", fmt::size(total))
+                    tr_fmt("Read-only \u{b7} {0}", &[fmt::size(total).as_str()])
                 } else {
-                    format!(
-                        "{} free of {}",
-                        fmt::size(s.avail_bytes()),
-                        fmt::size(total)
+                    tr_fmt("{0} free of {1}",
+                        &[fmt::size(s.avail_bytes()).as_str(), fmt::size(total).as_str()],
                     )
                 };
                 ui.set_text(self.w.free, &text);
@@ -476,7 +473,7 @@ impl Files {
             }
             Err(e) => self.info(
                 ui,
-                &format!("Can\u{2019}t list this folder: {}", errors::reason(e)),
+                &tr_fmt("Can\u{2019}t list this folder: {0}", &[errors::reason(e).as_str()]),
                 true,
             ),
         }
@@ -509,7 +506,7 @@ impl Files {
             }
         }
         if !done {
-            ui.set_text(self.w.status, &format!("Loading\u{2026} {count} items"));
+            ui.set_text(self.w.status, &tr_fmt("Loading\u{2026} {0} items", &[format!("{count}").as_str()]));
             return;
         }
         let Some(l) = self.load.take() else { return };
@@ -527,9 +524,8 @@ impl Files {
                 self.go(ui, p, false, Vec::new());
                 self.info(
                     ui,
-                    &format!(
-                        "The folder {} no longer exists.",
-                        quoted(display_name(&gone))
+                    &tr_fmt("The folder {0} no longer exists.",
+                        &[quoted(display_name(&gone)).as_str()],
                     ),
                     false,
                 );
@@ -587,16 +583,19 @@ impl Files {
         let filtered = !m.filter().is_empty();
         let hidden = m.hidden_count();
         let mut s = if self.load.is_some() && rows == 0 {
-            String::from("Loading\u{2026}")
+            String::from(tr("Loading\u{2026}"))
         } else if filtered {
-            format!(
-                "{rows} of {} match",
-                fmt::count(total as u64, "item", "items")
+            tr_fmt("{0} of {1} match",
+                &[
+                    format!("{rows}").as_str(),
+                    fmt::count(total as u64, tr("item"), tr("items")).as_str(),
+                ],
             )
         } else {
-            let mut t = fmt::count(rows as u64, "item", "items");
+            let mut t = fmt::count(rows as u64, tr("item"), tr("items"));
             if hidden > 0 {
-                t.push_str(&format!(" ({hidden} hidden)"));
+                t.push(' ');
+                t.push_str(&tr_fmt("({0} hidden)", &[format!("{hidden}").as_str()]));
             }
             t
         };
@@ -609,25 +608,30 @@ impl Files {
                 } else {
                     fmt::size(e.size)
                 };
-                s.push_str(&format!("  \u{b7}  {} selected ({what})", quoted(&e.name)));
+                s.push_str("  \u{b7}  ");
+                s.push_str(&tr_fmt("{0} selected ({1})",
+                    &[quoted(&e.name).as_str(), what.as_str()],
+                ));
             }
             k => {
                 let bytes: u64 = sel.iter().filter(|e| !e.is_dir).map(|e| e.size).sum();
                 let dirs = sel.iter().filter(|e| e.is_dir).count();
-                let mut t = format!("  \u{b7}  {k} selected");
+                let mut t = String::from("  \u{b7}  ");
+                let nk = format!("{k}");
                 if dirs == k {
-                    t.push_str(&format!(
-                        " ({})",
-                        fmt::count(dirs as u64, "folder", "folders")
+                    t.push_str(&tr_fmt("{0} selected ({1})",
+                        &[nk.as_str(), fmt::count(dirs as u64, tr("folder"), tr("folders")).as_str()],
                     ));
                 } else if dirs > 0 {
-                    t.push_str(&format!(
-                        " ({}, {})",
-                        fmt::count(dirs as u64, "folder", "folders"),
-                        fmt::size(bytes)
+                    t.push_str(&tr_fmt("{0} selected ({1}, {2})",
+                        &[
+                            nk.as_str(),
+                            fmt::count(dirs as u64, tr("folder"), tr("folders")).as_str(),
+                            fmt::size(bytes).as_str(),
+                        ],
                     ));
                 } else {
-                    t.push_str(&format!(" ({})", fmt::size(bytes)));
+                    t.push_str(&tr_fmt("{0} selected ({1})", &[nk.as_str(), fmt::size(bytes).as_str()]));
                 }
                 s.push_str(&t);
             }
@@ -645,29 +649,29 @@ impl Files {
             let (icon_dim, title, detail) = if let Some(e) = self.load_error {
                 (
                     false,
-                    String::from("Can\u{2019}t open this folder"),
-                    format!("Because {}", errors::reason(e)),
+                    String::from(tr("Can\u{2019}t open this folder")),
+                    tr_fmt("Because {0}", &[errors::reason(e).as_str()]),
                 )
             } else if !filter {
                 let f = String::from(ui.text(self.w.search));
                 (
                     true,
-                    String::from("No matches"),
-                    format!("Nothing in this folder matches {}.", quoted(f.trim())),
+                    String::from(tr("No matches")),
+                    tr_fmt("Nothing in this folder matches {0}.", &[quoted(f.trim()).as_str()]),
                 )
             } else if total > 0 {
                 (
                     true,
-                    String::from("Only hidden items"),
-                    String::from("Show them with Ctrl+H."),
+                    String::from(tr("Only hidden items")),
+                    String::from(tr("Show them with Ctrl+H.")),
                 )
             } else if self.ro {
-                (true, String::from("This folder is empty"), String::new())
+                (true, String::from(tr("This folder is empty")), String::new())
             } else {
                 (
                     true,
-                    String::from("This folder is empty"),
-                    String::from("Right-click to create a folder or a file."),
+                    String::from(tr("This folder is empty")),
+                    String::from(tr("Right-click to create a folder or a file.")),
                 )
             };
             let _ = icon_dim;
@@ -753,9 +757,8 @@ impl Files {
                 if !fs::exists(EDITOR) {
                     self.info(
                         ui,
-                        &format!(
-                            "{} is a text file, but no text editor is installed ({EDITOR}).",
-                            quoted(name)
+                        &tr_fmt("{0} is a text file, but no text editor is installed ({1}).",
+                            &[quoted(name).as_str(), EDITOR],
                         ),
                         true,
                     );
@@ -768,13 +771,10 @@ impl Files {
             }
             _ => {
                 let kind = if ty == kinds::FILE {
-                    "this kind of file"
-                } else {
-                    t.kind
-                };
+                    tr("this kind of file") } else { kinds::label(ty) };
                 self.info(
                     ui,
-                    &format!("vibeOS has no app to open {} ({kind}).", quoted(name)),
+                    &tr_fmt("vibeOS has no app to open {0} ({1}).", &[quoted(name).as_str(), kind]),
                     false,
                 );
             }
@@ -792,39 +792,39 @@ impl Files {
         let dir = one && sel[0].is_dir;
         let rw = !self.ro;
         let mut items = vec![
-            MenuItem::new("Open", Msg::Cmd(Cmd::Open))
+            MenuItem::new(tr("Open"), Msg::Cmd(Cmd::Open))
                 .icon(Icon::Folder)
                 .shortcut("Enter")
                 .enabled(one),
         ];
         if one && !dir {
             items.push(
-                MenuItem::new("Open with Text Editor", Msg::Cmd(Cmd::OpenText))
+                MenuItem::new(tr("Open with Text Editor"), Msg::Cmd(Cmd::OpenText))
                     .icon(Icon::FileText),
             );
         }
         items.extend([
             MenuItem::separator(),
-            MenuItem::new("Cut", Msg::Cmd(Cmd::Cut))
+            MenuItem::new(tr("Cut"), Msg::Cmd(Cmd::Cut))
                 .shortcut("Ctrl+X")
                 .enabled(rw),
-            MenuItem::new("Copy", Msg::Cmd(Cmd::Copy))
+            MenuItem::new(tr("Copy"), Msg::Cmd(Cmd::Copy))
                 .icon(Icon::Copy)
                 .shortcut("Ctrl+C"),
-            MenuItem::new("Duplicate", Msg::Cmd(Cmd::Duplicate))
+            MenuItem::new(tr("Duplicate"), Msg::Cmd(Cmd::Duplicate))
                 .shortcut("Ctrl+D")
                 .enabled(rw),
-            MenuItem::new("Rename\u{2026}", Msg::Cmd(Cmd::Rename))
+            MenuItem::new(tr("Rename\u{2026}"), Msg::Cmd(Cmd::Rename))
                 .icon(Icon::Edit)
                 .shortcut("F2")
                 .enabled(rw && one),
             MenuItem::separator(),
-            MenuItem::new("Copy Path", Msg::Cmd(Cmd::CopyPath)),
-            MenuItem::new("Properties", Msg::Cmd(Cmd::Properties))
+            MenuItem::new(tr("Copy Path"), Msg::Cmd(Cmd::CopyPath)),
+            MenuItem::new(tr("Properties"), Msg::Cmd(Cmd::Properties))
                 .icon(Icon::Info)
                 .shortcut("Alt+Enter"),
             MenuItem::separator(),
-            MenuItem::new("Delete\u{2026}", Msg::Cmd(Cmd::Delete))
+            MenuItem::new(tr("Delete\u{2026}"), Msg::Cmd(Cmd::Delete))
                 .icon(Icon::Trash)
                 .danger()
                 .shortcut("Del")
@@ -838,33 +838,33 @@ impl Files {
         let rw = !self.ro;
         let hidden = self.model(ui).show_hidden;
         let items = vec![
-            MenuItem::new("New Folder\u{2026}", Msg::Cmd(Cmd::NewFolder))
+            MenuItem::new(tr("New Folder\u{2026}"), Msg::Cmd(Cmd::NewFolder))
                 .icon(Icon::Folder)
                 .shortcut("Ctrl+Shift+N")
                 .enabled(rw),
-            MenuItem::new("New Empty File\u{2026}", Msg::Cmd(Cmd::NewFile))
+            MenuItem::new(tr("New Empty File\u{2026}"), Msg::Cmd(Cmd::NewFile))
                 .icon(Icon::File)
                 .enabled(rw),
             MenuItem::separator(),
-            MenuItem::new("Paste", Msg::Cmd(Cmd::Paste))
+            MenuItem::new(tr("Paste"), Msg::Cmd(Cmd::Paste))
                 .shortcut("Ctrl+V")
                 .enabled(rw && self.clip.is_some()),
-            MenuItem::new("Select All", Msg::Cmd(Cmd::SelectAll)).shortcut("Ctrl+A"),
+            MenuItem::new(tr("Select All"), Msg::Cmd(Cmd::SelectAll)).shortcut("Ctrl+A"),
             MenuItem::separator(),
             MenuItem::new(
                 if hidden {
-                    "Hide Hidden Files"
+                    tr("Hide Hidden Files")
                 } else {
-                    "Show Hidden Files"
+                    tr("Show Hidden Files")
                 },
                 Msg::Cmd(Cmd::ToggleHidden),
             )
             .icon(Icon::Eye)
             .shortcut("Ctrl+H"),
-            MenuItem::new("Refresh", Msg::Refresh)
+            MenuItem::new(tr("Refresh"), Msg::Refresh)
                 .icon(Icon::Refresh)
                 .shortcut("F5"),
-            MenuItem::new("Folder Properties", Msg::Cmd(Cmd::FolderProperties)).icon(Icon::Info),
+            MenuItem::new(tr("Folder Properties"), Msg::Cmd(Cmd::FolderProperties)).icon(Icon::Info),
         ];
         ui.popup_menu(at, items, None);
     }
@@ -880,11 +880,11 @@ impl Files {
         }
         let rw = !self.ro;
         let mut items = vec![
-            MenuItem::new("New Folder\u{2026}", Msg::Cmd(Cmd::NewFolder))
+            MenuItem::new(tr("New Folder\u{2026}"), Msg::Cmd(Cmd::NewFolder))
                 .icon(Icon::Folder)
                 .enabled(rw),
-            MenuItem::new("Paste", Msg::Cmd(Cmd::Paste)).enabled(rw && self.clip.is_some()),
-            MenuItem::new("Refresh", Msg::Refresh)
+            MenuItem::new(tr("Paste"), Msg::Cmd(Cmd::Paste)).enabled(rw && self.clip.is_some()),
+            MenuItem::new(tr("Refresh"), Msg::Refresh)
                 .icon(Icon::Refresh)
                 .shortcut("F5"),
             MenuItem::separator(),
@@ -900,7 +900,7 @@ impl Files {
                         .filter(|(k, _)| list == self.w.locations || *k == 0)
                 {
                     items.push(
-                        MenuItem::new(pl.name, msg(k))
+                        MenuItem::new(places::label(pl.name), msg(k))
                             .icon(pl.icon)
                             .enabled(pl.available),
                     );
@@ -916,7 +916,7 @@ impl Files {
         if self.op.is_some() {
             self.info(
                 ui,
-                "Another operation is still running: wait for it or cancel it.",
+                tr("Another operation is still running: wait for it or cancel it."),
                 false,
             );
             return true;
@@ -927,15 +927,14 @@ impl Files {
     fn read_only(&mut self, ui: &mut Ui<Msg>) -> bool {
         if self.ro {
             let what = if self.cwd == "/" || !is_within(&self.cwd, "/data") {
-                "the read-only system image"
+                tr("the read-only system image")
             } else {
-                "a read-only disk"
+                tr("a read-only disk")
             };
             self.info(
                 ui,
-                &format!(
-                    "{} is on {what}: it can\u{2019}t be changed.",
-                    quoted(display_name(&self.cwd))
+                &tr_fmt("{0} is on {1}: it can\u{2019}t be changed.",
+                    &[quoted(display_name(&self.cwd)).as_str(), what],
                 ),
                 true,
             );
@@ -1026,15 +1025,15 @@ impl Files {
                     },
                     items,
                 });
-                let verb = if c == Cmd::Copy { "copy" } else { "move" };
+                let verb = errors::verb(if c == Cmd::Copy { "copy" } else { "move" });
                 let what = if n == 1 {
                     quoted(&sel[0].name)
                 } else {
-                    format!("{n} items")
+                    tr_fmt("{0} items", &[format!("{n}").as_str()])
                 };
                 ui.set_text(
                     self.w.status,
-                    &format!("Ready to {verb} {what}: open a folder and paste (Ctrl+V)."),
+                    &tr_fmt("Ready to {0} {1}: open a folder and paste (Ctrl+V).", &[verb, what.as_str()]),
                 );
             }
             Cmd::Paste => self.paste(ui),
@@ -1095,7 +1094,7 @@ impl Files {
 
     fn paste(&mut self, ui: &mut Ui<Msg>) {
         let Some(clip) = &self.clip else {
-            self.info(ui, "Nothing to paste: copy or cut something first.", false);
+            self.info(ui, tr("Nothing to paste: copy or cut something first."), false);
             return;
         };
         let (items, mode) = (clip.items.clone(), clip.mode);
@@ -1106,7 +1105,7 @@ impl Files {
         let items: Vec<Source> = items.into_iter().filter(|s| fs::exists(&s.path)).collect();
         if items.is_empty() {
             self.clip = None;
-            self.info(ui, "The copied items no longer exist.", true);
+            self.info(ui, tr("The copied items no longer exist."), true);
             return;
         }
         self.start_paste(ui, items, mode, mode == Mode::Move);
@@ -1116,10 +1115,10 @@ impl Files {
         let steps = match plan::plan(&items, &self.cwd, mode, fs::exists) {
             Ok(s) => s,
             Err(PlanError::IntoItself(n)) => {
-                let verb = if mode == Mode::Copy { "copy" } else { "move" };
+                let verb = errors::verb(if mode == Mode::Copy { "copy" } else { "move" });
                 self.info(
                     ui,
-                    &format!("Can\u{2019}t {verb} the folder {} into itself.", quoted(&n)),
+                    &tr_fmt("Can\u{2019}t {0} the folder {1} into itself.", &[verb, quoted(&n).as_str()]),
                     true,
                 );
                 return;
@@ -1142,7 +1141,7 @@ impl Files {
             Ok(job) => self.started(ui, job, clear_clip),
             Err(e) => self.info(
                 ui,
-                &format!("Couldn\u{2019}t start: {}", errors::reason(e)),
+                &tr_fmt("Couldn\u{2019}t start: {0}", &[errors::reason(e).as_str()]),
                 true,
             ),
         }
@@ -1164,10 +1163,10 @@ impl Files {
         let what = if st.top == 1 {
             String::new()
         } else {
-            format!(" {} items", st.top)
+            format!(" {}", tr_fmt("{0} items", &[format!("{}", st.top).as_str()]))
         };
         if st.preparing {
-            return format!("Preparing to {}{what}\u{2026}", st.kind.verb());
+            return tr_fmt("Preparing to {0}{1}\u{2026}", &[errors::verb(st.kind.verb()), what.as_str()]);
         }
         let mut t = String::from(st.kind.progressive());
         if !st.current.is_empty() {
@@ -1175,17 +1174,13 @@ impl Files {
         }
         let mut parts: Vec<String> = Vec::new();
         if st.items_total > 1 {
-            parts.push(format!(
-                "{} of {} items",
-                fmt::grouped(st.items_done),
-                fmt::grouped(st.items_total)
+            parts.push(tr_fmt("{0} of {1} items",
+                &[fmt::grouped(st.items_done).as_str(), fmt::grouped(st.items_total).as_str()],
             ));
         }
         if st.bytes_total > 0 {
-            parts.push(format!(
-                "{} of {}",
-                fmt::size(st.bytes_done),
-                fmt::size(st.bytes_total)
+            parts.push(tr_fmt("{0} of {1}",
+                &[fmt::size(st.bytes_done).as_str(), fmt::size(st.bytes_total).as_str()],
             ));
         }
         if !parts.is_empty() {
@@ -1240,13 +1235,16 @@ impl Files {
         if let Some((e, p)) = error {
             let mut msg = errors::failed(kind.verb(), file_name(&p), e);
             if top > 1 {
-                msg.push_str(&format!(" ({} of {top} done.)", finished.len()));
+                msg.push(' ');
+                msg.push_str(&tr_fmt("({0} of {1} done.)",
+                    &[format!("{}", finished.len()).as_str(), format!("{top}").as_str()],
+                ));
             }
             self.info(ui, &msg, true);
         } else if canceled {
             self.info(
                 ui,
-                &format!("Canceled. {} of {top} items were done.", finished.len()),
+                &tr_fmt("Canceled. {0} of {1} items were done.", &[format!("{}", finished.len()).as_str(), format!("{top}").as_str()]),
                 false,
             );
         } else if clear {
@@ -1298,12 +1296,12 @@ impl Files {
 
     fn name_dialog(&mut self, ui: &mut Ui<Msg>, what: NameFor, initial: &str, is_dir: bool) {
         let (title, verb) = match &what {
-            NameFor::NewFolder => (String::from("New Folder"), "Create"),
-            NameFor::NewFile => (String::from("New Empty File"), "Create"),
-            NameFor::Rename { is_dir: true, .. } => (String::from("Rename Folder"), "Rename"),
-            NameFor::Rename { .. } => (String::from("Rename File"), "Rename"),
+            NameFor::NewFolder => (String::from(tr("New Folder")), tr("Create")),
+            NameFor::NewFile => (String::from(tr("New Empty File")), tr("Create")),
+            NameFor::Rename { is_dir: true, .. } => (String::from(tr("Rename Folder")), tr("Rename")),
+            NameFor::Rename { .. } => (String::from(tr("Rename File")), tr("Rename")),
         };
-        let place = format!("In {}", quoted(display_name(&self.cwd)));
+        let place = tr_fmt("In {0}", &[quoted(display_name(&self.cwd)).as_str()]);
         let (mut field, mut error, mut ok) = (WidgetId::NONE, WidgetId::NONE, WidgetId::NONE);
         modal_card(ui, |b| {
             b.column().spacing(2).children(|b| {
@@ -1321,7 +1319,7 @@ impl Files {
                 .bind(&mut error);
             b.row().spacing(8).children(|b| {
                 b.spacer();
-                b.button("Cancel")
+                b.button(tr("Cancel"))
                     .cancel_button()
                     .on_click(Msg::DialogCancel);
                 b.button(verb)
@@ -1367,10 +1365,11 @@ impl Files {
             Err(e) => Err(e.message()),
             Ok(()) if Some(name.as_str()) == old => Ok(name),
             Ok(()) => match fs::metadata(&join(&self.cwd, &name)) {
-                Ok(m) => Err(format!(
-                    "A {} with this name already exists here.",
-                    if m.is_dir() { "folder" } else { "file" }
-                )),
+                Ok(m) => Err(if m.is_dir() {
+                    String::from(tr("A folder with this name already exists here."))
+                } else {
+                    String::from(tr("A file with this name already exists here."))
+                }),
                 Err(_) => Ok(name),
             },
         };
@@ -1438,33 +1437,30 @@ impl Files {
         let n = sel.len();
         let dirs = sel.iter().filter(|s| s.is_dir).count();
         let title = if n == 1 {
-            format!("Delete {}?", quoted(&sel[0].name))
+            tr_fmt("Delete {0}?", &[quoted(&sel[0].name).as_str()])
         } else {
-            format!("Delete {n} items?")
+            tr_fmt("Delete {0} items?", &[format!("{n}").as_str()])
         };
         let body = match (n, dirs) {
-            (1, 1) if sel[0].size > 0 => format!(
-                "The folder and everything in it ({}) will be permanently deleted. This can\u{2019}t be undone.",
-                fmt::items(sel[0].size).to_lowercase()
+            (1, 1) if sel[0].size > 0 => tr_fmt("The folder and everything in it ({0}) will be permanently deleted. This can\u{2019}t be undone.",
+                &[fmt::items(sel[0].size).to_lowercase().as_str()],
             ),
-            (1, 1) => String::from("The empty folder will be permanently deleted."),
+            (1, 1) => String::from(tr("The empty folder will be permanently deleted.")),
             (1, _) => {
-                String::from("The file will be permanently deleted. This can\u{2019}t be undone.")
+                String::from(tr("The file will be permanently deleted. This can\u{2019}t be undone."))
             }
-            (_, 0) => String::from(
-                "These files will be permanently deleted. This can\u{2019}t be undone.",
-            ),
-            _ => String::from(
-                "These items, and everything in the selected folders, will be permanently deleted. This can\u{2019}t be undone.",
-            ),
+            (_, 0) => String::from(tr("These files will be permanently deleted. This can\u{2019}t be undone.",
+            )),
+            _ => String::from(tr("These items, and everything in the selected folders, will be permanently deleted. This can\u{2019}t be undone.",
+            )),
         };
         // The desktop's standard confirmation (Delete is the default: Enter confirms).
         self.dialogs.message(
             ui,
             MessageBox::new(&title, &body)
                 .icon(Icon::Trash)
-                .destructive("Delete")
-                .cancel("Cancel"),
+                .destructive(tr("Delete"))
+                .cancel(tr("Cancel")),
             Msg::DeleteAnswer,
         );
         let items = sel
@@ -1491,7 +1487,7 @@ impl Files {
             }
             Err(e) => self.info(
                 ui,
-                &format!("Couldn\u{2019}t start: {}", errors::reason(e)),
+                &tr_fmt("Couldn\u{2019}t start: {0}", &[errors::reason(e).as_str()]),
                 true,
             ),
         }
@@ -1527,24 +1523,20 @@ impl Files {
         let mut probe = s.clone();
         plan::resolve(&mut probe, Choice::KeepBoth, taken);
         let both = String::from(file_name(&probe.dst));
-        let body = format!(
-            "{} {} already exists in {}.",
-            if existing_dir {
-                "A folder named"
-            } else {
-                "A file named"
-            },
-            quoted(&name),
-            quoted(display_name(&self.cwd)),
-        );
-        let hint = format!("Keep Both saves the new one as {}.", quoted(&both));
+        let (q_name, q_dir) = (quoted(&name), quoted(display_name(&self.cwd)));
+        let body = if existing_dir {
+            tr_fmt("A folder named {0} already exists in {1}.", &[q_name.as_str(), q_dir.as_str()])
+        } else {
+            tr_fmt("A file named {0} already exists in {1}.", &[q_name.as_str(), q_dir.as_str()])
+        };
+        let hint = tr_fmt("Keep Both saves the new one as {0}.", &[quoted(&both).as_str()]);
         let replace_note =
-            existing_dir.then_some("Replacing a folder deletes everything in it first.");
+            existing_dir.then_some(tr("Replacing a folder deletes everything in it first."));
         modal_card(ui, |b| {
             b.row().spacing(14).align_items(Align::Start).children(|b| {
                 b.icon(Icon::Copy, 28).tone(Tone::Accent);
                 b.column().spacing(6).fill().children(|b| {
-                    b.heading(&format!("{} already exists", quoted(&name)));
+                    b.heading(&tr_fmt("{0} already exists", &[quoted(&name).as_str()]));
                     b.label(&body).wrap();
                     b.label(&hint).small().dim().wrap();
                     if let Some(n) = replace_note {
@@ -1554,26 +1546,26 @@ impl Files {
             });
             if others > 0 {
                 b.checkbox(
-                    &format!(
-                        "Do the same for the {} other conflict{}",
-                        others,
-                        if others == 1 { "" } else { "s" }
-                    ),
+                    &if others == 1 {
+                        tr_fmt("Do the same for the {0} other conflict", &[format!("{others}").as_str()])
+                    } else {
+                        tr_fmt("Do the same for the {0} other conflicts", &[format!("{others}").as_str()])
+                    },
                     all,
                 )
                 .on_toggle(Msg::ApplyAll);
             }
             b.row().spacing(8).children(|b| {
-                b.button("Cancel")
+                b.button(tr("Cancel"))
                     .flat()
                     .cancel_button()
                     .on_click(Msg::DialogCancel);
                 b.spacer();
-                b.button("Skip").on_click(Msg::Conflict(Choice::Skip));
-                b.button("Replace")
+                b.button(tr("Skip")).on_click(Msg::Conflict(Choice::Skip));
+                b.button(tr("Replace"))
                     .destructive()
                     .on_click(Msg::Conflict(Choice::Replace));
-                b.button("Keep Both")
+                b.button(tr("Keep Both"))
                     .primary()
                     .default_button()
                     .on_click(Msg::Conflict(Choice::KeepBoth));
@@ -1660,49 +1652,42 @@ impl Files {
                 };
                 let m = fs::metadata(&path);
                 let t = kinds::get(ty);
-                title = String::from(if path == "/" {
-                    "System"
-                } else {
-                    file_name(&path)
-                });
+                title = String::from(if path == "/" { tr("System") } else { file_name(&path) });
                 icon = t.icon;
-                kind = String::from(t.kind);
-                rows.push(("Location", String::from(parent(&path).unwrap_or("/"))));
+                kind = String::from(kinds::label(ty));
+                rows.push((tr("Location"), String::from(parent(&path).unwrap_or("/"))));
                 match m {
                     Ok(m) => {
                         if is_dir {
-                            size_text = String::from("Calculating\u{2026}");
+                            size_text = String::from(tr("Calculating\u{2026}"));
                             contains_text = Some(fmt::items(m.size));
                             roots.push((path.clone(), true));
                         } else {
                             size_text =
-                                format!("{} ({} bytes)", fmt::size(m.size), fmt::grouped(m.size));
+                                tr_fmt("{0} ({1} bytes)", &[fmt::size(m.size).as_str(), fmt::grouped(m.size).as_str()]);
                         }
-                        rows.push(("Created", self.clock.long(m.crtime)));
-                        rows.push(("Modified", self.clock.long(m.mtime)));
+                        rows.push((tr("Created"), self.clock.long(m.crtime)));
+                        rows.push((tr("Modified"), self.clock.long(m.mtime)));
                         rows.push((
-                            "Access",
+                            tr("Access"),
                             String::from(if m.read_only() {
-                                "Read-only"
-                            } else {
-                                "Read and write"
-                            }),
+                                tr("Read-only") } else { tr("Read and write") }),
                         ));
                     }
-                    Err(e) => rows.push(("Error", errors::reason(e))),
+                    Err(e) => rows.push((tr("Error"), errors::reason(e))),
                 }
             }
             many => {
-                title = format!("{} items", many.len());
+                title = tr_fmt("{0} items", &[format!("{}", many.len()).as_str()]);
                 icon = Icon::Copy;
                 let dirs = many.iter().filter(|s| s.is_dir).count();
                 kind = format!(
                     "{}, {}",
-                    fmt::count(dirs as u64, "folder", "folders"),
-                    fmt::count((many.len() - dirs) as u64, "file", "files")
+                    fmt::count(dirs as u64, tr("folder"), tr("folders")),
+                    fmt::count((many.len() - dirs) as u64, tr("file"), tr("files"))
                 );
-                rows.push(("Location", self.cwd.clone()));
-                size_text = String::from("Calculating\u{2026}");
+                rows.push((tr("Location"), self.cwd.clone()));
+                size_text = String::from(tr("Calculating\u{2026}"));
                 contains_text = Some(String::new());
                 roots = many
                     .iter()
@@ -1729,9 +1714,9 @@ impl Files {
                     });
                     id
                 };
-                size_id = row(b, "Size", &size_text);
+                size_id = row(b, tr("Size"), &size_text);
                 if let Some(c) = &contains_text {
-                    contains_id = row(b, "Contains", c);
+                    contains_id = row(b, tr("Contains"), c);
                 }
                 for (k, v) in &rows {
                     row(b, k, v);
@@ -1739,7 +1724,7 @@ impl Files {
             });
             b.row().spacing(8).children(|b| {
                 b.spacer();
-                b.button("Close")
+                b.button(tr("Close"))
                     .primary()
                     .default_button()
                     .cancel_button()
@@ -1773,7 +1758,7 @@ impl Files {
         };
         let st = *job.state.lock();
         let (size, contains) = (*size, *contains);
-        let mut s = format!("{} ({} bytes)", fmt::size(st.bytes), fmt::grouped(st.bytes));
+        let mut s = tr_fmt("{0} ({1} bytes)", &[fmt::size(st.bytes).as_str(), fmt::grouped(st.bytes).as_str()]);
         if !st.done {
             s = format!("{}\u{2026}", fmt::size(st.bytes));
         }
@@ -1781,21 +1766,22 @@ impl Files {
         let files = format!(
             "{} {}",
             fmt::grouped(st.files),
-            if st.files == 1 { "file" } else { "files" }
+            if st.files == 1 { tr("file") } else { tr("files") }
         );
         let dirs = format!(
             "{} {}",
             fmt::grouped(st.dirs),
-            if st.dirs == 1 { "folder" } else { "folders" }
+            if st.dirs == 1 { tr("folder") } else { tr("folders") }
         );
         let mut c = match (st.files, st.dirs) {
-            (0, 0) => String::from("Nothing"),
+            (0, 0) => String::from(tr("Nothing")),
             (_, 0) => files,
             (0, _) => dirs,
             _ => format!("{files}, {dirs}"),
         };
         if st.unreadable > 0 {
-            c.push_str(&format!(" ({} unreadable)", st.unreadable));
+            c.push(' ');
+            c.push_str(&tr_fmt("({0} unreadable)", &[format!("{}", st.unreadable).as_str()]));
         }
         ui.set_text(contains, &c);
         if st.done
@@ -1905,9 +1891,9 @@ impl Files {
             }
             Err(e) => {
                 let msg = if e == Error::NOT_FOUND {
-                    format!("There is no folder {}.", quoted(&p))
+                    tr_fmt("There is no folder {0}.", &[quoted(&p).as_str()])
                 } else {
-                    format!("Can\u{2019}t open {}: {}", quoted(&p), errors::reason(e))
+                    tr_fmt("Can\u{2019}t open {0}: {1}", &[quoted(&p).as_str(), errors::reason(e).as_str()])
                 };
                 self.info(ui, &msg, true);
             }
@@ -1950,7 +1936,7 @@ impl Files {
             self.chrome(ui);
             self.info(
                 ui,
-                "This place is on the data disk, which is not attached.",
+                tr("This place is on the data disk, which is not attached."),
                 true,
             );
             return;
@@ -2045,7 +2031,7 @@ impl App for Files {
             Msg::CancelOp => {
                 if let Some(op) = &self.op {
                     op.job.cancel();
-                    ui.set_text(self.w.op_text, "Canceling\u{2026}");
+                    ui.set_text(self.w.op_text, tr("Canceling\u{2026}"));
                 }
             }
             Msg::ShowOpBar(serial) => {
