@@ -1,0 +1,485 @@
+//! Volume list (B3/V1): every partition of every disk (GPT, MBR, or a bare filesystem on the
+//! whole disk) with the filesystem found in it, its policy and its mount state.
+//!
+//! **Read-only by construction**: it reads the partition tables and the first 8 KiB of each
+//! volume and nothing else. It never writes (not even to `sda`) and it does not register, mount
+//! or change anything: [`log_all`] only prints the list at boot (`volumes: ...`). V2 hands the
+//! list to userland.
+#![allow(dead_code)] // V2 onwards use the rest
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use super::mounted;
+use crate::drivers::block::{self, BlockDevice};
+use crate::drivers::partition::{crc32, le32, le64};
+use crate::info;
+
+/// Largest GPT entry array read (same bound as `drivers::partition`).
+const MAX_ARRAY: usize = 64 * 1024;
+/// Bytes read from the start of a volume to recognise its filesystem.
+const PROBE_BYTES: usize = 8192;
+
+/// GPT type GUIDs (on-disk byte order) of partitions hidden by default.
+/// EFI System `C12A7328-F81F-11D2-BA4B-00A0C93EC93B`.
+const ESP_TYPE: [u8; 16] = [
+    0x28, 0x73, 0x2a, 0xc1, 0x1f, 0xf8, 0xd2, 0x11, 0xba, 0x4b, 0x00, 0xa0, 0xc9, 0x3e, 0xc9, 0x3b,
+];
+/// Microsoft recovery `DE94BBA4-06D1-4D40-A16A-BFD50179D6AC`.
+const MS_RECOVERY_TYPE: [u8; 16] = [
+    0xa4, 0xbb, 0x94, 0xde, 0xd1, 0x06, 0x40, 0x4d, 0xa1, 0x6a, 0xbf, 0xd5, 0x01, 0x79, 0xd6, 0xac,
+];
+/// Microsoft reserved `E3C9E316-0B5C-4DB8-817D-F92DF00215AE`.
+const MS_RESERVED_TYPE: [u8; 16] = [
+    0x16, 0xe3, 0xc9, 0xe3, 0x5c, 0x0b, 0xb8, 0x4d, 0x81, 0x7d, 0xf9, 0x2d, 0xf0, 0x02, 0x15, 0xae,
+];
+
+/// Filesystem found in a volume (by signature only).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fs {
+    /// MaxOS's own filesystem (`vibefs` in the code).
+    MaxFs,
+    Fat32,
+    Fat16,
+    Fat12,
+    ExFat,
+    Ntfs,
+    Ext,
+    /// First sector all zeroes.
+    Blank,
+    Unknown,
+}
+
+impl Fs {
+    pub fn label(self) -> &'static str {
+        match self {
+            Fs::MaxFs => "MaxFS",
+            Fs::Fat32 => "FAT32",
+            Fs::Fat16 => "FAT16",
+            Fs::Fat12 => "FAT12",
+            Fs::ExFat => "exFAT",
+            Fs::Ntfs => "NTFS",
+            Fs::Ext => "ext",
+            Fs::Blank => "blank",
+            Fs::Unknown => "unknown",
+        }
+    }
+
+    /// The kernel has a driver for it.
+    pub fn supported(self) -> bool {
+        self == Fs::MaxFs
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bus {
+    Sata,
+    Virtio,
+    Other,
+}
+
+impl Bus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Bus::Sata => "sata",
+            Bus::Virtio => "virtio",
+            Bus::Other => "other",
+        }
+    }
+}
+
+/// What MaxOS may do with the volume.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Policy {
+    ReadWrite,
+    ReadOnly,
+    /// Never written (and, until a driver says otherwise, never mounted).
+    Protected,
+}
+
+impl Policy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Policy::ReadWrite => "rw",
+            Policy::ReadOnly => "ro",
+            Policy::Protected => "protected",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Mounted,
+    /// A format the kernel can mount, but it is not mounted.
+    NotMounted,
+    /// A known format without a driver ("unsupported format").
+    Unsupported,
+    /// Blank or unrecognised.
+    Unformatted,
+}
+
+impl State {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            State::Mounted => "mounted",
+            State::NotMounted => "not-mounted",
+            State::Unsupported => "unsupported",
+            State::Unformatted => "unformatted",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Volume {
+    /// Stable-ish id: the GPT unique GUID in hex, or `mbr-<disk>-<slot>` / `disk-<disk>`.
+    pub id: String,
+    /// Block device name a mount would use (`sdb2`, or `sdb` for a bare filesystem).
+    pub dev: String,
+    pub disk: String,
+    /// Partition number from 1; 0 = the whole disk.
+    pub index: usize,
+    /// First block on the disk and length, in the disk's blocks.
+    pub start: u64,
+    pub blocks: u64,
+    pub block_size: usize,
+    pub bus: Bus,
+    pub removable: bool,
+    pub fs: Fs,
+    pub policy: Policy,
+    pub state: State,
+    /// EFI, recovery and reserved partitions.
+    pub hidden: bool,
+    /// GPT partition name (may be empty).
+    pub label: String,
+    pub mount_path: Option<String>,
+    /// Free bytes, known only for mounted volumes.
+    pub free_bytes: Option<u64>,
+}
+
+impl Volume {
+    pub fn size_bytes(&self) -> u64 {
+        self.blocks.saturating_mul(self.block_size as u64)
+    }
+}
+
+/// A partition table entry before its filesystem is looked at.
+struct Entry {
+    index: usize,
+    start: u64,
+    blocks: u64,
+    hidden: bool,
+    label: String,
+    id: String,
+}
+
+/// Disks are named `sda`, `vdb`: a letter last. Partitions end in a digit (`vdd2`).
+fn is_disk_name(name: &str) -> bool {
+    name.chars().last().is_some_and(|c| c.is_ascii_lowercase())
+}
+
+fn bus_of(name: &str) -> Bus {
+    if name.starts_with("sd") {
+        Bus::Sata
+    } else if name.starts_with("vd") {
+        Bus::Virtio
+    } else {
+        Bus::Other
+    }
+}
+
+/// Reads `blocks` blocks at `lba`; `None` if out of range or on an I/O error.
+fn read(disk: &dyn BlockDevice, lba: u64, blocks: u64) -> Option<Vec<u8>> {
+    if blocks == 0 || lba.checked_add(blocks)? > disk.num_blocks() {
+        return None;
+    }
+    let mut buf = vec![0u8; (blocks as usize).checked_mul(disk.block_size())?];
+    disk.read_blocks(lba, &mut buf).ok()?;
+    Some(buf)
+}
+
+/// Filesystem signature in the first bytes of a volume.
+pub fn classify(b: &[u8]) -> Fs {
+    if b.len() < 512 {
+        return Fs::Unknown;
+    }
+    let magic = b"VIBEFS\0\x01";
+    // Superblock slots are blocks 0 and 1 (4 KiB blocks); either may hold the newest commit.
+    if &b[0..8] == magic || (b.len() >= 4104 && &b[4096..4104] == magic) {
+        Fs::MaxFs
+    } else if &b[3..11] == b"NTFS    " {
+        Fs::Ntfs
+    } else if &b[3..11] == b"EXFAT   " {
+        Fs::ExFat
+    } else if &b[82..90] == b"FAT32   " {
+        Fs::Fat32
+    } else if &b[54..62] == b"FAT16   " {
+        Fs::Fat16
+    } else if &b[54..62] == b"FAT12   " {
+        Fs::Fat12
+    } else if b.len() >= 1082 && b[1080] == 0x53 && b[1081] == 0xef {
+        Fs::Ext
+    } else if b[..512].iter().all(|&x| x == 0) {
+        Fs::Blank
+    } else {
+        Fs::Unknown
+    }
+}
+
+fn detect(disk: &dyn BlockDevice, start: u64, blocks: u64) -> Fs {
+    let n = (PROBE_BYTES.div_ceil(disk.block_size()) as u64).min(blocks);
+    match read(disk, start, n) {
+        Some(b) => classify(&b),
+        None => Fs::Unknown,
+    }
+}
+
+/// The GPT partitions of `disk` (primary header and array, both CRCs checked, like
+/// `drivers::partition::find`). `None` if there is no valid GPT.
+fn gpt_entries(disk: &dyn BlockDevice) -> Option<Vec<Entry>> {
+    let bs = disk.block_size();
+    if disk.num_blocks() < 3 {
+        return None;
+    }
+    let mut hdr = read(disk, 1, 1)?;
+    if &hdr[0..8] != b"EFI PART" {
+        return None;
+    }
+    let hsize = le32(&hdr, 12) as usize;
+    if !(92..=bs).contains(&hsize) {
+        return None;
+    }
+    let want = le32(&hdr, 16);
+    hdr[16..20].fill(0);
+    if crc32(&hdr[..hsize]) != want || le64(&hdr, 24) != 1 {
+        return None;
+    }
+    let (first_usable, last_usable) = (le64(&hdr, 40), le64(&hdr, 48));
+    let entries = le64(&hdr, 72);
+    let (n, esz) = (le32(&hdr, 80) as usize, le32(&hdr, 84) as usize);
+    if esz < 128 || !esz.is_power_of_two() || n == 0 || n.checked_mul(esz)? > MAX_ARRAY {
+        return None;
+    }
+    let array_blocks = (n * esz).div_ceil(bs) as u64;
+    if last_usable >= disk.num_blocks() || entries.checked_add(array_blocks)? > disk.num_blocks() {
+        return None;
+    }
+    let arr = read(disk, entries, array_blocks)?;
+    if crc32(&arr[..n * esz]) != le32(&hdr, 88) {
+        return None;
+    }
+    let mut out = Vec::new();
+    for (i, e) in arr[..n * esz].chunks(esz).enumerate() {
+        let ty = &e[0..16];
+        if ty.iter().all(|&b| b == 0) {
+            continue;
+        }
+        let (first, last) = (le64(e, 32), le64(e, 40));
+        if first < first_usable || last > last_usable || first > last {
+            continue;
+        }
+        let units = e[56..128]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .take_while(|&u| u != 0);
+        let label: String = char::decode_utf16(units)
+            .map(|r| r.unwrap_or('?'))
+            .take(36)
+            .collect();
+        let mut id = String::new();
+        for b in &e[16..32] {
+            id.push_str(&format!("{:02x}", b));
+        }
+        let hidden = ty == &ESP_TYPE[..]
+            || ty == &MS_RECOVERY_TYPE[..]
+            || ty == &MS_RESERVED_TYPE[..];
+        out.push(Entry {
+            index: i + 1,
+            start: first,
+            blocks: last - first + 1,
+            hidden,
+            label,
+            id,
+        });
+    }
+    Some(out)
+}
+
+/// A disk with a filesystem (or nothing at all) from its first block and no partition table.
+fn whole_disk(disk: &dyn BlockDevice) -> Option<Vec<Entry>> {
+    match detect(disk, 0, disk.num_blocks()) {
+        Fs::Unknown => None,
+        _ => Some(vec![Entry {
+            index: 0,
+            start: 0,
+            blocks: disk.num_blocks(),
+            hidden: false,
+            label: String::new(),
+            id: format!("disk-{}", disk.name()),
+        }]),
+    }
+}
+
+/// The primary MBR partitions of `disk` (extended partitions are skipped). `None` if there is
+/// no MBR, or it is a protective MBR whose GPT was not valid.
+fn mbr_entries(disk: &dyn BlockDevice) -> Option<Vec<Entry>> {
+    let sec = read(disk, 0, 1)?;
+    if sec[510] != 0x55 || sec[511] != 0xaa {
+        return None;
+    }
+    let mut out = Vec::new();
+    for slot in 0..4usize {
+        let e = &sec[446 + slot * 16..446 + slot * 16 + 16];
+        let ty = e[4];
+        if ty == 0xee {
+            return None;
+        }
+        if ty == 0 || ty == 0x05 || ty == 0x0f || ty == 0x85 {
+            continue;
+        }
+        let (start, count) = (le32(e, 8) as u64, le32(e, 12) as u64);
+        match start.checked_add(count) {
+            Some(end) if count > 0 && end <= disk.num_blocks() => {}
+            _ => continue,
+        }
+        out.push(Entry {
+            index: slot + 1,
+            start,
+            blocks: count,
+            hidden: ty == 0xef || ty == 0x27,
+            label: String::new(),
+            id: format!("mbr-{}-{}", disk.name(), slot + 1),
+        });
+    }
+    Some(out)
+}
+
+fn policy_for(fs: Fs, removable: bool, read_only: bool) -> Policy {
+    match fs {
+        Fs::MaxFs if read_only => Policy::ReadOnly,
+        Fs::MaxFs => Policy::ReadWrite,
+        _ if removable => Policy::ReadOnly,
+        _ => Policy::Protected,
+    }
+}
+
+/// Every volume of every disk. Only reads.
+pub fn scan() -> Vec<Volume> {
+    let mounts = mounted();
+    let mut out = Vec::new();
+    for disk in block::devices() {
+        let dname = String::from(disk.name());
+        if !is_disk_name(&dname) || disk.num_blocks() < 2 {
+            continue;
+        }
+        if !(512..=4096).contains(&disk.block_size()) {
+            continue;
+        }
+        let d: &dyn BlockDevice = &*disk;
+        let entries = gpt_entries(d)
+            .or_else(|| whole_disk(d))
+            .or_else(|| mbr_entries(d))
+            .unwrap_or_default();
+        for e in entries {
+            let dev = if e.index == 0 {
+                dname.clone()
+            } else {
+                format!("{}{}", dname, e.index)
+            };
+            let fs = detect(d, e.start, e.blocks);
+            let removable = false; // USB mass storage is not a block device yet (V4)
+            let suffix = format!(" {}", dev);
+            let mount = mounts
+                .iter()
+                .find(|(_, m)| m.name().ends_with(suffix.as_str()));
+            let (mount_path, free_bytes) = match mount {
+                Some((p, m)) => (
+                    Some(p.clone()),
+                    m.statfs()
+                        .ok()
+                        .map(|s| s.avail_blocks.saturating_mul(s.block_size as u64)),
+                ),
+                None => (None, None),
+            };
+            let state = if mount_path.is_some() {
+                State::Mounted
+            } else if fs.supported() {
+                State::NotMounted
+            } else if matches!(fs, Fs::Blank | Fs::Unknown) {
+                State::Unformatted
+            } else {
+                State::Unsupported
+            };
+            out.push(Volume {
+                id: e.id,
+                dev,
+                disk: dname.clone(),
+                index: e.index,
+                start: e.start,
+                blocks: e.blocks,
+                block_size: disk.block_size(),
+                bus: bus_of(&dname),
+                removable,
+                fs,
+                policy: policy_for(fs, removable, disk.read_only()),
+                state,
+                hidden: e.hidden,
+                label: e.label,
+                mount_path,
+                free_bytes,
+            });
+        }
+    }
+    out
+}
+
+/// `1.5 GiB`, `64 MiB`, `300 KiB` (one decimal for GiB and TiB).
+pub fn fmt_size(b: u64) -> String {
+    const K: u64 = 1024;
+    if b >= K * K * K * K {
+        let u = K * K * K * K;
+        format!("{}.{} TiB", b / u, (b % u) * 10 / u)
+    } else if b >= K * K * K {
+        let u = K * K * K;
+        format!("{}.{} GiB", b / u, (b % u) * 10 / u)
+    } else if b >= K * K {
+        format!("{} MiB", b / (K * K))
+    } else {
+        format!("{} KiB", b / K)
+    }
+}
+
+/// Prints the list (one `volumes:` line per volume) to the kernel log.
+pub fn log_all() {
+    let list = scan();
+    if list.is_empty() {
+        info!("volumes: none");
+        return;
+    }
+    for v in &list {
+        info!(
+            "volumes: {} {} {} {} {}/{}{}{}{}{}",
+            v.dev,
+            fmt_size(v.size_bytes()),
+            v.bus.as_str(),
+            v.fs.label(),
+            v.policy.as_str(),
+            v.state.as_str(),
+            if v.hidden { " hidden" } else { "" },
+            match &v.mount_path {
+                Some(p) => format!(" at {}", p),
+                None => String::new(),
+            },
+            match v.free_bytes {
+                Some(f) => format!(" ({} free)", fmt_size(f)),
+                None => String::new(),
+            },
+            if v.label.is_empty() {
+                String::new()
+            } else {
+                format!(" \"{}\"", v.label)
+            },
+        );
+    }
+}

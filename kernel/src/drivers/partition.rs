@@ -58,7 +58,7 @@ impl BlockDevice for Partition {
 }
 
 /// CRC-32 (IEEE, reflected) as GPT uses it.
-fn crc32(data: &[u8]) -> u32 {
+pub(crate) fn crc32(data: &[u8]) -> u32 {
     let mut c = 0xffff_ffffu32;
     for &b in data {
         c ^= b as u32;
@@ -73,11 +73,11 @@ fn crc32(data: &[u8]) -> u32 {
     !c
 }
 
-fn le32(b: &[u8], o: usize) -> u32 {
+pub(crate) fn le32(b: &[u8], o: usize) -> u32 {
     u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
 }
 
-fn le64(b: &[u8], o: usize) -> u64 {
+pub(crate) fn le64(b: &[u8], o: usize) -> u64 {
     le32(b, o) as u64 | (le32(b, o + 4) as u64) << 32
 }
 

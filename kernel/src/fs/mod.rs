@@ -17,6 +17,7 @@ pub mod fairlock;
 pub mod initrd;
 pub mod ops;
 pub mod secrets;
+pub mod volumes;
 pub mod writeback;
 
 #[cfg(feature = "selftest")]
@@ -661,4 +662,5 @@ pub fn init() {
     }
     console::init();
     disk::mount_data();
+    volumes::log_all();
 }
