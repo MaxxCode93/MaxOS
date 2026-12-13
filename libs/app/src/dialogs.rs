@@ -54,7 +54,6 @@
 //! `destructive`.
 
 use alloc::boxed::Box;
-use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -154,7 +153,7 @@ impl FileDialog {
     pub fn open() -> FileDialog {
         FileDialog {
             mode: FileMode::Open,
-            title: String::from("Open File"),
+            title: String::from(vibe_i18n::tr("Open File")),
             dir: None,
             name: String::new(),
             filters: Vec::new(),
@@ -165,7 +164,7 @@ impl FileDialog {
     pub fn save(name: &str) -> FileDialog {
         FileDialog {
             mode: FileMode::Save,
-            title: String::from("Save As"),
+            title: String::from(vibe_i18n::tr("Save As")),
             dir: None,
             name: String::from(name),
             filters: Vec::new(),
@@ -285,15 +284,15 @@ pub fn type_ahead(entries: &[Entry], prefix: &str, from: usize) -> Option<usize>
 /// Why a file name typed in the save field is not acceptable (`None` = fine).
 pub fn check_name(name: &str) -> Option<&'static str> {
     if name.is_empty() {
-        Some("Type a file name.")
+        Some(vibe_i18n::tr("Type a file name."))
     } else if name == "." || name == ".." {
-        Some("That name is reserved.")
+        Some(vibe_i18n::tr("That name is reserved."))
     } else if name.contains('/') {
-        Some("A file name cannot contain “/”.")
+        Some(vibe_i18n::tr("A file name cannot contain “/”."))
     } else if name.len() > fs::NAME_MAX {
-        Some("That name is too long.")
+        Some(vibe_i18n::tr("That name is too long."))
     } else if name.chars().any(char::is_control) {
-        Some("A file name cannot contain control characters.")
+        Some(vibe_i18n::tr("A file name cannot contain control characters."))
     } else {
         None
     }
@@ -333,11 +332,14 @@ pub fn home_dir() -> String {
     }
 }
 
-const PLACES: [(&str, Icon); 3] = [
-    ("Home", Icon::Home),
-    ("Data", Icon::Folder),
-    ("System", Icon::Settings),
-];
+/// The sidebar places, named in the current language.
+fn place_table() -> [(&'static str, Icon); 3] {
+    [
+        (vibe_i18n::tr("Home"), Icon::Home),
+        (vibe_i18n::tr("Data"), Icon::Folder),
+        (vibe_i18n::tr("System"), Icon::Settings),
+    ]
+}
 
 fn place_path(i: usize) -> String {
     match i {
@@ -487,7 +489,7 @@ impl<M: Clone + From<DialogMsg> + 'static> Dialogs<M> {
         let mut filters = opts.filters.clone();
         if !filters.iter().any(|f| f.extensions.is_empty()) {
             filters.push(FileFilter {
-                name: String::from("All files"),
+                name: String::from(vibe_i18n::tr("All files")),
                 extensions: Vec::new(),
             });
         }
@@ -551,18 +553,18 @@ impl<M: Clone + From<DialogMsg> + 'static> Dialogs<M> {
                         b.heading(&st.opts.title).fill();
                         b.icon_button(Icon::Close)
                             .flat()
-                            .tooltip("Cancel (Escape)")
+                            .tooltip(vibe_i18n::tr("Cancel (Escape)"))
                             .on_click(m(Inner::Cancel));
                     });
                 b.row().insets(Insets::xy(14, 4)).spacing(6).children(|b| {
                     b.icon_button(Icon::ArrowUp)
-                        .tooltip("Parent folder (Backspace)")
+                        .tooltip(vibe_i18n::tr("Parent folder (Backspace)"))
                         .on_click(m(Inner::Up));
                     b.text_field("")
                         .fill()
                         .on_submit(m(Inner::PathSubmit))
                         .bind(&mut st.path);
-                    b.button("New folder")
+                    b.button(vibe_i18n::tr("New folder"))
                         .icon(Icon::Plus)
                         .on_click(m(Inner::NewFolder));
                 });
@@ -572,13 +574,13 @@ impl<M: Clone + From<DialogMsg> + 'static> Dialogs<M> {
                     .spacing(6)
                     .visible(false)
                     .children(|b| {
-                        b.label("Folder name");
+                        b.label(vibe_i18n::tr("Folder name"));
                         b.text_field("")
                             .fill()
                             .on_submit(m(Inner::NewFolderOk))
                             .bind(&mut st.newname);
-                        b.button("Create").primary().on_click(m(Inner::NewFolderOk));
-                        b.button("Cancel").on_click(m(Inner::NewFolderCancel));
+                        b.button(vibe_i18n::tr("Create")).primary().on_click(m(Inner::NewFolderOk));
+                        b.button(vibe_i18n::tr("Cancel")).on_click(m(Inner::NewFolderCancel));
                     });
                 b.row()
                     .fill()
@@ -587,9 +589,9 @@ impl<M: Clone + From<DialogMsg> + 'static> Dialogs<M> {
                     .align_items(Align::Stretch)
                     .children(|b| {
                         let places: Vec<String> =
-                            PLACES.iter().map(|p| String::from(p.0)).collect();
+                            place_table().iter().map(|p| String::from(p.0)).collect();
                         let items = VecModel {
-                            items: PLACES
+                            items: place_table()
                                 .iter()
                                 .zip(&places)
                                 .map(|(p, n)| ListItem::new(n).icon(p.1, Tone::Accent))
@@ -598,9 +600,9 @@ impl<M: Clone + From<DialogMsg> + 'static> Dialogs<M> {
                         b.list(items).width(130).on_select(on_place::<M>);
                         b.list(VecModel::new())
                             .columns(alloc::vec![
-                                Column::flex("Name", 1),
-                                Column::fixed("Size", size_w).right(),
-                                Column::fixed("Modified", date_w)
+                                Column::flex(vibe_i18n::tr("Name"), 1),
+                                Column::fixed(vibe_i18n::tr("Size"), size_w).right(),
+                                Column::fixed(vibe_i18n::tr("Modified"), date_w)
                             ])
                             .header(true)
                             .fill()
@@ -610,7 +612,7 @@ impl<M: Clone + From<DialogMsg> + 'static> Dialogs<M> {
                     });
                 if save {
                     b.row().insets(Insets::xy(14, 4)).spacing(8).children(|b| {
-                        b.label("Name");
+                        b.label(vibe_i18n::tr("Name"));
                         b.text_field(&st.opts.name)
                             .fill()
                             .on_submit(m(Inner::NameSubmit))
@@ -630,10 +632,10 @@ impl<M: Clone + From<DialogMsg> + 'static> Dialogs<M> {
                             .fill()
                             .visible(false)
                             .bind(&mut st.error);
-                        b.button("Cancel")
+                        b.button(vibe_i18n::tr("Cancel"))
                             .cancel_button()
                             .on_click(m(Inner::Cancel));
-                        b.button(if save { "Save" } else { "Open" })
+                        b.button(if save { vibe_i18n::tr("Save") } else { vibe_i18n::tr("Open") })
                             .primary()
                             .default_button()
                             .on_click(m(Inner::Accept))
@@ -648,10 +650,10 @@ impl<M: Clone + From<DialogMsg> + 'static> Dialogs<M> {
                     .children(|b| {
                         b.icon(Icon::Warning, 20).tone(Tone::Warning);
                         b.label("").fill().bind(&mut st.confirm_text);
-                        b.button("Cancel")
+                        b.button(vibe_i18n::tr("Cancel"))
                             .cancel_button()
                             .on_click(m(Inner::KeepEditing));
-                        b.button("Replace")
+                        b.button(vibe_i18n::tr("Replace"))
                             .destructive()
                             .default_button()
                             .on_click(m(Inner::Replace))
@@ -718,7 +720,7 @@ impl<M: Clone + From<DialogMsg> + 'static> FileState<M> {
         let rd = match fs::read_dir(dir) {
             Ok(rd) => rd,
             Err(e) => {
-                self.show_error(ui, &format!("Cannot open {dir}: {}", describe(e)));
+                self.show_error(ui, &vibe_i18n::tr_fmt("Cannot open {0}: {1}", &[dir, describe(e)]));
                 return false;
             }
         };
@@ -762,13 +764,13 @@ impl<M: Clone + From<DialogMsg> + 'static> FileState<M> {
         self.entries = v;
         ui.set_text(self.path, &self.dir);
         let ro = fs::statfs(dir).is_ok_and(|s| s.read_only());
-        let mut st = format!(
-            "{nd} folder{}, {nf} file{}",
-            if nd == 1 { "" } else { "s" },
-            if nf == 1 { "" } else { "s" }
-        );
+        let mut st = vibe_i18n::tr_fmt("{0}, {1}", &[
+            crate::format::count(nd as u64, vibe_i18n::tr("folder"), vibe_i18n::tr("folders")).as_str(),
+            crate::format::count(nf as u64, vibe_i18n::tr("file"), vibe_i18n::tr("files")).as_str(),
+        ]);
         if ro {
-            st.push_str(" \u{b7} read-only");
+            st.push_str(" \u{b7} ");
+            st.push_str(vibe_i18n::tr("read-only"));
         }
         ui.set_text(self.status, &st);
         self.show_error(ui, "");
@@ -815,9 +817,9 @@ impl<M: Clone + From<DialogMsg> + 'static> FileState<M> {
                             ui.set_text(self.name, fs::path::file_name(&p));
                             return self.accept(ui);
                         }
-                        self.show_error(ui, &format!("No folder {parent}"));
+                        self.show_error(ui, &vibe_i18n::tr_fmt("No folder {0}", &[parent]));
                     }
-                    _ => self.show_error(ui, &format!("{p} does not exist")),
+                    _ => self.show_error(ui, &vibe_i18n::tr_fmt("{0} does not exist", &[&*p])),
                 }
             }
             Inner::Select(i) => {
@@ -875,7 +877,7 @@ impl<M: Clone + From<DialogMsg> + 'static> FileState<M> {
                         ui.focus(self.list);
                     }
                     Err(e) => {
-                        self.show_error(ui, &format!("Cannot create “{name}”: {}", describe(e)))
+                        self.show_error(ui, &vibe_i18n::tr_fmt("Cannot create “{0}”: {1}", &[&*name, describe(e)]))
                     }
                 }
             }
@@ -932,7 +934,7 @@ impl<M: Clone + From<DialogMsg> + 'static> FileState<M> {
                     if ui.text(self.path).trim() != self.dir {
                         return self.update(ui, Inner::PathSubmit);
                     }
-                    self.show_error(ui, "Select a file.");
+                    self.show_error(ui, vibe_i18n::tr("Select a file."));
                 }
             }
             return None;
@@ -959,7 +961,7 @@ impl<M: Clone + From<DialogMsg> + 'static> FileState<M> {
             Ok(_) => {
                 ui.set_text(
                     self.confirm_text,
-                    &format!("“{name}” already exists. Replace it?"),
+                    &vibe_i18n::tr_fmt("“{0}” already exists. Replace it?", &[&*name]),
                 );
                 ui.set_visible(self.bottom, false);
                 ui.set_visible(self.confirm, true);
@@ -976,16 +978,16 @@ impl<M: Clone + From<DialogMsg> + 'static> FileState<M> {
 pub fn describe(e: vibe_rt::Error) -> &'static str {
     use vibe_rt::Error as E;
     match e {
-        E::NOT_FOUND => "it does not exist",
-        E::ALREADY_EXISTS => "it already exists",
-        E::NOT_DIR => "not a folder",
-        E::IS_DIR => "it is a folder",
-        E::NO_SPACE => "the disk is full",
-        E::READ_ONLY => "the disk is read-only",
-        E::NAME_TOO_LONG => "the name is too long",
-        E::ACCESS => "access denied",
-        E::IO => "disk input/output error",
-        _ => "unexpected error",
+        E::NOT_FOUND => vibe_i18n::tr("it does not exist"),
+        E::ALREADY_EXISTS => vibe_i18n::tr("it already exists"),
+        E::NOT_DIR => vibe_i18n::tr("not a folder"),
+        E::IS_DIR => vibe_i18n::tr("it is a folder"),
+        E::NO_SPACE => vibe_i18n::tr("the disk is full"),
+        E::READ_ONLY => vibe_i18n::tr("the disk is read-only"),
+        E::NAME_TOO_LONG => vibe_i18n::tr("the name is too long"),
+        E::ACCESS => vibe_i18n::tr("access denied"),
+        E::IO => vibe_i18n::tr("disk input/output error"),
+        _ => vibe_i18n::tr("unexpected error"),
     }
 }
 
