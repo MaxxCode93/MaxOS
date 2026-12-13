@@ -900,7 +900,7 @@ impl Files {
                         .filter(|(k, _)| list == self.w.locations || *k == 0)
                 {
                     items.push(
-                        MenuItem::new(places::label(pl.name), msg(k))
+                        MenuItem::new(places::label(&pl.name), msg(k))
                             .icon(pl.icon)
                             .enabled(pl.available),
                     );
@@ -1936,7 +1936,11 @@ impl Files {
             self.chrome(ui);
             self.info(
                 ui,
-                tr("This place is on the data disk, which is not attached."),
+                if path.is_empty() {
+                    tr("MaxOS cannot open this disk yet.")
+                } else {
+                    tr("This place is on the data disk, which is not attached.")
+                },
                 true,
             );
             return;

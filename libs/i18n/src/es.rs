@@ -256,6 +256,7 @@ pub static ES: &[(&str, &str)] = &[
     ("March", "marzo"),
     ("Markdown document", "Documento Markdown"),
     ("Match case", "Distinguir mayúsculas"),
+    ("MaxOS cannot open this disk yet.", "MaxOS todavía no puede abrir este disco."),
     ("MaxOS has no app to open {0} ({1}).", "MaxOS no tiene ninguna aplicación para abrir {0} ({1})."),
     ("May", "mayo"),
     ("Medium", "Mediano"),
