@@ -376,7 +376,7 @@ fn date_time(b: &mut Builder<'_, Msg>, ids: &mut Ids, s: &Settings) -> WidgetId 
                 b.heading(tr("Clock"));
                 setting_row(
                     b,
-                    "24-hour time",
+                    tr("24-hour time"),
                     tr("Off: 12-hour time with AM and PM."),
                     |b| {
                         b.switch(s.clock_24h)
@@ -463,7 +463,7 @@ fn about(b: &mut Builder<'_, Msg>) -> WidgetId {
                         b.icon(Icon::Info, 44).tone(Tone::Accent);
                         b.column().spacing(2).fill().children(|b| {
                             b.title("vibeOS");
-                            b.caption(&vibe_i18n::tr_fmt("Version {0} \u{b7} arm64 \u{b7} QEMU virt", &[env!("CARGO_PKG_VERSION")]));
+                            b.caption(&vibe_i18n::tr_fmt("Version {0} \u{b7} {1}", &[env!("CARGO_PKG_VERSION"), about_platform()]));
                         });
                     });
                 b.separator();
@@ -471,9 +471,9 @@ fn about(b: &mut Builder<'_, Msg>) -> WidgetId {
                     (
                         tr("Processor"),
                         if cpus == 1 {
-                            vibe_i18n::tr_fmt("{0} \u{d7} arm64 CPU", &[&format!("{}", cpus)])
+                            vibe_i18n::tr_fmt("{0} \u{d7} {1} CPU", &[&format!("{}", cpus), about_arch()])
                         } else {
-                            vibe_i18n::tr_fmt("{0} \u{d7} arm64 CPUs", &[&format!("{}", cpus)])
+                            vibe_i18n::tr_fmt("{0} \u{d7} {1} CPUs", &[&format!("{}", cpus), about_arch()])
                         },
                     ),
                     (tr("Memory"), format!("{} MiB", mem)),
@@ -492,4 +492,22 @@ fn about(b: &mut Builder<'_, Msg>) -> WidgetId {
             });
         },
     )
+}
+
+/// Architecture name for the "Processor" row of "About" (same logic as `user/about`).
+fn about_arch() -> &'static str {
+    if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x86_64"
+    }
+}
+
+/// Architecture and machine for the header line of "About" (the arm64 build targets QEMU `virt`).
+fn about_platform() -> &'static str {
+    if cfg!(target_arch = "aarch64") {
+        "arm64 \u{b7} QEMU virt"
+    } else {
+        "x86_64"
+    }
 }
