@@ -14,6 +14,7 @@ use alloc::vec::Vec;
 
 use calc::{Angle, DISPLAY_DIGITS, Decimal, Error, Syntax, display_text, evaluate};
 use vibe_app::{Context, WindowOptions};
+use vibe_i18n::tr;
 use vibe_gfx::{Path, PointF, TextStyle, draw_text, measure};
 use vibe_rt::println;
 use vibe_ui::*;
@@ -349,16 +350,16 @@ impl Calc {
                     .spacing(6)
                     .style(PanelStyle::Toolbar)
                     .children(|b| {
-                        b.segmented(&["Standard", "Scientific"], 0)
+                        b.segmented(&[tr("Standard"), tr("Scientific")], 0)
                             .on_select(Msg::Mode);
                         b.spacer();
                         b.icon_button(Icon::Copy)
                             .flat()
-                            .tooltip("Copy result (Ctrl+C)")
+                            .tooltip(tr("Copy result (Ctrl+C)"))
                             .on_click(Msg::Copy);
                         b.icon_button(Icon::Clock)
                             .flat()
-                            .tooltip("Show or hide the history")
+                            .tooltip(tr("Show or hide the history"))
                             .on_click(Msg::ToggleHistory);
                     });
                 b.row().fill().align_items(Align::Stretch).children(|b| {
@@ -384,10 +385,10 @@ impl Calc {
                         .bind(&mut c.tape_panel)
                         .children(|b| {
                             b.row().insets(Insets::new(16, 12, 8, 6)).children(|b| {
-                                b.heading("History").fill();
-                                b.button("Clear").flat().on_click(Msg::ClearHistory);
+                                b.heading(tr("History")).fill();
+                                b.button(tr("Clear")).flat().on_click(Msg::ClearHistory);
                             });
-                            b.label("No calculations yet")
+                            b.label(tr("No calculations yet"))
                                 .dim()
                                 .small()
                                 .align(Align::Center)
@@ -704,7 +705,7 @@ impl Calc {
             return;
         }
         ui.request(Request::SetClipboard(t));
-        self.toast = Some("Copied");
+        self.toast = Some(tr("Copied"));
         ui.after(1500, Msg::HideToast);
         self.redraw_display(ui);
     }
@@ -1077,11 +1078,11 @@ impl App for Calc {
                 ui.popup_menu(
                     at,
                     vec![
-                        MenuItem::new("Use result", Msg::UseResult(i)),
-                        MenuItem::new("Edit expression", Msg::UseExpr(i)).icon(Icon::Edit),
-                        MenuItem::new("Copy result", Msg::CopyEntry(i)).icon(Icon::Copy),
+                        MenuItem::new(tr("Use result"), Msg::UseResult(i)),
+                        MenuItem::new(tr("Edit expression"), Msg::UseExpr(i)).icon(Icon::Edit),
+                        MenuItem::new(tr("Copy result"), Msg::CopyEntry(i)).icon(Icon::Copy),
                         MenuItem::separator(),
-                        MenuItem::new("Clear history", Msg::ClearHistory)
+                        MenuItem::new(tr("Clear history"), Msg::ClearHistory)
                             .icon(Icon::Trash)
                             .danger(),
                     ],
@@ -1155,6 +1156,9 @@ fn main() -> i32 {
         WindowOptions::new("Calculator", 620, 470)
             .app("Calculator", Icon::Calculator)
             .min_size(300, 400),
-        Calc::new,
+        move |ui, cx| {
+            ui.set_title(tr("Calculator"));
+            Calc::new(ui, cx)
+        },
     )
 }
