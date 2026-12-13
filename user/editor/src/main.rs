@@ -24,6 +24,7 @@ use editor::find;
 use editor::save::{self, display_name, group};
 use vibe_app::dialogs::{DialogMsg, Dialogs, FileDialog, MessageBox, describe};
 use vibe_app::{Context, WindowOptions};
+use vibe_i18n::{tr, tr_fmt};
 use vibe_rt::fs;
 use vibe_rt::println;
 use vibe_rt::time::Instant;
@@ -262,47 +263,47 @@ impl Editor {
                     .children(|b| {
                         b.icon_button(Icon::Menu)
                             .flat()
-                            .tooltip("Menu")
+                            .tooltip(tr("Menu"))
                             .on_click(Msg::Menu);
                         b.separator().height(20);
                         b.icon_button(Icon::File)
                             .flat()
-                            .tooltip("New (Ctrl+N)")
+                            .tooltip(tr("New (Ctrl+N)"))
                             .on_click(Msg::New);
                         b.icon_button(Icon::Folder)
                             .flat()
-                            .tooltip("Open… (Ctrl+O)")
+                            .tooltip(tr("Open… (Ctrl+O)"))
                             .on_click(Msg::Open);
                         b.icon_button(Icon::Download)
                             .flat()
-                            .tooltip("Save (Ctrl+S)")
+                            .tooltip(tr("Save (Ctrl+S)"))
                             .on_click(Msg::Save);
                         b.separator().height(20);
                         b.icon_button(Icon::ArrowLeft)
                             .flat()
-                            .tooltip("Undo (Ctrl+Z)")
+                            .tooltip(tr("Undo (Ctrl+Z)"))
                             .on_click(Msg::Undo);
                         b.icon_button(Icon::ArrowRight)
                             .flat()
-                            .tooltip("Redo (Ctrl+Y)")
+                            .tooltip(tr("Redo (Ctrl+Y)"))
                             .on_click(Msg::Redo);
                         b.separator().height(20);
                         b.icon_button(Icon::Search)
                             .flat()
-                            .tooltip("Find (Ctrl+F)")
+                            .tooltip(tr("Find (Ctrl+F)"))
                             .on_click(Msg::Find);
                         b.spacer().fill();
-                        b.button("Wrap")
+                        b.button(tr("Wrap"))
                             .flat()
-                            .tooltip("Word wrap (Alt+Z)")
+                            .tooltip(tr("Word wrap (Alt+Z)"))
                             .on_click(Msg::ToggleWrap);
                         b.icon_button(Icon::Minus)
                             .flat()
-                            .tooltip("Zoom out (Ctrl+-)")
+                            .tooltip(tr("Zoom out (Ctrl+-)"))
                             .on_click(Msg::Zoom(-1));
                         b.icon_button(Icon::Plus)
                             .flat()
-                            .tooltip("Zoom in (Ctrl+=)")
+                            .tooltip(tr("Zoom in (Ctrl+=)"))
                             .on_click(Msg::Zoom(1));
                     });
                 e.notice = b
@@ -316,7 +317,7 @@ impl Editor {
                         b.label("").fill().bind(&mut e.notice_text);
                         b.icon_button(Icon::Close)
                             .flat()
-                            .tooltip("Dismiss")
+                            .tooltip(tr("Dismiss"))
                             .on_click(Msg::Notice);
                     });
                 e.findbar = b
@@ -328,7 +329,7 @@ impl Editor {
                     .children(|b| {
                         b.row().spacing(6).children(|b| {
                             b.text_field("")
-                                .placeholder("Find")
+                                .placeholder(tr("Find"))
                                 .fill()
                                 .on_change(Msg::FindChanged)
                                 .on_submit(Msg::FindNext)
@@ -340,26 +341,26 @@ impl Editor {
                                 .bind(&mut e.find_count);
                             b.icon_button(Icon::ChevronUp)
                                 .flat()
-                                .tooltip("Previous (Shift+F3)")
+                                .tooltip(tr("Previous (Shift+F3)"))
                                 .on_click(Msg::FindPrev);
                             b.icon_button(Icon::ChevronDown)
                                 .flat()
-                                .tooltip("Next (F3, Enter)")
+                                .tooltip(tr("Next (F3, Enter)"))
                                 .on_click(Msg::FindNext);
-                            b.checkbox("Match case", false).on_toggle(Msg::FindCase);
+                            b.checkbox(tr("Match case"), false).on_toggle(Msg::FindCase);
                             b.icon_button(Icon::Close)
                                 .flat()
-                                .tooltip("Close (Escape)")
+                                .tooltip(tr("Close (Escape)"))
                                 .on_click(Msg::CloseBars);
                         });
                         e.replace_row = b.row().spacing(6).visible(false).children(|b| {
                             b.text_field("")
-                                .placeholder("Replace with")
+                                .placeholder(tr("Replace with"))
                                 .fill()
                                 .on_submit(Msg::ReplaceOne)
                                 .bind(&mut e.replace_field);
-                            b.button("Replace").on_click(Msg::ReplaceOne);
-                            b.button("Replace all").on_click(Msg::ReplaceAll);
+                            b.button(tr("Replace")).on_click(Msg::ReplaceOne);
+                            b.button(tr("Replace all")).on_click(Msg::ReplaceAll);
                         });
                     });
                 e.gotobar = b
@@ -369,16 +370,16 @@ impl Editor {
                     .style(PanelStyle::Toolbar)
                     .visible(false)
                     .children(|b| {
-                        b.label("Go to line");
+                        b.label(tr("Go to line"));
                         b.text_field("")
                             .width(120)
                             .on_submit(Msg::GotoSubmit)
                             .bind(&mut e.goto_field);
                         b.label("").small().dim().fill().bind(&mut e.goto_hint);
-                        b.button("Go").on_click(Msg::GotoSubmit);
+                        b.button(tr("Go")).on_click(Msg::GotoSubmit);
                         b.icon_button(Icon::Close)
                             .flat()
-                            .tooltip("Close (Escape)")
+                            .tooltip(tr("Close (Escape)"))
                             .on_click(Msg::CloseBars);
                     });
                 b.text_area("")
@@ -425,9 +426,9 @@ impl Editor {
         }
         self.status_pos(ui);
         let state = if ui.text_options(self.area).read_only {
-            "Read-only"
+            tr("Read-only")
         } else if self.modified(ui) {
-            "Modified"
+            tr("Modified")
         } else {
             ""
         };
@@ -435,7 +436,7 @@ impl Editor {
         ui.set_text(
             self.st_enc,
             if self.doc.lossy {
-                "Not UTF-8"
+                tr("Not UTF-8")
             } else if self.doc.bom {
                 "UTF-8 BOM"
             } else {
@@ -447,12 +448,13 @@ impl Editor {
 
     fn status_pos(&mut self, ui: &mut Ui<Msg>) {
         let p = ui.text_position(self.area);
-        let mut s = format!("Ln {}, Col {}", p.line + 1, p.column + 1);
+        let mut s = tr_fmt("Ln {0}, Col {1}", &[format!("{}", p.line + 1).as_str(), format!("{}", p.column + 1).as_str()]);
         if p.selected_chars > 0 {
-            s.push_str(&format!(" ({} selected)", group(p.selected_chars)));
+            s.push(' ');
+            s.push_str(&tr_fmt("({0} selected)", &[group(p.selected_chars).as_str()]));
         }
         ui.set_text(self.st_pos, &s);
-        ui.set_text(self.st_lines, &format!("{} lines", group(p.lines)));
+        ui.set_text(self.st_lines, &tr_fmt("{0} lines", &[group(p.lines).as_str()]));
     }
 
     fn say(&mut self, ui: &mut Ui<Msg>, s: &str) {
@@ -470,7 +472,7 @@ impl Editor {
             ui,
             MessageBox::new(title, text)
                 .icon(Icon::Warning)
-                .button("OK"),
+                .button(tr("OK")),
             Msg::Answer,
         );
     }
@@ -488,32 +490,31 @@ impl Editor {
             {
                 // A new file at a path that does not exist yet (e.g. `editor notes.txt`).
                 self.reset_doc(ui, Some(String::from(path)));
-                self.say(ui, "New file");
+                self.say(ui, tr("New file"));
                 return true;
             }
             Err(e) => {
                 self.info(
                     ui,
-                    "Cannot open file",
-                    &format!("“{path}”: {}.", describe(e)),
+                    tr("Cannot open file"),
+                    &tr_fmt("“{0}”: {1}.", &[path, format!("{}", describe(e)).as_str()]),
                 );
                 return false;
             }
         };
         if md.is_dir() {
-            self.info(ui, "Cannot open file", &format!("“{path}” is a folder."));
+            self.info(ui, tr("Cannot open file"), &tr_fmt("“{0}” is a folder.", &[path]));
             return false;
         }
         if md.len() > doc::MAX_BYTES as u64 {
             self.info(
                 ui,
-                "File too large",
-                &format!(
-                    "“{}” is {:.1} MB. The editor opens files up to {} MB.",
+                tr("File too large"),
+                &tr_fmt("“{0}” is {1} MB. The editor opens files up to {2} MB.", &[
                     display_name(Some(path)),
-                    md.len() as f64 / 1_048_576.0,
-                    doc::MAX_BYTES >> 20
-                ),
+                    format!("{:.1}", md.len() as f64 / 1_048_576.0).as_str(),
+                    format!("{}", doc::MAX_BYTES >> 20).as_str(),
+                ]),
             );
             return false;
         }
@@ -525,8 +526,8 @@ impl Editor {
             Err(e) => {
                 self.info(
                     ui,
-                    "Cannot open file",
-                    &format!("“{path}”: {}.", describe(e)),
+                    tr("Cannot open file"),
+                    &tr_fmt("“{0}”: {1}.", &[path, format!("{}", describe(e)).as_str()]),
                 );
                 return false;
             }
@@ -554,9 +555,9 @@ impl Editor {
         self.clear_find(ui);
         let ro_disk = fs::statfs(path).is_ok_and(|s| s.read_only());
         if lossy {
-            self.notice(ui, "Not valid UTF-8: shown read-only, invalid bytes replaced. Save As keeps a UTF-8 copy.");
+            self.notice(ui, tr("Not valid UTF-8: shown read-only, invalid bytes replaced. Save As keeps a UTF-8 copy."));
         } else if ro_disk {
-            self.notice(ui, "This file is on a read-only disk. You can edit it and use Save As to keep a copy on a writable disk.");
+            self.notice(ui, tr("This file is on a read-only disk. You can edit it and use Save As to keep a copy on a writable disk."));
         } else {
             self.notice(ui, "");
         }
@@ -619,12 +620,9 @@ impl Editor {
                 self.notice(ui, "");
                 ui.text_break_undo(self.area);
                 let msg = if was_deleted {
-                    format!(
-                        "Saved (the file had been deleted on disk) \u{b7} {} bytes",
-                        group(bytes.len())
-                    )
+                    tr_fmt("Saved (the file had been deleted on disk) \u{b7} {0} bytes", &[group(bytes.len()).as_str()])
                 } else {
-                    format!("Saved \u{b7} {} bytes", group(bytes.len()))
+                    tr_fmt("Saved \u{b7} {0} bytes", &[group(bytes.len()).as_str()])
                 };
                 self.say(ui, &msg);
                 self.refresh(ui);
@@ -640,33 +638,26 @@ impl Editor {
                 println!("editor: save {} failed: {:?}", path, e);
                 let name = display_name(Some(path));
                 let why = match e {
-                    vibe_rt::Error::READ_ONLY => format!(
-                        "“{name}” is on a read-only disk, nothing was written. Use Save As to keep a copy on a writable disk."
-                    ),
+                    vibe_rt::Error::READ_ONLY => tr_fmt("“{0}” is on a read-only disk, nothing was written. Use Save As to keep a copy on a writable disk.", &[name]),
                     vibe_rt::Error::NO_SPACE => {
                         let free = fs::statfs(path).map(|s| s.avail_bytes()).unwrap_or(0);
-                        format!(
-                            "There is not enough space on the disk to save “{name}” ({} KB needed, {} KB free). The file on disk was not changed.",
-                            bytes.len().div_ceil(1024),
-                            free / 1024
-                        )
+                        tr_fmt("There is not enough space on the disk to save “{0}” ({1} KB needed, {2} KB free). The file on disk was not changed.", &[
+                            name,
+                            format!("{}", bytes.len().div_ceil(1024)).as_str(),
+                            format!("{}", free / 1024).as_str(),
+                        ])
                     }
-                    vibe_rt::Error::NOT_FOUND => format!(
-                        "The folder of “{name}” no longer exists. Choose another place with Save As."
-                    ),
-                    vibe_rt::Error::IS_DIR => format!("“{path}” is a folder."),
-                    e => format!(
-                        "“{name}” could not be saved: {}. The file on disk was not changed.",
-                        describe(e)
-                    ),
+                    vibe_rt::Error::NOT_FOUND => tr_fmt("The folder of “{0}” no longer exists. Choose another place with Save As.", &[name]),
+                    vibe_rt::Error::IS_DIR => tr_fmt("“{0}” is a folder.", &[path]),
+                    e => tr_fmt("“{0}” could not be saved: {1}. The file on disk was not changed.", &[name, format!("{}", describe(e)).as_str()]),
                 };
                 self.ask = Ask::SaveFailed;
                 self.dialogs.message(
                     ui,
-                    MessageBox::new("Could not save", &why)
+                    MessageBox::new(tr("Could not save"), &why)
                         .icon(Icon::Warning)
-                        .button("Save As…")
-                        .cancel("Cancel"),
+                        .button(tr("Save As…"))
+                        .cancel(tr("Cancel")),
                     Msg::Answer,
                 );
                 false
@@ -689,11 +680,11 @@ impl Editor {
             self.ask = Ask::ChangedOnDisk;
             self.dialogs.message(
                 ui,
-                MessageBox::new("File changed on disk", &format!("“{}” was changed by another program since you opened it. Overwrite it with your version?", self.name()))
+                MessageBox::new(tr("File changed on disk"), &tr_fmt("“{0}” was changed by another program since you opened it. Overwrite it with your version?", &[self.name().as_str()]))
                     .icon(Icon::Warning)
-                    .destructive("Overwrite")
-                    .button("Save As…")
-                    .cancel("Cancel"),
+                    .destructive(tr("Overwrite"))
+                    .button(tr("Save As…"))
+                    .cancel(tr("Cancel")),
                 Msg::Answer,
             );
             return false;
@@ -707,7 +698,7 @@ impl Editor {
             name = String::from("Untitled.txt");
         }
         let mut d = FileDialog::save(&name).filter(
-            "Text files",
+            tr("Text files"),
             &[
                 "txt", "md", "rs", "toml", "conf", "c", "h", "py", "sh", "json", "log",
             ],
@@ -726,19 +717,19 @@ impl Editor {
             println!("editor: unsaved changes in {}, asking", self.name());
             self.ask = Ask::Unsaved(a.clone());
             let q = match a {
-                After::Close => format!("Save changes to “{}” before closing?", self.name()),
-                _ => format!("Save changes to “{}” first?", self.name()),
+                After::Close => tr_fmt("Save changes to “{0}” before closing?", &[self.name().as_str()]),
+                _ => tr_fmt("Save changes to “{0}” first?", &[self.name().as_str()]),
             };
             self.dialogs.message(
                 ui,
                 MessageBox::new(
-                    "Unsaved changes",
-                    &format!("{q} Your changes are lost if you don't save them."),
+                    tr("Unsaved changes"),
+                    &format!("{q} {}", tr("Your changes are lost if you don't save them.")),
                 )
                 .icon(Icon::Warning)
-                .button("Save")
-                .destructive("Don't Save")
-                .cancel("Cancel"),
+                .button(tr("Save"))
+                .destructive(tr("Don't Save"))
+                .cancel(tr("Cancel")),
                 Msg::Answer,
             );
         } else {
@@ -766,7 +757,7 @@ impl Editor {
             After::Open(None) => {
                 println!("editor: choosing a file to open");
                 let mut d = FileDialog::open().filter(
-                    "Text files",
+                    tr("Text files"),
                     &[
                         "txt", "md", "rs", "toml", "conf", "c", "h", "py", "sh", "json", "log",
                     ],
@@ -782,7 +773,7 @@ impl Editor {
                     if self.load(ui, &p) {
                         let n = ui.text(self.area).len();
                         ui.select_text(self.area, caret.min(n)..caret.min(n));
-                        self.say(ui, "Reverted to the saved version");
+                        self.say(ui, tr("Reverted to the saved version"));
                     }
                 }
             }
@@ -875,10 +866,10 @@ impl Editor {
         ui.set_highlights(self.area, &self.matches, self.current);
         let n = self.matches.len();
         let s = match (n, self.current) {
-            (0, _) => String::from("No results"),
-            (n, Some(c)) if n < find::MAX_MATCHES => format!("{} of {}", c + 1, group(n)),
-            (n, _) if n >= find::MAX_MATCHES => format!("{}+ matches", group(n)),
-            (n, _) => format!("{} matches", group(n)),
+            (0, _) => String::from(tr("No results")),
+            (n, Some(c)) if n < find::MAX_MATCHES => tr_fmt("{0} of {1}", &[format!("{}", c + 1).as_str(), group(n).as_str()]),
+            (n, _) if n >= find::MAX_MATCHES => tr_fmt("{0}+ matches", &[group(n).as_str()]),
+            (n, _) => tr_fmt("{0} matches", &[group(n).as_str()]),
         };
         ui.set_text(self.find_count, &s);
     }
@@ -903,9 +894,9 @@ impl Editor {
             ui,
             if wrapped {
                 if forward {
-                    "Search wrapped to the top"
+                    tr("Search wrapped to the top")
                 } else {
-                    "Search wrapped to the bottom"
+                    tr("Search wrapped to the bottom")
                 }
             } else {
                 ""
@@ -945,20 +936,18 @@ impl Editor {
         if self.bench {
             println!("editor: replace all: {} in {} us", n, now_us() - t0);
         }
-        let more = if n >= find::MAX_MATCHES {
-            " (search again for more)"
-        } else {
-            ""
-        };
+        
         self.research(ui);
-        self.say(
-            ui,
-            &format!(
-                "Replaced {} occurrence{}{more}",
-                group(n),
-                if n == 1 { "" } else { "s" }
-            ),
-        );
+        let mut msg = if n == 1 {
+            tr_fmt("Replaced {0} occurrence", &[group(n).as_str()])
+        } else {
+            tr_fmt("Replaced {0} occurrences", &[group(n).as_str()])
+        };
+        if n >= find::MAX_MATCHES {
+            msg.push(' ');
+            msg.push_str(tr("(search again for more)"));
+        }
+        self.say(ui, &msg);
         self.refresh(ui);
     }
 
@@ -985,46 +974,46 @@ impl Editor {
         let (u, r) = ui.text_history(self.area);
         let check = |on: bool, it: MenuItem<Msg>| if on { it.icon(Icon::Check) } else { it };
         let items = alloc::vec![
-            MenuItem::new("New", Msg::New)
+            MenuItem::new(tr("New"), Msg::New)
                 .shortcut("Ctrl+N")
                 .icon(Icon::File),
-            MenuItem::new("New Window", Msg::NewWindow).shortcut("Ctrl+Shift+N"),
-            MenuItem::new("Open…", Msg::Open)
+            MenuItem::new(tr("New Window"), Msg::NewWindow).shortcut("Ctrl+Shift+N"),
+            MenuItem::new(tr("Open…"), Msg::Open)
                 .shortcut("Ctrl+O")
                 .icon(Icon::Folder),
-            MenuItem::new("Save", Msg::Save)
+            MenuItem::new(tr("Save"), Msg::Save)
                 .shortcut("Ctrl+S")
                 .icon(Icon::Download),
-            MenuItem::new("Save As…", Msg::SaveAs).shortcut("Ctrl+Shift+S"),
-            MenuItem::new("Revert", Msg::Revert)
+            MenuItem::new(tr("Save As…"), Msg::SaveAs).shortcut("Ctrl+Shift+S"),
+            MenuItem::new(tr("Revert"), Msg::Revert)
                 .enabled(self.doc.path.is_some() && self.modified(ui)),
             MenuItem::separator(),
-            MenuItem::new("Undo", Msg::Undo)
+            MenuItem::new(tr("Undo"), Msg::Undo)
                 .shortcut("Ctrl+Z")
                 .enabled(u),
-            MenuItem::new("Redo", Msg::Redo)
+            MenuItem::new(tr("Redo"), Msg::Redo)
                 .shortcut("Ctrl+Y")
                 .enabled(r),
-            MenuItem::new("Find…", Msg::Find)
+            MenuItem::new(tr("Find…"), Msg::Find)
                 .shortcut("Ctrl+F")
                 .icon(Icon::Search),
-            MenuItem::new("Replace…", Msg::Replace).shortcut("Ctrl+H"),
-            MenuItem::new("Go to Line…", Msg::GotoLine).shortcut("Ctrl+G"),
+            MenuItem::new(tr("Replace…"), Msg::Replace).shortcut("Ctrl+H"),
+            MenuItem::new(tr("Go to Line…"), Msg::GotoLine).shortcut("Ctrl+G"),
             MenuItem::separator(),
             check(
                 o.wrap,
-                MenuItem::new("Word Wrap", Msg::ToggleWrap).shortcut("Alt+Z")
+                MenuItem::new(tr("Word Wrap"), Msg::ToggleWrap).shortcut("Alt+Z")
             ),
             check(
                 o.line_numbers,
-                MenuItem::new("Line Numbers", Msg::ToggleNumbers)
+                MenuItem::new(tr("Line Numbers"), Msg::ToggleNumbers)
             ),
-            check(self.mono, MenuItem::new("Monospace Font", Msg::ToggleMono)),
-            MenuItem::new("Zoom In", Msg::Zoom(1)).shortcut("Ctrl+="),
-            MenuItem::new("Zoom Out", Msg::Zoom(-1)).shortcut("Ctrl+-"),
-            MenuItem::new("Actual Size", Msg::Zoom(0)).shortcut("Ctrl+0"),
+            check(self.mono, MenuItem::new(tr("Monospace Font"), Msg::ToggleMono)),
+            MenuItem::new(tr("Zoom In"), Msg::Zoom(1)).shortcut("Ctrl+="),
+            MenuItem::new(tr("Zoom Out"), Msg::Zoom(-1)).shortcut("Ctrl+-"),
+            MenuItem::new(tr("Actual Size"), Msg::Zoom(0)).shortcut("Ctrl+0"),
             MenuItem::separator(),
-            MenuItem::new("Close", Msg::Close)
+            MenuItem::new(tr("Close"), Msg::Close)
                 .shortcut("Ctrl+W")
                 .icon(Icon::Close),
         ];
@@ -1037,26 +1026,26 @@ impl Editor {
         let sel = !ui.text_selection(self.area).is_empty();
         let ro = ui.text_options(self.area).read_only;
         let items = alloc::vec![
-            MenuItem::new("Undo", Msg::Undo)
+            MenuItem::new(tr("Undo"), Msg::Undo)
                 .shortcut("Ctrl+Z")
                 .enabled(u && !ro),
-            MenuItem::new("Redo", Msg::Redo)
+            MenuItem::new(tr("Redo"), Msg::Redo)
                 .shortcut("Ctrl+Y")
                 .enabled(r && !ro),
             MenuItem::separator(),
-            MenuItem::new("Cut", Msg::Cut)
+            MenuItem::new(tr("Cut"), Msg::Cut)
                 .shortcut("Ctrl+X")
                 .enabled(sel && !ro),
-            MenuItem::new("Copy", Msg::Copy)
+            MenuItem::new(tr("Copy"), Msg::Copy)
                 .shortcut("Ctrl+C")
                 .enabled(sel)
                 .icon(Icon::Copy),
-            MenuItem::new("Paste", Msg::Paste)
+            MenuItem::new(tr("Paste"), Msg::Paste)
                 .shortcut("Ctrl+V")
                 .enabled(!ro),
             MenuItem::separator(),
-            MenuItem::new("Select All", Msg::SelectAll).shortcut("Ctrl+A"),
-            MenuItem::new("Find…", Msg::Find).shortcut("Ctrl+F"),
+            MenuItem::new(tr("Select All"), Msg::SelectAll).shortcut("Ctrl+A"),
+            MenuItem::new(tr("Find…"), Msg::Find).shortcut("Ctrl+F"),
         ];
         let at = ui.pointer().unwrap_or_default();
         ui.popup_menu(at, items, None);
@@ -1242,7 +1231,7 @@ impl Editor {
             Msg::New => self.guard(ui, After::New),
             Msg::NewWindow => {
                 if let Err(e) = vibe_rt::process::Command::new("/bin/editor").spawn() {
-                    self.say(ui, &format!("Cannot start a new window: {e:?}"));
+                    self.say(ui, &tr_fmt("Cannot start a new window: {0}", &[format!("{e:?}").as_str()]));
                 }
             }
             Msg::Open => self.guard(ui, After::Open(None)),
@@ -1274,15 +1263,12 @@ impl Editor {
                     self.dialogs.message(
                         ui,
                         MessageBox::new(
-                            "Revert",
-                            &format!(
-                                "Discard your changes and reload “{}” from the disk?",
-                                self.name()
-                            ),
+                            tr("Revert"),
+                            &tr_fmt("Discard your changes and reload “{0}” from the disk?", &[self.name().as_str()]),
                         )
                         .icon(Icon::Warning)
-                        .destructive("Revert")
-                        .cancel("Cancel"),
+                        .destructive(tr("Revert"))
+                        .cancel(tr("Cancel")),
                         Msg::Answer,
                     );
                 }
@@ -1362,7 +1348,7 @@ impl Editor {
                     }
                     _ => ui.set_text(
                         self.goto_hint,
-                        &format!("Type a line number, 1 – {}", group(lines)),
+                        &tr_fmt("Type a line number, 1 – {0}", &[group(lines).as_str()]),
                     ),
                 }
             }
@@ -1373,9 +1359,9 @@ impl Editor {
                 self.say(
                     ui,
                     if o.wrap {
-                        "Word wrap on"
+                        tr("Word wrap on")
                     } else {
-                        "Word wrap off"
+                        tr("Word wrap off")
                     },
                 );
             }

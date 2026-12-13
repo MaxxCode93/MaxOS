@@ -36,7 +36,7 @@ impl LineEnding {
         match self {
             LineEnding::Lf => "LF",
             LineEnding::Crlf => "CRLF",
-            LineEnding::Mixed => "Mixed EOL",
+            LineEnding::Mixed => vibe_i18n::tr("Mixed EOL"),
         }
     }
 }

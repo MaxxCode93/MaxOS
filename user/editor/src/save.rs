@@ -37,11 +37,17 @@ pub fn is_temp_name(name: &str) -> bool {
 
 /// The window title: "• name — Editor" when modified.
 pub fn title(name: &str, modified: bool, read_only: bool) -> String {
+    let ro = if read_only {
+        format!(" ({})", vibe_i18n::tr("read-only"))
+    } else {
+        String::new()
+    };
     format!(
-        "{}{}{} — Editor",
+        "{}{}{} — {}",
         if modified { "• " } else { "" },
         name,
-        if read_only { " (read-only)" } else { "" }
+        ro,
+        vibe_i18n::tr("Editor")
     )
 }
 
@@ -49,7 +55,7 @@ pub fn title(name: &str, modified: bool, read_only: bool) -> String {
 pub fn display_name(path: Option<&str>) -> &str {
     match path {
         Some(p) => p.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or(p),
-        None => "Untitled",
+        None => vibe_i18n::tr("Untitled"),
     }
 }
 
