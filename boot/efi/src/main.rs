@@ -45,7 +45,7 @@ static ST: AtomicPtr<SystemTable> = AtomicPtr::new(ptr::null_mut());
 static EXITED: AtomicBool = AtomicBool::new(false);
 /// S5 (dec. 146): while the splash is on screen the loader prints nothing; `fail` and the
 /// panic handler clear it so an error is always visible.
-static QUIET: AtomicBool = AtomicBool::new(false);
+static QUIET: AtomicBool = AtomicBool::new(true);
 
 fn st() -> &'static SystemTable {
     // SAFETY: set once at entry to the firmware's system table, which outlives the loader.
@@ -819,6 +819,33 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
     // The boot manager's 5-minute watchdog would reset a slow boot; the kernel takes over.
     // SAFETY: boot-services call.
     unsafe { (bs().set_watchdog_timer)(0, 0, 0, ptr::null()) };
+    // The volume we were loaded from.
+    let li: *mut efi::LoadedImage =
+        protocol(image, &efi::LOADED_IMAGE_GUID).map_err(|s| fail("no loaded image", s))?;
+    // SAFETY: the firmware's loaded-image protocol for our image.
+    let dev = unsafe { (*li).device_handle };
+    let sfs: *mut efi::SimpleFileSystem = protocol(dev, &efi::SIMPLE_FILE_SYSTEM_GUID)
+        .map_err(|s| fail("the boot device has no file system", s))?;
+    let mut root: *mut efi::File = ptr::null_mut();
+    // SAFETY: protocol call with a valid out pointer.
+    let s = unsafe { ((*sfs).open_volume)(sfs, &mut root) };
+    if s != efi::SUCCESS {
+        return Err(fail("cannot open the boot volume", s));
+    }
+
+    let bootargs = match File::open(root, "\\maxos\\cmdline.txt") {
+        Ok(f) => {
+            let n = f.size().unwrap_or(0).min(4096) as usize;
+            let mut b = vec![0u8; n];
+            f.read(b.as_mut_ptr(), n)
+                .map_err(|s| fail("cannot read \\maxos\\cmdline.txt", s))?;
+            vibe_efi::cmdline(&b)
+        }
+        Err(_) => String::new(),
+    };
+    // Dec. 150: decide before the first message, so no text shows ahead of the logo.
+    QUIET.store(vibe_efi::splash_wanted(&bootargs), Ordering::Relaxed);
+
     let mut vendor = String::new();
     // SAFETY: a NUL-terminated UCS-2 string owned by the firmware.
     unsafe {
@@ -857,38 +884,15 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
     }
     let mut tree = vibe_efi::x86_tree_pci(madt.as_ref(), &ecam, prt.as_ref());
 
-    // The volume we were loaded from.
-    let li: *mut efi::LoadedImage =
-        protocol(image, &efi::LOADED_IMAGE_GUID).map_err(|s| fail("no loaded image", s))?;
-    // SAFETY: the firmware's loaded-image protocol for our image.
-    let dev = unsafe { (*li).device_handle };
-    let sfs: *mut efi::SimpleFileSystem = protocol(dev, &efi::SIMPLE_FILE_SYSTEM_GUID)
-        .map_err(|s| fail("the boot device has no file system", s))?;
-    let mut root: *mut efi::File = ptr::null_mut();
-    // SAFETY: protocol call with a valid out pointer.
-    let s = unsafe { ((*sfs).open_volume)(sfs, &mut root) };
-    if s != efi::SUCCESS {
-        return Err(fail("cannot open the boot volume", s));
-    }
-
-    let bootargs = match File::open(root, "\\maxos\\cmdline.txt") {
-        Ok(f) => {
-            let n = f.size().unwrap_or(0).min(4096) as usize;
-            let mut b = vec![0u8; n];
-            f.read(b.as_mut_ptr(), n)
-                .map_err(|s| fail("cannot read \\maxos\\cmdline.txt", s))?;
-            vibe_efi::cmdline(&b)
-        }
-        Err(_) => String::new(),
-    };
-
     let fb = framebuffer(&bootargs);
 
     // S5 (dec. 146): logo from here on, unless the command line asks for text (`screenlog`/`nosplash`).
-    if let Some(f) = fb.as_ref() {
-        if vibe_efi::splash_wanted(&bootargs) && show_splash(f) {
-            QUIET.store(true, Ordering::Relaxed);
-        }
+    // No logo (not wanted, or this framebuffer cannot show it): let the text through.
+    if !fb
+        .as_ref()
+        .is_some_and(|f| vibe_efi::splash_wanted(&bootargs) && show_splash(f))
+    {
+        QUIET.store(false, Ordering::Relaxed);
     }
 
     // Kernel: header first (it says how much memory the image needs with .bss), then the rest

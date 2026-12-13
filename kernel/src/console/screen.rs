@@ -138,7 +138,16 @@ fn splash_show() {
     // while the splash is up (`line` is muted), and the renderer only writes.
     let px = unsafe { core::slice::from_raw_parts_mut(base, stride * h) };
     let mut surface = splash_render::Surface { px, width: w, height: h, stride };
-    splash_render::clear(&mut surface);
+    // Dec. 150: the loader already painted this frame; clearing it again shows as a wipe.
+    let corners = [0, w - 1, (h - 1) * stride, (h - 1) * stride + w - 1];
+    let painted = corners.iter().all(|&i| {
+        // SAFETY: a reference into the slice, valid for a volatile read.
+        let p = unsafe { core::ptr::read_volatile(&surface.px[i]) };
+        p & 0x00ff_ffff == splash_render::BG
+    });
+    if !painted {
+        splash_render::clear(&mut surface);
+    }
     splash_render::draw_mark(&mut surface, 0); // no loading bar (dec. 83)
     SPLASH.store(true, Relaxed);
     let us = (crate::time::ticks() - t0) * 1_000_000 / crate::time::frequency().max(1);
