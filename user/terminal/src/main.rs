@@ -42,6 +42,7 @@ use vibe_term::{
 use vibe_ui::*;
 
 use keys::Action;
+use vibe_i18n::{tr, tr_fmt};
 
 vibe_rt::entry!(main);
 
@@ -267,9 +268,7 @@ impl App_ {
             let _ = self.term.take_bell();
             if self.term.title() != self.title {
                 self.title = String::from(self.term.title());
-                let t = if self.title.is_empty() {
-                    TITLE
-                } else {
+                let t = if self.title.is_empty() { tr("Terminal") } else {
                     self.title.as_str()
                 };
                 ui.set_title(t);
@@ -329,15 +328,13 @@ impl App_ {
         }
         self.exited = Some(code);
         let what = match code {
-            vibe_rt::abi::EXIT_KILLED => String::from("killed"),
-            vibe_rt::abi::EXIT_PANIC => String::from("crashed (panic)"),
-            vibe_rt::abi::EXIT_FAULT => String::from("crashed (memory fault)"),
-            c => format!("exited with code {c}"),
+            vibe_rt::abi::EXIT_KILLED => String::from(tr("[process killed \u{2014} press a key to close]")),
+            vibe_rt::abi::EXIT_PANIC => String::from(tr("[process crashed (panic) \u{2014} press a key to close]")),
+            vibe_rt::abi::EXIT_FAULT => String::from(tr("[process crashed (memory fault) \u{2014} press a key to close]")),
+            c => tr_fmt("[process exited with code {0} \u{2014} press a key to close]", &[format!("{c}").as_str()]),
         };
         // Reset attributes, hide the cursor, leave the alternate screen if a program used it.
-        let msg = format!(
-            "\x1b[0m\x1b[?1049l\x1b[?25l\r\n\x1b[2m[process {what} \u{2014} press a key to close]\x1b[0m"
-        );
+        let msg = format!("\x1b[0m\x1b[?1049l\x1b[?25l\r\n\x1b[2m{what}\x1b[0m");
         self.term.feed(msg.as_bytes());
         self.frame();
     }
@@ -584,12 +581,12 @@ impl App_ {
         let at = Point::new(r.x + pos.x, r.y + pos.y);
         let has = self.term.has_selection();
         let mut items = Vec::new();
-        let copy = MenuItem::new("Copy", Msg::Copy).icon(Icon::Copy);
+        let copy = MenuItem::new(tr("Copy"), Msg::Copy).icon(Icon::Copy);
         items.push(if has { copy } else { copy.enabled(false) });
-        items.push(MenuItem::new("Paste", Msg::Paste).icon(Icon::Download));
+        items.push(MenuItem::new(tr("Paste"), Msg::Paste).icon(Icon::Download));
         items.push(MenuItem::separator());
-        items.push(MenuItem::new("Select all", Msg::SelectAll));
-        items.push(MenuItem::new("Clear scrollback", Msg::ClearScrollback).icon(Icon::Trash));
+        items.push(MenuItem::new(tr("Select all"), Msg::SelectAll));
+        items.push(MenuItem::new(tr("Clear scrollback"), Msg::ClearScrollback).icon(Icon::Trash));
         ui.popup_menu(at, items, None);
     }
 
@@ -699,6 +696,9 @@ fn main() -> i32 {
         WindowOptions::new(TITLE, px.w as u32, px.h as u32)
             .app(TITLE, Icon::Terminal)
             .min_size(min.w as u32, min.h as u32),
-        move |ui, cx| App_::new(ui, cx, term, sess, start_ms),
+        move |ui, cx| {
+            ui.set_title(tr("Terminal"));
+            App_::new(ui, cx, term, sess, start_ms)
+        },
     )
 }
