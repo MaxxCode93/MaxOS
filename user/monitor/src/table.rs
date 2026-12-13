@@ -59,10 +59,10 @@ pub mod state {
 /// Display name of a state.
 pub fn state_name(s: u32) -> &'static str {
     match s {
-        state::RUNNING => "Running",
-        state::READY => "Ready",
-        state::BLOCKED => "Sleeping",
-        state::EXITED => "Exited",
+        state::RUNNING => vibe_i18n::tr("Running"),
+        state::READY => vibe_i18n::tr("Ready"),
+        state::BLOCKED => vibe_i18n::tr("Sleeping"),
+        state::EXITED => vibe_i18n::tr("Exited"),
         _ => "?",
     }
 }

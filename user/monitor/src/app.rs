@@ -63,9 +63,19 @@ enum NetState {
     Up,
 }
 
-const DETAIL_ROWS: [&str; 6] = [
-    "State", "Started", "CPU now", "CPU time", "Memory", "Handles",
-];
+use vibe_i18n::{tr, tr_fmt};
+
+/// Label of row `k` of the detail pane (a function: a `const` cannot call `tr`).
+fn detail_row(k: usize) -> &'static str {
+    match k {
+        0 => tr("State"),
+        1 => tr("Started"),
+        2 => tr("CPU now"),
+        3 => tr("CPU time"),
+        4 => tr("Memory"),
+        _ => tr("Handles"),
+    }
+}
 
 struct Monitor {
     cx: Context<Msg>,
@@ -215,7 +225,7 @@ impl Monitor {
                     .insets(Insets::new(16, 8, 16, 0))
                     .style(PanelStyle::Toolbar)
                     .children(|b| {
-                        b.tabs(&["Overview", "Processes"], 0).on_select(Msg::Tab);
+                        b.tabs(&[tr("Overview"), tr("Processes")], 0).on_select(Msg::Tab);
                     });
                 b.stack().fill().children(|b| {
                     m.overview = b.column().fill().padding(16).spacing(12).children(|b| {
@@ -234,7 +244,7 @@ impl Monitor {
                                     b.caption("").bind(&mut m.cpu_caption);
                                 });
                                 b.card().flex(2).spacing(8).children(|b| {
-                                    card_header(b, "Memory", &mut m.mem_value);
+                                    card_header(b, tr("Memory"), &mut m.mem_value);
                                     b.canvas(Color::TRANSPARENT)
                                         .fill()
                                         .min_height(90)
@@ -248,7 +258,7 @@ impl Monitor {
                             .align_items(Align::Stretch)
                             .children(|b| {
                                 b.card().flex(3).spacing(8).children(|b| {
-                                    b.heading(if ncpu == 1 { "Processor" } else { "Processors" });
+                                    b.heading(if ncpu == 1 { tr("Processor") } else { tr("Processors") });
                                     b.canvas(Color::TRANSPARENT)
                                         .height(core_rows * CORE_ROW_H - 8)
                                         .on_event(Msg::Cores)
@@ -258,7 +268,7 @@ impl Monitor {
                                 // cores): the graph takes whatever height the row has.
                                 b.card().flex(2).spacing(6).children(|b| {
                                     b.row().spacing(8).align_items(Align::Center).children(|b| {
-                                        b.heading("Network").fill();
+                                        b.heading(tr("Network")).fill();
                                         b.label("").small().bind(&mut m.net_rates);
                                     });
                                     b.canvas(Color::TRANSPARENT)
@@ -270,7 +280,7 @@ impl Monitor {
                                 });
                             });
                         b.row().spacing(12).children(|b| {
-                            for (k, name) in ["Uptime", "Processes", "Threads", "Switches"]
+                            for (k, name) in [tr("Uptime"), tr("Processes"), tr("Threads"), tr("Switches")]
                                 .iter()
                                 .enumerate()
                             {
@@ -288,19 +298,19 @@ impl Monitor {
                     m.processes = b.column().fill().visible(false).children(|b| {
                         b.row().insets(Insets::xy(16, 10)).spacing(8).children(|b| {
                             b.text_field("")
-                                .placeholder("Filter by name or PID")
+                                .placeholder(tr("Filter by name or PID"))
                                 .width(260)
                                 .on_change(Msg::Filter)
                                 .bind(&mut m.filter);
                             b.spacer();
-                            b.button("End process")
+                            b.button(tr("End process"))
                                 .icon(Icon::Close)
                                 .enabled(false)
                                 .on_click(Msg::End)
                                 .tooltip(if m.resource.is_some() {
-                                    "End the selected process (not the desktop's own)"
+                                    tr("End the selected process (not the desktop's own)")
                                 } else {
-                                    "Not permitted: open the System Monitor from the launcher"
+                                    tr("Not permitted: open the System Monitor from the launcher")
                                 })
                                 .bind(&mut m.end_button);
                         });
@@ -308,12 +318,12 @@ impl Monitor {
                         b.row().fill().align_items(Align::Stretch).children(|b| {
                             b.list(Table::new())
                                 .columns(vec![
-                                    Column::flex("Name", 1),
-                                    Column::fixed("PID", 64).right(),
-                                    Column::fixed("State", 96),
-                                    Column::fixed("CPU", 84).right(),
-                                    Column::fixed("Memory", 96).right(),
-                                    Column::fixed("Threads", 96).right(),
+                                    Column::flex(tr("Name"), 1),
+        Column::fixed("PID", 64).right(),
+        Column::fixed(tr("State"), 96),
+        Column::fixed("CPU", 84).right(),
+        Column::fixed(tr("Memory"), 96).right(),
+        Column::fixed(tr("Threads"), 96).right(),
                                 ])
                                 .header(true)
                                 .fill()
@@ -337,7 +347,7 @@ impl Monitor {
                                                 .tone(Tone::Dim)
                                                 .align(Align::Center);
                                             b.label(
-                                                "Select a process to see its details and threads.",
+                                                tr("Select a process to see its details and threads."),
                                             )
                                             .dim()
                                             .wrap()
@@ -356,16 +366,12 @@ impl Monitor {
                                             });
                                             b.card().spacing(0).insets(Insets::xy(14, 6)).children(
                                                 |b| {
-                                                    for (k, name) in DETAIL_ROWS.iter().enumerate()
-                                                    {
+                                                    for k in 0..6 {
                                                         b.row()
                                                             .spacing(12)
                                                             .min_height(26)
                                                             .children(|b| {
-                                                                b.label(name)
-                                                                    .dim()
-                                                                    .small()
-                                                                    .width(70);
+                                                                b.label(detail_row(k)) .dim() .small() .width(70);
                                                                 b.label("")
                                                                     .small()
                                                                     .fill()
@@ -374,12 +380,12 @@ impl Monitor {
                                                     }
                                                 },
                                             );
-                                            b.label("Threads").dim().small();
+                                            b.label(tr("Threads")).dim().small();
                                             b.list(Threads::default())
                                                 .columns(vec![
-                                                    Column::flex("Name", 1),
-                                                    Column::fixed("State", 84),
-                                                    Column::fixed("CPU", 74).right(),
+                                                    Column::flex(tr("Name"), 1),
+        Column::fixed(tr("State"), 84),
+        Column::fixed("CPU", 74).right(),
                                                 ])
                                                 .header(true)
                                                 .row_height(26)
@@ -399,10 +405,11 @@ impl Monitor {
                         b.label("").small().dim().bind(&mut m.cost);
                         b.segmented(&["0.5 s", "1 s", "2 s"], 1)
                             .on_select(Msg::Rate)
-                            .tooltip("Update interval");
+                            .tooltip(tr("Update interval"));
                     });
             });
         });
+        ui.set_title(tr("System Monitor"));
         ui.set_list_sort(m.table, Some((Col::Cpu.index(), true)));
         m.sample(ui);
         m
@@ -485,16 +492,18 @@ impl Monitor {
         fmt::bytes(&mut free, si.free_ram);
         ui.set_text(
             self.mem_caption,
-            &format!("Apps {pm} \u{b7} kernel {heap} \u{b7} free {free}"),
+            &tr_fmt("Apps {0} \u{b7} kernel {1} \u{b7} free {2}", &[pm.as_str(), heap.as_str(), free.as_str()]),
         );
         ui.set_text(
             self.cpu_caption,
-            &format!(
-                "Last 2 minutes \u{b7} {} CPU{} \u{b7} {} processes",
-                self.ncpu,
-                if self.ncpu == 1 { "" } else { "s" },
-                si.process_count
-            ),
+            &{
+                let (n, pc) = (format!("{}", self.ncpu), format!("{}", si.process_count));
+                if self.ncpu == 1 {
+                    tr_fmt("Last 2 minutes \u{b7} {0} CPU \u{b7} {1} processes", &[n.as_str(), pc.as_str()])
+                } else {
+                    tr_fmt("Last 2 minutes \u{b7} {0} CPUs \u{b7} {1} processes", &[n.as_str(), pc.as_str()])
+                }
+            },
         );
         fmt::duration(f, si.uptime_ns);
         ui.set_text(self.tiles[0], f);
@@ -513,10 +522,12 @@ impl Monitor {
         fmt::percent0(&mut cpu_txt, cpu_now);
         ui.set_text(
             self.status,
-            &format!(
-                "{} processes \u{b7} {} threads \u{b7} CPU {} \u{b7} memory {}",
-                si.process_count, si.thread_count, cpu_txt, mem
-            ),
+            &tr_fmt("{0} processes \u{b7} {1} threads \u{b7} CPU {2} \u{b7} memory {3}", &[
+                format!("{}", si.process_count).as_str(),
+                format!("{}", si.thread_count).as_str(),
+                cpu_txt.as_str(),
+                mem.as_str(),
+            ]),
         );
         let t_model = t0.elapsed().as_nanos() as u64;
         if self.tab == 0 {
@@ -532,11 +543,10 @@ impl Monitor {
         };
         self.samples += 1;
         fmt::percent(&mut self.text2, self.own_cpu);
-        let own = format!(
-            "Monitor: {} CPU \u{b7} {} \u{b5}s per update",
-            self.text2,
-            self.cost_ns / 1000
-        );
+        let own = tr_fmt("Monitor: {0} CPU \u{b7} {1} \u{b5}s per update", &[
+            self.text2.as_str(),
+            format!("{}", self.cost_ns / 1000).as_str(),
+        ]);
         ui.set_text(self.cost, &own);
         if self.trace {
             let own_mem = ui
@@ -589,12 +599,12 @@ impl Monitor {
                 let mut a = String::new();
                 fmt::rate(&mut a, r);
                 fmt::rate(&mut self.text2, t);
-                let rates = format!("{a} in \u{b7} {} out", self.text2);
+                let rates = tr_fmt("{0} in \u{b7} {1} out", &[a.as_str(), self.text2.as_str()]);
                 fmt::bytes(&mut a, rx);
                 fmt::bytes(&mut self.text2, tx);
-                (rates, format!("Total {a} in \u{b7} {} out", self.text2))
+                (rates, tr_fmt("Total {0} in \u{b7} {1} out", &[a.as_str(), self.text2.as_str()]))
             }
-            (NetState::Off, _) => (String::new(), String::from("net=off on the command line")),
+            (NetState::Off, _) => (String::new(), String::from(tr("net=off on the command line"))),
             _ => (String::new(), String::new()),
         };
         if self.narrow {
@@ -664,13 +674,16 @@ impl Monitor {
         ui.set_text(self.detail_name, &p.name);
         ui.set_text(
             self.detail_ids,
-            &format!("PID {} \u{b7} parent {}", p.pid, p.parent),
+            &tr_fmt("PID {0} \u{b7} parent {1}", &[
+                format!("{}", p.pid).as_str(),
+                format!("{}", p.parent).as_str(),
+            ]),
         );
         let mut s = String::new();
         let mut v: [String; 6] = Default::default();
         v[0].push_str(state_name(p.state));
         fmt::duration(&mut s, uptime_ns.saturating_sub(p.start_ns));
-        v[1] = format!("{s} ago");
+        v[1] = tr_fmt("{0} ago", &[s.as_str()]);
         fmt::percent(&mut v[2], p.cpu);
         fmt::cpu_time(&mut v[3], p.cpu_ns);
         fmt::bytes(&mut v[4], p.mem);
@@ -679,9 +692,8 @@ impl Monitor {
             && shared > 0
         {
             fmt::bytes(&mut s, shared);
-            v[4].push_str(" \u{b7} ");
-            v[4].push_str(&s);
-            v[4].push_str(" shared");
+            let used_shared = tr_fmt("{0} \u{b7} {1} shared", &[v[4].as_str(), s.as_str()]);
+            v[4] = used_shared;
         }
         fmt::int(&mut v[5], p.handles as u64);
         for (k, text) in v.iter().enumerate() {
@@ -747,8 +759,8 @@ impl Monitor {
         };
         let empty = match self.net_state {
             NetState::Up => None,
-            NetState::Off => Some("Networking is off"),
-            _ => Some("No network adapter"),
+            NetState::Off => Some(tr("Networking is off")),
+            _ => Some(tr("No network adapter")),
         };
         let (rx, tx, painter) = (&self.net_rx, &self.net_tx, &mut self.painter);
         ui.draw_canvas(self.net_graph, |d| {
@@ -770,7 +782,7 @@ impl Monitor {
                 &t,
                 r,
                 &lead,
-                &[(rx_c, "in"), (tx_c, "out")],
+                &[(rx_c, tr("in")), (tx_c, tr("out"))],
             );
         });
     }
