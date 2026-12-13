@@ -151,6 +151,8 @@ pub struct Volume {
     pub state: State,
     /// EFI, recovery and reserved partitions.
     pub hidden: bool,
+    /// Disk model from the driver (may be empty).
+    pub model: String,
     /// GPT partition name (may be empty).
     pub label: String,
     pub mount_path: Option<String>,
@@ -425,6 +427,7 @@ pub fn scan() -> Vec<Volume> {
                 policy: policy_for(fs, removable, disk.read_only()),
                 state,
                 hidden: e.hidden,
+                model: String::from(disk.model()),
                 label: e.label,
                 mount_path,
                 free_bytes,

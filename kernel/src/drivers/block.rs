@@ -30,6 +30,10 @@ pub trait BlockDevice: Send + Sync {
     fn block_size(&self) -> usize;
     fn num_blocks(&self) -> u64;
     fn read_only(&self) -> bool;
+    /// Model string reported by the hardware; empty if the driver has none.
+    fn model(&self) -> &str {
+        ""
+    }
     /// Reads `buf.len() / block_size()` blocks starting at `lba`.
     fn read_blocks(&self, lba: u64, buf: &mut [u8]) -> Result<(), BlockError>;
     /// Writes `buf.len() / block_size()` blocks starting at `lba`.

@@ -191,6 +191,7 @@ impl Drop for Guard<'_> {
 }
 
 struct AhciDisk {
+    model: String,
     name: String,
     port: Port,
     sectors: u64,
@@ -211,6 +212,10 @@ impl AhciDisk {
 }
 
 impl BlockDevice for AhciDisk {
+    fn model(&self) -> &str {
+        &self.model
+    }
+
     fn name(&self) -> &str {
         &self.name
     }
@@ -345,6 +350,7 @@ fn probe_port(abar: MmioRegion, n: usize, s64: bool) {
         sectors
     );
     block::register(Arc::new(AhciDisk {
+        model: String::from(model.trim()),
         name,
         port,
         sectors,

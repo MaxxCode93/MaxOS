@@ -1544,7 +1544,7 @@ pub struct StatFs {
     pub name: [u8; 32],
 }
 
-/// One record of `FS_VOLUMES` (104 bytes).
+/// One record of `FS_VOLUMES` (144 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VolumeInfo {
@@ -1561,6 +1561,8 @@ pub struct VolumeInfo {
     pub dev: [u8; 16],
     /// Partition label, UTF-8, NUL padded (may be empty).
     pub label: [u8; 64],
+    /// Disk model, NUL padded (may be empty).
+    pub model: [u8; 40],
 }
 
 impl VolumeInfo {
@@ -1593,6 +1595,10 @@ impl VolumeInfo {
 
     pub fn dev_name(&self) -> &str {
         Self::text(&self.dev)
+    }
+
+    pub fn model_text(&self) -> &str {
+        Self::text(&self.model)
     }
 
     pub fn label_text(&self) -> &str {
@@ -1638,11 +1644,12 @@ impl Default for VolumeInfo {
             reserved: [0; 3],
             dev: [0; 16],
             label: [0; 64],
+            model: [0; 40],
         }
     }
 }
 
-const _: () = assert!(core::mem::size_of::<VolumeInfo>() == 104);
+const _: () = assert!(core::mem::size_of::<VolumeInfo>() == 144);
 
 const _: () = assert!(
     core::mem::size_of::<DirEntry>() == 280

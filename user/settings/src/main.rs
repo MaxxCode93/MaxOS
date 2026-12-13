@@ -426,9 +426,11 @@ impl SettingsApp {
                     hidden += 1;
                     continue;
                 }
-                let name = match v.label_text() {
-                    "" => v.dev_name(),
-                    label => label,
+                // Partition label, else the disk model, else the device name.
+                let name = match (v.label_text(), v.model_text()) {
+                    ("", "") => String::from(v.dev_name()),
+                    ("", model) => format!("{} ({})", model, v.dev_name()),
+                    (label, _) => String::from(label),
                 };
                 let mut detail = format!(
                     "{} \u{b7} {} \u{b7} {}",
@@ -460,7 +462,7 @@ impl SettingsApp {
                 b.separator();
                 b.column().spacing(2).children(|b| {
                     b.row().children(|b| {
-                        b.label(name).fill();
+                        b.label(name.as_str()).fill();
                         b.label(policy).dim();
                     });
                     b.caption(detail.as_str());

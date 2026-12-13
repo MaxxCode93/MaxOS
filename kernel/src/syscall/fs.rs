@@ -20,7 +20,7 @@ unsafe impl Pod for Stat {}
 // SAFETY: as above.
 unsafe impl Pod for StatFs {}
 
-// SAFETY: as above (104 bytes, no padding).
+// SAFETY: as above (144 bytes, no padding).
 unsafe impl Pod for VolumeInfo {}
 
 /// Copies `s` into a NUL padded field, cutting at a character boundary.
@@ -74,6 +74,7 @@ fn volume_info(v: &fs::volumes::Volume) -> VolumeInfo {
     }
     copy_str(&mut out.dev, &v.dev);
     copy_str(&mut out.label, &v.label);
+    copy_str(&mut out.model, &v.model);
     out
 }
 
