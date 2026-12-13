@@ -87,6 +87,7 @@ pub fn name(nr: u64) -> &'static str {
         sys::FS_RENAME => "fs_rename",
         sys::FS_STAT => "fs_stat",
         sys::FS_STATFS => "fs_statfs",
+        sys::FS_VOLUMES => "fs_volumes",
         sys::FS_SYNC => "fs_sync",
         sys::FILE_STAT => "file_stat",
         sys::FILE_TRUNCATE => "file_truncate",

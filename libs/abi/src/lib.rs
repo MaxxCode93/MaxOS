@@ -217,6 +217,9 @@ pub mod sys {
     /// `fs_statfs(path, len, out: *mut StatFs, out_len) -> size`. Usage of the filesystem
     /// containing `path`. Errors: `BUFFER_TOO_SMALL`.
     pub const FS_STATFS: u64 = 75;
+    /// `fs_volumes(out: *mut VolumeInfo, cap) -> total`. Lists every volume of every disk,
+    /// writing at most `cap` records. Only reads the disks.
+    pub const FS_VOLUMES: u64 = 86;
     /// `fs_sync() -> 0`. **Blocks** until every filesystem has committed its changes.
     /// Errors: `IO`.
     pub const FS_SYNC: u64 = 76;
@@ -1540,6 +1543,106 @@ pub struct StatFs {
     /// Filesystem type and device, UTF-8, NUL padded (e.g. `vibefs vda`).
     pub name: [u8; 32],
 }
+
+/// One record of `FS_VOLUMES` (104 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VolumeInfo {
+    pub size_bytes: u64,
+    /// `u64::MAX` when unknown (not mounted).
+    pub free_bytes: u64,
+    pub bus: u8,
+    pub fs: u8,
+    pub policy: u8,
+    pub state: u8,
+    pub flags: u8,
+    pub reserved: [u8; 3],
+    /// Block device name, NUL padded.
+    pub dev: [u8; 16],
+    /// Partition label, UTF-8, NUL padded (may be empty).
+    pub label: [u8; 64],
+}
+
+impl VolumeInfo {
+    pub const BUS_OTHER: u8 = 0;
+    pub const BUS_SATA: u8 = 1;
+    pub const BUS_VIRTIO: u8 = 2;
+    pub const FS_UNKNOWN: u8 = 0;
+    pub const FS_MAXFS: u8 = 1;
+    pub const FS_FAT32: u8 = 2;
+    pub const FS_FAT16: u8 = 3;
+    pub const FS_FAT12: u8 = 4;
+    pub const FS_EXFAT: u8 = 5;
+    pub const FS_NTFS: u8 = 6;
+    pub const FS_EXT: u8 = 7;
+    pub const FS_BLANK: u8 = 8;
+    pub const POLICY_RW: u8 = 0;
+    pub const POLICY_RO: u8 = 1;
+    pub const POLICY_PROTECTED: u8 = 2;
+    pub const STATE_MOUNTED: u8 = 0;
+    pub const STATE_NOT_MOUNTED: u8 = 1;
+    pub const STATE_UNSUPPORTED: u8 = 2;
+    pub const STATE_UNFORMATTED: u8 = 3;
+    pub const FLAG_HIDDEN: u8 = 1;
+    pub const FLAG_REMOVABLE: u8 = 2;
+
+    fn text(b: &[u8]) -> &str {
+        let n = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+        core::str::from_utf8(&b[..n]).unwrap_or("")
+    }
+
+    pub fn dev_name(&self) -> &str {
+        Self::text(&self.dev)
+    }
+
+    pub fn label_text(&self) -> &str {
+        Self::text(&self.label)
+    }
+
+    pub fn hidden(&self) -> bool {
+        self.flags & Self::FLAG_HIDDEN != 0
+    }
+
+    pub fn fs_name(&self) -> &'static str {
+        match self.fs {
+            Self::FS_MAXFS => "MaxFS",
+            Self::FS_FAT32 => "FAT32",
+            Self::FS_FAT16 => "FAT16",
+            Self::FS_FAT12 => "FAT12",
+            Self::FS_EXFAT => "exFAT",
+            Self::FS_NTFS => "NTFS",
+            Self::FS_EXT => "ext",
+            _ => "?",
+        }
+    }
+
+    pub fn bus_name(&self) -> &'static str {
+        match self.bus {
+            Self::BUS_SATA => "SATA",
+            Self::BUS_VIRTIO => "virtio",
+            _ => "?",
+        }
+    }
+}
+
+impl Default for VolumeInfo {
+    fn default() -> Self {
+        Self {
+            size_bytes: 0,
+            free_bytes: u64::MAX,
+            bus: 0,
+            fs: 0,
+            policy: 0,
+            state: 0,
+            flags: 0,
+            reserved: [0; 3],
+            dev: [0; 16],
+            label: [0; 64],
+        }
+    }
+}
+
+const _: () = assert!(core::mem::size_of::<VolumeInfo>() == 104);
 
 const _: () = assert!(
     core::mem::size_of::<DirEntry>() == 280

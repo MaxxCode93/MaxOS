@@ -414,7 +414,66 @@ impl SettingsApp {
         }
     }
 
+    /// Every disk the kernel found (B3/V2); hidden partitions are only counted.
+    fn refresh_volumes(&self, ui: &mut Ui<Msg>) {
+        let list = fs::volumes().unwrap_or_default();
+        ui.set_visible(self.ids.volumes, !list.is_empty());
+        ui.rebuild(self.ids.volumes, |b| {
+            b.heading(tr("Disks"));
+            let mut hidden = 0;
+            for v in &list {
+                if v.hidden() {
+                    hidden += 1;
+                    continue;
+                }
+                let name = match v.label_text() {
+                    "" => v.dev_name(),
+                    label => label,
+                };
+                let mut detail = format!(
+                    "{} \u{b7} {} \u{b7} {}",
+                    v.fs_name(),
+                    v.bus_name(),
+                    size_text(v.size_bytes)
+                );
+                if v.free_bytes != u64::MAX {
+                    detail.push_str(" \u{b7} ");
+                    detail.push_str(&tr_fmt("{0} free", &[size_text(v.free_bytes).as_str()]));
+                }
+                // `state`: 1 not mounted, 2 unsupported, 3 unformatted.
+                let state = match v.state {
+                    1 => tr("Not mounted"),
+                    2 => tr("Unsupported format"),
+                    3 => tr("No format"),
+                    _ => "",
+                };
+                if !state.is_empty() {
+                    detail.push_str(" \u{b7} ");
+                    detail.push_str(state);
+                }
+                // `policy`: 0 read/write, 1 read-only, 2 protected.
+                let policy = match v.policy {
+                    0 => tr("Writable"),
+                    1 => tr("Read-only"),
+                    _ => tr("Protected"),
+                };
+                b.separator();
+                b.column().spacing(2).children(|b| {
+                    b.row().children(|b| {
+                        b.label(name).fill();
+                        b.label(policy).dim();
+                    });
+                    b.caption(detail.as_str());
+                });
+            }
+            if hidden > 0 {
+                b.caption(tr_fmt("Hidden partitions: {0}", &[num(hidden).as_str()]).as_str());
+            }
+        });
+    }
+
     fn refresh_storage(&mut self, ui: &mut Ui<Msg>) {
+        self.refresh_volumes(ui);
         let ids = &self.ids;
         // `/data` must be its own filesystem: the system image has no such directory, but
         // compare the ids anyway so a stray directory never reads as a disk.

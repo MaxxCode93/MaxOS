@@ -107,6 +107,11 @@ pub mod raw {
         call(nr::FS_STATFS, [a, l, out, core::mem::size_of::<StatFs>() as u64, 0, 0])?;
         Ok(s)
     }
+    pub fn volumes(out: &mut [vibe_abi::VolumeInfo]) -> Result<usize> {
+        let ptr = out.as_mut_ptr() as u64;
+        let n = call(vibe_abi::sys::FS_VOLUMES, [ptr, out.len() as u64, 0, 0, 0, 0])?;
+        Ok(n as usize)
+    }
     pub fn sync() -> Result<()> {
         call(nr::FS_SYNC, [0; 6]).map(drop)
     }
@@ -645,6 +650,14 @@ pub fn stat(path: &str) -> Result<Metadata> {
 
 pub fn exists(path: &str) -> bool {
     metadata(path).is_ok()
+}
+
+/// Every volume of every disk (at most 32).
+pub fn volumes() -> Result<alloc::vec::Vec<vibe_abi::VolumeInfo>> {
+    let mut v = alloc::vec![vibe_abi::VolumeInfo::default(); 32];
+    let n = raw::volumes(&mut v)?;
+    v.truncate(n);
+    Ok(v)
 }
 
 /// Usage of the filesystem holding `path`.

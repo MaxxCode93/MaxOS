@@ -31,6 +31,7 @@ pub struct Ids {
     pub offset: WidgetId,
     pub offset_value: WidgetId,
     pub clock24: WidgetId,
+    pub volumes: WidgetId,
     pub disk_box: WidgetId,
     pub nodisk_box: WidgetId,
     pub ro_box: WidgetId,
@@ -395,6 +396,7 @@ fn storage(b: &mut Builder<'_, Msg>, ids: &mut Ids) -> WidgetId {
         tr("Storage"),
         tr("The persistent data volume, where your files and settings live."),
         |b| {
+            ids.volumes = b.card().spacing(10).visible(false).children(|_| {});
             ids.disk_box = b.card().spacing(10).children(|b| {
                 b.row()
                     .spacing(14)
