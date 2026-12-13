@@ -964,7 +964,7 @@ impl Files {
                     return;
                 }
                 let dir = c == Cmd::NewFolder;
-                let base = if dir { "New folder" } else { "Untitled.txt" };
+                let base = if dir { tr("New folder") } else { tr("Untitled.txt") };
                 let cwd = self.cwd.clone();
                 let name = names::unique_name(base, dir, |n| fs::exists(&join(&cwd, n)));
                 let what = if dir {

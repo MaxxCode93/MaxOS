@@ -851,9 +851,10 @@ impl<M: Clone + From<DialogMsg> + 'static> FileState<M> {
             }
             Inner::NewFolder => {
                 ui.set_visible(self.newrow, true);
-                ui.set_text(self.newname, "New Folder");
+                let default_name = vibe_i18n::tr("New Folder");
+                ui.set_text(self.newname, default_name);
                 ui.focus(self.newname);
-                ui.select_text(self.newname, 0..10);
+                ui.select_text(self.newname, 0..default_name.chars().count());
             }
             Inner::NewFolderCancel => {
                 ui.set_visible(self.newrow, false);

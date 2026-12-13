@@ -544,6 +544,7 @@ pub static ES: &[(&str, &str)] = &[
     ("Unreadable", "No se puede leer"),
     ("Unsaved changes", "Cambios sin guardar"),
     ("Untitled", "Sin título"),
+    ("Untitled.txt", "Sin título.txt"),
     ("Update interval", "Intervalo de actualización"),
     ("Updates", "Actualizaciones"),
     ("Uptime", "Tiempo de actividad"),

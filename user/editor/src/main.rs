@@ -695,7 +695,7 @@ impl Editor {
     fn save_as(&mut self, ui: &mut Ui<Msg>) {
         let mut name = self.name();
         if self.doc.path.is_none() {
-            name = String::from("Untitled.txt");
+            name = String::from(tr("Untitled.txt"));
         }
         let mut d = FileDialog::save(&name).filter(
             tr("Text files"),
