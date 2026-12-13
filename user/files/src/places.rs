@@ -5,6 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use files_core::path::join;
+use vibe_i18n::tr;
 use vibe_rt::fs;
 use vibe_ui::{Icon, ListModel, Row, Tone};
 
@@ -52,7 +53,7 @@ impl Places {
     pub fn favourites(home: bool) -> Places {
         let mut v = Vec::new();
         v.push(Place {
-            name: "Home",
+            name: tr("Home"),
             icon: Icon::Home,
             path: String::from(HOME),
             available: home,
@@ -71,19 +72,19 @@ impl Places {
     pub fn locations(data: bool) -> Places {
         Places(Vec::from([
             Place {
-                name: "Data disk",
+                name: tr("Data disk"),
                 icon: Icon::Memory,
                 path: String::from("/data"),
                 available: data,
             },
             Place {
-                name: "System",
+                name: tr("System"),
                 icon: Icon::Cpu,
                 path: String::from("/"),
                 available: true,
             },
             Place {
-                name: "Programs",
+                name: tr("Programs"),
                 icon: Icon::Terminal,
                 path: String::from("/bin"),
                 available: true,
@@ -96,6 +97,18 @@ impl Places {
     }
 }
 
+/// What the sidebar shows for a place. The standard folders keep their English names on the
+/// disk (they are paths); only the label is translated.
+pub fn label(name: &'static str) -> &'static str {
+    match name {
+        "Documents" => tr("Documents"),
+        "Downloads" => tr("Downloads"),
+        "Pictures" => tr("Pictures"),
+        "Music" => tr("Music"),
+        n => n,
+    }
+}
+
 impl ListModel for Places {
     fn len(&self) -> usize {
         self.0.len()
@@ -104,6 +117,6 @@ impl ListModel for Places {
     fn row<'a>(&'a self, index: usize, row: &mut Row<'a>) {
         let p = &self.0[index];
         let tone = if p.available { Tone::Normal } else { Tone::Dim };
-        row.icon(p.icon, Tone::Dim).cell_tone(p.name, tone);
+        row.icon(p.icon, Tone::Dim).cell_tone(label(p.name), tone);
     }
 }

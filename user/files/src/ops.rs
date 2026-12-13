@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 
 use files_core::path::{file_name, join, parent};
 use files_core::plan::{Mode, Step};
+use vibe_i18n::tr;
 use vibe_rt::Result;
 use vibe_rt::error::Error;
 use vibe_rt::fs::{self, File};
@@ -36,9 +37,9 @@ impl OpKind {
     /// "Copying" in the progress bar.
     pub fn progressive(self) -> &'static str {
         match self {
-            OpKind::Copy => "Copying",
-            OpKind::Move => "Moving",
-            OpKind::Delete => "Deleting",
+            OpKind::Copy => tr("Copying"),
+            OpKind::Move => tr("Moving"),
+            OpKind::Delete => tr("Deleting"),
         }
     }
 }

@@ -148,6 +148,28 @@ pub fn get(ty: u8) -> &'static FileType {
     TYPES.get(ty as usize).unwrap_or(&TYPES[FILE as usize])
 }
 
+/// The text of the "Kind" column for a type, in the current language. The table keeps the
+/// English names: they are the sort key and what the tests compare.
+pub fn label(ty: u8) -> &'static str {
+    use vibe_i18n::tr;
+    match get(ty).kind {
+        "Folder" => tr("Folder"),
+        "Program" => tr("Program"),
+        "File" => tr("File"),
+        "Special file" => tr("Special file"),
+        "Text document" => tr("Text document"),
+        "Markdown document" => tr("Markdown document"),
+        "Data / settings" => tr("Data / settings"),
+        "Source code" => tr("Source code"),
+        "Image" => tr("Image"),
+        "Font" => tr("Font"),
+        "Archive" => tr("Archive"),
+        "Binary data" => tr("Binary data"),
+        "Audio" => tr("Audio"),
+        k => k,
+    }
+}
+
 /// Icon colour in the list.
 pub fn tone(ty: u8) -> Tone {
     match ty {

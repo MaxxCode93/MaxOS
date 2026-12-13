@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 use core::cell::OnceCell;
 use core::cmp::Ordering;
 
+use vibe_i18n::tr;
 use vibe_ui::{Column, ListModel, Row, Tone};
 
 use crate::fmt::{self, Clock};
@@ -80,10 +81,10 @@ pub enum Col {
 impl Col {
     fn column(self) -> Column {
         match self {
-            Col::Name => Column::flex("Name", 1),
-            Col::Size => Column::fixed("Size", 104).right(),
-            Col::Kind => Column::fixed("Kind", 156),
-            Col::Modified => Column::fixed("Modified", 140),
+            Col::Name => Column::flex(tr("Name"), 1),
+            Col::Size => Column::fixed(tr("Size"), 104).right(),
+            Col::Kind => Column::fixed(tr("Kind"), 156),
+            Col::Modified => Column::fixed(tr("Modified"), 140),
         }
     }
 
@@ -284,7 +285,7 @@ impl ListModel for Listing {
                     row.cell_tone(&e.name, if e.hidden() { Tone::Dim } else { Tone::Normal })
                 }
                 Col::Size => row.cell(&e.cells(&self.clock).0),
-                Col::Kind => row.cell(t.kind),
+                Col::Kind => row.cell(kinds::label(e.ty)),
                 Col::Modified => row.cell(&e.cells(&self.clock).1),
             };
         }

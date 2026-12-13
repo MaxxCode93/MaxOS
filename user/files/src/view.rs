@@ -1,6 +1,7 @@
 //! The window's widget tree (built once) and the handles the app keeps to it.
 
 use files_core::listing::Listing;
+use vibe_i18n::tr;
 use vibe_ui::*;
 
 use crate::app::{Cmd, Msg};
@@ -59,15 +60,15 @@ pub fn build(ui: &mut Ui<Msg>, w: &mut W, favourites: Places, locations: Places,
                     .style(PanelStyle::Toolbar)
                     .children(|b| {
                         b.icon_button(Icon::ChevronLeft)
-                            .tooltip("Back (Alt+Left)")
+                            .tooltip(tr("Back (Alt+Left)"))
                             .on_click(Msg::Back)
                             .bind(&mut w.back);
                         b.icon_button(Icon::ChevronRight)
-                            .tooltip("Forward (Alt+Right)")
+                            .tooltip(tr("Forward (Alt+Right)"))
                             .on_click(Msg::Forward)
                             .bind(&mut w.forward);
                         b.icon_button(Icon::ArrowUp)
-                            .tooltip("Enclosing folder (Alt+Up)")
+                            .tooltip(tr("Enclosing folder (Alt+Up)"))
                             .on_click(Msg::Up)
                             .bind(&mut w.up);
                         b.text_field("")
@@ -76,20 +77,20 @@ pub fn build(ui: &mut Ui<Msg>, w: &mut W, favourites: Places, locations: Places,
                             .on_submit(Msg::PathSubmit)
                             .bind(&mut w.path);
                         b.text_field("")
-                            .placeholder("Filter")
+                            .placeholder(tr("Filter"))
                             .width(168)
                             .on_change(Msg::Filter)
                             .bind(&mut w.search);
                         b.icon_button(Icon::Plus)
-                            .tooltip("New folder (Ctrl+Shift+N)")
+                            .tooltip(tr("New folder (Ctrl+Shift+N)"))
                             .on_click(Msg::Cmd(Cmd::NewFolder))
                             .bind(&mut w.new_folder);
                         b.icon_button(Icon::Refresh)
-                            .tooltip("Refresh (F5)")
+                            .tooltip(tr("Refresh (F5)"))
                             .on_click(Msg::Refresh)
                             .bind(&mut w.refresh);
                         b.icon_button(Icon::More)
-                            .tooltip("More")
+                            .tooltip(tr("More"))
                             .on_click(Msg::More)
                             .bind(&mut w.more);
                     });
@@ -109,7 +110,7 @@ pub fn build(ui: &mut Ui<Msg>, w: &mut W, favourites: Places, locations: Places,
                             .bind(&mut w.info_note);
                         b.label("").max_lines(2).fill().bind(&mut w.info_text);
                         b.icon_button(Icon::Close)
-                            .tooltip("Dismiss")
+                            .tooltip(tr("Dismiss"))
                             .on_click(Msg::DismissInfo);
                     });
                 b.row().fill().align_items(Align::Stretch).children(|b| {
@@ -119,14 +120,14 @@ pub fn build(ui: &mut Ui<Msg>, w: &mut W, favourites: Places, locations: Places,
                         .style(PanelStyle::Sidebar)
                         .bind(&mut w.sidebar)
                         .children(|b| {
-                            section(b, "PLACES");
+                            section(b, tr("PLACES"));
                             b.list(favourites)
                                 .row_height(32)
                                 .height(32 * nf)
                                 .transparent()
                                 .on_select(Msg::Place)
                                 .bind(&mut w.favourites);
-                            section(b, "LOCATIONS");
+                            section(b, tr("LOCATIONS"));
                             b.list(locations)
                                 .row_height(32)
                                 .height(32 * nl)
@@ -159,7 +160,7 @@ pub fn build(ui: &mut Ui<Msg>, w: &mut W, favourites: Places, locations: Places,
                                 b.icon(Icon::Folder, 44)
                                     .tone(Tone::Dim)
                                     .bind(&mut w.empty_icon);
-                                b.heading("This folder is empty").bind(&mut w.empty_title);
+                                b.heading(tr("This folder is empty")).bind(&mut w.empty_title);
                                 b.label("")
                                     .dim()
                                     .text_align(TextAlign::Center)
@@ -178,7 +179,7 @@ pub fn build(ui: &mut Ui<Msg>, w: &mut W, favourites: Places, locations: Places,
                     .children(|b| {
                         b.label("").small().fill().bind(&mut w.op_text);
                         b.progress(0.0).width(180).bind(&mut w.op_progress);
-                        b.button("Cancel").flat().on_click(Msg::CancelOp);
+                        b.button(tr("Cancel")).flat().on_click(Msg::CancelOp);
                     });
                 b.row()
                     .insets(Insets::xy(14, 6))

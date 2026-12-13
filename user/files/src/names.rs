@@ -4,6 +4,8 @@ use alloc::format;
 use alloc::string::String;
 use core::cmp::Ordering;
 
+use vibe_i18n::{tr, tr_fmt};
+
 /// Longest name the filesystem accepts, in bytes.
 pub const NAME_MAX: usize = 255;
 
@@ -112,15 +114,15 @@ impl NameError {
     /// A short sentence for the dialog.
     pub fn message(self) -> String {
         match self {
-            NameError::Empty => String::from("Enter a name."),
-            NameError::Slash => String::from("Names can\u{2019}t contain \u{201c}/\u{201d}."),
+            NameError::Empty => String::from(tr("Enter a name.")),
+            NameError::Slash => String::from(tr("Names can\u{2019}t contain \u{201c}/\u{201d}.")),
             NameError::Dots => {
-                String::from("\u{201c}.\u{201d} and \u{201c}..\u{201d} are reserved names.")
+                String::from(tr("\u{201c}.\u{201d} and \u{201c}..\u{201d} are reserved names."))
             }
             NameError::TooLong(n) => {
-                format!("Names are limited to {NAME_MAX} bytes (this one has {n}).")
+                tr_fmt("Names are limited to {0} bytes (this one has {1}).", &[format!("{NAME_MAX}").as_str(), format!("{n}").as_str()])
             }
-            NameError::Control => String::from("Names can\u{2019}t contain control characters."),
+            NameError::Control => String::from(tr("Names can\u{2019}t contain control characters.")),
         }
     }
 }
