@@ -105,8 +105,9 @@ pub fn isqrt(n: u64) -> u64 {
     if n < 2 {
         return n;
     }
-    let mut x = n;
-    let mut y = (x + 1) / 2;
+    // Dec. 155: start at a power of two >= sqrt(n), so Newton needs a few divisions, not dozens.
+    let mut x = 1u64 << ((65 - n.leading_zeros()) / 2);
+    let mut y = (x + n / x) / 2;
     while y < x {
         x = y;
         y = (x + n / x) / 2;
@@ -226,7 +227,23 @@ pub fn draw_mark(s: &mut Surface, phase: u32) {
 /// Only the node and its ring (one animation frame).
 pub fn draw_pulse(s: &mut Surface, phase: u32) {
     let r = pulse_rect(s.width, s.height);
-    draw_mark_in(s, r, phase);
+    let m = layout(s.width, s.height).mark;
+    let side = m.w as i64;
+    let pw = 65536 / side.max(1);
+    let phase = phase.min(255) as i64;
+    // Dec. 155: only the annulus the ring travels changes between frames.
+    let (lo, hi) = ((RING_FROM - 3) * 256, (RING_TO + 3) * 256);
+    for y in r.y..(r.y + r.h).min(s.height) {
+        let gy = (2 * (y - m.y) as i64 + 1) * 32768 / side;
+        for x in r.x..(r.x + r.w).min(s.width) {
+            let gx = (2 * (x - m.x) as i64 + 1) * 32768 / side;
+            let (dx, dy) = (gx - NODE.0 * 256, gy - NODE.1 * 256);
+            let d2 = dx * dx + dy * dy;
+            if d2 >= lo * lo && d2 <= hi * hi {
+                s.put(x, y, mark_pixel(gx, gy, pw, phase));
+            }
+        }
+    }
 }
 
 /// Coverage 0..=256 of a capsule (the rounded bar) at pixel (x, y), by 4x4 sub-sampling.
