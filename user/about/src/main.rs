@@ -11,6 +11,7 @@ use alloc::format;
 use alloc::string::String;
 
 use vibe_app::{Context, WindowOptions};
+use vibe_i18n::{tr, tr_fmt};
 use vibe_rt::sysinfo;
 use vibe_ui::*;
 
@@ -35,6 +36,33 @@ struct About {
 
 fn mib(bytes: u64) -> u64 {
     bytes / (1024 * 1024)
+}
+
+/// The CPU architecture this build runs on.
+fn arch() -> &'static str {
+    if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x86_64"
+    }
+}
+
+/// Architecture and machine for the header line (the arm64 build targets QEMU `virt`).
+fn platform() -> &'static str {
+    if cfg!(target_arch = "aarch64") {
+        "arm64 \u{b7} QEMU virt"
+    } else {
+        "x86_64"
+    }
+}
+
+/// The same for the text copied to the clipboard.
+fn machine() -> &'static str {
+    if cfg!(target_arch = "aarch64") {
+        "arm64, QEMU virt"
+    } else {
+        "x86_64"
+    }
 }
 
 fn uptime_text(ns: u64) -> String {
@@ -71,6 +99,8 @@ impl About {
             cpus,
         };
         let screen = cx.screen_size();
+        // The title given to `WindowOptions` is written before the language is set.
+        ui.set_title(tr("About vibeOS"));
         ui.build(|b| {
             b.column().fill().children(|b| {
                 b.column().fill().padding(24).spacing(18).children(|b| {
@@ -78,35 +108,33 @@ impl About {
                         b.icon(Icon::Info, 48).tone(Tone::Accent);
                         b.column().spacing(2).fill().children(|b| {
                             b.title("vibeOS");
-                            b.caption(&format!(
-                                "Version {} \u{b7} arm64 \u{b7} QEMU virt",
-                                env!("CARGO_PKG_VERSION")
-                            ));
+                            b.caption(&tr_fmt("Version {0} \u{b7} {1}", &[env!("CARGO_PKG_VERSION"), platform()]));
                         });
                     });
                     b.card().spacing(2).children(|b| {
+                        let n = format!("{cpus}");
                         row(
                             b,
-                            "Processor",
-                            &format!(
-                                "{} \u{d7} arm64 CPU{}",
-                                cpus,
-                                if cpus == 1 { "" } else { "s" }
-                            ),
+                            tr("Processor"),
+                            &if cpus == 1 {
+                                tr_fmt("{0} \u{d7} {1} CPU", &[n.as_str(), arch()])
+                            } else {
+                                tr_fmt("{0} \u{d7} {1} CPUs", &[n.as_str(), arch()])
+                            },
                         );
                         b.separator();
-                        a.memory = row(b, "Memory", "");
+                        a.memory = row(b, tr("Memory"), "");
                         b.separator();
-                        a.uptime = row(b, "Uptime", "");
+                        a.uptime = row(b, tr("Uptime"), "");
                         b.separator();
-                        a.procs = row(b, "Processes", "");
+                        a.procs = row(b, tr("Processes"), "");
                         b.separator();
-                        row(b, "Display", &format!("{} \u{d7} {}", screen.w, screen.h));
+                        row(b, tr("Display"), &format!("{} \u{d7} {}", screen.w, screen.h));
                     });
                     b.column().spacing(6).children(|b| {
-                        b.label("Kernel command line").small().dim();
+                        b.label(tr("Kernel command line")).small().dim();
                         let shown = if a.cmdline.is_empty() {
-                            "(empty)"
+                            tr("(empty)")
                         } else {
                             a.cmdline.as_str()
                         };
@@ -119,8 +147,8 @@ impl About {
                     .style(PanelStyle::StatusBar)
                     .children(|b| {
                         b.label("").dim().small().fill().bind(&mut a.status);
-                        b.button("Copy info").icon(Icon::Copy).on_click(Msg::Copy);
-                        b.button("Close")
+                        b.button(tr("Copy info")).icon(Icon::Copy).on_click(Msg::Copy);
+                        b.button(tr("Close"))
                             .primary()
                             .default_button()
                             .cancel_button()
@@ -138,20 +166,21 @@ impl About {
         let used = s.total_ram.saturating_sub(s.free_ram);
         ui.set_text(
             self.memory,
-            &format!("{} MiB used of {} MiB", mib(used), mib(s.total_ram)),
+            &tr_fmt("{0} MiB used of {1} MiB", &[format!("{}", mib(used)).as_str(), format!("{}", mib(s.total_ram)).as_str()]),
         );
         ui.set_text(self.uptime, &uptime_text(s.uptime_ns));
         ui.set_text(
             self.procs,
-            &format!("{} processes, {} threads", s.process_count, s.thread_count),
+            &tr_fmt("{0} processes, {1} threads", &[format!("{}", s.process_count).as_str(), format!("{}", s.thread_count).as_str()]),
         );
     }
 
     fn summary(&self) -> String {
         let s = sysinfo::system().ok();
         format!(
-            "vibeOS {} (arm64, QEMU virt)\nCPUs: {}\nMemory: {} MiB\nUptime: {}\nCommand line: {}\n",
+            "vibeOS {} ({})\nCPUs: {}\nMemory: {} MiB\nUptime: {}\nCommand line: {}\n",
             env!("CARGO_PKG_VERSION"),
+            machine(),
             self.cpus,
             s.map_or(0, |s| mib(s.total_ram)),
             s.map_or(String::new(), |s| uptime_text(s.uptime_ns)),
@@ -169,7 +198,7 @@ impl App for About {
             Msg::Second => {}
             Msg::Copy => {
                 ui.request(Request::SetClipboard(self.summary()));
-                ui.set_text(self.status, "Copied to the clipboard");
+                ui.set_text(self.status, tr("Copied to the clipboard"));
             }
             Msg::Close => ui.close(),
         }
