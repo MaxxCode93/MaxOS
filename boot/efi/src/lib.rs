@@ -768,3 +768,33 @@ mod trampoline_prop_tests {
         );
     }
 }
+
+/// S5 (dec. 146): the loader paints the boot splash and stays silent unless the command line asks for
+/// text. Same rule as the kernel's `splash_wanted()`: neither `screenlog` nor `nosplash`.
+pub fn splash_wanted(bootargs: &str) -> bool {
+    !bootargs.split_whitespace().any(|t| t == "screenlog" || t == "nosplash")
+}
+
+#[cfg(test)]
+mod splash_wanted_tests {
+    use super::splash_wanted;
+
+    #[test]
+    fn the_splash_is_the_default() {
+        assert!(splash_wanted(""));
+        assert!(splash_wanted("debug ps2 smptest maxcpus=2 usblog=6023,2048,12882cef"));
+        assert!(splash_wanted("splash"));
+    }
+
+    #[test]
+    fn screenlog_and_nosplash_keep_the_text() {
+        assert!(!splash_wanted("debug ps2 screenlog screenpause=15"));
+        assert!(!splash_wanted("nosplash"));
+        assert!(!splash_wanted("ps2 nosplash debug"));
+    }
+
+    #[test]
+    fn only_whole_words_count() {
+        assert!(splash_wanted("screenlogger=1 my-nosplash"));
+    }
+}

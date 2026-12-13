@@ -32,12 +32,20 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use efi::{BootServices, Guid, Handle, Status, SystemTable};
 use vibe_efi::{BootInfo, Framebuffer, HEADER_LEN, KernelHeader, MemDesc, PAGE, acpi};
 
+/// S5: the kernel's splash renderer (pure, no allocation), shared so the loader paints the same logo.
+#[path = "../../../kernel/src/console/splash_render.rs"]
+#[allow(dead_code)]
+mod splash_render;
+
 /// `EFI_MEMORY_TYPE` of everything the loader allocates.
 const LOADER_DATA: u32 = vibe_efi::mem::LOADER_DATA;
 
 static ST: AtomicPtr<SystemTable> = AtomicPtr::new(ptr::null_mut());
 /// Boot services are gone: no console, no allocation.
 static EXITED: AtomicBool = AtomicBool::new(false);
+/// S5 (dec. 146): while the splash is on screen the loader prints nothing; `fail` and the
+/// panic handler clear it so an error is always visible.
+static QUIET: AtomicBool = AtomicBool::new(false);
 
 fn st() -> &'static SystemTable {
     // SAFETY: set once at entry to the firmware's system table, which outlives the loader.
@@ -52,7 +60,7 @@ fn bs() -> &'static BootServices {
 // ---- console --------------------------------------------------------------------------------
 
 fn print(s: &str) {
-    if EXITED.load(Ordering::Relaxed) {
+    if EXITED.load(Ordering::Relaxed) || QUIET.load(Ordering::Relaxed) {
         return;
     }
     let out = st().con_out;
@@ -131,6 +139,7 @@ impl Msg {
 }
 
 fn fail(what: &str, s: Status) -> Status {
+    crate::QUIET.store(false, core::sync::atomic::Ordering::Relaxed);
     Msg::new("error: ")
         .s(what)
         .s(" (")
@@ -436,6 +445,32 @@ fn framebuffer(bootargs: &str) -> Option<Framebuffer> {
             .line();
         Some(fb)
     }
+}
+
+/// S5 (dec. 146): paints the MaxOS mark on the GOP framebuffer so the screen shows the logo, not
+/// text, while the loader works. Only for `x8r8g8b8` (what the kernel's renderer draws); returns
+/// whether it drew anything.
+fn show_splash(fb: &Framebuffer) -> bool {
+    if fb.format != "x8r8g8b8" || fb.base == 0 || fb.width == 0 || fb.height == 0 || fb.stride % 4 != 0 {
+        return false;
+    }
+    let stride_px = (fb.stride / 4) as usize;
+    let len = stride_px * fb.height as usize;
+    if (len as u64) * 4 > fb.size || stride_px < fb.width as usize {
+        return false;
+    }
+    // SAFETY: GOP's linear framebuffer: UEFI identity-maps it, `len` pixels fit inside `fb.size`, and
+    // nothing else touches it while boot services run.
+    let px = unsafe { core::slice::from_raw_parts_mut(fb.base as *mut u32, len) };
+    let mut s = splash_render::Surface {
+        px,
+        width: fb.width as usize,
+        height: fb.height as usize,
+        stride: stride_px,
+    };
+    splash_render::clear(&mut s);
+    splash_render::draw_mark(&mut s, 0);
+    true
 }
 
 // ---- ACPI -----------------------------------------------------------------------------------
@@ -849,6 +884,13 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
 
     let fb = framebuffer(&bootargs);
 
+    // S5 (dec. 146): logo from here on, unless the command line asks for text (`screenlog`/`nosplash`).
+    if let Some(f) = fb.as_ref() {
+        if vibe_efi::splash_wanted(&bootargs) && show_splash(f) {
+            QUIET.store(true, Ordering::Relaxed);
+        }
+    }
+
     // Kernel: header first (it says how much memory the image needs with .bss), then the rest
     // straight into place.
     let kf = File::open(root, "\\maxos\\kernel.bin").map_err(|s| fail("no \\maxos\\kernel.bin", s))?;
@@ -1013,6 +1055,7 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
 
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
+    crate::QUIET.store(false, core::sync::atomic::Ordering::Relaxed);
     if let Some(l) = info.location() {
         Msg::new("internal error at ")
             .s(l.file())
