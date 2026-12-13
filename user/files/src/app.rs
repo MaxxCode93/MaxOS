@@ -25,10 +25,11 @@ use vibe_rt::process::Command;
 use vibe_rt::time::Instant;
 use vibe_ui::*;
 
+use crate::computer::{Act, Pc};
 use crate::errors;
 use crate::jobs::{self, Job, LoadState, SizeState, Waker};
 use crate::ops::{self, OpKind, OpState};
-use crate::places::{self, HOME, Places};
+use crate::places::{self, HOME, Places, THIS_PC};
 use crate::view::{self, SIDEBAR_W, W};
 
 /// The text editor, by convention: `/bin/editor <path>`.
@@ -88,6 +89,10 @@ pub enum Msg {
     DeleteAnswer(Option<usize>),
     /// Desktop time zone and 12/24-hour clock changed.
     Clock(i32, bool),
+    /// Input of the «This PC» canvas (B3/V3b).
+    Pc(CanvasEvent),
+    PcOpen(usize),
+    PcProps(usize),
 }
 
 impl From<DialogMsg> for Msg {
@@ -196,6 +201,8 @@ pub struct Files {
     quit_after_op: bool,
     /// When the last load finished (ms): focus changes right after it need no refresh.
     loaded_at: u64,
+    /// The «This PC» view (B3/V3b).
+    pc: Pc,
 }
 
 fn now_ms() -> u64 {
@@ -212,6 +219,7 @@ fn display_name(path: &str) -> &str {
         "/" => tr("System"),
         "/data" => tr("Data disk"),
         HOME => tr("Home"),
+        THIS_PC => tr("This PC"),
         p => file_name(p),
     }
 }
@@ -269,6 +277,7 @@ impl Files {
             clock,
             quit_after_op: false,
             loaded_at: 0,
+            pc: Pc::default(),
         };
         if cx
             .watch(&f.rx, vibe_rt::abi::signals::READABLE, |_| Msg::Wake)
@@ -391,17 +400,33 @@ impl Files {
         if !same {
             ui.set_text(self.w.search, "");
         }
+        let pc = self.cwd == THIS_PC;
+        ui.set_visible(self.w.list, !pc);
+        if pc {
+            if let Some(l) = self.load.take() {
+                l.job.cancel();
+            }
+            self.load_error = None;
+            ui.set_visible(self.w.empty, false);
+            self.chrome(ui);
+            self.show_pc(ui);
+            return;
+        }
+        ui.set_visible(self.w.pc, false);
         self.start_load(ui, same, select);
         self.chrome(ui);
     }
 
     /// Path field, title, buttons, sidebar highlight, volume info.
     fn chrome(&mut self, ui: &mut Ui<Msg>) {
-        ui.set_text(self.w.path, &self.cwd);
+        ui.set_text(
+            self.w.path,
+            if self.cwd == THIS_PC { tr("This PC") } else { self.cwd.as_str() },
+        );
         ui.set_title(&tr_fmt("Files \u{2014} {0}", &[display_name(&self.cwd)]));
         ui.set_enabled(self.w.back, self.history.can_back());
         ui.set_enabled(self.w.forward, self.history.can_forward());
-        ui.set_enabled(self.w.up, parent(&self.cwd).is_some());
+        ui.set_enabled(self.w.up, self.cwd != THIS_PC && parent(&self.cwd).is_some());
         for (list, places) in [(self.w.favourites, true), (self.w.locations, false)] {
             let k = ui
                 .list_model::<Places>(list)
@@ -414,6 +439,14 @@ impl Files {
 
     /// Free space, read-only state.
     fn volume(&mut self, ui: &mut Ui<Msg>) {
+        if self.cwd == THIS_PC {
+            self.ro = true;
+            ui.set_text(self.w.free, "");
+            ui.set_visible(self.w.usage, false);
+            ui.set_visible(self.w.lock, false);
+            ui.set_enabled(self.w.new_folder, false);
+            return;
+        }
         match fs::statfs(&self.cwd) {
             Ok(s) => {
                 self.ro = s.read_only();
@@ -447,6 +480,9 @@ impl Files {
     }
 
     fn start_load(&mut self, ui: &mut Ui<Msg>, refresh: bool, select: Vec<String>) {
+        if self.cwd == THIS_PC {
+            return;
+        }
         if let Some(l) = self.load.take() {
             l.job.cancel();
         }
@@ -1877,6 +1913,11 @@ impl Files {
 
     fn path_submit(&mut self, ui: &mut Ui<Msg>) {
         let input = String::from(ui.text(self.w.path));
+        if input.trim() == tr("This PC") || input.trim() == THIS_PC {
+            self.go(ui, String::from(THIS_PC), true, Vec::new());
+            ui.focus(self.w.pc);
+            return;
+        }
         let p = resolve(&self.cwd, HOME, &input);
         match fs::metadata(&p) {
             Ok(m) if m.is_dir() => {
@@ -1948,7 +1989,87 @@ impl Files {
         if path != self.cwd {
             self.go(ui, path, true, Vec::new());
         }
+        ui.focus(if self.cwd == THIS_PC { self.w.pc } else { self.w.list });
+    }
+}
+
+// ---- «This PC» (B3/V3b, dec. 175) ---------------------------------------------------------------
+
+impl Files {
+    /// Shows the drive cards (reading the volumes again) over the file list.
+    fn show_pc(&mut self, ui: &mut Ui<Msg>) {
+        let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+        self.pc.reload(data);
+        ui.set_visible(self.w.pc, true);
+        self.draw_pc(ui);
+        self.pc_status(ui);
+    }
+
+    fn draw_pc(&mut self, ui: &mut Ui<Msg>) {
+        let id = self.w.pc;
+        let pc = &mut self.pc;
+        ui.draw_canvas(id, |d| pc.draw(d));
+    }
+
+    fn pc_status(&mut self, ui: &mut Ui<Msg>) {
+        let text = self.pc.status();
+        ui.set_text(self.w.status, &text);
+    }
+
+    fn pc_event(&mut self, ui: &mut Ui<Msg>, e: CanvasEvent) {
+        if self.cwd != THIS_PC {
+            return;
+        }
+        match self.pc.event(&e, now_ms()) {
+            Act::None => {}
+            Act::Redraw => {
+                self.draw_pc(ui);
+                self.pc_status(ui);
+            }
+            Act::Open(k) => {
+                self.draw_pc(ui);
+                self.pc_open(ui, k);
+            }
+            Act::Menu(k) => {
+                self.draw_pc(ui);
+                self.pc_status(ui);
+                self.pc_menu(ui, k);
+            }
+        }
+    }
+
+    fn pc_open(&mut self, ui: &mut Ui<Msg>, k: usize) {
+        let Some((path, open)) = self.pc.cards.get(k).map(|c| (c.path.clone(), c.open)) else {
+            return;
+        };
+        if !open {
+            self.info(ui, tr("MaxOS cannot open this disk yet."), true);
+            return;
+        }
+        self.go(ui, path, true, Vec::new());
         ui.focus(self.w.list);
+    }
+
+    fn pc_props(&mut self, ui: &mut Ui<Msg>, k: usize) {
+        let text = self.pc.cards.get(k).map(|c| c.properties());
+        if let Some(text) = text {
+            self.info(ui, &text, false);
+        }
+    }
+
+    fn pc_menu(&mut self, ui: &mut Ui<Msg>, k: usize) {
+        let Some(open) = self.pc.cards.get(k).map(|c| c.open) else {
+            return;
+        };
+        let at = ui.pointer().unwrap_or_default();
+        let items = vec![
+            MenuItem::new(tr("Open"), Msg::PcOpen(k))
+                .icon(Icon::Folder)
+                .enabled(open),
+            MenuItem::separator(),
+            MenuItem::new(tr("Properties"), Msg::PcProps(k)).icon(Icon::Info),
+        ];
+        ui.popup_menu(at, items, None);
     }
 }
 
@@ -1977,20 +2098,29 @@ impl App for Files {
                 }
             }
             Msg::Up => {
-                if let Some(p) = parent(&self.cwd).map(String::from) {
+                if self.cwd != THIS_PC
+                    && let Some(p) = parent(&self.cwd).map(String::from)
+                {
                     let from = String::from(file_name(&self.cwd));
                     self.go(ui, p, true, vec![from]);
                 }
             }
             Msg::Refresh => {
-                let keep = self.selected_names(ui);
-                self.start_load(ui, true, keep);
-                self.volume(ui);
+                if self.cwd == THIS_PC {
+                    self.show_pc(ui);
+                } else {
+                    let keep = self.selected_names(ui);
+                    self.start_load(ui, true, keep);
+                    self.volume(ui);
+                }
             }
             Msg::PathSubmit => self.path_submit(ui),
             Msg::Filter => self.filter(ui),
             Msg::Place(k) => self.place(ui, self.w.favourites, k),
             Msg::Location(k) => self.place(ui, self.w.locations, k),
+            Msg::Pc(e) => self.pc_event(ui, e),
+            Msg::PcOpen(k) => self.pc_open(ui, k),
+            Msg::PcProps(k) => self.pc_props(ui, k),
             Msg::Select => self.status(ui),
             Msg::Activate(r) => self.activate(ui, r),
             Msg::Context(r) => {
@@ -2004,7 +2134,13 @@ impl App for Files {
             }
             Msg::Header(c) => self.sort_by(ui, c),
             Msg::Key(k, m) => self.key(ui, k, m),
-            Msg::Focus(true) => self.refresh_if_changed(ui),
+            Msg::Focus(true) => {
+                if self.cwd == THIS_PC {
+                    self.show_pc(ui);
+                } else {
+                    self.refresh_if_changed(ui);
+                }
+            }
             Msg::Focus(false) => {}
             Msg::Resized(s) => self.adapt(ui, s),
             Msg::Wake => {
@@ -2013,7 +2149,11 @@ impl App for Files {
                 self.poll_op(ui);
                 self.poll_props(ui);
             }
-            Msg::Cmd(c) => self.command(ui, c),
+            Msg::Cmd(c) => {
+                if self.cwd != THIS_PC {
+                    self.command(ui, c);
+                }
+            }
             Msg::More => self.more_menu(ui),
             Msg::DialogEdit => {
                 self.check_name(ui);

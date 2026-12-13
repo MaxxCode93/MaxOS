@@ -28,6 +28,7 @@ pub struct W {
     pub favourites: WidgetId,
     pub locations: WidgetId,
     pub list: WidgetId,
+    pub pc: WidgetId,
     pub empty: WidgetId,
     pub empty_icon: WidgetId,
     pub empty_title: WidgetId,
@@ -167,6 +168,13 @@ pub fn build(ui: &mut Ui<Msg>, w: &mut W, favourites: Places, locations: Places,
                                     .max_lines(3)
                                     .bind(&mut w.empty_detail);
                             });
+                        // «This PC»: the drive cards, painted by `computer.rs` (hidden until used).
+                        b.canvas(Color::TRANSPARENT)
+                            .fill()
+                            .focusable()
+                            .visible(false)
+                            .bind(&mut w.pc)
+                            .on_event(Msg::Pc);
                     });
                 });
                 // A long operation in progress.

@@ -19,6 +19,7 @@ mod app;
 mod errors;
 mod jobs;
 mod ops;
+mod computer;
 mod places;
 mod view;
 

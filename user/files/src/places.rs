@@ -13,6 +13,9 @@ use vibe_ui::{Icon, ListModel, Row, Tone};
 /// Where the user's files live (on the persistent disk).
 pub const HOME: &str = "/data/home";
 
+/// The virtual «This PC» location (B3/V3b): not a path, the drive cards.
+pub const THIS_PC: &str = "this-pc:";
+
 /// Folders created in a new home folder (and shown as favourites).
 pub const STANDARD: [(&str, Icon); 4] = [
     ("Documents", Icon::FileText),
@@ -114,6 +117,15 @@ impl Places {
                 },
             );
         }
+        v.insert(
+            0,
+            Place {
+                name: String::from(tr("This PC")),
+                icon: Icon::Grid,
+                path: String::from(THIS_PC),
+                available: true,
+            },
+        );
         v.push(Place {
             name: String::from(tr("System")),
             icon: Icon::Cpu,
