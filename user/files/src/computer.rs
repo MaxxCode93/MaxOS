@@ -79,7 +79,7 @@ fn policy_text(p: u8) -> String {
 }
 
 /// `s` cut with an ellipsis so it is at most `max` pixels wide.
-fn fit(role: TextRole, t: &Theme, s: &str, max: i32) -> String {
+pub fn fit(role: TextRole, t: &Theme, s: &str, max: i32) -> String {
     if role.measure(t, s) as i32 <= max {
         return String::from(s);
     }

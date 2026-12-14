@@ -26,6 +26,7 @@ use vibe_rt::time::Instant;
 use vibe_ui::*;
 
 use crate::computer::{Act, Pc};
+use crate::tree::{TAct, Tree};
 use crate::errors;
 use crate::jobs::{self, Job, LoadState, SizeState, Waker};
 use crate::ops::{self, OpKind, OpState};
@@ -64,7 +65,6 @@ pub enum Msg {
     PathSubmit,
     Filter,
     Place(usize),
-    Location(usize),
     Select,
     Activate(usize),
     Context(usize),
@@ -93,6 +93,9 @@ pub enum Msg {
     Pc(CanvasEvent),
     PcOpen(usize),
     PcProps(usize),
+    /// The folder tree of the sidebar (V3d), and a place picked from the context menu.
+    Tree(CanvasEvent),
+    GoPath(String),
 }
 
 impl From<DialogMsg> for Msg {
@@ -203,6 +206,8 @@ pub struct Files {
     loaded_at: u64,
     /// The «This PC» view (B3/V3b).
     pc: Pc,
+    /// The sidebar folder tree (V3d).
+    tree: Tree,
 }
 
 fn now_ms() -> u64 {
@@ -252,9 +257,9 @@ impl Files {
             ui,
             &mut w,
             Places::favourites(home),
-            Places::locations(data),
             Listing::new(clock),
         );
+        let _ = data;
         let mut f = Files {
             cx: cx.clone(),
             w,
@@ -278,6 +283,7 @@ impl Files {
             quit_after_op: false,
             loaded_at: 0,
             pc: Pc::default(),
+            tree: Tree::default(),
         };
         if cx
             .watch(&f.rx, vibe_rt::abi::signals::READABLE, |_| Msg::Wake)
@@ -290,6 +296,7 @@ impl Files {
         ui.on_focus_change(Msg::Focus);
         ui.on_resize(Msg::Resized);
         ui.on_close_requested(Msg::CloseRequested);
+        f.rebuild_sidebar(ui, true);
         f.adapt(ui, ui.size());
         let arrow = f.model(ui).sort_arrow();
         ui.set_list_sort(f.w.list, arrow);
@@ -427,13 +434,7 @@ impl Files {
         ui.set_enabled(self.w.back, self.history.can_back());
         ui.set_enabled(self.w.forward, self.history.can_forward());
         ui.set_enabled(self.w.up, self.cwd != THIS_PC && parent(&self.cwd).is_some());
-        for (list, places) in [(self.w.favourites, true), (self.w.locations, false)] {
-            let k = ui
-                .list_model::<Places>(list)
-                .and_then(|p| p.index_of(&self.cwd));
-            let _ = places;
-            ui.set_selected(list, k);
-        }
+        self.sidebar_select(ui);
         self.volume(ui);
     }
 
@@ -925,23 +926,28 @@ impl Files {
                 .shortcut("F5"),
             MenuItem::separator(),
         ];
-        for (list, msg) in [
-            (self.w.favourites, Msg::Place as fn(usize) -> Msg),
-            (self.w.locations, Msg::Location),
-        ] {
-            if let Some(p) = ui.list_model::<Places>(list) {
-                for (k, pl) in
-                    p.0.iter()
-                        .enumerate()
-                        .filter(|(k, _)| list == self.w.locations || *k == 0)
-                {
-                    items.push(
-                        MenuItem::new(places::label(&pl.name), msg(k))
-                            .icon(pl.icon)
-                            .enabled(pl.available),
-                    );
-                }
-            }
+        if let Some(p) = ui
+            .list_model::<Places>(self.w.favourites)
+            .and_then(|p| p.0.first())
+        {
+            items.push(
+                MenuItem::new(places::label(&p.name), Msg::GoPath(p.path.clone()))
+                    .icon(p.icon)
+                    .enabled(p.available),
+            );
+        }
+        let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+        for pl in Places::this_pc()
+            .0
+            .iter()
+            .chain(Places::disks(data).0.iter())
+            .chain(Places::system().0.iter())
+        {
+            items.push(
+                MenuItem::new(places::label(&pl.name), Msg::GoPath(pl.path.clone()))
+                    .icon(pl.icon)
+                    .enabled(pl.available),
+            );
         }
         ui.popup_menu(at, items, None);
     }
@@ -1996,10 +2002,67 @@ impl Files {
 // ---- «This PC» (B3/V3b, dec. 175) ---------------------------------------------------------------
 
 impl Files {
+    /// Reads the drives again and redraws the sidebar tree (`_force` is kept for the callers).
+    fn rebuild_sidebar(&mut self, ui: &mut Ui<Msg>, _force: bool) {
+        let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+        self.tree.set_disks(Places::disks(data));
+        self.tree.clear_cache();
+        self.sidebar_select(ui);
+    }
+
+    /// Highlights the current folder: its favourite, and its row in the tree (unfolding it).
+    fn sidebar_select(&mut self, ui: &mut Ui<Msg>) {
+        let k = ui
+            .list_model::<Places>(self.w.favourites)
+            .and_then(|p| p.index_of(&self.cwd));
+        ui.set_selected(self.w.favourites, k);
+        self.tree.reveal(&self.cwd);
+        self.draw_tree(ui);
+    }
+
+    fn draw_tree(&mut self, ui: &mut Ui<Msg>) {
+        let id = self.w.tree;
+        let tree = &mut self.tree;
+        ui.draw_canvas(id, |d| tree.draw(d));
+    }
+
+    fn tree_event(&mut self, ui: &mut Ui<Msg>, e: CanvasEvent) {
+        match self.tree.event(&e) {
+            TAct::None => {}
+            TAct::Redraw => self.draw_tree(ui),
+            TAct::Go(path, ok) => {
+                self.draw_tree(ui);
+                self.go_place(ui, path, ok);
+            }
+        }
+    }
+
+    /// Opens a place of the sidebar (a folder or «This PC»), or says why it cannot be opened.
+    fn go_place(&mut self, ui: &mut Ui<Msg>, path: String, ok: bool) {
+        if !ok {
+            self.chrome(ui);
+            self.info(
+                ui,
+                if path.is_empty() {
+                    tr("MaxOS cannot open this disk yet.")
+                } else {
+                    tr("This place is on the data disk, which is not attached.")
+                },
+                true,
+            );
+            return;
+        }
+        if path != self.cwd {
+            self.go(ui, path, true, Vec::new());
+        }
+        ui.focus(if self.cwd == THIS_PC { self.w.pc } else { self.w.list });
+    }
+
     /// Shows the drive cards (reading the volumes again) over the file list.
     fn show_pc(&mut self, ui: &mut Ui<Msg>) {
         let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
         self.pc.reload(data);
+        self.rebuild_sidebar(ui, false);
         ui.set_visible(self.w.pc, true);
         self.draw_pc(ui);
         self.pc_status(ui);
@@ -2112,12 +2175,14 @@ impl App for Files {
                     let keep = self.selected_names(ui);
                     self.start_load(ui, true, keep);
                     self.volume(ui);
+                    self.rebuild_sidebar(ui, true);
                 }
             }
             Msg::PathSubmit => self.path_submit(ui),
             Msg::Filter => self.filter(ui),
             Msg::Place(k) => self.place(ui, self.w.favourites, k),
-            Msg::Location(k) => self.place(ui, self.w.locations, k),
+            Msg::Tree(e) => self.tree_event(ui, e),
+            Msg::GoPath(p) => self.go_place(ui, p, true),
             Msg::Pc(e) => self.pc_event(ui, e),
             Msg::PcOpen(k) => self.pc_open(ui, k),
             Msg::PcProps(k) => self.pc_props(ui, k),
@@ -2139,6 +2204,7 @@ impl App for Files {
                     self.show_pc(ui);
                 } else {
                     self.refresh_if_changed(ui);
+                    self.rebuild_sidebar(ui, true);
                 }
             }
             Msg::Focus(false) => {}

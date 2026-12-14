@@ -20,6 +20,7 @@ mod errors;
 mod jobs;
 mod ops;
 mod computer;
+mod tree;
 mod places;
 mod view;
 

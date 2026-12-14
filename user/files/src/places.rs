@@ -73,9 +73,22 @@ impl Places {
         Places(v)
     }
 
-    /// The disks the kernel found (hidden partitions left out), then the fixed places. A disk
+    /// «This PC», the root of the drives tree (B3/V3c). One row; the fold arrow is a button
+    /// beside it (see `view::locations`).
+    pub fn this_pc() -> Places {
+        let mut v = Vec::new();
+        v.push(Place {
+            name: String::from(tr("This PC")),
+            icon: Icon::Grid,
+            path: String::from(THIS_PC),
+            available: true,
+        });
+        Places(v)
+    }
+
+    /// The disks the kernel found (hidden partitions left out), shown under «This PC». A disk
     /// that cannot be opened has an empty path and is shown dimmed.
-    pub fn locations(data: bool) -> Places {
+    pub fn disks(data: bool) -> Places {
         let mut v: Vec<Place> = Vec::new();
         let mut devs: Vec<String> = Vec::new();
         for d in fs::volumes().unwrap_or_default() {
@@ -92,7 +105,8 @@ impl Places {
             };
             v.push(Place {
                 name,
-                icon: Icon::Memory,
+                // `policy` 2 is protected.
+                icon: if d.policy == 2 { Icon::Lock } else { Icon::Memory },
                 path: String::from(if open { "/data" } else { "" }),
                 available: open,
             });
@@ -106,26 +120,20 @@ impl Places {
             }
         }
         // The list could not be read: keep the data disk reachable.
-        if !v.iter().any(|p| p.path == "/data") {
-            v.insert(
-                0,
-                Place {
-                    name: String::from(tr("Data disk")),
-                    icon: Icon::Memory,
-                    path: String::from("/data"),
-                    available: data,
-                },
-            );
+        if v.is_empty() {
+            v.push(Place {
+                name: String::from(tr("Data disk")),
+                icon: Icon::Memory,
+                path: String::from("/data"),
+                available: data,
+            });
         }
-        v.insert(
-            0,
-            Place {
-                name: String::from(tr("This PC")),
-                icon: Icon::Grid,
-                path: String::from(THIS_PC),
-                available: true,
-            },
-        );
+        Places(v)
+    }
+
+    /// The fixed system places (their own sidebar section).
+    pub fn system() -> Places {
+        let mut v = Vec::new();
         v.push(Place {
             name: String::from(tr("System")),
             icon: Icon::Cpu,

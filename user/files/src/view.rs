@@ -26,7 +26,8 @@ pub struct W {
     pub info_text: WidgetId,
     pub sidebar: WidgetId,
     pub favourites: WidgetId,
-    pub locations: WidgetId,
+    /// The folder tree of the sidebar (V3d), painted by `tree.rs`.
+    pub tree: WidgetId,
     pub list: WidgetId,
     pub pc: WidgetId,
     pub empty: WidgetId,
@@ -48,8 +49,8 @@ fn section(b: &mut Builder<'_, Msg>, title: &str) {
     });
 }
 
-pub fn build(ui: &mut Ui<Msg>, w: &mut W, favourites: Places, locations: Places, listing: Listing) {
-    let (nf, nl) = (favourites.0.len() as i32, locations.0.len() as i32);
+pub fn build(ui: &mut Ui<Msg>, w: &mut W, favourites: Places, listing: Listing) {
+    let nf = favourites.0.len() as i32;
     let cols = listing.columns();
     ui.build(|b| {
         b.stack().fill().children(|b| {
@@ -128,14 +129,11 @@ pub fn build(ui: &mut Ui<Msg>, w: &mut W, favourites: Places, locations: Places,
                                 .transparent()
                                 .on_select(Msg::Place)
                                 .bind(&mut w.favourites);
-                            section(b, tr("LOCATIONS"));
-                            b.list(locations)
-                                .row_height(32)
-                                .height(32 * nl)
-                                .transparent()
-                                .on_select(Msg::Location)
-                                .bind(&mut w.locations);
-                            b.spacer();
+                            b.canvas(Color::TRANSPARENT)
+                                .fill()
+                                .focusable()
+                                .bind(&mut w.tree)
+                                .on_event(Msg::Tree);
                         });
                     b.stack().fill().children(|b| {
                         b.list(listing)
@@ -206,3 +204,4 @@ pub fn build(ui: &mut Ui<Msg>, w: &mut W, favourites: Places, locations: Places,
         });
     });
 }
+
