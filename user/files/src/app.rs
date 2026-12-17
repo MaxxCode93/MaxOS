@@ -25,6 +25,7 @@ use vibe_rt::process::Command;
 use vibe_rt::time::Instant;
 use vibe_ui::*;
 
+use crate::archive;
 use crate::computer::{Act, Pc};
 use crate::tree::{TAct, Tree};
 use crate::errors;
@@ -499,11 +500,11 @@ impl Files {
 
     /// Free space, read-only state.
     fn volume(&mut self, ui: &mut Ui<Msg>) {
-        if self.cwd == THIS_PC {
+        if self.cwd == THIS_PC || archive::split(&self.cwd).is_some() {
             self.ro = true;
             ui.set_text(self.w.free, "");
             ui.set_visible(self.w.usage, false);
-            ui.set_visible(self.w.lock, false);
+            ui.set_visible(self.w.lock, archive::split(&self.cwd).is_some());
             ui.set_enabled(self.w.new_folder, false);
             return;
         }
@@ -541,6 +542,27 @@ impl Files {
 
     fn start_load(&mut self, ui: &mut Ui<Msg>, refresh: bool, select: Vec<String>) {
         if self.cwd == THIS_PC {
+            return;
+        }
+        if let Some((arch, inner)) = archive::split(&self.cwd) {
+            if let Some(l) = self.load.take() {
+                l.job.cancel();
+            }
+            self.load_error = None;
+            match archive::list_dir(arch, inner) {
+                Ok(entries) => {
+                    self.model_mut(ui).set_entries(entries);
+                    if !select.is_empty() {
+                        self.select_names(ui, &select);
+                    }
+                }
+                Err(e) => {
+                    self.model_mut(ui).set_entries(Vec::new());
+                    self.load_error = Some(e);
+                }
+            }
+            self.loaded_at = now_ms();
+            self.status(ui);
             return;
         }
         if let Some(l) = self.load.take() {
@@ -849,9 +871,19 @@ impl Files {
     }
 
     fn open(&mut self, ui: &mut Ui<Msg>, name: &str, ty: u8, force_text: bool) {
+        if let Some((arch, inner)) = archive::split(&self.cwd) {
+            if ty == FOLDER {
+                self.go(ui, archive::join_inner(arch, inner, name), true, Vec::new());
+            }
+            return;
+        }
         let path = join(&self.cwd, name);
         if ty == FOLDER {
             self.go(ui, path, true, Vec::new());
+            return;
+        }
+        if !force_text && archive::is_archive_name(name) {
+            self.go(ui, format!("{path}::"), true, Vec::new());
             return;
         }
         let t = kinds::get(ty);
@@ -1790,41 +1822,53 @@ impl Files {
         let mut preview = String::new();
         let mut is_text = false;
         if !s.is_dir {
-            if let Ok(f) = File::open(&path) {
+            let bytes = if let Some((arch, inner)) = archive::split(&self.cwd) {
+                let base = inner.trim_matches('/');
+                let member = if base.is_empty() {
+                    s.name.clone()
+                } else {
+                    format!("{base}/{}", s.name)
+                };
+                archive::read_member_preview(arch, &member, 4096)
+            } else if let Ok(f) = File::open(&path) {
                 let mut buf = [0u8; 4096];
-                if let Ok(n) = f.read(&mut buf) {
-                    let slice = &buf[..n];
-                    let valid_len = match core::str::from_utf8(slice) {
-                        Ok(txt) => txt.len(),
-                        Err(e) => e.valid_up_to(),
-                    };
-                    let txt = core::str::from_utf8(&slice[..valid_len]).unwrap_or("");
-                    if !txt.is_empty() && !txt.bytes().any(|b| b < 0x09 || (b > 0x0d && b < 0x20)) {
-                        is_text = true;
-                        let mut lines = 0usize;
-                        for line in txt.lines() {
-                            if lines >= 60 {
-                                preview.push_str("\n\u{2026}");
-                                break;
-                            }
-                            if lines > 0 {
-                                preview.push('\n');
-                            }
-                            preview.push_str(line);
-                            lines += 1;
-                        }
-                        if n == buf.len() && lines < 60 {
+                f.read(&mut buf).ok().map(|n| buf[..n].to_vec())
+            } else {
+                None
+            };
+            if let Some(buf) = bytes {
+                let n = buf.len();
+                let slice = &buf[..n];
+                let valid_len = match core::str::from_utf8(slice) {
+                    Ok(txt) => txt.len(),
+                    Err(e) => e.valid_up_to(),
+                };
+                let txt = core::str::from_utf8(&slice[..valid_len]).unwrap_or("");
+                if !txt.is_empty() && !txt.bytes().any(|b| b < 0x09 || (b > 0x0d && b < 0x20)) {
+                    is_text = true;
+                    let mut lines = 0usize;
+                    for line in txt.lines() {
+                        if lines >= 60 {
                             preview.push_str("\n\u{2026}");
+                            break;
                         }
-                    } else if n > 0 {
-                        use core::fmt::Write;
-                        let _ = write!(preview, "{}: ", tr("Header"));
-                        for (i, b) in slice.iter().take(16).enumerate() {
-                            if i > 0 {
-                                preview.push(' ');
-                            }
-                            let _ = write!(preview, "{:02x}", b);
+                        if lines > 0 {
+                            preview.push('\n');
                         }
+                        preview.push_str(line);
+                        lines += 1;
+                    }
+                    if n == 4096 && lines < 60 {
+                        preview.push_str("\n\u{2026}");
+                    }
+                } else if n > 0 {
+                    use core::fmt::Write;
+                    let _ = write!(preview, "{}: ", tr("Header"));
+                    for (i, b) in slice.iter().take(16).enumerate() {
+                        if i > 0 {
+                            preview.push(' ');
+                        }
+                        let _ = write!(preview, "{:02x}", b);
                     }
                 }
             }
@@ -2447,7 +2491,9 @@ impl App for Files {
                 }
             }
             Msg::Up => {
-                if self.cwd != THIS_PC
+                if let Some(p) = archive::parent_path(&self.cwd) {
+                    self.go(ui, p, true, Vec::new());
+                } else if self.cwd != THIS_PC
                     && let Some(p) = parent(&self.cwd).map(String::from)
                 {
                     let from = String::from(file_name(&self.cwd));

@@ -22,3 +22,4 @@ vibe-i18n = { workspace = true }
 vibe-rt = { workspace = true }
 vibe-ui = { workspace = true }
 vibe-app = { workspace = true }
+vibe-archive = { workspace = true }

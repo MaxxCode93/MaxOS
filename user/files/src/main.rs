@@ -16,6 +16,7 @@
 extern crate alloc;
 
 mod app;
+mod archive;
 mod errors;
 mod jobs;
 mod ops;
