@@ -487,6 +487,32 @@ pub fn eject_dev(dev: &str) -> KResult<()> {
     Ok(())
 }
 
+/// Formats a non-protected, non-system volume (`dev`, e.g. `usba1` or `sdb2`) as MaxFS.
+pub fn format_dev(dev: &str) -> KResult<()> {
+    let list = scan();
+    let v = list.into_iter().find(|v| v.dev == dev).ok_or(Error::NOT_FOUND)?;
+    if v.hidden || v.policy == Policy::Protected || v.disk == "sda" {
+        return Err(Error::PERMISSION_DENIED);
+    }
+    if let Some(ref p) = v.mount_path {
+        if p == "/" || p == "/data" {
+            return Err(Error::BUSY);
+        }
+        let fs = super::unmount(p)?;
+        let _ = fs.sync();
+    }
+    let disk = block::find(&v.disk).ok_or(Error::NOT_FOUND)?;
+    let bdev: alloc::sync::Arc<dyn BlockDevice> = if v.index == 0 {
+        disk
+    } else {
+        Partition::slice(disk, String::from(dev), v.start, v.blocks)
+    };
+    DiskFs::format(&bdev).map_err(map_err)?;
+    let _ = bdev.flush();
+    info!("volumes: formatted {} as MaxFS", dev);
+    Ok(())
+}
+
 /// `1.5 GiB`, `64 MiB`, `300 KiB` (one decimal for GiB and TiB).
 pub fn fmt_size(b: u64) -> String {
     const K: u64 = 1024;

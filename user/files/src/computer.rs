@@ -23,6 +23,7 @@ pub struct Card {
     pub state: u8,
     pub removable: bool,
     pub is_data: bool,
+    pub formattable: bool,
     pill: String,
     detail: String,
     /// Where it opens (`/data` or `/<dev>`), empty if not mounted yet.
@@ -107,6 +108,9 @@ impl Pc {
                 continue;
             }
             let is_data = v.flags & vibe_abi::VolumeInfo::FLAG_DATA != 0;
+            let formattable = !is_data
+                && v.policy != vibe_abi::VolumeInfo::POLICY_PROTECTED
+                && !v.dev_name().starts_with("sda");
             let can_mount = v.state == 1
                 && v.fs == vibe_abi::VolumeInfo::FS_MAXFS
                 && v.policy != vibe_abi::VolumeInfo::POLICY_PROTECTED;
@@ -153,6 +157,7 @@ impl Pc {
                 state: v.state,
                 removable: v.flags & 2 != 0,
                 is_data,
+                formattable,
                 pill: policy_text(v.policy),
                 detail: parts.join(" \u{b7} "),
                 path: if v.state == 0 {

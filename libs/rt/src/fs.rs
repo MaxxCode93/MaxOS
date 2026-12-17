@@ -120,6 +120,10 @@ pub mod raw {
         let (a, l) = p(dev);
         call(vibe_abi::sys::FS_EJECT, [a, l, 0, 0, 0, 0]).map(drop)
     }
+    pub fn format_volume(dev: &str) -> Result<()> {
+        let (a, l) = p(dev);
+        call(vibe_abi::sys::FS_FORMAT, [a, l, 0, 0, 0, 0]).map(drop)
+    }
     pub fn sync() -> Result<()> {
         call(nr::FS_SYNC, [0; 6]).map(drop)
     }
@@ -674,6 +678,10 @@ pub fn mount_volume(dev: &str) -> Result<()> {
 
 pub fn eject_volume(dev: &str) -> Result<()> {
     raw::eject_volume(dev)
+}
+
+pub fn format_volume(dev: &str) -> Result<()> {
+    raw::format_volume(dev)
 }
 
 /// Usage of the filesystem holding `path`.

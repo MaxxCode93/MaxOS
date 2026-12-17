@@ -224,6 +224,8 @@ pub mod sys {
     pub const FS_MOUNT: u64 = 87;
     /// `fs_eject(dev, dev_len) -> 0`. Syncs and unmounts a mounted extra/removable volume.
     pub const FS_EJECT: u64 = 88;
+    /// `fs_format(dev, dev_len) -> 0`. Formats a non-protected, non-system volume as MaxFS.
+    pub const FS_FORMAT: u64 = 89;
     /// `fs_sync() -> 0`. **Blocks** until every filesystem has committed its changes.
     /// Errors: `IO`.
     pub const FS_SYNC: u64 = 76;

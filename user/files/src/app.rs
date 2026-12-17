@@ -94,6 +94,8 @@ pub enum Msg {
     PcOpen(usize),
     PcProps(usize),
     PcEject(usize),
+    PcFormat(usize),
+    PcFormatAnswer(Option<usize>),
     /// The folder tree of the sidebar (V3d), and a place picked from the context menu.
     Tree(CanvasEvent),
     GoPath(String),
@@ -207,6 +209,7 @@ pub struct Files {
     loaded_at: u64,
     /// The «This PC» view (B3/V3b).
     pc: Pc,
+    pending_format: Option<usize>,
     /// The sidebar folder tree (V3d).
     tree: Tree,
 }
@@ -284,6 +287,7 @@ impl Files {
             quit_after_op: false,
             loaded_at: 0,
             pc: Pc::default(),
+            pending_format: None,
             tree: Tree::default(),
         };
         if cx
@@ -2150,6 +2154,49 @@ impl Files {
         self.info(ui, tr("Safe to remove"), false);
     }
 
+    fn pc_format(&mut self, ui: &mut Ui<Msg>, k: usize) {
+        let Some((name, dev, ok)) = self
+            .pc
+            .cards
+            .get(k)
+            .map(|c| (c.name.clone(), c.dev.clone(), c.formattable))
+        else {
+            return;
+        };
+        if !ok {
+            return;
+        }
+        self.pending_format = Some(k);
+        let title = tr_fmt("Format {0} as MaxFS?", &[name.as_str()]);
+        let body = tr_fmt("All data on {0} will be erased.", &[dev.as_str()]);
+        self.dialogs.message(
+            ui,
+            MessageBox::new(&title, &body)
+                .icon(Icon::Info)
+                .destructive(tr("Format"))
+                .cancel(tr("Cancel")),
+            Msg::PcFormatAnswer,
+        );
+    }
+
+    fn pc_format_answer(&mut self, ui: &mut Ui<Msg>, choice: Option<usize>) {
+        let k = self.pending_format.take();
+        if choice != Some(0) {
+            return;
+        }
+        let Some(dev) = k.and_then(|idx| self.pc.cards.get(idx).map(|c| c.dev.clone())) else {
+            return;
+        };
+        if fs::format_volume(&dev).is_err() {
+            self.info(ui, &tr_fmt("Could not format {0}.", &[dev.as_str()]), true);
+            return;
+        }
+        self.pc.reload(self.data);
+        self.rebuild_sidebar(ui, true);
+        ui.repaint(self.w.pc);
+        self.info(ui, tr("Formatted as MaxFS"), false);
+    }
+
     fn pc_props(&mut self, ui: &mut Ui<Msg>, k: usize) {
         let text = self.pc.cards.get(k).map(|c| c.properties());
         if let Some(text) = text {
@@ -2158,11 +2205,11 @@ impl Files {
     }
 
     fn pc_menu(&mut self, ui: &mut Ui<Msg>, k: usize) {
-        let Some((open, ejectable)) = self
+        let Some((open, ejectable, formattable)) = self
             .pc
             .cards
             .get(k)
-            .map(|c| (c.open, c.state == 0 && !c.is_data))
+            .map(|c| (c.open, c.state == 0 && !c.is_data, c.formattable))
         else {
             return;
         };
@@ -2174,6 +2221,9 @@ impl Files {
         ];
         if ejectable {
             items.push(MenuItem::new(tr("Eject"), Msg::PcEject(k)));
+        }
+        if formattable {
+            items.push(MenuItem::new(tr("Format as MaxFS\u{2026}"), Msg::PcFormat(k)));
         }
         items.push(MenuItem::separator());
         items.push(MenuItem::new(tr("Properties"), Msg::PcProps(k)).icon(Icon::Info));
@@ -2232,6 +2282,8 @@ impl App for Files {
             Msg::PcOpen(k) => self.pc_open(ui, k),
             Msg::PcProps(k) => self.pc_props(ui, k),
             Msg::PcEject(k) => self.pc_eject(ui, k),
+            Msg::PcFormat(k) => self.pc_format(ui, k),
+            Msg::PcFormatAnswer(c) => self.pc_format_answer(ui, c),
             Msg::Select => self.status(ui),
             Msg::Activate(r) => self.activate(ui, r),
             Msg::Context(r) => {

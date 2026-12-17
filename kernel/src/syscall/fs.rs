@@ -120,6 +120,10 @@ pub fn call(nr: u64, a: &[u64; 6]) -> SysResult {
             let dev = path(a[0], a[1])?;
             fs::volumes::eject_dev(&dev).map(|_| 0)
         }
+        sys::FS_FORMAT => {
+            let dev = path(a[0], a[1])?;
+            fs::volumes::format_dev(&dev).map(|_| 0)
+        }
         sys::FS_SYNC => fs::sync_all().map(|_| 0),
         sys::FILE_STAT => {
             let f = file(a[0], 0)?;
