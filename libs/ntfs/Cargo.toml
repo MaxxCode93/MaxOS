@@ -1,0 +1,6 @@
+[package]
+name = "vibe-ntfs"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

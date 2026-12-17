@@ -437,6 +437,7 @@ dependencies = [
  "vibe-fdt",
  "vibe-fs",
  "vibe-net",
+ "vibe-ntfs",
 ]
 
 [[package]]
@@ -445,6 +446,10 @@ version = "0.1.0"
 dependencies = [
  "vibe-crypto",
 ]
+
+[[package]]
+name = "vibe-ntfs"
+version = "0.1.0"
 
 [[package]]
 name = "vibe-proto"

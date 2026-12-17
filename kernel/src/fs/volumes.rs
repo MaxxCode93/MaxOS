@@ -15,6 +15,7 @@ use alloc::vec::Vec;
 use super::disk::{DiskFs, map_err};
 use super::exfat::{ExFatFs, map_err as exfat_err};
 use super::fat::{FatFs, map_err as fat_err};
+use super::ntfs::{NtfsFs, map_err as ntfs_err};
 use super::mounted;
 use crate::drivers::block::{self, BlockDevice};
 use crate::drivers::partition::{Partition, crc32, le32, le64};
@@ -73,7 +74,7 @@ impl Fs {
 
     /// The kernel has a driver for it.
     pub fn supported(self) -> bool {
-        matches!(self, Fs::MaxFs | Fs::Fat32 | Fs::ExFat)
+        matches!(self, Fs::MaxFs | Fs::Fat32 | Fs::ExFat | Fs::Ntfs)
     }
 }
 
@@ -367,9 +368,9 @@ fn mbr_entries(disk: &dyn BlockDevice) -> Option<Vec<Entry>> {
 
 fn policy_for(fs: Fs, removable: bool, read_only: bool) -> Policy {
     match fs {
-        Fs::MaxFs | Fs::Fat32 if read_only => Policy::ReadOnly,
+        Fs::MaxFs | Fs::Fat32 | Fs::ExFat if read_only => Policy::ReadOnly,
         Fs::MaxFs => Policy::ReadWrite,
-        Fs::Fat32 if removable => Policy::ReadWrite,
+        Fs::Fat32 | Fs::ExFat if removable => Policy::ReadWrite,
         _ if removable => Policy::ReadOnly,
         _ => Policy::Protected,
     }
@@ -471,6 +472,7 @@ pub fn mount_dev(dev: &str) -> KResult<String> {
         Fs::MaxFs => DiskFs::mount(bdev, ro, true).map_err(map_err)?,
         Fs::Fat32 => FatFs::mount(bdev, ro).map_err(fat_err)?,
         Fs::ExFat => ExFatFs::mount(bdev, ro).map_err(exfat_err)?,
+        Fs::Ntfs => NtfsFs::mount(bdev).map_err(ntfs_err)?,
         _ => return Err(Error::UNSUPPORTED),
     };
     let path = format!("/{}", dev);

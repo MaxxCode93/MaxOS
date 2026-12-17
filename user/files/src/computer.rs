@@ -114,7 +114,8 @@ impl Pc {
             let can_mount = v.state == 1
                 && (v.fs == vibe_abi::VolumeInfo::FS_MAXFS
                     || v.fs == vibe_abi::VolumeInfo::FS_FAT32
-                    || v.fs == vibe_abi::VolumeInfo::FS_EXFAT)
+                    || v.fs == vibe_abi::VolumeInfo::FS_EXFAT
+                    || v.fs == vibe_abi::VolumeInfo::FS_NTFS)
                 && v.policy != vibe_abi::VolumeInfo::POLICY_PROTECTED;
             let open = (v.state == 0 && (!is_data || data)) || can_mount;
             let name = match (v.label_text(), v.model_text()) {

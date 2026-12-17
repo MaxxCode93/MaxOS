@@ -17,6 +17,7 @@ pub mod exfat;
 pub mod fairlock;
 pub mod fat;
 pub mod initrd;
+pub mod ntfs;
 pub mod ops;
 pub mod secrets;
 pub mod volumes;
