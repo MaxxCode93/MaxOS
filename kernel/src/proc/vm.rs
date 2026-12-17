@@ -14,7 +14,7 @@
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 
-use vibe_abi::{limits, vm as prot};
+use maxos_abi::{limits, vm as prot};
 
 use crate::arch::mmu::{MapError, MapFlags, PAGE_SIZE};
 use crate::mm::{AddressSpace, VirtAddr};

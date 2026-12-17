@@ -1,4 +1,4 @@
-//! # vibe-proto — the client ⇄ compositor wire protocol of vibeOS
+//! # maxos-proto — the client ⇄ compositor wire protocol of MaxOS
 //!
 //! Applications talk to the compositor over a kernel `Channel`: every message is a small byte
 //! string plus up to [`MAX_HANDLES`] kernel handles travelling out-of-band. This crate defines
@@ -48,9 +48,9 @@
 //! | damage rectangles per commit | [`MAX_DAMAGE_RECTS`] (more are merged into their bounds) |
 //! | clipboard text | [`MAX_CLIPBOARD`] bytes |
 //!
-//! ## Mapping to `vibe_ui` (client-side glue)
+//! ## Mapping to `maxos_ui` (client-side glue)
 //!
-//! | compositor [`Event`] | `vibe_ui::Event` |
+//! | compositor [`Event`] | `maxos_ui::Event` |
 //! |---|---|
 //! | `PointerEnter{x,y}` | `PointerEnter(Point(x,y))` |
 //! | `PointerLeave` | `PointerLeave` |
@@ -66,10 +66,10 @@
 //! | `Clipboard{text}` | `Paste(text)` |
 //! | `FrameDone` | (glue: allowed to paint + commit again) |
 //!
-//! [`Key`] maps 1:1 onto `vibe_ui::Key` for `Char`, `Enter` … `F(n)`; the modifier and media keys
-//! (`Shift`, `Ctrl`, `Alt`, `AltGr`, `Logo`, `CapsLock`, `Menu`, ...) have no `vibe_ui`
-//! equivalent and are dropped by the glue. [`Modifiers`] bits map to `vibe_ui::Modifiers`
-//! (`ALTGR` and `CAPS_LOCK` are informational). Requests from `vibe_ui::Request`:
+//! [`Key`] maps 1:1 onto `maxos_ui::Key` for `Char`, `Enter` … `F(n)`; the modifier and media keys
+//! (`Shift`, `Ctrl`, `Alt`, `AltGr`, `Logo`, `CapsLock`, `Menu`, ...) have no `maxos_ui`
+//! equivalent and are dropped by the glue. [`Modifiers`] bits map to `maxos_ui::Modifiers`
+//! (`ALTGR` and `CAPS_LOCK` are informational). Requests from `maxos_ui::Request`:
 //! `SetTitle` → [`Request::SetTitle`], `SetCursor(shape)` → [`Request::SetCursor`] (same shape
 //! names), `SetClipboard` → [`Request::SetClipboard`], `GetClipboard` →
 //! [`Request::GetClipboard`], `Close` → [`Request::DestroyWindow`].
@@ -102,7 +102,7 @@
 //!
 //! Everything on the wire is in physical pixels. The UI scale ([`Settings::scale`], one of
 //! [`SCALES`]) tells clients how big to draw: a client lays out in logical units and
-//! multiplies by `scale / 100` (vibe-app and vibe-ui do this). When the scale changes the
+//! multiplies by `scale / 100` (maxos-app and maxos-ui do this). When the scale changes the
 //! compositor resizes every window to keep its logical size (a `Configure` follows the
 //! `FullSettings` event). The rule that keeps the desktop usable is [`scale_allowed`]: the
 //! logical screen (`resolution × 100 / scale`) must be at least [`MIN_LOGICAL_W`] ×
@@ -395,7 +395,7 @@ impl Edges {
     pub const BOTTOM: u8 = 8;
 }
 
-/// Mouse cursor shapes a client can ask for (a superset of `vibe_ui::CursorShape`).
+/// Mouse cursor shapes a client can ask for (a superset of `maxos_ui::CursorShape`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum CursorShape {
     /// The normal arrow.
@@ -755,7 +755,7 @@ pub enum Setting {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
     /// First message of a session: protocol version and app identity (shown in the taskbar).
-    /// `icon` is an index into `vibe_ui::Icon::ALL`, or [`NO_ICON`].
+    /// `icon` is an index into `maxos_ui::Icon::ALL`, or [`NO_ICON`].
     Hello {
         /// Must equal [`VERSION`].
         version: u16,

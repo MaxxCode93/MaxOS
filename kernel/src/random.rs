@@ -1,7 +1,7 @@
 //! The kernel CSPRNG: random bytes for the kernel ([`fill`]) and for userspace (the `RANDOM`
 //! syscall, [`fill_user`]).
 //!
-//! Design (Linux's `crng` split, built from `vibe_crypto::rand::Csprng`, a ChaCha20
+//! Design (Linux's `crng` split, built from `maxos_crypto::rand::Csprng`, a ChaCha20
 //! fast-key-erasure generator):
 //!
 //! * One **base generator** behind a spin lock. It is seeded from the entropy source
@@ -20,8 +20,8 @@
 //! spin lock, never inside it; only thread context may ask for bytes (all callers are
 //! syscalls and kernel threads).
 
-use vibe_crypto::rand::Csprng;
-use vibe_crypto::zeroize::Zeroize;
+use maxos_crypto::rand::Csprng;
+use maxos_crypto::zeroize::Zeroize;
 
 use crate::drivers::entropy;
 use crate::object::{Error, KResult};

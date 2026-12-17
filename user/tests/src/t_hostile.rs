@@ -3,11 +3,11 @@
 
 use alloc::vec::Vec;
 
-use vibe_rt::abi::{EXIT_FAULT, sys as nr};
-use vibe_rt::channel::Channel;
-use vibe_rt::time::{Duration, Instant};
-use vibe_rt::vmo::Vmo;
-use vibe_rt::{AsHandle, sysinfo};
+use maxos_rt::abi::{EXIT_FAULT, sys as nr};
+use maxos_rt::channel::Channel;
+use maxos_rt::time::{Duration, Instant};
+use maxos_rt::vmo::Vmo;
+use maxos_rt::{AsHandle, sysinfo};
 
 use crate::{Test, check, check_eq, child, raw};
 
@@ -61,7 +61,7 @@ fn pointer_calls(h_chan: u64, h_file: u64, h_vmo: u64) -> Vec<(u64, [u64; 6], us
 
 fn pointer_sweep() {
     let (a, _b) = Channel::create().unwrap();
-    let f = vibe_rt::fs::File::open("/bin").unwrap();
+    let f = maxos_rt::fs::File::open("/bin").unwrap();
     let v = Vmo::create(4096).unwrap();
     let calls = pointer_calls(
         a.as_handle().raw() as u64,
@@ -129,8 +129,8 @@ pub fn fuzz_child(seed: u64) {
     let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let (a, b) = Channel::create().unwrap();
     let v = Vmo::create(1 << 16).unwrap();
-    let t = vibe_rt::sysinfo::Timer::create().unwrap();
-    let f = vibe_rt::fs::File::open("/bin/init").unwrap();
+    let t = maxos_rt::sysinfo::Timer::create().unwrap();
+    let f = maxos_rt::fs::File::open("/bin/init").unwrap();
     let handles = [
         a.as_handle().raw() as u64,
         b.as_handle().raw() as u64,
@@ -142,7 +142,7 @@ pub fn fuzz_child(seed: u64) {
     ];
     let scratch = Vmo::create(1 << 16).unwrap();
     let m = scratch
-        .map(0, 1 << 16, vibe_rt::vmo::READ | vibe_rt::vmo::WRITE)
+        .map(0, 1 << 16, maxos_rt::vmo::READ | maxos_rt::vmo::WRITE)
         .unwrap();
     let base = m.addr() as u64;
     let deadline = Instant::after(Duration::from_millis(150));
@@ -162,7 +162,7 @@ pub fn fuzz_child(seed: u64) {
         }
         // Keep blocking calls short.
         match n {
-            nr::OBJECT_WAIT_MANY => a[2] = vibe_rt::sys::clock_get() + 100_000,
+            nr::OBJECT_WAIT_MANY => a[2] = maxos_rt::sys::clock_get() + 100_000,
             nr::FUTEX_WAIT => a[2] = 0,
             nr::PROCESS_SPAWN => a[0] = BAD_PTRS[(rng.next() % 4) as usize],
             nr::SYS_POWEROFF => continue,
@@ -186,7 +186,7 @@ fn fuzz_children() {
     for p in ps {
         let code = p.wait().unwrap();
         check!(
-            code == 0 || code == EXIT_FAULT || code == vibe_rt::abi::EXIT_PANIC,
+            code == 0 || code == EXIT_FAULT || code == maxos_rt::abi::EXIT_PANIC,
             "fuzz child exited with {}",
             code
         );
@@ -196,7 +196,7 @@ fn fuzz_children() {
     }
     core::hint::black_box(faulted);
     // The kernel is fine and nothing is left behind.
-    vibe_rt::time::sleep(Duration::from_millis(10));
+    maxos_rt::time::sleep(Duration::from_millis(10));
     let after = sysinfo::system().unwrap();
     check_eq!(after.process_count, before.process_count);
     check_eq!(after.thread_count, before.thread_count);

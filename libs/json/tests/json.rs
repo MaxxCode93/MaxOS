@@ -1,7 +1,7 @@
 //! Accept/reject cases in the style of JSONTestSuite (`y_` must parse, `n_` must not), round
 //! trips, limits, and seeded random fuzzing.
 
-use vibe_json::{ErrorKind, Limits, Number, Object, Value, parse, parse_with};
+use maxos_json::{ErrorKind, Limits, Number, Object, Value, parse, parse_with};
 
 const ACCEPT: &[&str] = &[
     "[]",

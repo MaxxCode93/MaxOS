@@ -1,7 +1,7 @@
 //! evdev input events → engine calls.
 
-use vibe_rt::input::{self, InputEvent};
-use vibe_wm::{Engine, WHEEL_NOTCH};
+use maxos_rt::input::{self, InputEvent};
+use maxos_wm::{Engine, WHEEL_NOTCH};
 
 /// QEMU's virtio tablet reports the wheel as these buttons when it has no wheel axis.
 const BTN_GEAR_DOWN: u16 = 0x150;
@@ -63,7 +63,7 @@ impl Decoder {
                             }
                         }
                         c if c >= 0x100 => {
-                            if let Some(b) = vibe_wm::button_from_evdev(c) {
+                            if let Some(b) = maxos_wm::button_from_evdev(c) {
                                 eng.pointer_button(now, b, down);
                             }
                         }

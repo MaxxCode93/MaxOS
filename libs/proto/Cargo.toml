@@ -1,5 +1,5 @@
 [package]
-name = "vibe-proto"
+name = "maxos-proto"
 version.workspace = true
 edition.workspace = true
 

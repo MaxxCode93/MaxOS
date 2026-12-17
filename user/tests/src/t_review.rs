@@ -3,10 +3,10 @@
 
 use alloc::vec::Vec;
 
-use vibe_rt::abi::{limits, vm};
-use vibe_rt::channel::Channel;
-use vibe_rt::vmo::Vmo;
-use vibe_rt::{Error, Handle, service, sys};
+use maxos_rt::abi::{limits, vm};
+use maxos_rt::channel::Channel;
+use maxos_rt::vmo::Vmo;
+use maxos_rt::{Error, Handle, service, sys};
 
 use crate::{Test, check, check_eq};
 
@@ -170,8 +170,8 @@ fn channel_in_flight_bounded() {
 /// `(rounds, error)` when the kernel refuses (`LIMIT`: the mapping limit; `NO_MEMORY`: the
 /// reserve), then waits.
 pub fn pt_bomb_child() -> i32 {
-    let ch = Channel::from_handle(vibe_rt::process::take_startup_handle(0).expect("channel"));
-    let v = vibe_rt::fs::File::open("/bin/tests")
+    let ch = Channel::from_handle(maxos_rt::process::take_startup_handle(0).expect("channel"));
+    let v = maxos_rt::fs::File::open("/bin/tests")
         .unwrap()
         .vmo()
         .unwrap();
@@ -211,7 +211,7 @@ fn page_tables_keep_reserve() {
     let mut low = u64::MAX;
     for _ in 0..64 {
         let (a, b) = Channel::create().unwrap();
-        let Ok(p) = vibe_rt::process::Command::new("/bin/tests")
+        let Ok(p) = maxos_rt::process::Command::new("/bin/tests")
             .arg("child:ptbomb")
             .handle(b.into_handle())
             .name("ptbomb")
@@ -243,13 +243,13 @@ fn page_tables_keep_reserve() {
         check_eq!(last.1, Error::NO_MEMORY);
     } else {
         // Only with much RAM: at the default 512 MiB the reserve must be reached.
-        let total = vibe_rt::sysinfo::system().unwrap().total_ram;
+        let total = maxos_rt::sysinfo::system().unwrap().total_ram;
         check!(
             total > 1 << 30,
             "64 children hit their limit with {} MiB of RAM: the reserve was never tested",
             total >> 20
         );
-        vibe_rt::println!(
+        maxos_rt::println!(
             "  64 children hit their mapping limit with {} MiB still free: reserve not reached",
             low >> 20
         );
@@ -267,7 +267,7 @@ fn page_tables_keep_reserve() {
     for p in kids {
         p.wait().unwrap();
     }
-    vibe_rt::time::sleep(vibe_rt::time::Duration::from_millis(5));
+    maxos_rt::time::sleep(maxos_rt::time::Duration::from_millis(5));
     let after = crate::free_ram();
     // Kernel heap slabs that grew for the children's mapping records are kept.
     let heap_grown = kernel_heap().saturating_sub(heap0);
@@ -283,8 +283,8 @@ fn page_tables_keep_reserve() {
 /// access must trap (the process is killed); if it does not, the child reports `0`.
 pub fn timer_poke_child(args: &[&str]) -> i32 {
     let op = args.first().copied().unwrap_or("ctl");
-    let deadline = vibe_rt::time::Instant::after(vibe_rt::time::Duration::from_millis(300));
-    while vibe_rt::time::Instant::now() < deadline {
+    let deadline = maxos_rt::time::Instant::after(maxos_rt::time::Duration::from_millis(300));
+    while maxos_rt::time::Instant::now() < deadline {
         // SAFETY: probing system registers from EL0; a trap kills this process.
         unsafe {
             match op {
@@ -307,7 +307,7 @@ fn el0_timer_access() {
     for op in ["ctl", "cval", "pctl"] {
         let p = crate::child("timerpoke", &[op], Vec::new(), Some(0));
         let code = p.wait().unwrap();
-        check_eq!(code, vibe_rt::abi::EXIT_FAULT);
+        check_eq!(code, maxos_rt::abi::EXIT_FAULT);
     }
 }
 
@@ -317,7 +317,7 @@ fn el0_timer_access() {
 pub fn dev_abuse_child(args: &[&str]) -> i32 {
     let cache: u32 = args.first().and_then(|a| a.parse().ok()).unwrap_or(2);
     let op = args.get(1).copied().unwrap_or("ldxr");
-    let Some(d) = vibe_rt::display::Display::take_startup() else {
+    let Some(d) = maxos_rt::display::Display::take_startup() else {
         return 0;
     };
     let Ok(fb) = d.map_framebuffer_with(cache) else {
@@ -350,13 +350,13 @@ fn device_memory_abuse() {
     for cache in ["1", "2"] {
         for op in ["ldxr", "ldadd", "cas", "zva", "unaligned"] {
             let h = d
-                .duplicate(vibe_rt::abi::rights::BASIC | vibe_rt::abi::rights::READ | vibe_rt::abi::rights::WRITE | vibe_rt::abi::rights::MAP)
+                .duplicate(maxos_rt::abi::rights::BASIC | maxos_rt::abi::rights::READ | maxos_rt::abi::rights::WRITE | maxos_rt::abi::rights::MAP)
                 .unwrap()
                 .into_handle();
             let p = crate::child("devabuse", &[cache, op], alloc::vec![h], None);
             let code = p.wait().unwrap();
             check!(
-                code == 0 || code == vibe_rt::abi::EXIT_FAULT,
+                code == 0 || code == maxos_rt::abi::EXIT_FAULT,
                 "devabuse {} {} exited with {}",
                 cache,
                 op,
@@ -396,7 +396,7 @@ fn map_unmap_cycles() {
 /// `child:qfill`: fills every queue of 500 channel pairs with empty messages (no bytes, no
 /// handles), reports how many it queued and the error that stopped it, then waits.
 pub fn queue_fill_child() -> i32 {
-    let ch = Channel::from_handle(vibe_rt::process::take_startup_handle(0).expect("channel"));
+    let ch = Channel::from_handle(maxos_rt::process::take_startup_handle(0).expect("channel"));
     let mut pairs = Vec::new();
     let mut queued = 0u64;
     let mut err = Error(0);
@@ -436,7 +436,7 @@ fn queued_messages_bounded() {
     let mut stopped = false;
     for _ in 0..200 {
         let (a, b) = Channel::create().unwrap();
-        let Ok(p) = vibe_rt::process::Command::new("/bin/tests")
+        let Ok(p) = maxos_rt::process::Command::new("/bin/tests")
             .arg("child:qfill")
             .handle(b.into_handle())
             .name("qfill")

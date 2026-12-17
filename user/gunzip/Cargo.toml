@@ -9,6 +9,6 @@ test = false
 bench = false
 
 [dependencies]
-vibe-rt = { workspace = true }
+maxos-rt = { workspace = true }
 # The program is gzip's, in decompression mode.
 gzip = { path = "../gzip" }

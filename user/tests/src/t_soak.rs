@@ -6,15 +6,15 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use vibe_rt::abi::{EXIT_FAULT, EXIT_KILLED, EXIT_PANIC, rights, signals, sys as nr};
-use vibe_rt::channel::Channel;
-use vibe_rt::display::Rect;
-use vibe_rt::error::Error;
-use vibe_rt::process::{self, Process};
-use vibe_rt::sync::Mutex;
-use vibe_rt::time::{Duration, Instant};
-use vibe_rt::vmo::{self, Vmo};
-use vibe_rt::{AsHandle, Handle, println, sys, sysinfo, thread};
+use maxos_rt::abi::{EXIT_FAULT, EXIT_KILLED, EXIT_PANIC, rights, signals, sys as nr};
+use maxos_rt::channel::Channel;
+use maxos_rt::display::Rect;
+use maxos_rt::error::Error;
+use maxos_rt::process::{self, Process};
+use maxos_rt::sync::Mutex;
+use maxos_rt::time::{Duration, Instant};
+use maxos_rt::vmo::{self, Vmo};
+use maxos_rt::{AsHandle, Handle, println, sys, sysinfo, thread};
 
 use crate::{Test, check, check_eq, raw};
 
@@ -93,7 +93,7 @@ pub fn settle(b: &Baseline, what: &str) {
     while (s.process_count != b.procs || s.thread_count != b.threads)
         && t0.elapsed() < Duration::from_secs(2)
     {
-        vibe_rt::time::sleep(Duration::from_millis(5));
+        maxos_rt::time::sleep(Duration::from_millis(5));
         s = sysinfo::system().unwrap();
     }
     check_eq!(s.process_count, b.procs);
@@ -220,7 +220,7 @@ pub fn fuzz_child(args: &[&str]) -> i32 {
     let (c, d) = Channel::create().unwrap();
     let v = Vmo::create(1 << 16).unwrap();
     let t = sysinfo::Timer::create().unwrap();
-    let f = vibe_rt::fs::File::open("/bin/init").unwrap();
+    let f = maxos_rt::fs::File::open("/bin/init").unwrap();
     let mut hs: Vec<u64> = vec![
         a.raw() as u64,
         b.raw() as u64,
@@ -297,7 +297,7 @@ fn fuzz_storm() {
                 break;
             }
         }
-        vibe_rt::time::sleep(Duration::from_micros(rng.below(20_000)));
+        maxos_rt::time::sleep(Duration::from_micros(rng.below(20_000)));
         if !kids.is_empty() && rng.below(3) == 0 {
             let i = rng.below(kids.len() as u64) as usize;
             let _ = kids[i].kill();
@@ -398,7 +398,7 @@ fn spawn_kill_storm() {
         let Some(p) = spawn_child("soakhold", &[], vec![b.into_handle()], Some(cpu)) else {
             return;
         };
-        vibe_rt::time::sleep(Duration::from_micros(rng.below(6000)));
+        maxos_rt::time::sleep(Duration::from_micros(rng.below(6000)));
         // Sometimes read a message (taking handles), sometimes leave them in flight.
         if rng.below(2) == 0 {
             let mut buf = Vec::new();
@@ -455,7 +455,7 @@ fn spawn_kill_storm() {
 
 /// `child:soakctl`: becomes the display controller (present, cursor, tracking) in a loop.
 pub fn controller_child() -> i32 {
-    let Some(d) = vibe_rt::display::Display::take_startup() else {
+    let Some(d) = maxos_rt::display::Display::take_startup() else {
         return 0;
     };
     let img = vec![0xff00_ff00u32; 64 * 64];
@@ -562,7 +562,7 @@ fn display_storm() {
                                         px[0] = 0xffff_ffff;
                                     }
                                 }
-                                vibe_rt::time::sleep(Duration::from_millis(rng.below(30)));
+                                maxos_rt::time::sleep(Duration::from_millis(rng.below(30)));
                             }
                         }
                         n += 1;
@@ -584,7 +584,7 @@ fn display_storm() {
             .unwrap()
             .into_handle();
         if let Some(p) = spawn_child("soakctl", &[], vec![h], None) {
-            vibe_rt::time::sleep(Duration::from_micros(rng.below(30_000)));
+            maxos_rt::time::sleep(Duration::from_micros(rng.below(30_000)));
             let _ = p.kill();
             let _ = p.wait();
             deaths += 1;
@@ -607,7 +607,7 @@ fn display_storm() {
     check!(c[6] == 0, "{} mode sets failed", c[6]);
     let _ = d.track_cursor(false);
     let _ = d.hide_cursor();
-    let fixed = info0.flags & vibe_rt::abi::display::FLAG_FIXED_MODE != 0;
+    let fixed = info0.flags & maxos_rt::abi::display::FLAG_FIXED_MODE != 0;
     if !fixed && let Err(e) = d.set_mode(info0.width, info0.height) {
         let s = sysinfo::system().unwrap();
         check!(
@@ -701,7 +701,7 @@ fn timer_storm() {
                                     sys::clock_get() + rng.below(300_000),
                                 );
                             }
-                            _ => vibe_rt::time::sleep(Duration::from_micros(rng.below(300))),
+                            _ => maxos_rt::time::sleep(Duration::from_micros(rng.below(300))),
                         }
                     }
                     (fired, late)
@@ -789,7 +789,7 @@ fn memory_pressure() {
             }
         }
         // Let them run into the wall.
-        vibe_rt::time::sleep(Duration::from_millis(300));
+        maxos_rt::time::sleep(Duration::from_millis(300));
         let s = sysinfo::system().unwrap();
         check!(s.free_ram > 0);
         for (p, _a) in kids {
@@ -820,7 +820,7 @@ fn channel_cycle_storm() {
     }
     let chans = crate::t_polish::settle_channels(crate::t_polish::chan_stats());
     let warm = spawn_child("polish.cyclestorm", &["3"], Vec::new(), None).unwrap();
-    vibe_rt::time::sleep(Duration::from_millis(50));
+    maxos_rt::time::sleep(Duration::from_millis(50));
     let _ = warm.kill();
     let _ = warm.wait();
     crate::t_polish::settle_channels(chans);
@@ -836,7 +836,7 @@ fn channel_cycle_storm() {
                 spawn_child("polish.cyclestorm", &[&seed], Vec::new(), Some(i))
             })
             .collect();
-        vibe_rt::time::sleep(Duration::from_millis(20 + rng.below(200)));
+        maxos_rt::time::sleep(Duration::from_millis(20 + rng.below(200)));
         for k in &kids {
             let _ = k.kill();
         }

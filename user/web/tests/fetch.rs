@@ -1,6 +1,6 @@
 //! The fetch path over a scripted network: the address rules on every redirect hop, the
 //! same-origin rule, cancellation, the time budget and gzip bodies. Nothing here makes a
-//! syscall (`vibe_rt` is only linked for its types and pure parts).
+//! syscall (`maxos_rt` is only linked for its types and pure parts).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -8,11 +8,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use vibe_flate::Level;
-use vibe_flate::gzip;
-use vibe_html::url;
-use vibe_rt::net::{HttpNetError, Ipv4Addr};
-use vibe_rt::time::{Duration, Instant};
+use maxos_flate::Level;
+use maxos_flate::gzip;
+use maxos_html::url;
+use maxos_rt::net::{HttpNetError, Ipv4Addr};
+use maxos_rt::time::{Duration, Instant};
 use web::{Error, Follow, Net, NetError, Outcome, Private, Request, Show, dns_budget};
 
 const SEC: u64 = 1_000_000_000;
@@ -49,7 +49,7 @@ struct FakeConn {
     then: Option<Arc<AtomicBool>>,
 }
 
-impl vibe_http::http::Conn for FakeConn {
+impl maxos_http::http::Conn for FakeConn {
     type Error = NetError;
     fn read(&mut self, buf: &mut [u8]) -> Result<usize, NetError> {
         let n = (self.answer.len() - self.at).min(buf.len()).min(1000);
@@ -89,7 +89,7 @@ impl Net for Fake {
             .get(host)
             .cloned()
             .ok_or(NetError::Http(HttpNetError::Resolve(
-                vibe_rt::Error::NOT_FOUND,
+                maxos_rt::Error::NOT_FOUND,
             )))
     }
     fn connect(
@@ -374,7 +374,7 @@ fn resolution_is_bounded_by_the_time_left() {
 
 #[test]
 fn dns_budget_fits_the_worst_case_in_the_time_left() {
-    let hops = vibe_http::dns::MAX_CNAME_HOPS as u32 + 1;
+    let hops = maxos_http::dns::MAX_CNAME_HOPS as u32 + 1;
     for left_ms in [
         0u64, 10, 100, 199, 500, 1000, 2000, 5000, 9000, 20_000, 30_000, 120_000,
     ] {

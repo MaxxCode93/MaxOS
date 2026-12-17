@@ -1,11 +1,11 @@
-//! # vibe-i18n — interface languages for vibeOS
+//! # maxos-i18n — interface languages for MaxOS
 //!
 //! A pure library (`no_std` + `alloc`, no syscalls, no dependencies). The **key is the English
 //! text** (gettext style): English needs no catalogue, and a text with no translation is shown
 //! in English, so a missing entry is never a blank or a crash.
 //!
 //! * [`tr`] / [`tr_in`] look a key up and return a `&str` (no allocation), so they drop into
-//!   every `&str` parameter of `vibe-ui`: `b.heading(tr("Layout"))`.
+//!   every `&str` parameter of `maxos-ui`: `b.heading(tr("Layout"))`.
 //! * [`format`] / [`tr_fmt`] fill `{0}`..`{9}` holes for texts built from data. Use a hole,
 //!   never `format!`, so the translator controls the word order: `"{0} of {1} free"`.
 //! * Plurals are two keys (`"1 file"`, `"{0} files"`); there is no plural machinery.
@@ -16,7 +16,7 @@
 //!   its own copy: each app sets it once at start-up from the desktop setting.
 //!
 //! ```
-//! use vibe_i18n::{Lang, tr_in, format};
+//! use maxos_i18n::{Lang, tr_in, format};
 //! assert_eq!(tr_in(Lang::En, "Layout"), "Layout");
 //! assert_eq!(tr_in(Lang::Es, "Layout"), "Distribución de teclado");
 //! assert_eq!(tr_in(Lang::Es, "No such text"), "No such text"); // falls back to English

@@ -3,7 +3,7 @@ name = "unzip"
 version.workspace = true
 edition.workspace = true
 
-# The options are tested on the host with `cargo test -p unzip`; the program is built for vibeOS.
+# The options are tested on the host with `cargo test -p unzip`; the program is built for MaxOS.
 [lib]
 path = "src/lib.rs"
 bench = false
@@ -16,7 +16,7 @@ test = false
 bench = false
 
 [target.'cfg(target_os = "none")'.dependencies]
-vibe-archive = { workspace = true }
-vibe-flate = { workspace = true }
-vibe-rt = { workspace = true }
+maxos-archive = { workspace = true }
+maxos-flate = { workspace = true }
+maxos-rt = { workspace = true }
 gzip = { path = "../gzip" }

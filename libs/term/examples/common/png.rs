@@ -93,7 +93,7 @@ pub fn write(
 }
 
 /// Writes a surface as PNG.
-pub fn write_surface(path: impl AsRef<Path>, s: &vibe_gfx::Surface<'_>) -> io::Result<()> {
+pub fn write_surface(path: impl AsRef<Path>, s: &maxos_gfx::Surface<'_>) -> io::Result<()> {
     write(
         path,
         s.width() as u32,

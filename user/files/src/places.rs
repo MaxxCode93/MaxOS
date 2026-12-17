@@ -6,9 +6,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use files_core::path::join;
-use vibe_i18n::tr;
-use vibe_rt::fs;
-use vibe_ui::{Icon, ListModel, Row, Tone};
+use maxos_i18n::tr;
+use maxos_rt::fs;
+use maxos_ui::{Icon, ListModel, Row, Tone};
 
 /// Where the user's files live (on the persistent disk).
 pub const HOME: &str = "/data/home";
@@ -39,7 +39,7 @@ pub fn ensure_home() -> bool {
     for (name, _) in STANDARD {
         let _ = fs::create_dir(&join(HOME, name));
     }
-    vibe_rt::println!("files: created the home folder {}", HOME);
+    maxos_rt::println!("files: created the home folder {}", HOME);
     true
 }
 

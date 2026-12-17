@@ -6,8 +6,8 @@
 
 use std::path::PathBuf;
 
-use vibe_gfx::Surface;
-use vibe_ui::*;
+use maxos_gfx::Surface;
+use maxos_ui::*;
 
 #[path = "png.rs"]
 mod png;
@@ -111,15 +111,15 @@ impl<A: App> Harness<A> {
                 }
             }
             let dir = std::env::temp_dir();
-            let _ = png::write_surface(dir.join("vibe-ui-incremental.png"), &self.surface);
-            let _ = png::write_surface(dir.join("vibe-ui-full.png"), &full);
+            let _ = png::write_surface(dir.join("maxos-ui-incremental.png"), &self.surface);
+            let _ = png::write_surface(dir.join("maxos-ui-full.png"), &full);
             // 4x zooms around the difference, side by side: incremental | full.
             let area = bad.outset(24).intersect(&self.surface.bounds());
             let mut z = Surface::new(area.w * 8 + 8, area.h * 4);
             let zr = Rect::new(0, 0, area.w * 4, area.h * 4);
-            z.canvas().blit_scaled(&self.surface.view(), area, zr, vibe_gfx::Filter::Nearest);
-            z.canvas().blit_scaled(&full.view(), area, zr.translate(area.w * 4 + 8, 0), vibe_gfx::Filter::Nearest);
-            let _ = png::write_surface(dir.join("vibe-ui-diff-zoom.png"), &z);
+            z.canvas().blit_scaled(&self.surface.view(), area, zr, maxos_gfx::Filter::Nearest);
+            z.canvas().blit_scaled(&full.view(), area, zr.translate(area.w * 4 + 8, 0), maxos_gfx::Filter::Nearest);
+            let _ = png::write_surface(dir.join("maxos-ui-diff-zoom.png"), &z);
             panic!("{}: incremental repaint differs from full repaint in {:?} (step {}); see {:?}", self.prefix, bad, self.checks, dir);
         }
     }
@@ -262,7 +262,7 @@ impl<A: App> Harness<A> {
         let Mode::Dump(dir) = &self.mode else { return };
         let mut z = Surface::new(r.w * scale, r.h * scale);
         let zb = z.bounds();
-        z.canvas().blit_scaled(&self.surface.view(), r, zb, vibe_gfx::Filter::Nearest);
+        z.canvas().blit_scaled(&self.surface.view(), r, zb, maxos_gfx::Filter::Nearest);
         let path = dir.join(format!("{}-zoom-{}.png", self.prefix, name));
         png::write_surface(&path, &z).expect("write png");
         println!("wrote {}", path.display());

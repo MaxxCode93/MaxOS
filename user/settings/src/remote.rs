@@ -1,12 +1,12 @@
 //! The Remote Login page: the SSH server (`/bin/sshd`) on and off, its port, how to connect,
 //! the host key's fingerprint, and the keys allowed to log in.
 //!
-//! * **Files are the truth**: `/data/etc/sshd.conf` (rewritten by `vibe_ssh::conf::edit`:
+//! * **Files are the truth**: `/data/etc/sshd.conf` (rewritten by `maxos_ssh::conf::edit`:
 //!   only `enabled`/`port` change, every other byte stays) and `/data/etc/ssh/authorized_keys`
-//!   (edited by `vibe_ssh::authorized`, the same line rule sshd applies). Both are written
+//!   (edited by `maxos_ssh::authorized`, the same line rule sshd applies). Both are written
 //!   atomically (`fs::write_atomic`). The boot argument `sshd=` wins over the file and is
 //!   shown as such.
-//! * **Applied at once, through init** (`vibe_rt::initctl`): the launcher gives Settings a
+//! * **Applied at once, through init** (`maxos_rt::initctl`): the launcher gives Settings a
 //!   write-only service-control capability (`apps.conf` flags it `services`). The page
 //!   connects at start, draws at once in a "checking" state, and treats a closed channel or
 //!   no snapshot within [`CONNECT_DEADLINE_MS`] (a timer in the event loop, never a blocking
@@ -31,21 +31,21 @@
 //! * **Live without polling**: init's snapshots arrive on a watched channel, the address in
 //!   the "how to connect" line follows the Network page's net watch.
 
-use vibe_i18n::{tr, tr_fmt};
+use maxos_i18n::{tr, tr_fmt};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vibe_app::dialogs::{Dialogs, FileDialog, MessageBox};
-use vibe_app::{Context, SourceId};
-use vibe_crypto::zeroize::Zeroize;
-use vibe_rt::abi::signals;
-use vibe_rt::initctl::{self, Client, Phase, SshdState, reason};
-use vibe_rt::{Error, Handle, fs, net, println};
-use vibe_ssh::authorized::{self, AddError, Entry};
-use vibe_ssh::conf::{self, SshdConf};
-use vibe_ssh::keys::Skipped;
-use vibe_ui::*;
+use maxos_app::dialogs::{Dialogs, FileDialog, MessageBox};
+use maxos_app::{Context, SourceId};
+use maxos_crypto::zeroize::Zeroize;
+use maxos_rt::abi::signals;
+use maxos_rt::initctl::{self, Client, Phase, SshdState, reason};
+use maxos_rt::{Error, Handle, fs, net, println};
+use maxos_ssh::authorized::{self, AddError, Entry};
+use maxos_ssh::conf::{self, SshdConf};
+use maxos_ssh::keys::Skipped;
+use maxos_ui::*;
 
 use crate::Msg;
 use crate::pages::page;
@@ -646,8 +646,8 @@ impl RemotePage {
             .filter(|i| i.present && !i.disabled && i.link_up)
             .and_then(|i| i.addr.map(|(a, _)| a));
         let line = match addr {
-            Some(a) if port == 22 => format!("ssh vibe@{a}"),
-            Some(a) => format!("ssh -p {port} vibe@{a}"),
+            Some(a) if port == 22 => format!("ssh max@{a}"),
+            Some(a) => format!("ssh -p {port} max@{a}"),
             None => String::from(tr("No network address: connect the network first.")),
         };
         ui.set_text(self.ids.connect, &line);
@@ -915,7 +915,7 @@ impl RemotePage {
                     if e == Error::NOT_FOUND || !fs::exists("/data") {
                         String::from(tr("There is no /data disk to save the setting on."))
                     } else {
-                        tr_fmt("{0} cannot be written ({1}).", &[conf::PATH, vibe_app::dialogs::describe(e)])
+                        tr_fmt("{0} cannot be written ({1}).", &[conf::PATH, maxos_app::dialogs::describe(e)])
                     }
                 })
             });
@@ -1048,15 +1048,15 @@ impl RemotePage {
             .and_then(|s| s.host_key);
         self.host_live = reported.is_some();
         let fp = match reported {
-            Some(k) => Some(vibe_ssh::keys::fingerprint(&k)),
+            Some(k) => Some(maxos_ssh::keys::fingerprint(&k)),
             None => read_capped(HOST_KEY_PUB, 4096)
                 .ok()
                 .and_then(|b| String::from_utf8(b).ok())
                 .and_then(|t| {
                     let l = t.lines().next().map(str::trim).unwrap_or("");
-                    vibe_ssh::keys::parse_public_line(l).ok()
+                    maxos_ssh::keys::parse_public_line(l).ok()
                 })
-                .map(|k| vibe_ssh::keys::fingerprint(&k)),
+                .map(|k| maxos_ssh::keys::fingerprint(&k)),
         };
         let text = match &fp {
             Some(f) => f.as_str(),
@@ -1112,7 +1112,7 @@ impl RemotePage {
         };
         let added = authorized::add(file, input).and_then(|out| {
             let (key, _) = authorized::check_new(input)?;
-            Ok((out, vibe_ssh::keys::fingerprint(&key)))
+            Ok((out, maxos_ssh::keys::fingerprint(&key)))
         });
         let private = private_text || added == Err(AddError::PrivateKey);
         let ok = match added {
@@ -1158,7 +1158,7 @@ impl RemotePage {
                 self.result(ui, None, Some(tr("This file is too large to be a public key.")))
             }
             Err(e) => {
-                let t = tr_fmt("Cannot read it ({0}).", &[vibe_app::dialogs::describe(e)]);
+                let t = tr_fmt("Cannot read it ({0}).", &[maxos_app::dialogs::describe(e)]);
                 self.result(ui, None, Some(&t));
             }
         }
@@ -1271,7 +1271,7 @@ fn read_conf() -> ConfFile {
     match read_capped(conf::PATH, conf::MAX_LEN) {
         Err(Error::NOT_FOUND) => ConfFile::Missing,
         Err(Error::TOO_BIG) => ConfFile::Bad(String::from(tr("larger than 4 KiB"))),
-        Err(e) => ConfFile::Bad(String::from(vibe_app::dialogs::describe(e))),
+        Err(e) => ConfFile::Bad(String::from(maxos_app::dialogs::describe(e))),
         Ok(b) => match String::from_utf8(b) {
             Err(_) => ConfFile::Bad(String::from(tr("not text (UTF-8)"))),
             Ok(t) => match SshdConf::from_file(&t) {

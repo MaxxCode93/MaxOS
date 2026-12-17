@@ -9,11 +9,11 @@ use alloc::vec::Vec;
 
 use files_core::path::{file_name, join, parent};
 use files_core::plan::{Mode, Step};
-use vibe_i18n::tr;
-use vibe_rt::Result;
-use vibe_rt::error::Error;
-use vibe_rt::fs::{self, File};
-use vibe_rt::time::Instant;
+use maxos_i18n::tr;
+use maxos_rt::Result;
+use maxos_rt::error::Error;
+use maxos_rt::fs::{self, File};
+use maxos_rt::time::Instant;
 
 use crate::jobs::{Job, Notifier, Waker, spawn};
 

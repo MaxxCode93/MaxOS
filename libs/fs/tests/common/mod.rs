@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use vibe_fs::{BlockDevice, Error, FormatOptions, Fs, Kind, MemDevice, MountOptions, ROOT_INO, Result};
+use maxos_fs::{BlockDevice, Error, FormatOptions, Fs, Kind, MemDevice, MountOptions, ROOT_INO, Result};
 
 pub const MIB: u64 = 1 << 20;
 
@@ -71,7 +71,7 @@ impl Model {
     pub fn exists(&self, p: &str) -> bool {
         p == "/" || self.m.contains_key(p)
     }
-    /// Error resolving the parent directory of `p`, as vibe-fs reports it.
+    /// Error resolving the parent directory of `p`, as maxos-fs reports it.
     pub fn parent_err(&self, p: &str) -> Option<Error> {
         let par = parent_of(p);
         let mut cur = String::from("/");
@@ -271,7 +271,7 @@ pub fn assert_fsck<D: BlockDevice>(fs: &mut Fs<D>, ctx: &str) {
 
 pub fn new_fs(bytes: u64) -> Fs<MemDevice> {
     let dev = MemDevice::new(bytes);
-    vibe_fs::format(&dev, &FormatOptions { blocks: None, uuid: 42, time: 1 }).unwrap();
+    maxos_fs::format(&dev, &FormatOptions { blocks: None, uuid: 42, time: 1 }).unwrap();
     Fs::mount(dev, MountOptions::default()).unwrap()
 }
 

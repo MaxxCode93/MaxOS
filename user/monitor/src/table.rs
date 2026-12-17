@@ -6,7 +6,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use vibe_ui::{Icon, ListModel, Row, Tone};
+use maxos_ui::{Icon, ListModel, Row, Tone};
 
 use crate::fmt;
 
@@ -48,7 +48,7 @@ impl Col {
     }
 }
 
-/// Process / thread states (`vibe_abi::state`), mirrored so the library has no ABI dependency.
+/// Process / thread states (`maxos_abi::state`), mirrored so the library has no ABI dependency.
 pub mod state {
     pub const RUNNING: u32 = 1;
     pub const BLOCKED: u32 = 2;
@@ -59,10 +59,10 @@ pub mod state {
 /// Display name of a state.
 pub fn state_name(s: u32) -> &'static str {
     match s {
-        state::RUNNING => vibe_i18n::tr("Running"),
-        state::READY => vibe_i18n::tr("Ready"),
-        state::BLOCKED => vibe_i18n::tr("Sleeping"),
-        state::EXITED => vibe_i18n::tr("Exited"),
+        state::RUNNING => maxos_i18n::tr("Running"),
+        state::READY => maxos_i18n::tr("Ready"),
+        state::BLOCKED => maxos_i18n::tr("Sleeping"),
+        state::EXITED => maxos_i18n::tr("Exited"),
         _ => "?",
     }
 }

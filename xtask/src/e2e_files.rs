@@ -16,7 +16,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use vibe_fs::Kind;
+use maxos_fs::Kind;
 
 use crate::e2e::{Image, Report, shot};
 use crate::screenshot::Session;
@@ -31,8 +31,8 @@ fn disk_path(out: &Path) -> PathBuf {
 /// (the app creates it).
 pub fn prepare_disk(out: &Path) -> Result<String, String> {
     let p = disk_path(out);
-    let mut fs = vibe_fs::host::create_image(&p, DISK_MIB << 20)?;
-    let e = |x: vibe_fs::Error| x.to_string();
+    let mut fs = maxos_fs::host::create_image(&p, DISK_MIB << 20)?;
+    let e = |x: maxos_fs::Error| x.to_string();
     let sub = fs.mkdir_all("/e2e/sub").map_err(e)?;
     let dir = fs.resolve("/e2e").map_err(e)?;
     let hello = fs.create(dir, "hello.txt", Kind::File).map_err(e)?;
@@ -225,9 +225,9 @@ pub fn run(s: &mut Session, out: &Path) -> Result<Report, String> {
 
 /// After the session: the disk image holds what the UI did, and is consistent.
 pub fn check_disk(out: &Path, r: &mut Report) -> Result<(), String> {
-    let mut fs = vibe_fs::host::open_image(&disk_path(out), true)?;
+    let mut fs = maxos_fs::host::open_image(&disk_path(out), true)?;
     let kind =
-        |fs: &mut vibe_fs::Fs<_>, p: &str| fs.resolve(p).and_then(|i| fs.stat(i)).map(|s| s.kind);
+        |fs: &mut maxos_fs::Fs<_>, p: &str| fs.resolve(p).and_then(|i| fs.stat(i)).map(|s| s.kind);
     for d in [
         "/home",
         "/home/Documents",

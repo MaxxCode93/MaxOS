@@ -88,28 +88,28 @@ impl Error {
     /// A short message for the result line.
     pub fn message(&self) -> &'static str {
         match self {
-            Error::DivisionByZero => vibe_i18n::tr("Can\u{2019}t divide by zero"),
-            Error::Overflow => vibe_i18n::tr("Result too large"),
+            Error::DivisionByZero => maxos_i18n::tr("Can\u{2019}t divide by zero"),
+            Error::Overflow => maxos_i18n::tr("Result too large"),
             // The domain messages are created in `math`/`decimal` (English, and the `Debug` the tests
             // compare); they are translated here, when shown.
             Error::Domain(why) => match *why {
-                "Square root of a negative number" => vibe_i18n::tr("Square root of a negative number"),
-                "Negative number to a fractional power" => vibe_i18n::tr("Negative number to a fractional power"),
-                "Factorial needs a whole number \u{2265} 0" => vibe_i18n::tr("Factorial needs a whole number \u{2265} 0"),
-                "Logarithm of zero or a negative number" => vibe_i18n::tr("Logarithm of zero or a negative number"),
-                "Angle too large" => vibe_i18n::tr("Angle too large"),
-                "Tangent is undefined here" => vibe_i18n::tr("Tangent is undefined here"),
+                "Square root of a negative number" => maxos_i18n::tr("Square root of a negative number"),
+                "Negative number to a fractional power" => maxos_i18n::tr("Negative number to a fractional power"),
+                "Factorial needs a whole number \u{2265} 0" => maxos_i18n::tr("Factorial needs a whole number \u{2265} 0"),
+                "Logarithm of zero or a negative number" => maxos_i18n::tr("Logarithm of zero or a negative number"),
+                "Angle too large" => maxos_i18n::tr("Angle too large"),
+                "Tangent is undefined here" => maxos_i18n::tr("Tangent is undefined here"),
                 other => other,
             },
             Error::Syntax(s) => match s {
                 Syntax::Empty => "",
-                Syntax::Incomplete => vibe_i18n::tr("Incomplete expression"),
-                Syntax::MissingOperand => vibe_i18n::tr("Missing number"),
-                Syntax::UnmatchedClose => vibe_i18n::tr("Unmatched \u{201c})\u{201d}"),
-                Syntax::Unexpected(_) => vibe_i18n::tr("Invalid character"),
-                Syntax::UnknownName => vibe_i18n::tr("Unknown function"),
-                Syntax::BadNumber => vibe_i18n::tr("Invalid number"),
-                Syntax::TooDeep => vibe_i18n::tr("Too many nested parentheses"),
+                Syntax::Incomplete => maxos_i18n::tr("Incomplete expression"),
+                Syntax::MissingOperand => maxos_i18n::tr("Missing number"),
+                Syntax::UnmatchedClose => maxos_i18n::tr("Unmatched \u{201c})\u{201d}"),
+                Syntax::Unexpected(_) => maxos_i18n::tr("Invalid character"),
+                Syntax::UnknownName => maxos_i18n::tr("Unknown function"),
+                Syntax::BadNumber => maxos_i18n::tr("Invalid number"),
+                Syntax::TooDeep => maxos_i18n::tr("Too many nested parentheses"),
             },
         }
     }

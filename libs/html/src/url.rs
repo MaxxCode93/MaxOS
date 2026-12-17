@@ -22,7 +22,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-pub use vibe_http::url::{Scheme, Url};
+pub use maxos_http::url::{Scheme, Url};
 
 /// Longest URL accepted (as given, and once encoded).
 pub const MAX_URL: usize = 4096;

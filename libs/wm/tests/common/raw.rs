@@ -4,17 +4,17 @@
 
 use std::collections::HashMap;
 
-use vibe_gfx::Surface;
-use vibe_proto::{Damage, Event, Request, WindowFlags, WindowKind};
-use vibe_wm::*;
+use maxos_gfx::Surface;
+use maxos_proto::{Damage, Event, Request, WindowFlags, WindowKind};
+use maxos_wm::*;
 
 pub fn fonts() -> Fonts {
     use std::sync::OnceLock;
     static F: OnceLock<Fonts> = OnceLock::new();
     *F.get_or_init(|| Fonts {
-        ui: vibe_ui::leak_font(include_bytes!("../../../../assets/fonts/Lato-Regular.ttf")).unwrap(),
-        light: vibe_ui::leak_font(include_bytes!("../../../../assets/fonts/Lato-Light.ttf")).unwrap(),
-        mono: vibe_ui::leak_font(include_bytes!("../../../../assets/fonts/SourceCodePro-Regular.ttf")).unwrap(),
+        ui: maxos_ui::leak_font(include_bytes!("../../../../assets/fonts/Lato-Regular.ttf")).unwrap(),
+        light: maxos_ui::leak_font(include_bytes!("../../../../assets/fonts/Lato-Light.ttf")).unwrap(),
+        mono: maxos_ui::leak_font(include_bytes!("../../../../assets/fonts/SourceCodePro-Regular.ttf")).unwrap(),
     })
 }
 
@@ -90,7 +90,7 @@ impl Raw {
 
     pub fn client(&mut self) -> ClientId {
         let c = self.eng.client_connected().unwrap();
-        self.req(c, Request::Hello { version: vibe_proto::VERSION, app_name: "test".into(), icon: 0 });
+        self.req(c, Request::Hello { version: maxos_proto::VERSION, app_name: "test".into(), icon: 0 });
         c
     }
 
@@ -124,7 +124,7 @@ impl Raw {
         self.next_handle += 1;
         self.mem.bufs.insert((c, handle), vec![color; (w * h) as usize]);
         self.req(c, Request::AttachBuffer { window: id, buffer: handle, width: w, height: h, stride: w });
-        self.req(c, Request::Commit { window: id, damage: Damage::from_rect(vibe_proto::Rect::new(0, 0, w as i32, h as i32)) });
+        self.req(c, Request::Commit { window: id, damage: Damage::from_rect(maxos_proto::Rect::new(0, 0, w as i32, h as i32)) });
         handle
     }
 
@@ -175,7 +175,7 @@ impl Raw {
 
     pub fn button(&mut self, down: bool) {
         self.now += 5;
-        self.eng.pointer_button(self.now, vibe_proto::Button::Left, down);
+        self.eng.pointer_button(self.now, maxos_proto::Button::Left, down);
         self.drain();
     }
 

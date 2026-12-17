@@ -1,11 +1,11 @@
-//! Model-based randomized testing: random operation sequences applied to vibe-fs and to a
+//! Model-based randomized testing: random operation sequences applied to maxos-fs and to a
 //! trivial in-memory model, compared after every step; fsck after every sync; clean and
 //! crash remounts in the middle; files kept open across unlink/replace.
 
 mod common;
 use common::*;
 
-use vibe_fs::{Error, Fs, Ino, Kind, MemDevice, Result};
+use maxos_fs::{Error, Fs, Ino, Kind, MemDevice, Result};
 
 const NAMES: &[&str] = &["a", "b", "c", "dir", "e.txt", "f g", "日本語", "zz", "n0", "n1"];
 const LENS: &[u64] = &[0, 1, 100, 1023, 1024, 1025, 2000, 4095, 4096, 4097, 8191, 8192, 12288, 20000, 65536, 70001];

@@ -1,8 +1,8 @@
-//! vibeOS userspace test suite.
+//! MaxOS userspace test suite.
 //!
 //! `tests [filter]` runs every test whose name contains `filter`, printing one
-//! `utest <name> ... ok (<us> us)` line each and finally `VIBEOS-UTEST: PASS (n/n)`; a failed
-//! check prints `utest FAIL ...` and exits 1 (init turns that into `VIBEOS-TEST: FAIL`).
+//! `utest <name> ... ok (<us> us)` line each and finally `MAXOS-UTEST: PASS (n/n)`; a failed
+//! check prints `utest FAIL ...` and exits 1 (init turns that into `MAXOS-TEST: FAIL`).
 //!
 //! The same binary doubles as the helper child processes the tests spawn
 //! (`tests child:<mode> ...`, see `child.rs`). Tests named `manual::*` are phases of
@@ -49,11 +49,11 @@ mod t_web;
 
 use alloc::vec::Vec;
 
-use vibe_rt::process::{self, Command, Process};
-use vibe_rt::time::Instant;
-use vibe_rt::{Handle, println, sysinfo};
+use maxos_rt::process::{self, Command, Process};
+use maxos_rt::time::Instant;
+use maxos_rt::{Handle, println, sysinfo};
 
-vibe_rt::entry!(main);
+maxos_rt::entry!(main);
 
 pub struct Test {
     pub name: &'static str,
@@ -118,7 +118,7 @@ pub fn fail(file: &str, line: u32, msg: core::fmt::Arguments) -> ! {
 
 /// Raw syscall result helpers for hostile tests.
 pub fn raw(nr: u64, a: [u64; 6]) -> i64 {
-    vibe_rt::sys::syscall(nr, a)
+    maxos_rt::sys::syscall(nr, a)
 }
 
 pub fn err(code: i64) -> i64 {
@@ -154,12 +154,12 @@ pub fn free_ram() -> u64 {
 }
 
 /// `info::MEMORY` (physical memory and the kernel heap in detail).
-pub fn meminfo() -> vibe_rt::abi::MemInfo {
-    let mut m = vibe_rt::abi::MemInfo::default();
-    vibe_rt::sys::sys_info(
-        vibe_rt::abi::info::MEMORY,
-        &mut m as *mut vibe_rt::abi::MemInfo as *mut u8,
-        size_of::<vibe_rt::abi::MemInfo>(),
+pub fn meminfo() -> maxos_rt::abi::MemInfo {
+    let mut m = maxos_rt::abi::MemInfo::default();
+    maxos_rt::sys::sys_info(
+        maxos_rt::abi::info::MEMORY,
+        &mut m as *mut maxos_rt::abi::MemInfo as *mut u8,
+        size_of::<maxos_rt::abi::MemInfo>(),
     )
     .expect("sys_info MEMORY");
     m
@@ -264,7 +264,7 @@ fn main() -> i32 {
         .filter(|t| t.name.contains(filter) && t.name.starts_with("manual::") == manual)
         .collect();
     println!(
-        "VIBEOS-UTEST: BEGIN {} tests on {} CPUs",
+        "MAXOS-UTEST: BEGIN {} tests on {} CPUs",
         selected.len(),
         cpus()
     );
@@ -276,7 +276,7 @@ fn main() -> i32 {
     }
     mem_line("after the suite");
     println!(
-        "VIBEOS-UTEST: PASS ({}/{}) in {} ms",
+        "MAXOS-UTEST: PASS ({}/{}) in {} ms",
         selected.len(),
         selected.len(),
         t0.elapsed().as_millis()

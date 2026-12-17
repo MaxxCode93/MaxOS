@@ -17,13 +17,13 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::fmt::Write;
 
-use vibe_rt::cli::Io;
-use vibe_rt::fs::File;
-use vibe_rt::io::Read;
-use vibe_rt::process;
-use vibe_text::fields::{Key, SortSpec};
+use maxos_rt::cli::Io;
+use maxos_rt::fs::File;
+use maxos_rt::io::Read;
+use maxos_rt::process;
+use maxos_text::fields::{Key, SortSpec};
 
-vibe_rt::entry!(main);
+maxos_rt::entry!(main);
 
 const USAGE: &str = "usage: sort [-rnfbus] [-t SEP] [-k N[.C][bfnr][,M[.C][bfnr]]]... [FILE...]\n";
 const MAX_INPUT: usize = 64 << 20;
@@ -31,7 +31,7 @@ const MAX_INPUT: usize = 64 << 20;
 enum Trouble {
     TooBig,
     NoMemory,
-    Io(vibe_rt::Error),
+    Io(maxos_rt::Error),
 }
 
 /// Appends all of `r` to `buf`, keeping the total under `MAX_INPUT`.

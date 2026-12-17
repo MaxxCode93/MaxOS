@@ -1,10 +1,10 @@
 [package]
-name = "vibe-kernel"
+name = "maxos-kernel"
 version.workspace = true
 edition.workspace = true
 
 [[bin]]
-name = "vibe-kernel"
+name = "maxos-kernel"
 path = "src/main.rs"
 test = false
 bench = false
@@ -15,11 +15,11 @@ bench = false
 selftest = []
 
 [dependencies]
-vibe-abi = { workspace = true }
-vibe-fs = { workspace = true }
-vibe-fat = { workspace = true }
-vibe-exfat = { workspace = true }
-vibe-ntfs = { workspace = true }
-vibe-fdt = { workspace = true }
-vibe-net = { workspace = true }
-vibe-crypto = { workspace = true }
+maxos-abi = { workspace = true }
+maxos-fs = { workspace = true }
+maxos-fat = { workspace = true }
+maxos-exfat = { workspace = true }
+maxos-ntfs = { workspace = true }
+maxos-fdt = { workspace = true }
+maxos-net = { workspace = true }
+maxos-crypto = { workspace = true }

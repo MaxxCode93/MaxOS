@@ -23,12 +23,12 @@ use monitor::fmt;
 use monitor::graph::{Painter, Style, memory_color, network_colors};
 use monitor::net::{Rates, peak, scale_for};
 use monitor::table::{Col, ProcSample, Table, ThreadSample, Threads, state_name};
-use vibe_app::{Context, SourceId, WindowOptions};
-use vibe_rt::time::Instant;
-use vibe_rt::{println, sysinfo};
-use vibe_ui::*;
+use maxos_app::{Context, SourceId, WindowOptions};
+use maxos_rt::time::Instant;
+use maxos_rt::{println, sysinfo};
+use maxos_ui::*;
 
-vibe_rt::entry!(main);
+maxos_rt::entry!(main);
 
 #[derive(Clone, Debug)]
 enum Msg {
@@ -63,7 +63,7 @@ enum NetState {
     Up,
 }
 
-use vibe_i18n::{tr, tr_fmt};
+use maxos_i18n::{tr, tr_fmt};
 
 /// Label of row `k` of the detail pane (a function: a `const` cannot call `tr`).
 fn detail_row(k: usize) -> &'static str {
@@ -112,7 +112,7 @@ struct Monitor {
     selected: Option<u64>,
     end_button: WidgetId,
     /// Resource that opens processes by pid (from the launcher), if granted.
-    resource: Option<vibe_rt::Handle>,
+    resource: Option<maxos_rt::Handle>,
     /// Processes "End process" refuses: this process's ancestors.
     protected: Vec<u64>,
     /// (pid, private, shared) bytes of the last sample, for the detail pane.
@@ -158,13 +158,13 @@ impl Monitor {
     fn new(ui: &mut Ui<Msg>, cx: &Context<Msg>) -> Monitor {
         let si = sysinfo::system().ok();
         let ncpu = si.map_or(1, |s| s.cpu_count as usize).clamp(1, MAX_CPUS);
-        let trace = vibe_rt::process::args().any(|a| a == "--trace");
+        let trace = maxos_rt::process::args().any(|a| a == "--trace");
         let mut m = Monitor {
             cx: cx.clone(),
             timer: cx.every_visible(1000, Msg::Sample),
             period: 1000,
             trace,
-            me: vibe_rt::process::pid(),
+            me: maxos_rt::process::pid(),
             overview: WidgetId::NONE,
             processes: WidgetId::NONE,
             tab: 0,
@@ -190,7 +190,7 @@ impl Monitor {
             threads: WidgetId::NONE,
             selected: None,
             end_button: WidgetId::NONE,
-            resource: vibe_rt::process::take_startup_handle_of_type(vibe_rt::abi::obj::RESOURCE),
+            resource: maxos_rt::process::take_startup_handle_of_type(maxos_rt::abi::obj::RESOURCE),
             protected: Vec::new(),
             mem_split: Vec::new(),
             status: WidgetId::NONE,
@@ -572,7 +572,7 @@ impl Monitor {
 
     /// One `net_info`: throughput since the last sample, totals, the card's texts.
     fn sample_net(&mut self, ui: &mut Ui<Msg>, uptime_ns: u64, now_ms: u64) {
-        let i = vibe_rt::net::interface().ok();
+        let i = maxos_rt::net::interface().ok();
         let state = match &i {
             Some(i) if i.present => NetState::Up,
             Some(i) if i.disabled => NetState::Off,
@@ -642,10 +642,10 @@ impl Monitor {
         if self.protected.contains(&pid) {
             return;
         }
-        let r = vibe_rt::process::Process::open(
+        let r = maxos_rt::process::Process::open(
             res,
             pid,
-            vibe_rt::abi::rights::BASIC | vibe_rt::abi::rights::MANAGE,
+            maxos_rt::abi::rights::BASIC | maxos_rt::abi::rights::MANAGE,
         )
         .and_then(|p| p.kill());
         match r {
@@ -768,10 +768,10 @@ impl Monitor {
             let r = Rect::new(0, 0, d.size().w, d.size().h);
             if let Some(why) = empty {
                 d.canvas.fill_rect(r, t.colors.surface);
-                let st = vibe_gfx::TextStyle::new(t.fonts.ui, t.small_size, t.colors.text_dim);
-                let w = vibe_gfx::measure(&st, why) as i32;
+                let st = maxos_gfx::TextStyle::new(t.fonts.ui, t.small_size, t.colors.text_dim);
+                let w = maxos_gfx::measure(&st, why) as i32;
                 let p = Point::new((r.w - w) / 2, r.h / 2 + t.px(4));
-                vibe_gfx::draw_text(&mut d.canvas, d.glyphs, &st, p, why);
+                maxos_gfx::draw_text(&mut d.canvas, d.glyphs, &st, p, why);
                 return;
             }
             painter.paint(&mut d.canvas, d.glyphs, &t, r, rx, now, &st);
@@ -828,15 +828,15 @@ impl Monitor {
             let cols = n.min(4) as i32;
             let gap = px(16);
             let w = (size.w - gap * (cols - 1)) / cols;
-            let small = vibe_gfx::TextStyle::new(t.fonts.ui, t.small_size, t.colors.text_dim);
-            let strong = vibe_gfx::TextStyle::new(t.fonts.ui, t.small_size, t.colors.text);
+            let small = maxos_gfx::TextStyle::new(t.fonts.ui, t.small_size, t.colors.text_dim);
+            let strong = maxos_gfx::TextStyle::new(t.fonts.ui, t.small_size, t.colors.text);
             let mut s = String::new();
             for (c, h) in hist.iter().enumerate().take(n) {
                 let (col, row) = ((c % 4) as i32, (c / 4) as i32);
                 let x = col * (w + gap);
                 let y = row * px(CORE_ROW_H);
                 let label = format!("CPU {c}");
-                vibe_gfx::draw_text(
+                maxos_gfx::draw_text(
                     &mut d.canvas,
                     d.glyphs,
                     &small,
@@ -845,8 +845,8 @@ impl Monitor {
                 );
                 let v = h.last().map_or(0.0, |s| s.1);
                 fmt::percent0(&mut s, v);
-                let vw = vibe_gfx::measure(&strong, &s) as i32;
-                vibe_gfx::draw_text(
+                let vw = maxos_gfx::measure(&strong, &s) as i32;
+                maxos_gfx::draw_text(
                     &mut d.canvas,
                     d.glyphs,
                     &strong,
@@ -967,7 +967,7 @@ impl App for Monitor {
 }
 
 fn main() -> i32 {
-    vibe_app::run(
+    maxos_app::run(
         WindowOptions::new("System Monitor", 860, 600)
             .app("System Monitor", Icon::Cpu)
             .min_size(560, 420),

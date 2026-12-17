@@ -300,7 +300,7 @@ pub fn scan_for_keys(lines: &[String], image: Option<&Path>, keys: &[&str]) -> V
         match crate::agentkey::all_files(img) {
             Ok(files) => {
                 for (path, data) in files {
-                    if path.starts_with(&format!("/{}/", vibe_abi::fs::SECRETS_DIR)) {
+                    if path.starts_with(&format!("/{}/", maxos_abi::fs::SECRETS_DIR)) {
                         continue;
                     }
                     for k in keys {

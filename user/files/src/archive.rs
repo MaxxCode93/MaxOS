@@ -7,9 +7,9 @@ use alloc::vec::Vec;
 
 use files_core::kinds::{self, FOLDER};
 use files_core::listing::Entry;
-use vibe_archive::{tar, zip};
-use vibe_rt::error::Error;
-use vibe_rt::fs::{self, File};
+use maxos_archive::{tar, zip};
+use maxos_rt::error::Error;
+use maxos_rt::fs::{self, File};
 
 pub fn is_archive_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
@@ -72,7 +72,7 @@ fn push_child(
     }
 }
 
-pub fn list_dir(archive_path: &str, inner_dir: &str) -> vibe_rt::Result<Vec<Entry>> {
+pub fn list_dir(archive_path: &str, inner_dir: &str) -> maxos_rt::Result<Vec<Entry>> {
     let prefix = inner_dir.trim_matches('/');
     let mut children: BTreeMap<String, (bool, u64, u64)> = BTreeMap::new();
     let lower = archive_path.to_ascii_lowercase();
@@ -83,7 +83,7 @@ pub fn list_dir(archive_path: &str, inner_dir: &str) -> vibe_rt::Result<Vec<Entr
         let f = File::open(archive_path)?;
         let tail_len = (file_len as usize).min(zip::TAIL);
         let tail_off = file_len - tail_len as u64;
-        f.seek(vibe_rt::fs::SeekFrom::Start(tail_off))?;
+        f.seek(maxos_rt::fs::SeekFrom::Start(tail_off))?;
         let mut tail = vec![0u8; tail_len];
         let n = read_exact_at_most(&f, &mut tail)?;
         tail.truncate(n);
@@ -91,7 +91,7 @@ pub fn list_dir(archive_path: &str, inner_dir: &str) -> vibe_rt::Result<Vec<Entr
         if dir.size > zip::MAX_CENTRAL_DIRECTORY {
             return Err(Error::INVALID);
         }
-        f.seek(vibe_rt::fs::SeekFrom::Start(dir.offset))?;
+        f.seek(maxos_rt::fs::SeekFrom::Start(dir.offset))?;
         let mut cd = vec![0u8; dir.size as usize];
         let n = read_exact_at_most(&f, &mut cd)?;
         cd.truncate(n);
@@ -209,7 +209,7 @@ pub fn read_member_preview(archive_path: &str, member_path: &str, max: usize) ->
         let file_len = meta.size;
         let f = File::open(archive_path).ok()?;
         let tail_len = (file_len as usize).min(zip::TAIL);
-        f.seek(vibe_rt::fs::SeekFrom::Start(file_len - tail_len as u64)).ok()?;
+        f.seek(maxos_rt::fs::SeekFrom::Start(file_len - tail_len as u64)).ok()?;
         let mut tail = vec![0u8; tail_len];
         let n = read_exact_at_most(&f, &mut tail).ok()?;
         tail.truncate(n);
@@ -217,7 +217,7 @@ pub fn read_member_preview(archive_path: &str, member_path: &str, max: usize) ->
         if dir.size > zip::MAX_CENTRAL_DIRECTORY {
             return None;
         }
-        f.seek(vibe_rt::fs::SeekFrom::Start(dir.offset)).ok()?;
+        f.seek(maxos_rt::fs::SeekFrom::Start(dir.offset)).ok()?;
         let mut cd = vec![0u8; dir.size as usize];
         let n = read_exact_at_most(&f, &mut cd).ok()?;
         cd.truncate(n);
@@ -227,12 +227,12 @@ pub fn read_member_preview(archive_path: &str, member_path: &str, max: usize) ->
             let clean = raw.trim_start_matches("./").trim_end_matches('/');
             if clean == target && !e.is_dir() && e.method == zip::METHOD_STORED {
                 let mut hdr = [0u8; zip::LOCAL_HEADER];
-                f.seek(vibe_rt::fs::SeekFrom::Start(e.offset)).ok()?;
+                f.seek(maxos_rt::fs::SeekFrom::Start(e.offset)).ok()?;
                 if !read_full(&f, &mut hdr).ok()? {
                     return None;
                 }
                 let start = zip::local_data_start(&hdr, e.offset).ok()?;
-                f.seek(vibe_rt::fs::SeekFrom::Start(start)).ok()?;
+                f.seek(maxos_rt::fs::SeekFrom::Start(start)).ok()?;
                 let want = (e.size as usize).min(max);
                 let mut out = vec![0u8; want];
                 let n = read_exact_at_most(&f, &mut out).ok()?;
@@ -244,7 +244,7 @@ pub fn read_member_preview(archive_path: &str, member_path: &str, max: usize) ->
     None
 }
 
-fn read_exact_at_most(f: &File, buf: &mut [u8]) -> vibe_rt::Result<usize> {
+fn read_exact_at_most(f: &File, buf: &mut [u8]) -> maxos_rt::Result<usize> {
     let mut off = 0;
     while off < buf.len() {
         let n = f.read(&mut buf[off..])?;
@@ -256,7 +256,7 @@ fn read_exact_at_most(f: &File, buf: &mut [u8]) -> vibe_rt::Result<usize> {
     Ok(off)
 }
 
-fn read_full(f: &File, buf: &mut [u8]) -> vibe_rt::Result<bool> {
+fn read_full(f: &File, buf: &mut [u8]) -> maxos_rt::Result<bool> {
     let n = read_exact_at_most(f, buf)?;
     Ok(n == buf.len())
 }

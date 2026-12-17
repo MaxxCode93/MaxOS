@@ -1,5 +1,5 @@
 //! The `Display` kernel object: userspace's handle on the primary display (see
-//! `vibe_abi::display` for the frame protocol a compositor follows).
+//! `maxos_abi::display` for the frame protocol a compositor follows).
 //!
 //! * One instance for the kernel's lifetime ([`get`]), created when init starts; init receives
 //!   the only handle with [`RIGHTS`] and hands duplicates on. `READ`: info and waiting;
@@ -21,7 +21,7 @@
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-use vibe_abi::{DisplayInfo, display as dabi, input as iabi, obj, rights, signals};
+use maxos_abi::{DisplayInfo, display as dabi, input as iabi, obj, rights, signals};
 
 use super::vmo::{PageSource, Vmo};
 use super::{Error, KResult, KernelObject, SignalState, new_koid};
@@ -263,7 +263,7 @@ impl Display {
     }
 
     /// A VMO over the current framebuffer pages (kept alive by the VMO). `cache`:
-    /// `vibe_abi::display::CACHE_*`.
+    /// `maxos_abi::display::CACHE_*`.
     pub fn framebuffer_vmo(&self, cache: u32) -> KResult<Arc<Vmo>> {
         crate::console::screen::splash_stop();
         let fb = self.dev.framebuffer();

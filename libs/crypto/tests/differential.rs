@@ -7,10 +7,10 @@
 mod common;
 
 use common::{Big, Rng, hex, hex_n, order_l, p25519};
-use vibe_crypto::curve25519::field::{D, D2, SQRT_M1};
-use vibe_crypto::curve25519::{EdwardsPoint, FieldElement, Scalar};
-use vibe_crypto::mac::Poly1305;
-use vibe_crypto::x25519;
+use maxos_crypto::curve25519::field::{D, D2, SQRT_M1};
+use maxos_crypto::curve25519::{EdwardsPoint, FieldElement, Scalar};
+use maxos_crypto::mac::Poly1305;
+use maxos_crypto::x25519;
 
 // ---- GF(2^255 - 19) ---------------------------------------------------------------------------
 
@@ -270,7 +270,7 @@ fn special_wide() -> Vec<[u8; 64]> {
 fn scalar_wide_reduction() {
     let l = order_l();
     assert_eq!(
-        Big::from_le(&vibe_crypto::curve25519::scalar::L_BYTES),
+        Big::from_le(&maxos_crypto::curve25519::scalar::L_BYTES),
         l,
         "L_BYTES"
     );

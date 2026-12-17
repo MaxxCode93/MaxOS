@@ -1,5 +1,5 @@
 //! The `unzip` program. Pure, tested on the host with `cargo test -p unzip`: [`args`]. Built
-//! for vibeOS only: [`cli`].
+//! for MaxOS only: [`cli`].
 
 #![no_std]
 

@@ -5,8 +5,8 @@
 use alloc::format;
 use alloc::string::String;
 
-use vibe_agent::{Event, Usage, session};
-use vibe_rt::fs::File;
+use maxos_agent::{Event, Usage, session};
+use maxos_rt::fs::File;
 
 use crate::term::Out;
 
@@ -122,7 +122,7 @@ impl Ui {
                     delay_ms / 1000,
                     delay_ms % 1000 / 100,
                     attempt,
-                    vibe_agent::agent::MAX_RETRIES
+                    maxos_agent::agent::MAX_RETRIES
                 );
                 self.paint(YELLOW, &s);
             }

@@ -7,7 +7,7 @@ use common::*;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use vibe_fs::{Error, Fs, Kind, MemDevice, MountOptions, ROOT_INO};
+use maxos_fs::{Error, Fs, Kind, MemDevice, MountOptions, ROOT_INO};
 
 const NODE_MAGIC: [u8; 4] = *b"VSFN";
 
@@ -247,7 +247,7 @@ fn fuzz_mount() {
         let mut bad = img.clone();
         let slot = rng.below(2) as usize * 4096;
         let sb = &mut bad[slot..slot + 4096];
-        sb[..8].copy_from_slice(b"VIBEFS\0\x01");
+        sb[..8].copy_from_slice(b"MAXFS\0\0\x01");
         for _ in 0..1 + rng.below(4) {
             let o = 12 + rng.below(110) as usize;
             sb[o] = rng.next() as u8;
@@ -271,7 +271,7 @@ fn io_errors_poison_but_never_corrupt() {
         inner: MemDevice,
         left: Cell<u64>,
     }
-    impl vibe_fs::BlockDevice for Failing {
+    impl maxos_fs::BlockDevice for Failing {
         fn block_size(&self) -> usize {
             512
         }
@@ -281,17 +281,17 @@ fn io_errors_poison_but_never_corrupt() {
         fn read_only(&self) -> bool {
             false
         }
-        fn read_blocks(&self, lba: u64, buf: &mut [u8]) -> vibe_fs::Result<()> {
+        fn read_blocks(&self, lba: u64, buf: &mut [u8]) -> maxos_fs::Result<()> {
             self.inner.read_blocks(lba, buf)
         }
-        fn write_blocks(&self, lba: u64, buf: &[u8]) -> vibe_fs::Result<()> {
+        fn write_blocks(&self, lba: u64, buf: &[u8]) -> maxos_fs::Result<()> {
             if self.left.get() == 0 {
                 return Err(Error::Io);
             }
             self.left.set(self.left.get() - 1);
             self.inner.write_blocks(lba, buf)
         }
-        fn flush(&self) -> vibe_fs::Result<()> {
+        fn flush(&self) -> maxos_fs::Result<()> {
             Ok(())
         }
     }

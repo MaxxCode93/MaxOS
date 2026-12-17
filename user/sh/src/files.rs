@@ -1,16 +1,16 @@
 //! File commands: `ls [-l]`, `cat`, `cd`, `pwd`, `mkdir [-p]`, `rm [-r] [-f]`, `rmdir`,
 //! `mv`, `cp [-r]`, `touch`, `write`, `echo`, `df`, `stat`, `sync`. Relative paths resolve
-//! against the working directory (`vibe_rt::env`, which children inherit).
+//! against the working directory (`maxos_rt::env`, which children inherit).
 
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use vibe_rt::fs::{self, File, path};
-use vibe_rt::lineedit::{visible_width, write_columns};
-use vibe_rt::time::DateTime;
-use vibe_rt::{Error, env};
+use maxos_rt::fs::{self, File, path};
+use maxos_rt::lineedit::{visible_width, write_columns};
+use maxos_rt::time::DateTime;
+use maxos_rt::{Error, env};
 
 use crate::Shell;
 
@@ -50,7 +50,7 @@ pub fn msg(e: Error) -> &'static str {
         Error::BAD_ELF => "not an executable",
         Error::NO_MEMORY => "out of memory",
         Error::UNSUPPORTED => "not supported",
-        // Only spawning says it (`vibe_rt::process::ARGS_ROOM`).
+        // Only spawning says it (`maxos_rt::process::ARGS_ROOM`).
         Error::TOO_BIG => "argument list too long",
         e => e.name(),
     }
@@ -505,7 +505,7 @@ impl Shell {
 }
 
 /// Copies a file or (recursively) a directory.
-fn copy_tree(from: &str, to: &str) -> vibe_rt::Result<()> {
+fn copy_tree(from: &str, to: &str) -> maxos_rt::Result<()> {
     if !fs::metadata(from)?.is_dir() {
         return fs::copy(from, to).map(drop);
     }
@@ -516,7 +516,7 @@ fn copy_tree(from: &str, to: &str) -> vibe_rt::Result<()> {
         Ok(()) | Err(Error::ALREADY_EXISTS) => {}
         Err(e) => return Err(e),
     }
-    let ents: Vec<fs::DirEntry> = fs::read_dir(from)?.collect::<vibe_rt::Result<_>>()?;
+    let ents: Vec<fs::DirEntry> = fs::read_dir(from)?.collect::<maxos_rt::Result<_>>()?;
     for e in ents {
         copy_tree(&path::join(from, &e.name), &path::join(to, &e.name))?;
     }

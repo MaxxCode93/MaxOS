@@ -6,7 +6,7 @@
 //! * Integers: `-eq -ne -lt -le -gt -ge` (64-bit; blanks around a number are fine, anything
 //!   else is an error).
 //! * Files: `-e` exists, `-f` regular file, `-d` directory, `-s` not empty; `-r -w -x` are
-//!   "exists" (vibeOS has no permission bits).
+//!   "exists" (MaxOS has no permission bits).
 //! * `! E`, `E1 -a E2`, `E1 -o E2` (`-a` binds tighter), `( E )`.
 //!
 //! With up to four arguments the POSIX rules by count apply (so `[ -n ]` and `[ = ]` test a

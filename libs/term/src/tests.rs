@@ -5,7 +5,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vibe_gfx::{GlyphCache, Surface};
+use maxos_gfx::{GlyphCache, Surface};
 
 use crate::cell::*;
 use crate::*;
@@ -769,7 +769,7 @@ impl Harness {
         }
         for (i, (&old, &new)) in before.iter().zip(a).enumerate() {
             if old != new {
-                let p = vibe_gfx::Point::new(i as i32 % w, i as i32 / w);
+                let p = maxos_gfx::Point::new(i as i32 % w, i as i32 / w);
                 assert!(
                     damage.contains(p),
                     "{what}: pixel {p:?} changed outside the damage"

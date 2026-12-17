@@ -5,8 +5,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::time::Duration;
 
-use vibe_abi::signals;
-use vibe_net::{Error as NErr, Ipv4Addr, Kind, SocketAddr};
+use maxos_abi::signals;
+use maxos_net::{Error as NErr, Ipv4Addr, Kind, SocketAddr};
 
 use super::{Socket, get, with};
 use crate::object::KernelObject;
@@ -85,7 +85,7 @@ ktest!(
             .unwrap()
             .unwrap();
         assert_eq!(&buf[..n], b"hello");
-        assert_eq!(m.from.ip, vibe_net::IpAddr::V4(Ipv4Addr::LOCALHOST));
+        assert_eq!(m.from.ip, maxos_net::IpAddr::V4(Ipv4Addr::LOCALHOST));
         assert_eq!(b.signals().unwrap().get() & signals::READABLE, 0);
         drop(a);
         drop(b);
@@ -114,7 +114,7 @@ ktest!(
         );
         let s = with(|st, _| {
             let (id, peer) = st.accept(l.id()).unwrap();
-            assert_eq!(peer.ip, vibe_net::IpAddr::V4(Ipv4Addr::LOCALHOST));
+            assert_eq!(peer.ip, maxos_net::IpAddr::V4(Ipv4Addr::LOCALHOST));
             Socket::new(id, Kind::Tcp, st.readiness(id))
         })
         .unwrap();
@@ -175,7 +175,7 @@ ktest!(
         let mut g = net.inner.lock();
         let base = net.step(&mut g, |st, _| (st.socket_count(), st.buffer_bytes()));
         let objs = net.step(&mut g, |st, now| {
-            let mk = |st: &mut vibe_net::Stack| {
+            let mk = |st: &mut maxos_net::Stack| {
                 let id = st.socket(Kind::Tcp).expect("socket");
                 Socket::new(id, Kind::Tcp, st.readiness(id))
             };
@@ -338,7 +338,7 @@ ktest!(
 ktest!(
     fn net_socket_object_type() {
         let s = sock(Kind::Ping);
-        assert_eq!(s.obj_type(), vibe_abi::obj::SOCKET);
+        assert_eq!(s.obj_type(), maxos_abi::obj::SOCKET);
         let info = with(|st, _| st.socket_info(s.id())).unwrap().unwrap();
         assert_eq!(info.kind, Some(Kind::Ping));
     }

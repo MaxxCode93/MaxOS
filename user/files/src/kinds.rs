@@ -1,7 +1,7 @@
 //! What a file is and how it opens: one small table keyed by extension, plus the two
 //! special kinds (folder, program). Extending it is one line.
 
-use vibe_ui::{Icon, Tone};
+use maxos_ui::{Icon, Tone};
 
 /// How the app opens an entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,7 +14,7 @@ pub enum Opener {
     Text,
     /// Decide by looking at the first bytes (ELF -> run, UTF-8 text -> editor).
     Sniff,
-    /// Nothing on vibeOS opens it.
+    /// Nothing on MaxOS opens it.
     Nothing,
 }
 
@@ -151,7 +151,7 @@ pub fn get(ty: u8) -> &'static FileType {
 /// The text of the "Kind" column for a type, in the current language. The table keeps the
 /// English names: they are the sort key and what the tests compare.
 pub fn label(ty: u8) -> &'static str {
-    use vibe_i18n::tr;
+    use maxos_i18n::tr;
     match get(ty).kind {
         "Folder" => tr("Folder"),
         "Program" => tr("Program"),

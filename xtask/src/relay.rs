@@ -1,6 +1,6 @@
 //! `cargo xtask relay`: the guest's way to the model providers.
 //!
-//! vibeOS has no TLS, so the agent speaks plain HTTP to this relay on the host's loopback
+//! MaxOS has no TLS, so the agent speaks plain HTTP to this relay on the host's loopback
 //! (the guest reaches it as `10.0.2.2:PORT`); the relay adds the API key and forwards over
 //! HTTPS by running the host's `curl` (xtask has no TLS either: zero crates), streaming the
 //! response back as it arrives.
@@ -9,7 +9,7 @@
 //! |---|---|---|
 //! | `POST /v1/messages` | `https://api.anthropic.com/v1/messages` | `ANTHROPIC_API_KEY` → `x-api-key` (+ `anthropic-version`) |
 //! | `POST /deepseek/chat/completions` | `https://api.deepseek.com/chat/completions` | `DEEPSEEK_API_KEY` → `Authorization: Bearer` |
-//! | `GET /status` | — | says which providers have a key: `{"relay":"vibeos","providers":{"anthropic":true,"deepseek":false}}` |
+//! | `GET /status` | — | says which providers have a key: `{"relay":"maxos","providers":{"anthropic":true,"deepseek":false}}` |
 //!
 //! Rules: it listens on 127.0.0.1 only; anything else is 404/405; bodies over 32 MiB are
 //! 413. A key never appears on a command line (curl gets it through its own environment,
@@ -32,10 +32,10 @@ pub const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1/messages";
 pub const DEEPSEEK_URL: &str = "https://api.deepseek.com/chat/completions";
 /// The API version header sent with Anthropic requests (the agent's direct path sends the
 /// same).
-pub use vibe_agent::provider::anthropic::ANTHROPIC_VERSION;
+pub use maxos_agent::provider::anthropic::ANTHROPIC_VERSION;
 const BODY_MAX: usize = 32 << 20;
 /// The name of the variable curl reads the key from (its own environment only).
-const CURL_KEY_VAR: &str = "VIBE_RELAY_KEY";
+const CURL_KEY_VAR: &str = "MAXOS_RELAY_KEY";
 
 /// Where a route's key comes from.
 #[derive(Clone, Debug)]
@@ -211,13 +211,13 @@ pub fn announce(cfg: &Config) {
 }
 
 fn error_body(kind: &str, msg: &str) -> String {
-    let mut o = vibe_json::Object::new();
-    let mut e = vibe_json::Object::new();
+    let mut o = maxos_json::Object::new();
+    let mut e = maxos_json::Object::new();
     e.insert("type", kind);
     e.insert("message", msg);
     o.insert("type", "error");
-    o.insert("error", vibe_json::Value::Object(e));
-    vibe_json::Value::Object(o).to_string()
+    o.insert("error", maxos_json::Value::Object(e));
+    maxos_json::Value::Object(o).to_string()
 }
 
 fn handle(mut c: TcpStream, cfg: &Config) {
@@ -241,7 +241,7 @@ fn handle(mut c: TcpStream, cfg: &Config) {
         ("GET", "/status") => {
             let b = |r: &Option<Route>| r.as_ref().is_some_and(Route::available);
             let body = format!(
-                r#"{{"relay":"vibeos","providers":{{"anthropic":{},"deepseek":{}}}}}"#,
+                r#"{{"relay":"maxos","providers":{{"anthropic":{},"deepseek":{}}}}}"#,
                 b(&cfg.anthropic),
                 b(&cfg.deepseek)
             );
@@ -446,12 +446,12 @@ fn forward(
     out.push_str("Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
     let mut ok = c.write_all(out.as_bytes()).is_ok();
     if ok && !buf.is_empty() {
-        ok = c.write_all(&vibe_agent::fake::chunk(&buf)).is_ok();
+        ok = c.write_all(&maxos_agent::fake::chunk(&buf)).is_ok();
     }
     while ok {
         match stdout.read(&mut b) {
             Ok(0) | Err(_) => break,
-            Ok(n) => ok = c.write_all(&vibe_agent::fake::chunk(&b[..n])).is_ok(),
+            Ok(n) => ok = c.write_all(&maxos_agent::fake::chunk(&b[..n])).is_ok(),
         }
     }
     if !ok {
@@ -512,7 +512,7 @@ fn reason(s: u16) -> &'static str {
 mod tests {
     use super::*;
     use crate::fakemodel::FakeModel;
-    use vibe_http::push::ResponseDecoder;
+    use maxos_http::push::ResponseDecoder;
 
     /// Sends a raw request to the relay; returns (status, headers, body, time to the first
     /// body byte, total time).
@@ -626,7 +626,7 @@ mod tests {
         assert_eq!(st, 200);
         assert_eq!(
             String::from_utf8(body).unwrap(),
-            r#"{"relay":"vibeos","providers":{"anthropic":true,"deepseek":true}}"#
+            r#"{"relay":"maxos","providers":{"anthropic":true,"deepseek":true}}"#
         );
     }
 
@@ -639,7 +639,7 @@ mod tests {
         };
         let args = curl_args(&r, true, None);
         assert!(!args.iter().any(|a| a.contains(fake_key)), "{args:?}");
-        assert!(args.contains(&"Authorization: Bearer {{VIBE_RELAY_KEY}}".to_string()));
+        assert!(args.contains(&"Authorization: Bearer {{MAXOS_RELAY_KEY}}".to_string()));
         let up = FakeModel::start().unwrap();
         let port = relay(&up, Key::Fixed(fake_key.into()), BODY_MAX);
         let (st, ..) = call(
@@ -698,7 +698,7 @@ mod tests {
         );
         // A route whose key variable is unset: 401 naming the variable, status false.
         let a = Route {
-            key: Key::Env("VIBE_RELAY_TEST_UNSET_VARIABLE"),
+            key: Key::Env("MAXOS_RELAY_TEST_UNSET_VARIABLE"),
             ..Route::anthropic(Some("http://127.0.0.1:1"))
         };
         let port = start(
@@ -719,12 +719,12 @@ mod tests {
         assert!(
             String::from_utf8(body)
                 .unwrap()
-                .contains("VIBE_RELAY_TEST_UNSET_VARIABLE is not set")
+                .contains("MAXOS_RELAY_TEST_UNSET_VARIABLE is not set")
         );
         let (_, _, body, ..) = call(port, b"GET /status HTTP/1.1\r\nHost: x\r\n\r\n");
         assert_eq!(
             String::from_utf8(body).unwrap(),
-            r#"{"relay":"vibeos","providers":{"anthropic":false,"deepseek":false}}"#
+            r#"{"relay":"maxos","providers":{"anthropic":false,"deepseek":false}}"#
         );
         let (st, ..) = call(port, &post("/deepseek/chat/completions", "{}", ""));
         assert_eq!(st, 404);

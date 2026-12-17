@@ -38,7 +38,7 @@ fn disk_path(out: &Path) -> PathBuf {
 pub fn prepare_disk(out: &Path) -> Result<String, String> {
     let img = disk_path(out);
     let _ = std::fs::remove_file(&img);
-    let mut fs = vibe_fs::host::create_image(&img, 32 << 20)?;
+    let mut fs = maxos_fs::host::create_image(&img, 32 << 20)?;
     fs.mkdir_all("/home").map_err(|e| format!("mkdir: {e:?}"))?;
     for (p, d) in [
         ("/home/crlf.txt", CRLF),
@@ -80,7 +80,7 @@ pub fn check_disk(out: &Path, r: &mut Report) -> Result<(), String> {
     r.check(temps.is_empty(), || {
         format!("temporary files left: {temps:?}")
     });
-    let mut fs = vibe_fs::host::open_image(&img, true)?;
+    let mut fs = maxos_fs::host::open_image(&img, true)?;
     let clean = fs.fsck().map_err(|e| format!("fsck: {e}"))?.is_clean();
     r.check(clean, || "fsck found errors on the editor disk".into());
     Ok(())
@@ -98,13 +98,13 @@ fn sleep(ms: u64) {
 
 /// Reads a file of the (synced) scratch disk from the host.
 fn host_read(img: &Path, path: &str) -> Result<Vec<u8>, String> {
-    let mut fs = vibe_fs::host::open_image(img, true)?;
+    let mut fs = maxos_fs::host::open_image(img, true)?;
     fs.read_file(path)
         .map_err(|e| format!("host read {path}: {e:?}"))
 }
 
 fn host_list(img: &Path, dir: &str) -> Result<Vec<String>, String> {
-    let mut fs = vibe_fs::host::open_image(img, true)?;
+    let mut fs = maxos_fs::host::open_image(img, true)?;
     let ino = fs.resolve(dir).map_err(|e| format!("{dir}: {e:?}"))?;
     let mut out = Vec::new();
     let mut cursor = 0;

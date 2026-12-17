@@ -1,4 +1,4 @@
-//! vibeOS build tool: `cargo xtask <build|run|test> [options]`.
+//! MaxOS build tool: `cargo xtask <build|run|test> [options]`.
 
 mod agentkey;
 mod consolecheck;
@@ -60,11 +60,11 @@ const USAGE: &str = "\
 usage: cargo xtask <command> [options]
 
 commands:
-  build                 build the kernel image (target/vibeos/<profile>/kernel.bin) and the
+  build                 build the kernel image (target/maxos/<profile>/kernel.bin) and the
                         system image (system.img)
-  image                 build the UEFI-bootable disk image target/vibeos/<profile>/vibeos.img
+  image                 build the UEFI-bootable disk image target/maxos/<profile>/maxos.img
                         (GPT: FAT32 ESP with EFI/BOOT/BOOTAA64.EFI, the kernel, system.img and
-                        cmdline.txt from --append and the desktop options; a blank vibeOS
+                        cmdline.txt from --append and the desktop options; a blank MaxOS
                         data partition); `--check` re-reads it and runs the host's tools,
                         `--data-mib N` sizes the data partition (default 256)
   run                   build and boot in QEMU (window + serial on stdio)
@@ -83,7 +83,7 @@ commands:
   relay                 the agent's relay to the model providers on 127.0.0.1:8787 (plain HTTP
                         from the guest, HTTPS upstream through the host's curl; keys from
                         ANTHROPIC_API_KEY / DEEPSEEK_API_KEY; `--port N`, `--upstream URL`)
-  disk <cmd> [args]     inspect/modify the persistent disk image from the host (`vibefs`
+  disk <cmd> [args]     inspect/modify the persistent disk image from the host (`maxfs`
                         tool: ls, cat, put, get, fsck, mkfs, ...; `cargo xtask disk help`)
 
 options:
@@ -119,7 +119,7 @@ options:
                         passes the host's offset as `hosttz=`, a default the zone saved
                         in /data/etc/desktop.conf overrides)
   --disk FILE           attach FILE as a virtio-blk disk (created, 64 MiB, if missing);
-                        `run` attaches target/vibeos/disk.img (256 MiB, mounted at /data)
+                        `run` attaches target/maxos/disk.img (256 MiB, mounted at /data)
                         by default
   --no-disk             run: boot without the default disk
   --no-net              no network card (default: virtio-net on QEMU user networking, so
@@ -132,7 +132,7 @@ options:
                         e.g. --hostfwd tcp::8080-:80
   --relay               run: also start the agent's relay (`cargo xtask relay`) on 127.0.0.1:8787
   --ssh [PORT]          run: start the SSH server (`sshd=22`) and forward 127.0.0.1:PORT
-                        (default 2222) to it: `ssh -p 2222 vibe@127.0.0.1`
+                        (default 2222) to it: `ssh -p 2222 max@127.0.0.1`
   --ssh-key FILE.pub    run: authorize the ssh-ed25519 key(s) of FILE.pub in the data disk
                         (/data/etc/ssh/authorized_keys; a blank disk is formatted first)
   --agent-key PROVIDER  run: store the agent's API key (anthropic|deepseek) in the data disk's
@@ -325,7 +325,7 @@ fn build(o: &Opts) -> Result<PathBuf, String> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut cmd = Command::new(cargo);
     cmd.current_dir(&root)
-        .args(["build", "-p", "vibe-kernel", "--target", KERNEL_TARGET]);
+        .args(["build", "-p", "maxos-kernel", "--target", KERNEL_TARGET]);
     if o.release {
         cmd.arg("--release");
     }
@@ -340,10 +340,10 @@ fn build(o: &Opts) -> Result<PathBuf, String> {
         .join("target")
         .join(KERNEL_TARGET)
         .join(profile(o))
-        .join("vibe-kernel");
+        .join("maxos-kernel");
     let elf = std::fs::read(&elf_path).map_err(|e| format!("{}: {e}", elf_path.display()))?;
     let flat = image::elf_to_flat(&elf)?;
-    let out_dir = root.join("target").join("vibeos").join(profile(o));
+    let out_dir = root.join("target").join("maxos").join(profile(o));
     std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
     let out = out_dir.join(if selftest() {
         "kernel-selftest.bin"
@@ -369,9 +369,9 @@ fn build_loader() -> Result<Vec<u8>, String> {
         .args([
             "build",
             "-p",
-            "vibe-efi",
+            "maxos-efi",
             "--bin",
-            "vibe-efi",
+            "maxos-efi",
             "--target",
             "aarch64-unknown-uefi",
             "--release",
@@ -381,7 +381,7 @@ fn build_loader() -> Result<Vec<u8>, String> {
     if !st.success() {
         return Err("UEFI loader build failed".into());
     }
-    let p = root.join("target/aarch64-unknown-uefi/release/vibe-efi.efi");
+    let p = root.join("target/aarch64-unknown-uefi/release/maxos-efi.efi");
     std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))
 }
 
@@ -452,9 +452,9 @@ fn image_cmd(args: &[String]) -> Result<ExitCode, String> {
     let o = parse(&rest)?;
     let kernel = build(&o)?;
     let out = kernel.with_file_name(if selftest() {
-        "vibeos-selftest.img"
+        "maxos-selftest.img"
     } else {
-        "vibeos.img"
+        "maxos.img"
     });
     let cmd = cmdline(&o, "");
     write_uefi_image(&o, &kernel, &cmd, &out, data_mib)?;
@@ -567,7 +567,7 @@ fn run(o: &Opts) -> Result<ExitCode, String> {
         let (arg, fwd) = ssh::boot_options(port);
         o.desktop.push(arg);
         o.hostfwd.push(fwd);
-        eprintln!("xtask: SSH server on 127.0.0.1:{port}: ssh -p {port} vibe@127.0.0.1");
+        eprintln!("xtask: SSH server on 127.0.0.1:{port}: ssh -p {port} max@127.0.0.1");
     }
     if let Some(key) = &o.ssh_key {
         let disk = o.disk.as_ref().ok_or("--ssh-key needs a data disk")?;
@@ -577,7 +577,7 @@ fn run(o: &Opts) -> Result<ExitCode, String> {
         eprintln!("xtask: (authorize a key once with --ssh-key FILE.pub)");
     }
     if let Some(p) = &o.agent_key {
-        let p = vibe_agent::ProviderId::parse(p)
+        let p = maxos_agent::ProviderId::parse(p)
             .filter(|_| p == "anthropic" || p == "deepseek")
             .ok_or("--agent-key takes anthropic or deepseek")?;
         let disk = o.disk.as_ref().ok_or("--agent-key needs a data disk")?;
@@ -724,10 +724,10 @@ fn test(o: &Opts) -> Result<ExitCode, String> {
     let origin = front
         .as_ref()
         .map_or_else(|| String::from("https://tls.test:1"), |f| f.origin());
-    let origin = vibe_agent::keystore::Origin::parse(&origin).map_err(|e| e.to_string())?;
+    let origin = maxos_agent::keystore::Origin::parse(&origin).map_err(|e| e.to_string())?;
     for (p, k) in [
-        (vibe_agent::ProviderId::Anthropic, &key_a),
-        (vibe_agent::ProviderId::DeepSeek, &key_d),
+        (maxos_agent::ProviderId::Anthropic, &key_a),
+        (maxos_agent::ProviderId::DeepSeek, &key_d),
     ] {
         agentkey::store_record(&test_fs, 0, p, &origin, k.as_bytes())?;
     }
@@ -736,7 +736,7 @@ fn test(o: &Opts) -> Result<ExitCode, String> {
         && let Some(certs) = tlsserve::test_certs(&root())
     {
         let pem = std::fs::read(certs.join("untrusted.chain.pem")).map_err(|e| e.to_string())?;
-        let mut fs = vibe_fs::host::open_image(&test_fs, false)?;
+        let mut fs = maxos_fs::host::open_image(&test_fs, false)?;
         ssh::write_file(&mut fs, "/agenttest-ca2.pem", &pem)?;
         fs.sync().map_err(|e| e.to_string())?;
     }
@@ -794,9 +794,9 @@ fn test(o: &Opts) -> Result<ExitCode, String> {
             Ok(line) => {
                 let _ = writeln!(out, "{line}");
                 lines.push(line.clone());
-                if line.contains("VIBEOS-TEST: PASS") && verdict.is_none() {
+                if line.contains("MAXOS-TEST: PASS") && verdict.is_none() {
                     verdict = Some(true);
-                } else if line.contains("VIBEOS-TEST: FAIL") || line.contains("VIBEOS-PANIC") {
+                } else if line.contains("MAXOS-TEST: FAIL") || line.contains("MAXOS-PANIC") {
                     verdict = Some(false);
                 }
             }

@@ -1,4 +1,4 @@
-# vibeOS
+# MaxOS
 
 A from-scratch operating system for **arm64**, written in **Rust**, booted with **QEMU** (`virt` machine).
 It has a graphical UI. It must stay **light and fast**: today it is a fun project, tomorrow it may be the
@@ -24,54 +24,54 @@ fix one of them in the same change.
 ## Layout
 
 ```
-kernel/        vibe-kernel   the kernel (target aarch64-unknown-none-softfloat, no FP in kernel)
-boot/efi/      vibe-efi      UEFI loader BOOTAA64.EFI (target aarch64-unknown-uefi) + its pure, host-tested
+kernel/        maxos-kernel   the kernel (target aarch64-unknown-none-softfloat, no FP in kernel)
+boot/efi/      maxos-efi      UEFI loader BOOTAA64.EFI (target aarch64-unknown-uefi) + its pure, host-tested
                              half (device-tree patching, memory map -> reservations, placement)
-libs/abi/      vibe-abi      kernel<->user ABI: syscall numbers, error codes, shared structs (no_std)
-libs/gfx/      vibe-gfx      2D graphics: surfaces, blitting, shapes, TrueType text (no_std + alloc, host-testable)
-libs/ui/       vibe-ui       widget toolkit on top of vibe-gfx (retained tree, typed messages, "Lagoon" theme)
-libs/proto/    vibe-proto    client <-> compositor wire protocol (no deps)
-libs/wm/       vibe-wm       compositor engine + desktop shell as a pure library (host-testable)
-libs/term/     vibe-term     terminal emulator core: VT parser, screen model, renderer (host-testable)
-libs/fs/       vibe-fs       persistent copy-on-write filesystem (pure library, linked into the kernel and xtask)
-libs/fdt/      vibe-fdt      device tree reader (the kernel's) + editable tree/writer (the loader's), host-tested
-libs/net/      vibe-net      IPv4 network stack: Ethernet, ARP, IPv4, ICMP, UDP, TCP, DHCP, loopback (pure library,
+libs/abi/      maxos-abi      kernel<->user ABI: syscall numbers, error codes, shared structs (no_std)
+libs/gfx/      maxos-gfx      2D graphics: surfaces, blitting, shapes, TrueType text (no_std + alloc, host-testable)
+libs/ui/       maxos-ui       widget toolkit on top of maxos-gfx (retained tree, typed messages, "Lagoon" theme)
+libs/proto/    maxos-proto    client <-> compositor wire protocol (no deps)
+libs/wm/       maxos-wm       compositor engine + desktop shell as a pure library (host-testable)
+libs/term/     maxos-term     terminal emulator core: VT parser, screen model, renderer (host-testable)
+libs/fs/       maxos-fs       persistent copy-on-write filesystem (pure library, linked into the kernel and xtask)
+libs/fdt/      maxos-fdt      device tree reader (the kernel's) + editable tree/writer (the loader's), host-tested
+libs/net/      maxos-net      IPv4 network stack: Ethernet, ARP, IPv4, ICMP, UDP, TCP, DHCP, loopback (pure library,
                              linked into the kernel; time, frames and randomness fed in)
-libs/http/     vibe-http     network wire formats for userspace: URLs, DNS messages, HTTP/1.1 client (pull and
+libs/http/     maxos-http     network wire formats for userspace: URLs, DNS messages, HTTP/1.1 client (pull and
                              push), server-sent events (pure library)
-libs/json/     vibe-json     strict JSON (RFC 8259) parser and serializer (pure library)
-libs/html/     vibe-html     reading web pages (pure library): a tolerant HTML tokenizer, text extraction (title,
+libs/json/     maxos-json     strict JSON (RFC 8259) parser and serializer (pure library)
+libs/html/     maxos-html     reading web pages (pure library): a tolerant HTML tokenizer, text extraction (title,
                              headings, lists, tables, `text [n]` links, main content), encodings (UTF-8,
                              windows-1252, UTF-16), strict request URLs and links (IDN as punycode), the address
                              rules and the untrusted-data frame of the agent's `fetch`
-libs/agent/    vibe-agent    the agent's core: provider wire formats (Anthropic Messages, DeepSeek Chat Completions),
+libs/agent/    maxos-agent    the agent's core: provider wire formats (Anthropic Messages, DeepSeek Chat Completions),
                              the loop as a state machine, tools, sessions, agent.conf (pure library; also the
                              scripted fake model the tests use)
-libs/crypto/   vibe-crypto   cryptography (pure, no_std, no alloc): SHA-2, HMAC, HKDF, ChaCha20, Poly1305,
+libs/crypto/   maxos-crypto   cryptography (pure, no_std, no alloc): SHA-2, HMAC, HKDF, ChaCha20, Poly1305,
                              ChaCha20-Poly1305, AES-128/256-GCM (bitsliced, constant time), X25519, Ed25519,
                              verify-only ECDSA P-256/P-384 and RSA PKCS#1 v1.5/PSS, constant-time helpers,
                              zeroization, and the ChaCha20 fast-key-erasure `Csprng` the kernel uses; vectors in
                              libs/crypto/tests/vectors
-libs/tls/      vibe-tls      TLS 1.3 client (pure library): the RFC 8446 state machine, record layer, key schedule,
+libs/tls/      maxos-tls      TLS 1.3 client (pure library): the RFC 8446 state machine, record layer, key schedule,
                              X.509 path validation and host names, the root store format
-libs/ssh/      vibe-ssh      SSH-2 server protocol (pure library): version exchange, binary packets, curve25519
+libs/ssh/      maxos-ssh      SSH-2 server protocol (pure library): version exchange, binary packets, curve25519
                              key exchange and re-keys (strict KEX), public-key authentication, session channels,
                              `authorized_keys` (and its editing, `authorized`), host key file, sshd.conf (and its
                              rewrite, `conf::edit`); feature `client`: a client half for tests
-libs/flate/    vibe-flate    DEFLATE (RFC 1951) inflate/deflate, gzip (RFC 1952), zlib (RFC 1950), CRC-32, Adler-32:
+libs/flate/    maxos-flate    DEFLATE (RFC 1951) inflate/deflate, gzip (RFC 1952), zlib (RFC 1950), CRC-32, Adler-32:
                              streaming with fixed memory, levels 0..9 (pure library; for HTTP Content-Encoding, PNG)
-libs/archive/  vibe-archive  tar (ustar, pax, GNU long names) read/write, zip read (zip64), safe member paths
+libs/archive/  maxos-archive  tar (ustar, pax, GNU long names) read/write, zip read (zip64), safe member paths
                              (pure library; the I/O and extraction rules are /bin/tar's and /bin/unzip's)
-libs/text/     vibe-text     text processing (pure library): linear-time regular expressions (Pike VM; POSIX ERE/BRE
+libs/text/     maxos-text     text processing (pure library): linear-time regular expressions (Pike VM; POSIX ERE/BRE
                              plus `\d \w \s \b`), diff (Myers, bounded work), unified-patch parsing and applying (path
                              checks), sed's parser and executor, tr, sort keys and field lists, a line reader
-libs/rt/       vibe-rt       userspace runtime: entry point, syscalls, RAII handles, allocator, threads,
+libs/rt/       maxos-rt       userspace runtime: entry point, syscalls, RAII handles, allocator, threads,
                              std-like sockets and the DNS resolver (`net`), TLS streams and the trust store
                              (`tls`), command-line plumbing (`cli`),
                              working directory and variables (`env`), terminal sessions and `capture`
                              (`session`), the line editor (`lineedit`), service control with init
                              (`initctl`: client, sshd's reporter, and the manager init runs)
-libs/app/      vibe-app      GUI app glue: compositor connection, window buffers, event loop (`run`),
+libs/app/      maxos-app      GUI app glue: compositor connection, window buffers, event loop (`run`),
                              shared dialogs (file chooser, message box), desktop settings
 user/*/                      userspace programs: init, sh, compositor, the apps (about, widgets, terminal,
                              files, editor, calc, monitor, settings), network tools (ping, curl, wget, nc,
@@ -95,10 +95,10 @@ assets/                      fonts (OFL-licensed) and other data baked into the 
                              the network — Settings -> Network (each a resource handle reduced to
                              that one right); `services` asks init to apply service settings now —
                              Settings -> Remote Login (a write-only duplicate of init's
-                             service-control channel, `vibe_rt::initctl`); `secrets` uses the
+                             service-control channel, `maxos_rt::initctl`); `secrets` uses the
                              protected secret store — the Agent entry only (a separate resource
                              with exactly `BASIC | SECRETS`, which `/bin/terminal` moves into the
-                             program it starts, `vibe_rt::secret::take_for_launch`))
+                             program it starts, `maxos_rt::secret::take_for_launch`))
 ```
 
 Userspace is built for `aarch64-unknown-none` (hard float, NEON allowed). The kernel is built for
@@ -124,9 +124,9 @@ only on context switch between user threads.
   firmware one has a fixed mode.
 - Two boot paths, one kernel entry (arm64 `Image` protocol: MMU off, `x0` = DTB, EL1 or EL2): QEMU
   `-kernel`/`-initrd` (default), or UEFI (`--uefi`): EDK2 runs `EFI/BOOT/BOOTAA64.EFI` from the GPT disk
-  image, which loads `vibeos/kernel` + `vibeos/system.img` from the ESP and passes everything (bootargs from
-  `vibeos/cmdline.txt`, initrd, GOP framebuffer, UEFI reservations) in the device tree. EDK2 must expose
-  the DT (`-machine virt,acpi=off`); the kernel never parses ACPI. A GPT partition of type vibeOS data
+  image, which loads `maxos/kernel` + `maxos/system.img` from the ESP and passes everything (bootargs from
+  `maxos/cmdline.txt`, initrd, GOP framebuffer, UEFI reservations) in the device tree. EDK2 must expose
+  the DT (`-machine virt,acpi=off`); the kernel never parses ACPI. A GPT partition of type MaxOS data
   (`kernel/src/drivers/partition.rs`) is a data disk like any other.
 
 ## Kernel architecture
@@ -163,11 +163,11 @@ userspace).
 - **Syscalls**: `svc #0`, number in `x8`, arguments in `x0..x5`, result in `x0` (negative = `-errno`).
   Numbers and structs live in `libs/abi` and nowhere else.
 - **Filesystem**: read-only system image at `/` (loaded by QEMU `-initrd`, files mapped zero-copy) and the
-  persistent `vibe-fs` volume on virtio-blk at `/data` (`kernel/src/fs/disk.rs`; copy-on-write, committed in
+  persistent `maxos-fs` volume on virtio-blk at `/data` (`kernel/src/fs/disk.rs`; copy-on-write, committed in
   the background, on sync and at power off). A small VFS with a mount table in the kernel. Userspace uses
   the std-like API in `libs/rt/src/fs.rs`.
-- **Secret store** (`kernel/src/fs/secrets.rs`, `vibe_rt::secret`): records in `/data/.secrets`
-  (`vibe_abi::fs::SECRETS_DIR` at the root of the data volume). No path-taking call reaches it: every path from
+- **Secret store** (`kernel/src/fs/secrets.rs`, `maxos_rt::secret`): records in `/data/.secrets`
+  (`maxos_abi::fs::SECRETS_DIR` at the root of the data volume). No path-taking call reaches it: every path from
   userspace becomes a `fs::UserPath` (normalised lexically: `.`, `..`, repeated slashes; then the mount that serves
   it), which refuses the store and anything below it with `ACCESS`, whether or not it exists (open, create, mkdir,
   unlink, rmdir, rename from or to, stat, statfs, spawn); listings of the volume's root leave it out. Record names
@@ -181,30 +181,30 @@ userspace).
   at rest), old blocks of a replaced or removed record (copy-on-write, no secure delete), and a kernel without
   this guard booted on the same disk.
 - **Network** (`kernel/src/net/`, `drivers/virtio/net.rs`): one virtio-net interface plus loopback, IPv4 only (TLS is
-  userspace: see TLS below). The `vibe-net` stack runs behind one mutex; a `net` kernel thread does the device- and
+  userspace: see TLS below). The `maxos-net` stack runs behind one mutex; a `net` kernel thread does the device- and
   time-driven work (woken by the NIC interrupt and the stack's one-shot deadline: an idle network takes no wakeups).
-  Sockets are `Socket` objects (`READABLE`/`WRITABLE`/`PEER_CLOSED`), syscalls 140..=159 (`vibe_abi::net` documents
+  Sockets are `Socket` objects (`READABLE`/`WRITABLE`/`PEER_CLOSED`), syscalls 140..=159 (`maxos_abi::net` documents
   the model). DHCP in the background by default; kernel command line `ip=ADDR/PREFIX,GATEWAY[,DNS]` or `net=off`. Name
-  resolution is userspace (`vibe_rt::net::Resolver`, `/etc/hosts`). Userspace uses `libs/rt/src/net.rs`. Whoever shows
+  resolution is userspace (`maxos_rt::net::Resolver`, `/etc/hosts`). Userspace uses `libs/rt/src/net.rs`. Whoever shows
   the interface waits on a net watch (`NET_WATCH`, signalled on link and configuration changes, never for traffic)
-  instead of polling. The saved configuration is `/data/etc/net.conf` (format and checks in `vibe_http::netconf`;
+  instead of polling. The saved configuration is `/data/etc/net.conf` (format and checks in `maxos_http::netconf`;
   written by Settings, applied by init): defaults (DHCP) < the file < the command line. Memory: no network
   allocation needs a block above one page except a datagram's own bytes (fallible: refused or dropped, counted).
-  TCP buffers (`vibe_net::ring`) have a fixed capacity charged to the buffer budget at setup but hold 4 KiB pages
+  TCP buffers (`maxos_net::ring`) have a fixed capacity charged to the buffer budget at setup but hold 4 KiB pages
   only while data sits in them (an idle connection: none); a page that cannot be had refuses a send
   (`NO_MEMORY`) or drops a segment (resent). Syscalls move stream data a page at a time; the socket table,
   readiness batches and `NET_SOCKETS` work in page-sized pieces; loopback segments shrink to a page when no
   larger block is free.
-- **Randomness** (`kernel/src/random.rs`): one kernel CSPRNG (`vibe_crypto::rand::Csprng`, ChaCha20 with
+- **Randomness** (`kernel/src/random.rs`): one kernel CSPRNG (`maxos_crypto::rand::Csprng`, ChaCha20 with
   fast key erasure) seeded from virtio-rng (`drivers/entropy.rs`) on first use and reseeded at most once a
   minute; each request expands a one-use key outside the lock. `RANDOM` (160) fills a user buffer
-  (`vibe_rt::random::fill`). It **fails closed**: no entropy source, `UNSUPPORTED`, never weak bytes. Kernel
+  (`maxos_rt::random::fill`). It **fails closed**: no entropy source, `UNSUPPORTED`, never weak bytes. Kernel
   code takes randomness from `random::fill`, not from the entropy driver. The network stack gets two separate
-  draws: its ISN/port SipHash key and the seed of the generator for values sent in the clear (`vibe_net::rng`).
+  draws: its ISN/port SipHash key and the seed of the generator for values sent in the clear (`maxos_net::rng`).
 - **Data-independent timing**: on CPUs with FEAT_DIT (Apple Silicon under HVF; not TCG's cortex-a72) every CPU
   sets PSTATE.DIT at bring-up and every user thread starts with it in its SPSR (`arch::cpu::enable_dit`,
   `TrapFrame::new_user`); the `nodit` boot argument turns it off for measurements.
-- **TLS** (`libs/tls`, glue `vibe_rt::tls`): a TLS 1.3 client only (RFC 8446). Suites `TLS_CHACHA20_POLY1305_SHA256`
+- **TLS** (`libs/tls`, glue `maxos_rt::tls`): a TLS 1.3 client only (RFC 8446). Suites `TLS_CHACHA20_POLY1305_SHA256`
   (preferred), `TLS_AES_128_GCM_SHA256`, `TLS_AES_256_GCM_SHA384`; x25519 only (a HelloRetryRequest for another group
   is a clear error: no constant-time P-256 yet); server certificates ECDSA P-256/P-384, RSA 2048..8192 (PSS in
   CertificateVerify, PKCS#1 v1.5 in certificates), Ed25519; SHA-1/MD5 refused. X.509 validation: strict DER
@@ -219,7 +219,7 @@ userspace).
   switch. Trust store: `/etc/ssl/roots.bin`, built by xtask at image-build time from the build host's CA bundle
   (`--ca-bundle FILE`; no bundle = no roots, HTTPS fails closed; never committed or downloaded), indexed by subject,
   mapped zero-copy; the image inherits whatever the build host's bundle trusts (locally added corporate or development
-  roots too: the list is in `target/vibeos/<profile>/roots*.txt`). Plus the user's `/data/etc/ssl/certs/*.pem`, each
+  roots too: the list is in `target/maxos/<profile>/roots*.txt`). Plus the user's `/data/etc/ssl/certs/*.pem`, each
   certificate classified on its own (a file holding a device's leaf and its private CA trusts that CA for every name):
   one with basicConstraints cA=TRUE, keyCertSign if keyUsage is present and serverAuth or anyExtendedKeyUsage if
   extKeyUsage is present is a CA for every name; any other is pinned (accepted only as the exact server certificate,
@@ -237,9 +237,9 @@ userspace).
 - The kernel exposes the display as a `Display` object (mode info, framebuffer `Vmo`, `present(rects)`).
 - The **compositor is a userspace process**. Clients render into shared `Vmo` surfaces and talk to the
   compositor over a `Channel`. Damage-tracked: only changed rectangles are composited and flushed.
-- `vibe-gfx` is pure computation (no syscalls, no globals) so it is unit-tested and benchmarked on the host.
+- `maxos-gfx` is pure computation (no syscalls, no globals) so it is unit-tested and benchmarked on the host.
 - **UI scale** (100/125/150/175/200 %, a desktop setting like the resolution): sizes given to the toolkit
-  (builder widths, paddings, icon sizes, `WindowOptions`) are *logical* units; `vibe_ui::Scale::px` turns
+  (builder widths, paddings, icon sizes, `WindowOptions`) are *logical* units; `maxos_ui::Scale::px` turns
   them into physical pixels (the rounding and hairline rule lives there), so layout, damage and drawing stay in
   integer pixels and text/icons are rasterized at the scaled size. The wire protocol and the compositor are
   physical; custom canvases scale their own lengths with `CanvasDraw::px`. At 100 % output is unchanged.
@@ -247,7 +247,7 @@ userspace).
 ## Command line
 
 - **Streams**: a command-line program gets startup handles 0 = input and 1 = output (byte streams: a
-  channel, the console or a file) and, in a terminal, a `vibe_rt::tty` control channel (window size,
+  channel, the console or a file) and, in a terminal, a `maxos_rt::tty` control channel (window size,
   Ctrl-C). The **error stream** is optional and declared, never guessed: `Command::stderr(h)` appends `h`
   last and records its index in the startup blob after the environment (`"\x1d"`, `stderr=N`; never
   inherited), where `process::take_stderr` finds it (the control channel and init's lookups skip it).
@@ -264,17 +264,17 @@ userspace).
   and the queued input; a Ctrl-C that ends the foreground job discards the input queued behind it (one
   a program caught leaves the queue to it). Nothing typed before a Ctrl-C runs after it (input and
   notices are two queues: a paste holding a Ctrl-C may lose what follows it too).
-- **Sessions** (`vibe_rt::session`): the terminal side of that convention, shared by the GUI terminal, the
+- **Sessions** (`maxos_rt::session`): the terminal side of that convention, shared by the GUI terminal, the
   serial console and any remote shell: `Session::spawn(cmd, Some(winsize))`, `read_output(budget, f)`
   (back-pressure, bounded work per call), `send`/`flush`/`close_input`, `set_size`, `interrupt` (applies the
   rule), `try_status`, `kill`; never blocks, its handles go into any wait set. `Child` is the same rule for a
   program whose streams the caller wired. `capture(cmd, input, max_output, deadline)` runs a program to
   completion: output bounded (`truncated`), killed at the deadline (`timed_out`), exit code.
-- **Environment** (`vibe_rt::env`): the working directory and variables travel in the startup argument blob
+- **Environment** (`maxos_rt::env`): the working directory and variables travel in the startup argument blob
   after the arguments (behind the marker element `"\x1e"`; all of it within `process::ARGS_ROOM`, 4081
   bytes: `limits::ARGS_MAX` less the room an error stream's declaration needs, kept always; else
   `TOO_BIG`), are parsed on first use and inherited by children
-  (`Command::current_dir`/`env`/`env_remove`/`env_clear`). Relative paths in `vibe_rt::fs` resolve against
+  (`Command::current_dir`/`env`/`env_remove`/`env_clear`). Relative paths in `maxos_rt::fs` resolve against
   the working directory (default `/data`, else `/`); the kernel and `Command::new` take absolute paths only.
 - **Shell** (`/bin/sh`; its pure half — parser into a tree, expansion, arithmetic, `test`/`[[`, `printf`,
   `read` splitting, patterns — is the host-tested library in `user/sh/src/`, the binary runs the tree):
@@ -393,7 +393,7 @@ userspace).
   exit 0 same / 1 different / 2 trouble), `patch` (`-p N -R --dry-run -i FILE [FILE]`; unified diffs, several
   files, exact context then offset search, no fuzz; refuses absolute and `..` names after `-p`, no `-p`: the base
   name; each file written whole and atomically or not at all, no `.rej`; exit 1 a file failed, 2 trouble); files as
-  arguments, or the input stream. Regex syntax (`vibe_text::regex`): leftmost-longest, linear time, no
+  arguments, or the input stream. Regex syntax (`maxos_text::regex`): leftmost-longest, linear time, no
   back-references, counted repeats up to 1000.
 - **Archives**: `gzip [-d -c -k -f -t -n -v -q -1..-9] [FILE...]` (`FILE` <-> `FILE.gz`, input removed unless
   `-k`/`-c`, an existing output kept unless `-f`; no file: the streams), `gunzip` (= `gzip -d`), `zcat`
@@ -412,7 +412,7 @@ userspace).
   central directory 16 MiB (read whole; entry count checked against it), zip entries inflated to at most
   their declared size + 1 byte; overlapping zip entries refuse the archive. No compression output to a
   terminal check (a pipe and a terminal are both channels).
-- **Remote shell** (`/bin/sshd` on the pure `vibe-ssh`, whose docs hold the threat model): off by default;
+- **Remote shell** (`/bin/sshd` on the pure `maxos-ssh`, whose docs hold the threat model): off by default;
   enabled by `/data/etc/sshd.conf` (`enabled = yes`, `port = 22`) or the boot argument `sshd=on|off|PORT`
   (defaults < file < command line; init starts it). One suite only: `curve25519-sha256`, `ssh-ed25519`,
   `chacha20-poly1305@openssh.com`, strict KEX required (OpenSSH >= 9.6). Public-key login only, `ssh-ed25519`
@@ -422,18 +422,18 @@ userspace).
   `ssh host CMD` runs `sh -c CMD` on plain streams (`TERM=dumb`; its error stream is the client's stderr,
   SSH extended data; a pty has one stream) with its exit status; `env` passes `LANG`, `LC_*` and (without a
   pty) `TERM`. In a pty, Ctrl-C follows the type-ahead rule above
-  (`vibe_ssh::typed`). Refused: forwarding of any kind, agent/X11, subsystems (no sftp/scp). The shell
+  (`maxos_ssh::typed`). Refused: forwarding of any kind, agent/X11, subsystems (no sftp/scp). The shell
   gets no root resource (no `poweroff`); ending a session kills `sh`, not what it started. Limits: 6
   connections, 3 authenticating (when full, a newcomer pushes out a random connection of the lowest class
   present: no identification yet, else key exchange not finished; refused if all have keys in place:
-  `vibe_ssh::admit`; identification 5 s, key exchange 10 s, login
+  `maxos_ssh::admit`; identification 5 s, key exchange 10 s, login
   30 s from the connection's start), 2 sessions each, 4 accepts per loop turn, `authorized_keys` read at
   the first key offered, lines about unauthenticated connections rate-limited; an idle client is probed every
   `alive_interval` s (sshd.conf, 60) and dropped after `alive_count` (3) unanswered probes. init restarts
   a crashed or killed sshd (backoff 1..16 s, 5 times; to stop it, set `enabled = no` first), not one that
   refused to start (exit 2 settings, 3 no entropy/host key/port).
   **Settings -> Remote Login** manages it with the mouse, effective at once: on/off, port, "how to connect"
-  (`ssh -p PORT vibe@ADDR`, following the net watch), the host key's fingerprint (never the private key file),
+  (`ssh -p PORT max@ADDR`, following the net watch), the host key's fingerprint (never the private key file),
   `authorized_keys` (list with fingerprints, refused lines shown, add by paste or `.pub` file, remove with a
   confirmation; private keys, also a bare OpenSSH key body, refused and never stored or logged; erased: the key
   field's buffer and undo history and the file read buffer; not reached: the compositor's clipboard, text shaped
@@ -445,9 +445,9 @@ userspace).
   server (sshd reports its public key to init before Ready; carried in `SshdState`), never from a file; when the
   server is not running the `.pub` file is shown, labelled "from the server's last start" (sshd rewrites a missing
   or stale `.pub` at every start). The files stay the truth: the page rewrites
-  `sshd.conf` with `vibe_ssh::conf::edit` (only `enabled`/`port` change, every other byte kept) and
-  `authorized_keys` with `vibe_ssh::authorized` (sshd's own line rule), atomically, then asks init to reload.
-  **Service control** (`vibe_rt::initctl`, init's side `initctl::manager`): init runs sshd inside its one wait
+  `sshd.conf` with `maxos_ssh::conf::edit` (only `enabled`/`port` change, every other byte kept) and
+  `authorized_keys` with `maxos_ssh::authorized` (sshd's own line rule), atomically, then asks init to reload.
+  **Service control** (`maxos_rt::initctl`, init's side `initctl::manager`): init runs sshd inside its one wait
   set and owns a capability channel; holding a write-only duplicate (rights exactly `TRANSFER|WRITE|WAIT`) is
   the authority. The session gets one it may duplicate (the compositor hands it to `services` apps only), test
   boots give one to `/bin/tests`; sshd, its children, the console shell and other apps never get one. A client
@@ -464,7 +464,7 @@ userspace).
   PEER_CLOSED: not managed here. Not protected by the capability: any program can write `sshd.conf` and
   `authorized_keys` (no permission bits), which applies at the next boot (keys: next connection); the
   capability only gates applying settings now. Removing a key does not end sessions already open with it.
-  From the host: `cargo xtask run --ssh --ssh-key FILE.pub`, then `ssh -p 2222 vibe@127.0.0.1` (OpenSSH 10
+  From the host: `cargo xtask run --ssh --ssh-key FILE.pub`, then `ssh -p 2222 max@127.0.0.1` (OpenSSH 10
   prints a post-quantum warning: `-o WarnWeakCrypto=no`).
 
 ## Build, run, test
@@ -477,8 +477,8 @@ cargo xtask run              # boot to the desktop in a QEMU window (--kbd fr, -
 cargo xtask run --headless   # serial console only
 cargo xtask test             # boot headless, run kernel self-tests then the userspace suite; exit code = pass/fail
 cargo xtask fstest           # persistence across reboot + power-cut tests on scratch disk images
-cargo xtask disk ls /        # inspect the persistent disk image (target/vibeos/disk.img) from the host
-cargo xtask image --check    # UEFI-bootable GPT disk image target/vibeos/<profile>/vibeos.img, re-read + host tools
+cargo xtask disk ls /        # inspect the persistent disk image (target/maxos/disk.img) from the host
+cargo xtask image --check    # UEFI-bootable GPT disk image target/maxos/<profile>/maxos.img, re-read + host tools
 cargo xtask e2e              # boot headless, check screen pixels and injected input end to end
 cargo xtask relay            # the agent's relay on 127.0.0.1:8787 (guest: http://10.0.2.2:8787); keys from the
                              # host's ANTHROPIC_API_KEY / DEEPSEEK_API_KEY; `run --relay` starts it with QEMU
@@ -486,18 +486,18 @@ cargo xtask run --agent-key anthropic   # store the key from the host's ANTHROPI
                              # store (the image then holds it in clear); the launcher's Agent calls the API directly
 cargo xtask screenshot F.png # boot headless, optionally inject input (--script "move 10 20; click; type hi"), dump a PNG
 cargo xtask run --ssh [PORT] --ssh-key FILE.pub   # + sshd, 127.0.0.1:PORT (2222) forwarded; authorizes FILE.pub
-                             # in the data disk (target/vibeos/disk.img unless --disk)
+                             # in the data disk (target/maxos/disk.img unless --disk)
 cargo xtask e2e --only ssh   # the host's OpenSSH client against the guest's sshd (two boots; skipped without ssh)
-cargo test -p vibe-gfx       # host unit tests for pure libraries (same for vibe-ui, vibe-wm, vibe-term, vibe-proto,
-                             # vibe-fs, vibe-net, vibe-http, vibe-json, vibe-html, vibe-agent, vibe-crypto, vibe-ssh,
-                             # vibe-tls, vibe-flate, vibe-archive, vibe-text; `-p sh` the shell's parser and patterns,
-                             # `-p vibe-rt` the runtime's pure parts: paths, environment encoding, line editor;
+cargo test -p maxos-gfx       # host unit tests for pure libraries (same for maxos-ui, maxos-wm, maxos-term, maxos-proto,
+                             # maxos-fs, maxos-net, maxos-http, maxos-json, maxos-html, maxos-agent, maxos-crypto, maxos-ssh,
+                             # maxos-tls, maxos-flate, maxos-archive, maxos-text; `-p sh` the shell's parser and patterns,
+                             # `-p maxos-rt` the runtime's pure parts: paths, environment encoding, line editor;
                              # `-p gzip`, `-p tar`, `-p unzip` the tools' options and names)
-cargo test -p vibe-flate --release -- --ignored      # + 2M mutations, host gzip and python3 zlib both ways, ratio and speed
-cargo test -p vibe-archive --release -- --ignored    # + 1M mutations, host bsdtar/GNU tar both ways, zip, python3 zip64
-cargo test -p vibe-crypto --release -- --ignored     # + RFC 7748's 10^6 iterations, python3/ssh-keygen/sshd interop
-cargo test -p vibe-ssh --release -- --ignored        # + the host's OpenSSH client against the library (MiBs, re-keys)
-cargo test -p vibe-tls --release -- --ignored --test-threads 1   # + openssl s_server on 127.0.0.1 (each suite and
+cargo test -p maxos-flate --release -- --ignored      # + 2M mutations, host gzip and python3 zlib both ways, ratio and speed
+cargo test -p maxos-archive --release -- --ignored    # + 1M mutations, host bsdtar/GNU tar both ways, zip, python3 zip64
+cargo test -p maxos-crypto --release -- --ignored     # + RFC 7748's 10^6 iterations, python3/ssh-keygen/sshd interop
+cargo test -p maxos-ssh --release -- --ignored        # + the host's OpenSSH client against the library (MiBs, re-keys)
+cargo test -p maxos-tls --release -- --ignored --test-threads 1   # + openssl s_server on 127.0.0.1 (each suite and
                              # key type, HRR, KeyUpdate both ways, large transfers, TLS 1.2-only, bad chains) and the
                              # X.509 corpus regenerated live (OpenSSL 3+, python3; throw-away keys under target/)
 ```
@@ -526,9 +526,9 @@ their records; a second front (`agenttls2=`) is certified by a CA the image does
 user certificate: no key may reach it), and no request to any fake server may carry the `LEAKMARK` input the tests type
 after a key prompt. No test uses a real API key.
 
-The agent (`/bin/agent`, launcher entry "Agent") reaches the model in one of two ways (`vibe_agent::config::choose_route`):
+The agent (`/bin/agent`, launcher entry "Agent") reaches the model in one of two ways (`maxos_agent::config::choose_route`):
 **directly** over HTTPS with an API key kept in the protected secret store (`/data/.secrets/anthropic|deepseek`,
-format `vibe_agent::keystore`: version, provider, origin, key), or through the **relay** on the host, which holds the
+format `maxos_agent::keystore`: version, provider, origin, key), or through the **relay** on the host, which holds the
 keys and forwards over HTTPS with the host's curl. An `endpoint` (agent.conf or `--endpoint`; always `http://`) means
 the relay, even with a stored key (the agent then says the key is not used). Otherwise, when the agent holds the
 store's capability (only the launcher's Agent entry gives it: compositor -> `/bin/terminal` -> `/bin/agent`, which

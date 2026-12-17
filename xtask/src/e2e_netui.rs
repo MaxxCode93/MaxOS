@@ -192,7 +192,7 @@ impl Phase<'_> {
     }
 
     fn read_conf(&self) -> Result<String, String> {
-        let mut fs = vibe_fs::host::open_image(&self.disk, true)?;
+        let mut fs = maxos_fs::host::open_image(&self.disk, true)?;
         let d = fs
             .read_file("/etc/net.conf")
             .map_err(|e| format!("host read: {e}"))?;
@@ -298,7 +298,7 @@ fn terminal_and_monitor(
 pub fn run(rest: &[String], quiet: bool, out: &Path) -> Result<(Report, usize), String> {
     let disk = out.join("netui.img");
     let _ = std::fs::remove_file(&disk);
-    let fs = vibe_fs::host::create_image(&disk, DISK_MIB << 20)?;
+    let fs = maxos_fs::host::create_image(&disk, DISK_MIB << 20)?;
     drop(fs);
     let servers = crate::netserve::Servers::start()?;
     let mut p = Phase {
@@ -447,7 +447,7 @@ pub fn run(rest: &[String], quiet: bool, out: &Path) -> Result<(Report, usize), 
 
     // 3. A corrupt file: one line from init, DHCP.
     {
-        let mut fs = vibe_fs::host::open_image(&p.disk, false)?;
+        let mut fs = maxos_fs::host::open_image(&p.disk, false)?;
         let mut junk = b"mode = static\naddress = 999.1.1.1/77\n\x00\xff garbage\n".to_vec();
         junk.extend((0..200u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8));
         fs.write_file("/etc/net.conf", &junk)

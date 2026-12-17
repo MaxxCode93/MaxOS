@@ -4,7 +4,7 @@
 //!   in software), `TLS_AES_128_GCM_SHA256` (mandatory to implement), `TLS_AES_256_GCM_SHA384`.
 //! * [`Secret`]: a traffic or intermediate secret (32 or 48 bytes), erased when dropped.
 //! * `expand_label` / `derive_secret`: `HKDF-Expand-Label` and `Derive-Secret` (section
-//!   7.1), built on `vibe_crypto::kdf::Hkdf::expand_multi` so the label is never assembled in
+//!   7.1), built on `maxos_crypto::kdf::Hkdf::expand_multi` so the label is never assembled in
 //!   a heap buffer.
 //! * `Transcript`: the running transcript hash (section 4.4.1), with the `message_hash`
 //!   rewrite after a HelloRetryRequest.
@@ -14,12 +14,12 @@
 
 use alloc::boxed::Box;
 
-use vibe_crypto::aead::{Aes128Gcm, Aes256Gcm, ChaCha20Poly1305, OpeningKey, SealingKey};
-use vibe_crypto::hash::{Hash, Sha256, Sha384};
-use vibe_crypto::kdf::Hkdf;
-use vibe_crypto::mac::Hmac;
-use vibe_crypto::mac::tag::Tag16;
-use vibe_crypto::zeroize::Zeroize;
+use maxos_crypto::aead::{Aes128Gcm, Aes256Gcm, ChaCha20Poly1305, OpeningKey, SealingKey};
+use maxos_crypto::hash::{Hash, Sha256, Sha384};
+use maxos_crypto::kdf::Hkdf;
+use maxos_crypto::mac::Hmac;
+use maxos_crypto::mac::tag::Tag16;
+use maxos_crypto::zeroize::Zeroize;
 
 use crate::error::{Error, Result};
 
@@ -316,7 +316,7 @@ fn traffic_key(suite: CipherSuite, secret: &Secret, key: &mut [u8; 32], iv: &mut
 
 /// One direction's record protection (sending). The AEAD state (for AES, about 1 KiB of
 /// expanded round keys) is keyed in place on the heap, so no moved copy of it is left in dead
-/// stack frames (`vibe_crypto::zeroize`).
+/// stack frames (`maxos_crypto::zeroize`).
 pub(crate) enum Sealer {
     ChaCha(Box<SealingKey<ChaCha20Poly1305>>),
     Aes128(Box<SealingKey<Aes128Gcm>>),
@@ -335,7 +335,7 @@ impl Sealer {
     /// derivation (HKDF/HMAC frames hold the key bytes) is scrubbed afterwards.
     pub fn new(suite: CipherSuite, secret: &Secret) -> Sealer {
         let k = Self::derive(suite, secret);
-        vibe_crypto::zeroize::scrub_stack();
+        maxos_crypto::zeroize::scrub_stack();
         k
     }
 
@@ -422,7 +422,7 @@ impl Opener {
     /// derivation (HKDF/HMAC frames hold the key bytes) is scrubbed afterwards.
     pub fn new(suite: CipherSuite, secret: &Secret) -> Opener {
         let k = Self::derive(suite, secret);
-        vibe_crypto::zeroize::scrub_stack();
+        maxos_crypto::zeroize::scrub_stack();
         k
     }
 

@@ -289,7 +289,7 @@ pub static ES: &[(&str, &str)] = &[
     ("Moscow, Istanbul", "Moscú, Estambul"),
     ("Moss", "Musgo"),
     ("Motion", "Movimiento"),
-    ("Mounted at /data \u{b7} vibe-fs, copy-on-write", "Montado en /data \u{b7} vibe-fs, copia al escribir"),
+    ("Mounted at /data \u{b7} maxos-fs, copy-on-write", "Montado en /data \u{b7} maxos-fs, copia al escribir"),
     ("Moving", "Moviendo"),
     ("Multi-line text.\nArrows, Home/End, Shift+selection, Ctrl+A/C/X/V, Ctrl+Z.", "Texto de varias líneas.\nFlechas, Inicio/Fin, Mayús+selección, Ctrl+A/C/X/V, Ctrl+Z."),
     ("Mumbai", "Bombay"),

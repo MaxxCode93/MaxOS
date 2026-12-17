@@ -33,7 +33,7 @@ impl Instant {
 }
 
 /// Latest finite deadline (`DEADLINE_INFINITE` is reserved for "never").
-const LAST_DEADLINE: u64 = vibe_abi::DEADLINE_INFINITE - 1;
+const LAST_DEADLINE: u64 = maxos_abi::DEADLINE_INFINITE - 1;
 
 impl Add<Duration> for Instant {
     type Output = Instant;

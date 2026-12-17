@@ -17,9 +17,9 @@ mod settings_app;
 mod sim;
 
 use raw::Raw;
-use vibe_proto::{ErrorCode, Event, Key, Request, Setting, Settings};
-use vibe_wm::keymap::evdev::*;
-use vibe_wm::*;
+use maxos_proto::{ErrorCode, Event, Key, Request, Setting, Settings};
+use maxos_wm::keymap::evdev::*;
+use maxos_wm::*;
 
 fn settings_events(evs: &[Event]) -> Vec<Settings> {
     evs.iter()
@@ -136,8 +136,8 @@ fn get_subscribes_and_set_applies_validates_and_broadcasts() {
             reduce_motion: true,
             clock_24h: true,
             scale: 100,
-            resolution: vibe_proto::Resolution::new(1280, 800),
-            boot_resolution: vibe_proto::Resolution::new(1280, 800),
+            resolution: maxos_proto::Resolution::new(1280, 800),
+            boot_resolution: maxos_proto::Resolution::new(1280, 800),
             fixed_resolution: false,
             language: "en".into(),
         }

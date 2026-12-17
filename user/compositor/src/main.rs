@@ -1,4 +1,4 @@
-//! compositor: the vibeOS desktop. A thin, single-threaded glue around [`vibe_wm::Engine`]
+//! compositor: the MaxOS desktop. A thin, single-threaded glue around [`maxos_wm::Engine`]
 //! (window management, decorations, shell, compositing — all pure library code): it owns the
 //! display, the input queue and the client connections, and feeds the engine events and time.
 //!
@@ -37,23 +37,23 @@ mod prefs;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use vibe_gfx::{Canvas, Font, Size};
-use vibe_proto::Request;
-use vibe_rt::abi::{WaitItem, limits, obj, signals};
-use vibe_rt::display::{self, Display, Framebuffer};
-use vibe_rt::handle::{wait_item, wait_many};
-use vibe_rt::input::{InputEvent, InputQueue};
-use vibe_rt::process::{self, Command};
-use vibe_rt::service::{self, Listener};
-use vibe_rt::sysinfo::{self, Timer};
-use vibe_rt::time::Instant;
-use vibe_rt::{Error, Handle, println};
-use vibe_wm::{Config, Engine, HostAction, Status};
+use maxos_gfx::{Canvas, Font, Size};
+use maxos_proto::Request;
+use maxos_rt::abi::{WaitItem, limits, obj, signals};
+use maxos_rt::display::{self, Display, Framebuffer};
+use maxos_rt::handle::{wait_item, wait_many};
+use maxos_rt::input::{InputEvent, InputQueue};
+use maxos_rt::process::{self, Command};
+use maxos_rt::service::{self, Listener};
+use maxos_rt::sysinfo::{self, Timer};
+use maxos_rt::time::Instant;
+use maxos_rt::{Error, Handle, println};
+use maxos_wm::{Config, Engine, HostAction, Status};
 
 use clients::{Buffer, Client, Memory};
 use options::Options;
 
-vibe_rt::entry!(main);
+maxos_rt::entry!(main);
 
 /// Status (CPU, memory) sampling period while the panel is visible.
 const STATUS_PERIOD_MS: u64 = 2000;
@@ -67,8 +67,8 @@ fn ms(ns: u64) -> u64 {
 }
 
 fn load_font(path: &str) -> Option<&'static Font<'static>> {
-    let bytes = vibe_rt::fs::map_static(path).ok()?;
-    vibe_ui::leak_font(bytes)
+    let bytes = maxos_rt::fs::map_static(path).ok()?;
+    maxos_ui::leak_font(bytes)
 }
 
 /// CPU load from the kernel's per-CPU idle counters.
@@ -122,7 +122,7 @@ struct ThemeProbe {
     t0: u64,
     windows: usize,
     /// Clients with a window that have not committed since the switch.
-    waiting: Vec<vibe_wm::ClientId>,
+    waiting: Vec<maxos_wm::ClientId>,
     /// The frame showing the last repaint is being presented.
     presenting: bool,
 }
@@ -167,7 +167,7 @@ struct Compositor {
     first_frame: bool,
     start_ns: u64,
     /// Last logged window list and launcher / switcher state (`wmlog`).
-    wm_seen: (Vec<vibe_wm::WindowInfo>, bool, bool),
+    wm_seen: (Vec<maxos_wm::WindowInfo>, bool, bool),
 }
 
 fn main() -> i32 {
@@ -178,8 +178,8 @@ fn main() -> i32 {
         return 1;
     };
     let root = process::take_startup_handle_of_type(obj::RESOURCE);
-    // init's service control (`vibe_rt::initctl`), handed on to `services` apps only.
-    let services = vibe_rt::initctl::take_startup_for_launcher();
+    // init's service control (`maxos_rt::initctl`), handed on to `services` apps only.
+    let services = maxos_rt::initctl::take_startup_for_launcher();
     let info = match display.info() {
         Ok(i) => i,
         Err(e) => {
@@ -188,14 +188,14 @@ fn main() -> i32 {
         }
     };
     // A plain framebuffer has no hardware cursor (draw it) and may have a fixed mode.
-    opts.sw_cursor |= info.flags & vibe_rt::abi::display::FLAG_NO_HW_CURSOR != 0;
-    let fixed = info.flags & vibe_rt::abi::display::FLAG_FIXED_MODE != 0;
+    opts.sw_cursor |= info.flags & maxos_rt::abi::display::FLAG_NO_HW_CURSOR != 0;
+    let fixed = info.flags & maxos_rt::abi::display::FLAG_FIXED_MODE != 0;
     let fonts = match (
         load_font("/fonts/Lato-Regular.ttf"),
         load_font("/fonts/Lato-Light.ttf"),
         load_font("/fonts/SourceCodePro-Regular.ttf"),
     ) {
-        (Some(ui), Some(light), Some(mono)) => vibe_ui::Fonts { ui, light, mono },
+        (Some(ui), Some(light), Some(mono)) => maxos_ui::Fonts { ui, light, mono },
         _ => {
             println!("compositor: cannot load the fonts in /fonts");
             return 1;
@@ -205,7 +205,7 @@ fn main() -> i32 {
     let (apps, grants) = options::load_apps();
     let (settings, store) = prefs::load(process::args().skip(1));
     // A persisted (or `res=`) mode other than the boot mode: switch before the first frame.
-    let boot = vibe_proto::Resolution::new(info.width as u16, info.height as u16);
+    let boot = maxos_proto::Resolution::new(info.width as u16, info.height as u16);
     let mut screen = Size::new(info.width as i32, info.height as i32);
     let want = settings.resolution;
     if want.width > 0 && want != boot {
@@ -214,7 +214,7 @@ fn main() -> i32 {
                 "compositor: resolution {} not offered (fixed mode), keeping {}",
                 want, boot
             );
-        } else if vibe_proto::resolution_allowed(want, boot, boot) {
+        } else if maxos_proto::resolution_allowed(want, boot, boot) {
             match display.set_mode(want.width as u32, want.height as u32) {
                 Ok(()) => screen = Size::new(want.width as i32, want.height as i32),
                 Err(e) => println!(
@@ -253,12 +253,12 @@ fn main() -> i32 {
         boot_screen: Some(Size::new(info.width as i32, info.height as i32)),
         fixed_resolution: fixed,
         dark: settings.dark,
-        layout: vibe_wm::Layout::from_code(&settings.layout).unwrap_or_default(),
+        layout: maxos_wm::Layout::from_code(&settings.layout).unwrap_or_default(),
         reduce_motion: settings.reduce_motion,
         software_cursor: opts.sw_cursor,
         tz_minutes: settings.tz_minutes,
         clock_24h: settings.clock_24h,
-        language: vibe_wm::Lang::from_code(&settings.language).unwrap_or_default(),
+        language: maxos_wm::Lang::from_code(&settings.language).unwrap_or_default(),
         apps,
         ..Config::default()
     };
@@ -382,7 +382,7 @@ impl Compositor {
     /// Wall clock re-sync (minute granularity) and status samples.
     fn periodic(&mut self, now: u64) {
         if now >= self.next_clock_sync {
-            let local = vibe_rt::time::wall_clock_ns()
+            let local = maxos_rt::time::wall_clock_ns()
                 .ok()
                 .map(|ns| (ns / 1_000_000) as i64 + self.eng.timezone() as i64 * 60_000);
             self.eng.set_wall_clock(now, local);
@@ -433,7 +433,7 @@ impl Compositor {
         }
         self.rects.clear();
         for r in damage.iter() {
-            let r = r.intersect(&vibe_gfx::Rect::new(0, 0, w, h));
+            let r = r.intersect(&maxos_gfx::Rect::new(0, 0, w, h));
             if !r.is_empty() {
                 let fbp = self.fb.pixels();
                 for y in r.y..r.y + r.h {
@@ -637,7 +637,7 @@ impl Compositor {
                     }
                     if self.opts.perf
                         && let Request::SetSetting {
-                            setting: vibe_proto::Setting::Dark(_),
+                            setting: maxos_proto::Setting::Dark(_),
                         } = req
                     {
                         let mut waiting = Vec::new();
@@ -660,7 +660,7 @@ impl Compositor {
                     // Malformed: our handles close here; the engine reports and counts it.
                     self.hs.clear();
                     self.eng
-                        .client_message(now, id, &[], &[], &vibe_wm::NoMemory);
+                        .client_message(now, id, &[], &[], &maxos_wm::NoMemory);
                 }
             }
             self.hs.clear();
@@ -728,7 +728,7 @@ impl Compositor {
                     launch(&command, hs)
                 }
                 HostAction::SettingChanged { setting } => {
-                    if matches!(setting, vibe_proto::Setting::Scale(_)) {
+                    if matches!(setting, maxos_proto::Setting::Scale(_)) {
                         self.log_display();
                     }
                     self.store.changed(&setting, now)
@@ -784,7 +784,7 @@ impl Compositor {
         if self.in_flight.take().is_some() {
             // The host may still be reading the old framebuffer.
             let _ = self.display.wait_present_done(Some(Instant::after(
-                vibe_rt::time::Duration::from_millis(500),
+                maxos_rt::time::Duration::from_millis(500),
             )));
         }
         let t0 = Instant::now().as_nanos();
@@ -867,7 +867,7 @@ impl Compositor {
         self.wm_seen = (wins, l, s);
     }
 
-    fn upload_cursor(&mut self, kind: Option<vibe_wm::CursorKind>) {
+    fn upload_cursor(&mut self, kind: Option<maxos_wm::CursorKind>) {
         if self.opts.sw_cursor {
             return;
         }
@@ -935,7 +935,7 @@ impl Compositor {
 
 // The `process`/`network` grants (BASIC plus these rights) never carry the secret store's.
 const _: () = {
-    use vibe_rt::abi::rights;
+    use maxos_rt::abi::rights;
     assert!((rights::BASIC | rights::OPEN_PROCESS | rights::NET_ADMIN) & rights::SECRETS == 0);
 };
 
@@ -946,7 +946,7 @@ impl Compositor {
     /// terminal and the program it runs), and for `services` a write-only duplicate of
     /// init's service-control channel. None for other commands.
     fn grant(&self, command: &str) -> Vec<Handle> {
-        use vibe_rt::abi::rights;
+        use maxos_rt::abi::rights;
         let mut out = Vec::new();
         let Some(g) = self.grants.iter().find(|g| g.command == command) else {
             return out;
@@ -970,7 +970,7 @@ impl Compositor {
             && let Some(h) = self
                 .root
                 .as_ref()
-                .and_then(|root| root.duplicate(vibe_rt::secret::LAUNCH_RIGHTS).ok())
+                .and_then(|root| root.duplicate(maxos_rt::secret::LAUNCH_RIGHTS).ok())
         {
             out.push(h);
         }
@@ -978,7 +978,7 @@ impl Compositor {
             && let Some(h) = self
                 .services
                 .as_ref()
-                .and_then(|s| vibe_rt::initctl::duplicate_for_app(s).ok())
+                .and_then(|s| maxos_rt::initctl::duplicate_for_app(s).ok())
         {
             out.push(h);
         }

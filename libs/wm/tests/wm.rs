@@ -5,9 +5,9 @@
 mod raw;
 
 use raw::Raw;
-use vibe_proto::{CursorShape, ErrorCode, Event, Key, KeyState, Request, WindowFlags, WindowStates};
-use vibe_wm::keymap::evdev::*;
-use vibe_wm::*;
+use maxos_proto::{CursorShape, ErrorCode, Event, Key, KeyState, Request, WindowFlags, WindowStates};
+use maxos_wm::keymap::evdev::*;
+use maxos_wm::*;
 
 fn title_point(i: &WindowInfo) -> (i32, i32) {
     (i.frame.x + 120, i.frame.y + 18)
@@ -19,7 +19,7 @@ fn handshake_create_map_focus_frame_done() {
     let c = r.eng.client_connected().unwrap();
     r.req(c, Request::GetClipboard);
     assert!(matches!(r.take(c).as_slice(), [Event::Error { code: ErrorCode::Handshake, .. }]));
-    r.req(c, Request::Hello { version: vibe_proto::VERSION, app_name: "t".into(), icon: 3 });
+    r.req(c, Request::Hello { version: maxos_proto::VERSION, app_name: "t".into(), icon: 3 });
     assert!(matches!(r.take(c).as_slice(), [Event::Welcome { screen_width: 1280, screen_height: 800, dark: false, .. }]));
     r.create(c, 7, 400, 300);
     let ev = r.take(c);
@@ -445,7 +445,7 @@ fn dialogs_center_on_parent_and_follow_it() {
     r.window(c, 1, 600, 400);
     r.req(c, Request::CreateWindow {
         window: 2,
-        kind: vibe_proto::WindowKind::Dialog,
+        kind: maxos_proto::WindowKind::Dialog,
         parent: 1,
         flags: WindowFlags::NONE,
         title: "Confirm".into(),

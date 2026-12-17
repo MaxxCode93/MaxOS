@@ -4,7 +4,7 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use vibe_abi::rights;
+use maxos_abi::rights;
 
 use super::{Channel, Charge, Message, collect_pending, global_bytes, live_endpoints};
 use crate::ktest;
@@ -124,7 +124,7 @@ ktest!(
         let charge = Arc::new(Charge::new());
         let per_ring = 2 * (super::HANDLE_CHARGE + super::MSG_MIN_CHARGE);
         let mut rings = 0;
-        while charge.bytes() + per_ring <= vibe_abi::limits::CHANNEL_BYTES_PER_PROCESS {
+        while charge.bytes() + per_ring <= maxos_abi::limits::CHANNEL_BYTES_PER_PROCESS {
             ring(2, &charge);
             rings += 1;
         }

@@ -182,7 +182,7 @@ impl Phase<'_> {
     }
 
     fn read_conf(&self) -> Result<String, String> {
-        let mut fs = vibe_fs::host::open_image(&self.disk, true)?;
+        let mut fs = maxos_fs::host::open_image(&self.disk, true)?;
         let d = fs
             .read_file("/etc/desktop.conf")
             .map_err(|e| format!("host read: {e}"))?;

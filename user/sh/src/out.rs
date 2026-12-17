@@ -24,10 +24,10 @@
 use alloc::vec::Vec;
 use core::fmt;
 
-use vibe_rt::abi::obj;
-use vibe_rt::channel::Channel;
-use vibe_rt::io::Stream;
-use vibe_rt::{Error, Handle, Result};
+use maxos_rt::abi::obj;
+use maxos_rt::channel::Channel;
+use maxos_rt::io::Stream;
+use maxos_rt::{Error, Handle, Result};
 
 /// Flush when this much is buffered.
 pub const FLUSH_AT: usize = 32 * 1024;
@@ -310,13 +310,13 @@ impl crate::Shell {
     }
 
     fn write_chan(&mut self, raw: u32, data: &[u8], own: bool) -> Chan {
-        use vibe_rt::time::{Duration, Instant};
+        use maxos_rt::time::{Duration, Instant};
         // After a Ctrl-C (`^C` to the shell's own output) the reader gets a moment, not
         // forever: it may be gone or stuck.
         let mut deadline = None;
         // Half-size messages: a full queue (64 of them) then stays within the process's
         // budget of unread bytes (4 MiB), so the writer waits for room rather than failing.
-        for chunk in data.chunks(vibe_rt::abi::limits::MSG_BYTES_MAX / 2) {
+        for chunk in data.chunks(maxos_rt::abi::limits::MSG_BYTES_MAX / 2) {
             loop {
                 if self.interrupted {
                     let d = *deadline.get_or_insert_with(|| Instant::after(Duration::from_secs(2)));
@@ -324,18 +324,18 @@ impl crate::Shell {
                         return Chan::Abandoned;
                     }
                 }
-                match vibe_rt::sys::channel_write(raw, chunk, &[]) {
+                match maxos_rt::sys::channel_write(raw, chunk, &[]) {
                     Ok(_) => break,
                     Err(Error::SHOULD_WAIT) => {
                         let sig =
-                            vibe_rt::abi::signals::WRITABLE | vibe_rt::abi::signals::PEER_CLOSED;
+                            maxos_rt::abi::signals::WRITABLE | maxos_rt::abi::signals::PEER_CLOSED;
                         if let Some(d) = deadline {
-                            let mut w = [vibe_rt::abi::WaitItem {
+                            let mut w = [maxos_rt::abi::WaitItem {
                                 handle: raw,
                                 signals: sig,
                                 ..Default::default()
                             }];
-                            let _ = vibe_rt::handle::wait_many(&mut w, Some(d));
+                            let _ = maxos_rt::handle::wait_many(&mut w, Some(d));
                         } else {
                             // A Ctrl-C while waiting: the next turn abandons this output
                             // unless it is the shell's own (then it tries again, for a while).
@@ -348,7 +348,7 @@ impl crate::Shell {
                         if !self.interrupted && self.check_interrupt() {
                             continue;
                         }
-                        vibe_rt::time::sleep(Duration::from_millis(1));
+                        maxos_rt::time::sleep(Duration::from_millis(1));
                     }
                     Err(_) => return Chan::Broken,
                 }

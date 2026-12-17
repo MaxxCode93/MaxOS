@@ -5,7 +5,7 @@ mod common;
 use std::collections::VecDeque;
 
 use common::Rng;
-use vibe_net::ring::{PAGE, Ring};
+use maxos_net::ring::{PAGE, Ring};
 
 /// Capacities around page edges.
 const CAPS: [usize; 9] = [

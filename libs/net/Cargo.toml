@@ -1,7 +1,7 @@
 [package]
-name = "vibe-net"
+name = "maxos-net"
 version.workspace = true
 edition.workspace = true
 
 [dependencies]
-vibe-crypto = { workspace = true }
+maxos-crypto = { workspace = true }

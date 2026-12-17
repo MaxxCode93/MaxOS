@@ -3,12 +3,12 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use vibe_rt::abi::{ReadResult, err as E, limits, rights, signals, sys as nr};
-use vibe_rt::channel::Channel;
-use vibe_rt::msg::{Decoder, Encoder, Message};
-use vibe_rt::time::{Duration, Instant};
-use vibe_rt::vmo::{self, Vmo};
-use vibe_rt::{AsHandle, Error, Handle, Result, service, sys};
+use maxos_rt::abi::{ReadResult, err as E, limits, rights, signals, sys as nr};
+use maxos_rt::channel::Channel;
+use maxos_rt::msg::{Decoder, Encoder, Message};
+use maxos_rt::time::{Duration, Instant};
+use maxos_rt::vmo::{self, Vmo};
+use maxos_rt::{AsHandle, Error, Handle, Result, service, sys};
 
 use crate::{Test, check, check_eq, err, raw};
 
@@ -195,8 +195,8 @@ fn limits_bp() {
     check_eq!(n, limits::CHANNEL_QUEUE_MAX);
     check_eq!(a.as_handle().signals().unwrap() & signals::WRITABLE, 0);
     // A blocked writer is woken by the reader on another thread.
-    let t = vibe_rt::thread::spawn(move || {
-        vibe_rt::time::sleep(Duration::from_millis(3));
+    let t = maxos_rt::thread::spawn(move || {
+        maxos_rt::time::sleep(Duration::from_millis(3));
         let mut buf = Vec::new();
         let mut hs = Vec::new();
         b.read(&mut buf, &mut hs).unwrap();
@@ -339,7 +339,7 @@ fn nested() {
     }
     drop(w);
     drop(first_r);
-    vibe_rt::time::sleep(Duration::from_millis(1));
+    maxos_rt::time::sleep(Duration::from_millis(1));
 }
 
 #[derive(Debug, PartialEq)]
@@ -378,7 +378,7 @@ fn typed() {
     let (a, b) = Channel::create().unwrap();
     let m1 = Req::Hello {
         version: 3,
-        name: "vibe".into(),
+        name: "max".into(),
     };
     a.send(&m1).unwrap();
     a.send(&Req::Point(-5, 7, 1.5)).unwrap();
@@ -423,7 +423,7 @@ fn services() {
         c.recv(&mut buf, &mut hs, None).unwrap();
         check_eq!(buf[0], i);
         let pid = u64::from_le_bytes(buf[1..9].try_into().unwrap());
-        check_eq!(pid, vibe_rt::process::pid());
+        check_eq!(pid, maxos_rt::process::pid());
     }
     for bad in [
         "",
@@ -450,7 +450,7 @@ fn services() {
     let l = service::register("test.echo").unwrap();
     let c = service::connect("test.echo").unwrap();
     let (s, pid) = l.accept().unwrap();
-    check_eq!(pid, vibe_rt::process::pid());
+    check_eq!(pid, maxos_rt::process::pid());
     c.write(b"ping", &mut Vec::new()).unwrap();
     s.recv(&mut buf, &mut hs, None).unwrap();
     check_eq!(&buf[..], b"ping");

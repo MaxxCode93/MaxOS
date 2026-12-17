@@ -5,8 +5,8 @@
 
 use core::fmt;
 
-use vibe_rt::println;
-use vibe_rt::time::{Duration, Instant};
+use maxos_rt::println;
+use maxos_rt::time::{Duration, Instant};
 
 const WINDOW: Duration = Duration::from_secs(60);
 const SHOWN: u32 = 20;

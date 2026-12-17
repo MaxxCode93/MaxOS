@@ -1,8 +1,8 @@
 //! In-kernel self-tests, run at boot with the `test` boot argument (`test=<substring>` filters
 //! by name). Output is machine-parsable: one `test <name> ... ok` line per test, then
-//! `VIBEOS-TEST: PASS (n/n)`; a failing test panics and the panic handler prints
-//! `VIBEOS-TEST: FAIL ...`. The machine powers off afterwards — unless `utest` is given too:
-//! then the line reads `VIBEOS-KTEST: PASS` and boot continues into the userspace suite.
+//! `MAXOS-TEST: PASS (n/n)`; a failing test panics and the panic handler prints
+//! `MAXOS-TEST: FAIL ...`. The machine powers off afterwards — unless `utest` is given too:
+//! then the line reads `MAXOS-KTEST: PASS` and boot continues into the userspace suite.
 //!
 //! Adding a test anywhere in the kernel:
 //! ```ignore
@@ -96,12 +96,12 @@ pub fn all() -> &'static [KernelTest] {
 
 #[cfg(feature = "selftest")]
 fn short(name: &str) -> &str {
-    name.strip_prefix("vibe_kernel::").unwrap_or(name)
+    name.strip_prefix("maxos_kernel::").unwrap_or(name)
 }
 
 /// Runs the selected tests and prints the verdict. Then powers off, unless the `utest` boot
 /// argument asks for the userspace suite to follow (init runs it and prints the final
-/// `VIBEOS-TEST:` verdict; the kernel's own line is then `VIBEOS-KTEST:`).
+/// `MAXOS-TEST:` verdict; the kernel's own line is then `MAXOS-KTEST:`).
 #[cfg(feature = "selftest")]
 pub fn run_all() {
     RUNNING.store(true, Ordering::Release);
@@ -111,7 +111,7 @@ pub fn run_all() {
         .iter()
         .filter(|t| filter.is_none_or(|f| t.name.contains(f)))
         .count();
-    kprint!("VIBEOS-TEST: BEGIN {} tests\n", selected);
+    kprint!("MAXOS-TEST: BEGIN {} tests\n", selected);
     let bound = irq_off_bound_ns();
     irqwatch::arm(bound);
     let start = Instant::now();
@@ -147,7 +147,7 @@ pub fn run_all() {
     let user = bootargs::has("utest");
     kprint!(
         "{}: PASS ({}/{}) in {} ms\n",
-        if user { "VIBEOS-KTEST" } else { "VIBEOS-TEST" },
+        if user { "MAXOS-KTEST" } else { "MAXOS-TEST" },
         passed,
         selected,
         start.elapsed().as_millis()
@@ -286,9 +286,9 @@ pub fn on_panic() {
     }
     match all().get(CURRENT.load(Ordering::Acquire)) {
         Some(t) => panic_write(format_args!(
-            "VIBEOS-TEST: FAIL (panic in {})\n",
+            "MAXOS-TEST: FAIL (panic in {})\n",
             short(t.name)
         )),
-        None => panic_write(format_args!("VIBEOS-TEST: FAIL (panic)\n")),
+        None => panic_write(format_args!("MAXOS-TEST: FAIL (panic)\n")),
     }
 }

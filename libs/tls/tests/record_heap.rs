@@ -14,8 +14,8 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering::SeqCst};
 
-use vibe_tls::CipherSuite;
-use vibe_tls::testing::push_records;
+use maxos_tls::CipherSuite;
+use maxos_tls::testing::push_records;
 
 struct Scan;
 
@@ -80,7 +80,7 @@ fn key(len: usize) -> Vec<u8> {
     k
 }
 
-/// The head exactly as the agent builds it (`vibe_http::Request::encode` order, then the key
+/// The head exactly as the agent builds it (`maxos_http::Request::encode` order, then the key
 /// header, then the blank line).
 fn head(anthropic: bool, beta: bool, body_len: usize, key: &[u8]) -> Vec<u8> {
     let (host, path) = if anthropic {
@@ -89,7 +89,7 @@ fn head(anthropic: bool, beta: bool, body_len: usize, key: &[u8]) -> Vec<u8> {
         ("api.deepseek.com", "/chat/completions")
     };
     let mut h = format!(
-        "POST {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: vibeos-agent/0.1\r\nAccept: */*\r\nConnection: close\r\nContent-Length: {body_len}\r\nContent-Type: application/json\r\n"
+        "POST {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: maxos-agent/0.1\r\nAccept: */*\r\nConnection: close\r\nContent-Length: {body_len}\r\nContent-Type: application/json\r\n"
     );
     if anthropic {
         if beta {

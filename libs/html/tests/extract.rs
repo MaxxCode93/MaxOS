@@ -1,7 +1,7 @@
 //! Extraction rules, one small hand-written fixture each.
 
-use vibe_html::url::request;
-use vibe_html::{Kind, Mode, Options, Page, extract};
+use maxos_html::url::request;
+use maxos_html::{Kind, Mode, Options, Page, extract};
 
 fn page(html: &str) -> Page {
     extract(
@@ -34,7 +34,7 @@ fn all(html: &str) -> Page {
 
 /// The same page whatever the pieces the bytes arrive in.
 fn pieces(html: &[u8], size: usize) -> Page {
-    let mut x = vibe_html::Extractor::new(Kind::Html, Options::default(), None);
+    let mut x = maxos_html::Extractor::new(Kind::Html, Options::default(), None);
     for c in html.chunks(size) {
         x.push(c);
     }

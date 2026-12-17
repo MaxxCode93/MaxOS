@@ -1,9 +1,9 @@
 //! The push response decoder and the server-sent events parser, fed at every split.
 
-use vibe_http::http::{Request, parse_head};
-use vibe_http::push::{PushError, ResponseDecoder};
-use vibe_http::sse::{Event, Parser, SseError};
-use vibe_http::url::Url;
+use maxos_http::http::{Request, parse_head};
+use maxos_http::push::{PushError, ResponseDecoder};
+use maxos_http::sse::{Event, Parser, SseError};
+use maxos_http::url::Url;
 
 /// Feeds `wire` in pieces cut at `cuts`, returns (status, body, finish result).
 fn decode(wire: &[u8], cuts: &[usize]) -> Result<(u16, Vec<u8>), PushError> {

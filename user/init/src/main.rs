@@ -8,7 +8,7 @@
 //!
 //! * `utest[=filter]`: run `/bin/tests` (the userspace test suite, with display + input and
 //!   the service-control capability, served by init's loop while it runs), print the final
-//!   `VIBEOS-TEST: PASS/FAIL` verdict, power off. sshd is not started at boot then.
+//!   `MAXOS-TEST: PASS/FAIL` verdict, power off. sshd is not started at boot then.
 //! * `run=/bin/prog`: run that program (with display + input), wait for it, power off.
 //! * otherwise: start the graphical **session** chosen by [`SESSIONS`] (first flag present on
 //!   the command line wins, else [`DEFAULT_SESSION`] — the desktop — unless `nogui`, or
@@ -24,7 +24,7 @@
 //! reported in one line and DHCP stays. It is one small read and, for a static
 //! configuration, one syscall: the desktop's start does not wait for the network.
 //!
-//! The SSH server (`/bin/sshd`) is run by `vibe_rt::initctl::manager`, inside init's one
+//! The SSH server (`/bin/sshd`) is run by `maxos_rt::initctl::manager`, inside init's one
 //! wait set. It is started at boot when the kernel command line says `sshd=...` or
 //! `/data/etc/sshd.conf` exists; it decides from those whether to run (off by default,
 //! defaults < the file < the command line) and exits at once when disabled. If it dies
@@ -34,7 +34,7 @@
 //! tell a kill from a crash): to stop it for good, set `enabled = no` in sshd.conf (or boot
 //! with `sshd=off`) first; the restarted sshd then reads that and exits.
 //!
-//! **Service control** (`vibe_rt::initctl`): init owns a capability channel. The session gets
+//! **Service control** (`maxos_rt::initctl`): init owns a capability channel. The session gets
 //! a write-only duplicate it may duplicate again (the compositor hands one to apps flagged
 //! `services` in `apps.conf`: Settings), the test suite gets one, nothing else does. Through
 //! it a client learns the server's state as it changes and asks init to apply the settings
@@ -54,14 +54,14 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 
-use vibe_rt::abi::{obj, rights, signals};
-use vibe_rt::handle::{self, wait_item};
-use vibe_rt::initctl::manager::{Manager, Program};
-use vibe_rt::process::{self, Command, Process};
-use vibe_rt::time::{Duration, Instant};
-use vibe_rt::{AsHandle, Handle, println, sysinfo};
+use maxos_rt::abi::{obj, rights, signals};
+use maxos_rt::handle::{self, wait_item};
+use maxos_rt::initctl::manager::{Manager, Program};
+use maxos_rt::process::{self, Command, Process};
+use maxos_rt::time::{Duration, Instant};
+use maxos_rt::{AsHandle, Handle, println, sysinfo};
 
-vibe_rt::entry!(main);
+maxos_rt::entry!(main);
 
 /// A program that owns the display, started when `flag` is on the kernel command line.
 struct Session {
@@ -130,15 +130,15 @@ fn poweroff(root: &Option<Handle>) -> ! {
     }
     println!("init: cannot power off, idling");
     loop {
-        vibe_rt::time::sleep(Duration::from_secs(3600));
+        maxos_rt::time::sleep(Duration::from_secs(3600));
     }
 }
 
 /// Applies `/data/etc/net.conf` (see the module docs).
 fn apply_net_conf(args: &[&str], root: &Option<Handle>) {
-    use vibe_rt::net;
+    use maxos_rt::net;
     if value(args, "ip").is_some() || value(args, "net") == Some("off") {
-        if vibe_rt::fs::exists(net::conf::PATH) {
+        if maxos_rt::fs::exists(net::conf::PATH) {
             println!(
                 "init: {} not applied: the kernel command line configures the network",
                 net::conf::PATH
@@ -165,7 +165,7 @@ fn apply_net_conf(args: &[&str], root: &Option<Handle>) {
             net::conf::PATH,
             t0.elapsed().as_micros()
         ),
-        Err(vibe_rt::Error::NET_DOWN) => {
+        Err(maxos_rt::Error::NET_DOWN) => {
             println!("init: {} not applied: no network adapter", net::conf::PATH)
         }
         Err(e) => println!(
@@ -226,16 +226,16 @@ fn run_tests(root: &Option<Handle>, dev: &Devices, filter: &str, mut mgr: Option
     };
     match verdict {
         None => println!(
-            "VIBEOS-TEST: PASS (userspace suite) in {} ms",
+            "MAXOS-TEST: PASS (userspace suite) in {} ms",
             t0.elapsed().as_millis()
         ),
-        Some(code) => println!("VIBEOS-TEST: FAIL (userspace suite exited with {})", code),
+        Some(code) => println!("MAXOS-TEST: FAIL (userspace suite exited with {})", code),
     }
     poweroff(root)
 }
 
 /// Waits for `p` to exit while serving service control.
-fn wait_serving(p: &Process, mgr: &mut Option<Manager>) -> vibe_rt::Result<i64> {
+fn wait_serving(p: &Process, mgr: &mut Option<Manager>) -> maxos_rt::Result<i64> {
     let Some(m) = mgr.as_mut() else {
         return p.wait();
     };
@@ -245,11 +245,11 @@ fn wait_serving(p: &Process, mgr: &mut Option<Manager>) -> vibe_rt::Result<i64> 
         items.push(wait_item(p, signals::TERMINATED));
         m.wait_items(&mut items);
         match handle::wait_many(&mut items, m.deadline()) {
-            Ok(_) | Err(vibe_rt::Error::TIMED_OUT) => {}
+            Ok(_) | Err(maxos_rt::Error::TIMED_OUT) => {}
             Err(e) => {
                 println!("init: wait failed ({:?})", e);
                 m.repair();
-                vibe_rt::time::sleep(Duration::from_millis(100));
+                maxos_rt::time::sleep(Duration::from_millis(100));
             }
         }
         if let Some(code) = p.try_wait()? {
@@ -386,13 +386,13 @@ fn main() {
     }
     // After the desktop: sshd if it may have something to do (see the module docs).
     if let Some(m) = sshd.as_mut()
-        && (value(&args, "sshd").is_some() || vibe_rt::fs::exists("/data/etc/sshd.conf"))
+        && (value(&args, "sshd").is_some() || maxos_rt::fs::exists("/data/etc/sshd.conf"))
     {
         m.start();
     }
 
     let shell = match console {
-        Some(c) if vibe_rt::fs::stat("/bin/sh").is_ok() => {
+        Some(c) if maxos_rt::fs::stat("/bin/sh").is_ok() => {
             let out = c.duplicate(rights::SAME);
             let mut cmd = Command::new("/bin/sh").handle(c);
             if let Ok(o) = out {
@@ -427,12 +427,12 @@ fn main() {
             m.wait_items(&mut items);
         }
         if items.is_empty() {
-            vibe_rt::time::sleep(Duration::from_secs(3600));
+            maxos_rt::time::sleep(Duration::from_secs(3600));
             continue;
         }
         let deadline = sshd.as_ref().and_then(|m| m.deadline());
         match handle::wait_many(&mut items, deadline) {
-            Ok(_) | Err(vibe_rt::Error::TIMED_OUT) => {}
+            Ok(_) | Err(maxos_rt::Error::TIMED_OUT) => {}
             Err(e) => {
                 // A handle that cannot be waited on would make this loop spin: find it and
                 // stop watching it (each is checked alone, without blocking).
@@ -441,7 +441,7 @@ fn main() {
                     let mut it = [wait_item(p, signals::TERMINATED)];
                     !matches!(
                         handle::wait_many(&mut it, now),
-                        Ok(_) | Err(vibe_rt::Error::TIMED_OUT)
+                        Ok(_) | Err(maxos_rt::Error::TIMED_OUT)
                     )
                 };
                 println!("init: wait failed ({:?})", e);
@@ -458,7 +458,7 @@ fn main() {
                     poweroff(root);
                 }
                 // Whatever it was, never retry faster than this.
-                vibe_rt::time::sleep(Duration::from_millis(100));
+                maxos_rt::time::sleep(Duration::from_millis(100));
                 continue;
             }
         }

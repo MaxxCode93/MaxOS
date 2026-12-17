@@ -1,4 +1,4 @@
-//! gzip, gunzip, zcat: compress or decompress files in the gzip format (`vibe_flate::gzip`).
+//! gzip, gunzip, zcat: compress or decompress files in the gzip format (`maxos_flate::gzip`).
 //!
 //! ```text
 //! gzip [-d] [-c] [-k] [-f] [-t] [-n] [-v] [-q] [-1..-9] [FILE...]
@@ -18,15 +18,15 @@
 //! was written and verified. A corrupt or truncated file is an error and its output removed.
 //! Status: 0 ok, 1 error, 2 warning (nothing else went wrong).
 //!
-//! The output stream is not checked for being a terminal: on vibeOS a pipe and the terminal
+//! The output stream is not checked for being a terminal: on MaxOS a pipe and the terminal
 //! are both channels, so there is no reliable test.
 
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use vibe_flate::{Level, gzip};
-use vibe_rt::fs::{self, File};
+use maxos_flate::{Level, gzip};
+use maxos_rt::fs::{self, File};
 
 use crate::args::{self, ArgError, Mode, Opts};
 use crate::names::{self, NameError};
@@ -44,7 +44,7 @@ type Compress = fn(&mut Run, &mut Src, Dst, &gzip::Header) -> Result<(u64, u64),
 
 struct Run {
     ui: Ui,
-    input: Option<vibe_rt::io::Stream>,
+    input: Option<maxos_rt::io::Stream>,
     o: Opts,
     compress: Option<Compress>,
     status: i32,
@@ -69,7 +69,7 @@ fn run(mode: Mode, compress: Option<Compress>) -> i32 {
         Mode::Zcat => "zcat",
     };
     let (mut ui, input) = Ui::take(prog);
-    let argv: Vec<&str> = vibe_rt::process::args().skip(1).collect();
+    let argv: Vec<&str> = maxos_rt::process::args().skip(1).collect();
     let o = match args::parse(mode, &argv) {
         Ok(o) => o,
         Err(ArgError::Help) => {
@@ -144,7 +144,7 @@ impl Run {
         };
         match r {
             Ok(_) => {}
-            Err(Fail::Flate(vibe_flate::Error::TrailingData)) => self.warn(format_args!(
+            Err(Fail::Flate(maxos_flate::Error::TrailingData)) => self.warn(format_args!(
                 "stdin: decompression OK, trailing garbage ignored"
             )),
             Err(e) => self.error("stdin", &e),
@@ -190,7 +190,7 @@ impl Run {
                         self.ui.msg(format_args!("{name}: OK"));
                     }
                 }
-                Err(Fail::Flate(vibe_flate::Error::TrailingData)) => self.warn(format_args!(
+                Err(Fail::Flate(maxos_flate::Error::TrailingData)) => self.warn(format_args!(
                     "{name}: decompression OK, trailing garbage ignored"
                 )),
                 Err(e) => self.error(name, &e),
@@ -235,7 +235,7 @@ impl Run {
         };
         let (inn, out) = match r {
             Ok(v) => v,
-            Err(Fail::Flate(vibe_flate::Error::TrailingData)) => {
+            Err(Fail::Flate(maxos_flate::Error::TrailingData)) => {
                 self.warn(format_args!(
                     "{name}: decompression OK, trailing garbage ignored"
                 ));

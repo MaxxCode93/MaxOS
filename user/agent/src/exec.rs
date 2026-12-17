@@ -1,25 +1,25 @@
 //! Running a command line for the `run` tool: the one place that starts processes.
 //!
-//! The line goes to `/bin/sh -c` in the workspace directory, in a `vibe_rt::session` with a
+//! The line goes to `/bin/sh -c` in the workspace directory, in a `maxos_rt::session` with a
 //! control channel (so the shell catches Ctrl-C and stops its job, then exits 130) and
 //! `TERM=dumb` (plain text). The input is closed at once; the output (one stream: errors
 //! included) is kept bounded (first and last bytes, the middle counted) until the shell
 //! exits, the deadline passes, or the user presses Ctrl-C. On a timeout or Ctrl-C the shell
 //! gets an interrupt, then is killed if it has not exited within a grace period. Like
-//! `vibe_rt::session::capture`, it does not wait for background processes (`&`) the line
+//! `maxos_rt::session::capture`, it does not wait for background processes (`&`) the line
 //! started.
 
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vibe_rt::Error;
-use vibe_rt::abi::{WaitItem, signals};
-use vibe_rt::handle::wait_item;
-use vibe_rt::process::Command;
-use vibe_rt::session::{READ_BUDGET, Session};
-use vibe_rt::time::{Duration, Instant};
-use vibe_rt::tty::{Control, WinSize};
+use maxos_rt::Error;
+use maxos_rt::abi::{WaitItem, signals};
+use maxos_rt::handle::wait_item;
+use maxos_rt::process::Command;
+use maxos_rt::session::{READ_BUDGET, Session};
+use maxos_rt::time::{Duration, Instant};
+use maxos_rt::tty::{Control, WinSize};
 
 use crate::term::{In, Wake};
 
@@ -133,7 +133,7 @@ fn stop(s: &mut Session, keep: &mut Keep) -> Option<i64> {
             items[1] = wait_item(s.output(), signals::READABLE | signals::PEER_CLOSED);
             n = 2;
         }
-        if vibe_rt::handle::wait_many(&mut items[..n], Some(end)).is_err() {
+        if maxos_rt::handle::wait_many(&mut items[..n], Some(end)).is_err() {
             s.kill();
             let _ = s.wait();
             s.read_output(usize::MAX, |b| keep.push(b));

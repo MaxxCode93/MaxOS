@@ -2,7 +2,7 @@
 //! stays hermetic; run them with
 //!
 //! ```sh
-//! cargo test -p vibe-crypto --test interop -- --ignored
+//! cargo test -p maxos-crypto --test interop -- --ignored
 //! ```
 //!
 //! * `python3`: `hashlib` (SHA-256/384/512) and `hmac` against ours on random inputs.
@@ -20,9 +20,9 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use common::{Rng, to_hex};
-use vibe_crypto::ed25519::{Signature, SigningKey, VerifyingKey};
-use vibe_crypto::hash::{Hash, Sha256, Sha384, Sha512};
-use vibe_crypto::mac::{HmacSha256, HmacSha384, HmacSha512};
+use maxos_crypto::ed25519::{Signature, SigningKey, VerifyingKey};
+use maxos_crypto::hash::{Hash, Sha256, Sha384, Sha512};
+use maxos_crypto::mac::{HmacSha256, HmacSha384, HmacSha512};
 
 fn have(tool: &str, arg: &str) -> bool {
     Command::new(tool)
@@ -34,7 +34,7 @@ fn have(tool: &str, arg: &str) -> bool {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("vibe-crypto-{name}-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("maxos-crypto-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -278,7 +278,7 @@ fn openssh_verifies_our_signatures() {
         let pk = *sk.verifying_key().as_bytes();
         let n = rng.below(3000) as usize;
         let msg = rng.vec(n);
-        let ns = "vibeos-test";
+        let ns = "maxos-test";
         let sig = sk.sign(&sshsig_signed_data(ns, &msg));
         std::fs::write(dir.join("msg.sig"), sshsig_armor(&pk, ns, &sig.to_bytes())).unwrap();
         std::fs::write(

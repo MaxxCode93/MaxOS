@@ -13,7 +13,7 @@ Data only; read by `libs/tls/tests/x509_limbo.rs`. Nothing here is compiled into
   `bettertls::nameconstraints::tcN` with N % 16 == 0.
   ```sh
   python3 -I libs/tls/tests/data/limbo/filter.py limbo.json libs/tls/tests/data/limbo/limbo-subset.json
-  LIMBO_JSON=limbo.json cargo test -p vibe-tls --release --test x509_limbo -- --nocapture  # the full file
+  LIMBO_JSON=limbo.json cargo test -p maxos-tls --release --test x509_limbo -- --nocapture  # the full file
   ```
 * Licence: Apache License 2.0 (`LICENSE`, copied from the repository root at that commit).
   The BetterTLS testcases inside limbo come from Netflix's BetterTLS (Apache 2.0).

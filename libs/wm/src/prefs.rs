@@ -27,7 +27,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use vibe_proto::{Resolution, Setting, Settings, MAX_MODE_SIDE, SCALES, TZ_MAX_MINUTES, TZ_MIN_MINUTES};
+use maxos_proto::{Resolution, Setting, Settings, MAX_MODE_SIDE, SCALES, TZ_MAX_MINUTES, TZ_MIN_MINUTES};
 
 use crate::keymap::Layout;
 
@@ -56,7 +56,7 @@ pub const KEY_SCALE: &str = "scale";
 pub const KEY_RESOLUTION: &str = "resolution";
 
 const HEADER: &str =
-    "# vibeOS desktop preferences (written by the Settings app; edits are kept).\n";
+    "# MaxOS desktop preferences (written by the Settings app; edits are kept).\n";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Line {
@@ -312,7 +312,7 @@ pub fn apply_file(p: &Prefs, s: &mut Settings, warnings: &mut Vec<String>) {
         }
     }
     if let Some(v) = p.get(KEY_LANGUAGE) {
-        match vibe_i18n::Lang::from_code(&v.to_ascii_lowercase()) {
+        match maxos_i18n::Lang::from_code(&v.to_ascii_lowercase()) {
             Some(l) => s.language = l.code().to_string(),
             None => bad(KEY_LANGUAGE, v),
         }
@@ -349,7 +349,7 @@ pub fn apply_file(p: &Prefs, s: &mut Settings, warnings: &mut Vec<String>) {
     }
 }
 
-/// Parses a UI scale: one of [`vibe_proto::SCALES`], with an optional `%`.
+/// Parses a UI scale: one of [`maxos_proto::SCALES`], with an optional `%`.
 pub fn parse_scale(v: &str) -> Option<u16> {
     let v = v.trim();
     let v = v.strip_suffix('%').unwrap_or(v).trim_end();
@@ -358,7 +358,7 @@ pub fn parse_scale(v: &str) -> Option<u16> {
 }
 
 /// Parses a screen mode `WIDTHxHEIGHT` within the protocol's limits (at least 320x240, at
-/// most [`vibe_proto::MAX_MODE_SIDE`] a side).
+/// most [`maxos_proto::MAX_MODE_SIDE`] a side).
 pub fn parse_resolution(v: &str) -> Option<Resolution> {
     Resolution::parse(v).filter(|r| r.width >= 320 && r.height >= 240 && r.width <= MAX_MODE_SIDE && r.height <= MAX_MODE_SIDE)
 }
@@ -374,7 +374,7 @@ pub struct Overrides {
     /// `kbd=us|fr`.
     pub layout: Option<Layout>,
     /// `lang=en|es`.
-    pub language: Option<vibe_i18n::Lang>,
+    pub language: Option<maxos_i18n::Lang>,
     /// `tz=<minutes>`: explicit zone (wins over the file).
     pub tz_minutes: Option<i32>,
     /// `hosttz=<minutes>`: the host's zone, used only when the file sets none.
@@ -407,7 +407,7 @@ impl Overrides {
                     Some(l) => o.layout = Some(l),
                     None => warnings.push(format!("unknown keyboard layout '{}'", v)),
                 },
-                Some(("lang", v)) => match vibe_i18n::Lang::from_code(v) {
+                Some(("lang", v)) => match maxos_i18n::Lang::from_code(v) {
                     Some(l) => o.language = Some(l),
                     None => warnings.push(format!("unknown language '{}' (en or es)", v)),
                 },

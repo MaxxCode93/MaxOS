@@ -6,11 +6,11 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use vibe_rt::abi::{Stat, StatFs, err as E, fs as vfs, limits, rights, sys as nr};
-use vibe_rt::fs::{self, BufReader, BufWriter, File, OpenOptions, SeekFrom, path};
-use vibe_rt::process::Process;
-use vibe_rt::time::{Instant, wall_clock_ns};
-use vibe_rt::{AsHandle, Error, println, sys, thread, vmo};
+use maxos_rt::abi::{Stat, StatFs, err as E, fs as vfs, limits, rights, sys as nr};
+use maxos_rt::fs::{self, BufReader, BufWriter, File, OpenOptions, SeekFrom, path};
+use maxos_rt::process::Process;
+use maxos_rt::time::{Instant, wall_clock_ns};
+use maxos_rt::{AsHandle, Error, println, sys, thread, vmo};
 
 use crate::{Test, check, check_eq, child, err, raw};
 
@@ -284,7 +284,7 @@ fn dirs_and_mounts() {
     let root = fs::statfs("/").unwrap();
     check!(root.read_only() && !root.has_errors());
     let data = fs::statfs(&d).unwrap();
-    check!(!data.read_only() && data.name.starts_with("vibefs"));
+    check!(!data.read_only() && data.name.starts_with("maxfs"));
     check!(data.avail_blocks <= data.free_blocks && data.free_blocks < data.total_blocks);
     check_eq!(data.block_size, 4096);
     check!(data.fs_id != root.fs_id);
@@ -329,7 +329,7 @@ fn dirs_and_mounts() {
     }
     check_eq!(fs::metadata(&big).unwrap().size, 101);
     let dirf = File::open(&big).unwrap();
-    let mut ents = [vibe_rt::abi::DirEntry::empty(); 10];
+    let mut ents = [maxos_rt::abi::DirEntry::empty(); 10];
     check_eq!(sys::file_readdir(dirf.as_handle().raw(), &mut ents).unwrap(), 10);
     let cookie = dirf.stream_position().unwrap();
     let mut rest = 0;
@@ -384,7 +384,7 @@ fn long_names() {
     check_eq!(File::open(&too_long).err(), Some(Error::NAME_TOO_LONG));
     // Invalid names and paths.
     check_eq!(fs::write(&path::join(&d, "a\0b"), "x"), Err(Error::INVALID));
-    // The kernel refuses relative paths (vibe_rt resolves them against the working
+    // The kernel refuses relative paths (maxos_rt resolves them against the working
     // directory before they get there).
     let rel = b"relative/x";
     check_eq!(
@@ -916,7 +916,7 @@ fn exec_and_vmo() {
     let prog = format!("{d}/bin/tests2");
     let n = fs::copy("/bin/tests", &prog).unwrap();
     check_eq!(n, fs::metadata("/bin/tests").unwrap().size);
-    let p = vibe_rt::process::Command::new(&prog)
+    let p = maxos_rt::process::Command::new(&prog)
         .arg("child:exit")
         .arg("7")
         .spawn()
@@ -925,9 +925,9 @@ fn exec_and_vmo() {
     // A truncated program is rejected cleanly.
     let bad = format!("{d}/bin/bad");
     fs::write(&bad, &fs::read(&prog).unwrap()[..3000]).unwrap();
-    check!(vibe_rt::process::Command::new(&bad).spawn().is_err());
+    check!(maxos_rt::process::Command::new(&bad).spawn().is_err());
     check_eq!(
-        vibe_rt::process::Command::new(&format!("{d}/bin")).spawn().err(),
+        maxos_rt::process::Command::new(&format!("{d}/bin")).spawn().err(),
         Some(Error::BAD_ELF)
     );
     // File VMOs on the disk: a private snapshot, never writable.
@@ -1013,9 +1013,9 @@ fn fairness() {
     let t0 = Instant::now();
     while fs::metadata(&p).map_or(0, |m| m.size) < 2 << 20 {
         check!(t0.elapsed().as_millis() < 5000, "writer did not start");
-        vibe_rt::time::sleep(vibe_rt::time::Duration::from_millis(1));
+        maxos_rt::time::sleep(maxos_rt::time::Duration::from_millis(1));
     }
-    let end = Instant::now() + vibe_rt::time::Duration::from_millis(300);
+    let end = Instant::now() + maxos_rt::time::Duration::from_millis(300);
     let (mut worst, mut n) = (0u128, 0u32);
     while Instant::now() < end {
         let t = Instant::now();

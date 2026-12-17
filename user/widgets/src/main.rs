@@ -1,4 +1,4 @@
-//! widgets: the vibe-ui gallery as a live, resizable window — buttons, toggles, sliders, text
+//! widgets: the maxos-ui gallery as a live, resizable window — buttons, toggles, sliders, text
 //! fields, a text area, a long list, dropdowns, tabs and popup menus — so input routing, text
 //! entry, scrolling, popups, focus and resize are all exercised for real. Every interaction
 //! is echoed in the status bar (and on the serial console, for automated checks).
@@ -12,12 +12,12 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vibe_app::WindowOptions;
-use vibe_i18n::{tr, tr_fmt};
-use vibe_rt::println;
-use vibe_ui::*;
+use maxos_app::WindowOptions;
+use maxos_i18n::{tr, tr_fmt};
+use maxos_rt::println;
+use maxos_ui::*;
 
-vibe_rt::entry!(main);
+maxos_rt::entry!(main);
 
 #[derive(Clone, Debug)]
 enum Msg {
@@ -54,7 +54,7 @@ struct Widgets {
 }
 
 impl Widgets {
-    fn new(ui: &mut Ui<Msg>, _cx: &vibe_app::Context<Msg>) -> Widgets {
+    fn new(ui: &mut Ui<Msg>, _cx: &maxos_app::Context<Msg>) -> Widgets {
         let mut w = Widgets::default();
         let rows: Vec<String> = (1..=200)
             .map(|i| tr_fmt("Row {0} \u{b7} item number {1}", &[format!("{i:03}").as_str(), format!("{i}").as_str()]))
@@ -287,7 +287,7 @@ impl App for Widgets {
 }
 
 fn main() -> i32 {
-    vibe_app::run(
+    maxos_app::run(
         WindowOptions::new("Widgets", 720, 520)
             .app("Widgets", Icon::Grid)
             .min_size(420, 320),

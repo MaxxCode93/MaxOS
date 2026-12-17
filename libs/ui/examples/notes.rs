@@ -1,7 +1,7 @@
 //! Notes demo: custom-painted list rows and the multi-line editor. Writes
 //! `target/ui-demo/notes-{light,dark}-NN-*.png`.
 //!
-//! `cargo run -p vibe-ui --example notes --release`
+//! `cargo run -p maxos-ui --example notes --release`
 
 #[path = "common/harness.rs"]
 mod harness;
@@ -9,7 +9,7 @@ mod harness;
 mod notes;
 
 use harness::{fonts, out_dir, Harness, Mode};
-use vibe_ui::{Size, Theme};
+use maxos_ui::{Size, Theme};
 
 fn main() {
     let size = Size::new(820, 560);

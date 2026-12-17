@@ -20,8 +20,8 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vibe_http::sse;
-use vibe_json::{Object, Value};
+use maxos_http::sse;
+use maxos_json::{Object, Value};
 
 use super::{
     ApiError, Decoder, Flow, Outgoing, Provider, Reply, Settings, Stop, StreamError, Usage,
@@ -253,7 +253,7 @@ fn append(o: &mut Value, key: &str, s: &str) {
 
 impl Decoder for Dec {
     fn event(&mut self, ev: &sse::Event, sink: &mut dyn FnMut(Event)) -> Result<Flow, StreamError> {
-        let v = vibe_json::parse(ev.data.as_bytes())
+        let v = maxos_json::parse(ev.data.as_bytes())
             .map_err(|_| malformed("event data is not valid JSON"))?;
         let ty = v
             .get("type")
@@ -459,7 +459,7 @@ pub(crate) fn tool_input(id: String, name: String, json: String) -> ToolUse {
     let parsed = if json.trim().is_empty() {
         Ok(Value::Object(Object::new()))
     } else {
-        vibe_json::parse(json.as_bytes()).map_err(|_| ())
+        maxos_json::parse(json.as_bytes()).map_err(|_| ())
     };
     match parsed {
         Ok(v @ Value::Object(_)) => ToolUse {

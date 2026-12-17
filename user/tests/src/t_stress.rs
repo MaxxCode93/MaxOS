@@ -6,10 +6,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::arch::asm;
 
-use vibe_rt::channel::Channel;
-use vibe_rt::process::Process;
-use vibe_rt::thread;
-use vibe_rt::time::{Duration, Instant};
+use maxos_rt::channel::Channel;
+use maxos_rt::process::Process;
+use maxos_rt::thread;
+use maxos_rt::time::{Duration, Instant};
 
 use crate::{Test, check, check_eq, child};
 

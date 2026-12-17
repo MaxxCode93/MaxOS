@@ -7,9 +7,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use files_core::fmt;
-use vibe_i18n::{tr, tr_fmt};
-use vibe_rt::fs;
-use vibe_ui::*;
+use maxos_i18n::{tr, tr_fmt};
+use maxos_rt::fs;
+use maxos_ui::*;
 
 /// One drive card.
 pub struct Card {
@@ -107,16 +107,16 @@ impl Pc {
                 self.hidden += 1;
                 continue;
             }
-            let is_data = v.flags & vibe_abi::VolumeInfo::FLAG_DATA != 0;
+            let is_data = v.flags & maxos_abi::VolumeInfo::FLAG_DATA != 0;
             let formattable = !is_data
-                && v.policy != vibe_abi::VolumeInfo::POLICY_PROTECTED
+                && v.policy != maxos_abi::VolumeInfo::POLICY_PROTECTED
                 && !v.dev_name().starts_with("sda");
             let can_mount = v.state == 1
-                && (v.fs == vibe_abi::VolumeInfo::FS_MAXFS
-                    || v.fs == vibe_abi::VolumeInfo::FS_FAT32
-                    || v.fs == vibe_abi::VolumeInfo::FS_EXFAT
-                    || v.fs == vibe_abi::VolumeInfo::FS_NTFS)
-                && v.policy != vibe_abi::VolumeInfo::POLICY_PROTECTED;
+                && (v.fs == maxos_abi::VolumeInfo::FS_MAXFS
+                    || v.fs == maxos_abi::VolumeInfo::FS_FAT32
+                    || v.fs == maxos_abi::VolumeInfo::FS_EXFAT
+                    || v.fs == maxos_abi::VolumeInfo::FS_NTFS)
+                && v.policy != maxos_abi::VolumeInfo::POLICY_PROTECTED;
             let open = (v.state == 0 && (!is_data || data)) || can_mount;
             let name = match (v.label_text(), v.model_text()) {
                 ("", "") if is_data => String::from(tr("Data disk")),

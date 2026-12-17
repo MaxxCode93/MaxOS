@@ -1,5 +1,5 @@
 //! The erasure layers of AEAD keying and tagging, checked deterministically through the
-//! `testing` probes (`vibe_crypto::testing`): the AES key schedule's temporaries (`w`, `q`,
+//! `testing` probes (`maxos_crypto::testing`): the AES key schedule's temporaries (`w`, `q`,
 //! `comp`) and the GCM tag's pre-image are all zero after their erasure, AES-GCM keying and
 //! every seal and open (AES-GCM, ChaCha20-Poly1305, and `chacha20-poly1305@openssh.com` with
 //! its length decryption too) scrub their dead stack. Each would
@@ -12,10 +12,10 @@
 
 use std::sync::atomic::Ordering::Relaxed;
 
-use vibe_crypto::aead::{
+use maxos_crypto::aead::{
     Aes128Gcm, Aes256Gcm, ChaCha20Poly1305, ChaCha20Poly1305OpenSsh, OpeningKey, SealingKey,
 };
-use vibe_crypto::testing::{ERASURES_CHECKED, ERASURES_MISSED, STACK_SCRUBS};
+use maxos_crypto::testing::{ERASURES_CHECKED, ERASURES_MISSED, STACK_SCRUBS};
 
 #[test]
 fn aes_gcm_erasure_layers() {

@@ -2,7 +2,7 @@
 //! that receives all input while it is open (dialogs). The window content underneath keeps
 //! its state and is repainted as usual, it just gets no input and no focus.
 
-use vibe_gfx::Color;
+use maxos_gfx::Color;
 
 use crate::build::Builder;
 use crate::node::{Align, WidgetId, NIL};

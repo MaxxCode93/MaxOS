@@ -1,21 +1,21 @@
 //! The desktop compositor against hostile clients. The test starts its own `/bin/compositor`
 //! (with duplicates of the suite's display and input handles), attacks it through raw
 //! protocol channels, and after every attack proves it is still alive and responsive with a
-//! well-behaved `vibe_app` client (draw + commit, `FrameDone` within a bound). Finally the
+//! well-behaved `maxos_app` client (draw + commit, `FrameDone` within a bound). Finally the
 //! compositor's memory must be back near its baseline (buffers released) and it is killed.
 
 use alloc::vec;
 use alloc::vec::Vec;
 
-use vibe_app::{Connection, Window, WindowOptions};
-use vibe_proto::{Damage, ErrorCode, Event, Request, WindowFlags, WindowKind};
-use vibe_rt::abi::rights;
-use vibe_rt::channel::Channel;
-use vibe_rt::error::Error;
-use vibe_rt::process::{Command, Process};
-use vibe_rt::time::{Duration, Instant};
-use vibe_rt::vmo::Vmo;
-use vibe_rt::{AsHandle, service};
+use maxos_app::{Connection, Window, WindowOptions};
+use maxos_proto::{Damage, ErrorCode, Event, Request, WindowFlags, WindowKind};
+use maxos_rt::abi::rights;
+use maxos_rt::channel::Channel;
+use maxos_rt::error::Error;
+use maxos_rt::process::{Command, Process};
+use maxos_rt::time::{Duration, Instant};
+use maxos_rt::vmo::Vmo;
+use maxos_rt::{AsHandle, service};
 
 use crate::{Test, check, check_eq, child};
 
@@ -55,7 +55,7 @@ fn raw_client() -> Channel {
     send(
         &ch,
         &Request::Hello {
-            version: vibe_proto::VERSION,
+            version: maxos_proto::VERSION,
             app_name: "hostile".into(),
             icon: 0,
         },
@@ -124,7 +124,7 @@ fn attach(ch: &Channel, id: u32, vmo_bytes: usize, w: u32, h: u32, stride: u32) 
 fn commit(ch: &Channel, id: u32) -> Result<(), Error> {
     let r = Request::Commit {
         window: id,
-        damage: Damage::from_rect(vibe_proto::Rect::new(0, 0, 4096, 4096)),
+        damage: Damage::from_rect(maxos_proto::Rect::new(0, 0, 4096, 4096)),
     };
     ch.write(&encode(&r), &mut Vec::new())
 }
@@ -162,13 +162,13 @@ impl Probe {
         self.n += 1;
         let color = 0xFF00_0000 | (self.n * 0x0040_2010);
         if let Some(mut c) = self.win.canvas() {
-            c.clear(vibe_gfx::Color(color));
+            c.clear(maxos_gfx::Color(color));
         }
         let s = self.win.size();
         self.win
             .commit(
                 &mut self.conn,
-                &vibe_gfx::Region::from_rect(vibe_gfx::Rect::new(0, 0, s.w, s.h)),
+                &maxos_gfx::Region::from_rect(maxos_gfx::Rect::new(0, 0, s.w, s.h)),
             )
             .expect("probe commit");
         let frames = self.win.frames();
@@ -363,7 +363,7 @@ fn hostile_clients() {
     //    attaching + committing.
     for _ in 0..3 {
         let c = child("wm_flood", &[], Vec::new(), None);
-        vibe_rt::time::sleep(Duration::from_millis(150));
+        maxos_rt::time::sleep(Duration::from_millis(150));
         let _ = c.kill();
         let _ = c.wait();
         let v = raw_client();
@@ -390,7 +390,7 @@ fn hostile_clients() {
     probe.check(2000);
 
     // Buffers of gone clients were released: memory is back near the baseline.
-    vibe_rt::time::sleep(Duration::from_millis(500));
+    maxos_rt::time::sleep(Duration::from_millis(500));
     probe.check(2000);
     let mem = mem_of(&comp);
     check!(
@@ -403,7 +403,7 @@ fn hostile_clients() {
     comp.kill().unwrap();
     let _ = comp.wait();
     // The service name is free again.
-    vibe_rt::time::sleep(Duration::from_millis(50));
+    maxos_rt::time::sleep(Duration::from_millis(50));
     check_eq!(service::connect("compositor").err(), Some(Error::NOT_FOUND));
 }
 
@@ -416,7 +416,7 @@ pub fn flood_child() -> i32 {
     send(
         &ch,
         &Request::Hello {
-            version: vibe_proto::VERSION,
+            version: maxos_proto::VERSION,
             app_name: "flood".into(),
             icon: 0,
         },
@@ -425,7 +425,7 @@ pub fn flood_child() -> i32 {
     attach(&ch, 1, 400 * 300 * 4, 400, 300, 400);
     let msg = encode(&Request::Commit {
         window: 1,
-        damage: Damage::from_rect(vibe_proto::Rect::new(0, 0, 400, 300)),
+        damage: Damage::from_rect(maxos_proto::Rect::new(0, 0, 400, 300)),
     });
     loop {
         if ch.write_blocking(&msg, &mut Vec::new()).is_err() {

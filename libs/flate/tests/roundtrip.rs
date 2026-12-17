@@ -5,7 +5,7 @@
 mod common;
 
 use common::{Rng, drive, drive_enc, shapes};
-use vibe_flate::{Deflater, Error, Inflater, Level, deflate, gzip, inflate, zlib};
+use maxos_flate::{Deflater, Error, Inflater, Level, deflate, gzip, inflate, zlib};
 
 fn levels() -> impl Iterator<Item = Level> {
     (0..=9).map(|l| Level::new(l).unwrap())

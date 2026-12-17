@@ -17,7 +17,7 @@ use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use vibe_crypto::zeroize::Zeroize;
+use maxos_crypto::zeroize::Zeroize;
 
 use crate::error::{Error, Result, alert};
 use crate::suite::{Opener, Sealer};

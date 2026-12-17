@@ -10,7 +10,7 @@
 //!    last key code were drawn.
 //!
 //! 4. Boots again with `ugfx` and checks the userspace path the same way: init hands the display
-//!    and input to `/bin/gfxdemo`, which draws with vibe-gfx into the mapped framebuffer and
+//!    and input to `/bin/gfxdemo`, which draws with maxos-gfx into the mapped framebuffer and
 //!    presents damage (see `e2e_user.rs`).
 //!
 //! 5. Boots the default session (the desktop: init -> /bin/compositor) and drives it like a

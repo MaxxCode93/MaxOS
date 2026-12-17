@@ -1,7 +1,7 @@
-//! # vibe-ssh — the SSH-2 server protocol as a pure library
+//! # maxos-ssh — the SSH-2 server protocol as a pure library
 //!
 //! `no_std` + `alloc`, no syscalls: bytes, time (milliseconds) and randomness (a
-//! [`CryptoRng`](vibe_crypto::rand::CryptoRng)) in; bytes and [`Event`]s out. `/bin/sshd`
+//! [`CryptoRng`](maxos_crypto::rand::CryptoRng)) in; bytes and [`Event`]s out. `/bin/sshd`
 //! does the I/O (sockets, programs, files); everything here is tested on the host, against
 //! the host's OpenSSH client too.
 //!
@@ -29,7 +29,7 @@
 //!
 //! Authentication is `publickey` with `ssh-ed25519` keys from `authorized_keys` only (no
 //! passwords, keyboard-interactive, host-based or `none`); the signature covers the session
-//! identifier as RFC 4252 section 7 says. Any user name is accepted: vibeOS has one user and
+//! identifier as RFC 4252 section 7 says. Any user name is accepted: MaxOS has one user and
 //! the key is the credential.
 //!
 //! Channels: `session` only (at most [`Limits::max_channels`]), with `pty-req`, `env`
@@ -66,15 +66,15 @@
 //! `x25519::SecretKey::agree`'s scrubbed scope and the keys are written from there straight
 //! into the transport's boxed cipher slots ([`kex::agree`], [`transport`]); each side's
 //! exchange step runs out of line and is followed by [`kex::scrub_exchange`]; every packet
-//! seal, open and length decryption scrubs its own frames (vibe-crypto). Not covered: the
-//! host key's Ed25519 signing (vibe-crypto scrubs it and checks that itself); the exchange
+//! seal, open and length decryption scrubs its own frames (maxos-crypto). Not covered: the
+//! host key's Ed25519 signing (maxos-crypto scrubs it and checks that itself); the exchange
 //! hash and session id (public); key material in live memory (the boxed slots, the
 //! [`HostKey`]) and in the heap the allocator reuses (slots are erased when replaced or
 //! dropped); the randomness generator's state; callee-saved registers; whatever the OS copies.
 //!
 //! After authentication the client is the owner: it runs programs with the rights `sshd`
 //! gives them. What this does not protect against: an attacker who can read the host key
-//! file or write `authorized_keys` (vibeOS has no file permissions yet: any local program
+//! file or write `authorized_keys` (MaxOS has no file permissions yet: any local program
 //! can); traffic analysis (packet sizes and timing are visible); denial of service by
 //! someone who can open many TCP connections quickly (bounded by `sshd`, not prevented:
 //! evicting a real login takes several connections during its sub-second handshake);
@@ -84,7 +84,7 @@
 //! (`ssh -i KEY -o IdentitiesOnly=yes`).
 //!
 //! Ending a session kills the program `sshd` started (`/bin/sh`), not the programs *it*
-//! started: those keep running after a disconnect until they exit (vibeOS has no process
+//! started: those keep running after a disconnect until they exit (MaxOS has no process
 //! groups or jobs to kill a tree; the GUI terminal has the same property).
 //!
 //! Deliberately absent: every other algorithm, certificates, passwords, port/agent/X11

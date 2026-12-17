@@ -5,7 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use vibe_gfx::Color;
+use maxos_gfx::Color;
 
 use crate::event::CursorShape;
 use crate::icons::Icon;
@@ -53,7 +53,7 @@ pub mod marker {
 /// [`WidgetRef`] to configure it; containers take their children in a closure:
 ///
 /// ```
-/// # use vibe_ui::*;
+/// # use maxos_ui::*;
 /// # #[derive(Clone)] enum Msg { Name }
 /// # fn f(b: &mut Builder<'_, Msg>) {
 /// b.row().spacing(8).children(|b| {

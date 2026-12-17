@@ -1,6 +1,6 @@
 //! The display: mode info, the mapped framebuffer, presents, pacing and the hardware cursor.
 //!
-//! Read the frame protocol in [`vibe_abi::display`] first. In short:
+//! Read the frame protocol in [`maxos_abi::display`] first. In short:
 //!
 //! ```ignore
 //! let d = Display::take_startup().expect("no display");
@@ -10,10 +10,10 @@
 //! d.wait_present_done(None)?;                       // before touching those pixels again
 //! ```
 //!
-//! Everything here is plain slices and [`Rect`]s (no `vibe-gfx` dependency): wrap
-//! [`Framebuffer::pixels`] in `vibe_gfx::Canvas::new(px, w, h, stride)` to draw.
+//! Everything here is plain slices and [`Rect`]s (no `maxos-gfx` dependency): wrap
+//! [`Framebuffer::pixels`] in `maxos_gfx::Canvas::new(px, w, h, stride)` to draw.
 
-use vibe_abi::{obj, signals};
+use maxos_abi::{obj, signals};
 
 use crate::error::{Error, Result};
 use crate::handle::{AsHandle, Handle};
@@ -22,9 +22,9 @@ use crate::sys;
 use crate::time::Instant;
 use crate::vmo::{self, Mapping, Vmo};
 
-pub use vibe_abi::DisplayInfo;
-pub use vibe_abi::DisplayRect as Rect;
-pub use vibe_abi::display::{
+pub use maxos_abi::DisplayInfo;
+pub use maxos_abi::DisplayRect as Rect;
+pub use maxos_abi::display::{
     CACHE_DEFAULT, CACHE_DEVICE, CACHE_WRITE_COMBINE, CURSOR_SIZE, FLAG_CURSOR_TRACKING,
     FLAG_CURSOR_VISIBLE, FORMAT_ARGB8888, FORMAT_XRGB8888, RECTS_MAX,
 };
@@ -48,7 +48,7 @@ impl Display {
         process::take_startup_handle_of_type(obj::DISPLAY).map(Display)
     }
 
-    /// A new handle with `rights` (`vibe_abi::rights::SAME` keeps them).
+    /// A new handle with `rights` (`maxos_abi::rights::SAME` keeps them).
     pub fn duplicate(&self, rights: u32) -> Result<Display> {
         self.0.duplicate(rights).map(Display)
     }

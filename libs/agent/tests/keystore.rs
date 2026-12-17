@@ -1,14 +1,14 @@
 //! The stored key's record format, origins, selection of the route, and the helpers that keep
 //! the key out of text.
 
-use vibe_agent::ProviderId;
-use vibe_agent::config::{Config, Route, StoredKeys, choose_route};
-use vibe_agent::keystore::{self, Origin, Record};
+use maxos_agent::ProviderId;
+use maxos_agent::config::{Config, Route, StoredKeys, choose_route};
+use maxos_agent::keystore::{self, Origin, Record};
 
 const KEY: &[u8] = b"sk-ant-api03-FAKE_fake-0123456789abcdefABCDEF";
 
 fn rec(p: &str, origin: &str, key: &str) -> Vec<u8> {
-    format!("vibe-agent-key 1\nprovider {p}\norigin {origin}\nkey {key}\n").into_bytes()
+    format!("maxos-agent-key 1\nprovider {p}\norigin {origin}\nkey {key}\n").into_bytes()
 }
 
 #[test]
@@ -124,26 +124,26 @@ fn records_are_strict() {
         ("empty", Vec::new()),
         ("no final LF", good[..good.len() - 1].to_vec()),
         ("CRLF", String::from_utf8(good.clone()).unwrap().replace('\n', "\r\n").into_bytes()),
-        ("version 2", [&b"vibe-agent-key 2"[..], &good[16..]].concat()),
+        ("version 2", [&b"maxos-agent-key 2"[..], &good[16..]].concat()),
         ("extra line", [&good[..], b"extra x\n"].concat()),
         ("blank line", [&good[..], b"\n"].concat()),
-        ("missing key", b"vibe-agent-key 1\nprovider anthropic\norigin https://api.anthropic.com\n".to_vec()),
-        ("order", b"vibe-agent-key 1\norigin https://api.anthropic.com\nprovider anthropic\nkey sk-ant-good-key-0123\n".to_vec()),
-        ("repeated", b"vibe-agent-key 1\nprovider anthropic\nprovider anthropic\nkey sk-ant-good-key-0123\n".to_vec()),
+        ("missing key", b"maxos-agent-key 1\nprovider anthropic\norigin https://api.anthropic.com\n".to_vec()),
+        ("order", b"maxos-agent-key 1\norigin https://api.anthropic.com\nprovider anthropic\nkey sk-ant-good-key-0123\n".to_vec()),
+        ("repeated", b"maxos-agent-key 1\nprovider anthropic\nprovider anthropic\nkey sk-ant-good-key-0123\n".to_vec()),
         ("http origin", rec("anthropic", "http://api.anthropic.com", "sk-ant-good-key-0123")),
         ("path origin", rec("anthropic", "https://api.anthropic.com/v1", "sk-ant-good-key-0123")),
         ("unknown provider", rec("openai", "https://api.anthropic.com", "sk-ant-good-key-0123")),
         ("alias provider", rec("claude", "https://api.anthropic.com", "sk-ant-good-key-0123")),
         ("short key", rec("anthropic", "https://api.anthropic.com", "short")),
-        ("two spaces", b"vibe-agent-key 1\nprovider  anthropic\norigin https://api.anthropic.com\nkey sk-ant-good-key-0123\n".to_vec()),
-        ("trailing space", b"vibe-agent-key 1\nprovider anthropic \norigin https://api.anthropic.com\nkey sk-ant-good-key-0123\n".to_vec()),
+        ("two spaces", b"maxos-agent-key 1\nprovider  anthropic\norigin https://api.anthropic.com\nkey sk-ant-good-key-0123\n".to_vec()),
+        ("trailing space", b"maxos-agent-key 1\nprovider anthropic \norigin https://api.anthropic.com\nkey sk-ant-good-key-0123\n".to_vec()),
         ("space in key", rec("anthropic", "https://api.anthropic.com", "sk-ant good-key-0123")),
         ("tab", rec("anthropic", "https://api.anthropic.com", "sk-ant\tgood-key-0123")),
         ("NUL", rec("anthropic", "https://api.anthropic.com", "sk-ant\0good-key-0123")),
         ("DEL", rec("anthropic", "https://api.anthropic.com", "sk-ant\x7fgood-key-0123")),
         ("non-ASCII", rec("anthropic", "https://api.anthropic.com", "sk-ant-é-good-key-0123")),
         ("leading space", [b" ", &good[..]].concat()),
-        ("upper field", b"vibe-agent-key 1\nProvider anthropic\norigin https://api.anthropic.com\nkey sk-ant-good-key-0123\n".to_vec()),
+        ("upper field", b"maxos-agent-key 1\nProvider anthropic\norigin https://api.anthropic.com\nkey sk-ant-good-key-0123\n".to_vec()),
         ("too large", rec("anthropic", "https://api.anthropic.com", &"k".repeat(1100))),
     ];
     for (what, bytes) in cases {

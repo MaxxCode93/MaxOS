@@ -17,7 +17,7 @@ use sh::arith::Arith;
 use sh::expand::{Env, ExpError, expand_pattern, expand_word};
 use sh::syntax::{self, Compound, Function, Kind, List, Redir, RedirKind, Word};
 use sh::{cond, glob};
-use vibe_rt::{env, fs};
+use maxos_rt::{env, fs};
 
 use crate::exec::Flow;
 use crate::out::{Out, Sink};
@@ -492,8 +492,8 @@ impl Shell {
     /// `$RANDOM`: 0..=32767 (xorshift, seeded from the kernel's generator, else the clock).
     pub fn random(&mut self) -> u32 {
         if self.rng == 0 {
-            self.rng = vibe_rt::random::u64()
-                .unwrap_or_else(|_| vibe_rt::time::Instant::now().as_nanos())
+            self.rng = maxos_rt::random::u64()
+                .unwrap_or_else(|_| maxos_rt::time::Instant::now().as_nanos())
                 | 1;
         }
         let mut x = self.rng;
@@ -632,15 +632,15 @@ impl Env for Shell {
                 sh::expand::push_i64(&mut self.special, n);
             }
             "LINENO" => sh::expand::push_i64(&mut self.special, self.line as i64),
-            "PWD" => self.special.push_str(&vibe_rt::env::current_dir()),
+            "PWD" => self.special.push_str(&maxos_rt::env::current_dir()),
             "HOME" => self.special.push_str(crate::shell::home()),
             "SHELL" => self.special.push_str("/bin/sh"),
-            "USER" => self.special.push_str("vibe"),
+            "USER" => self.special.push_str("max"),
             "TMPDIR" => {
                 self.special.push_str(crate::shell::TMPDIR);
                 if !self.tmp_made {
                     self.tmp_made = true;
-                    let _ = vibe_rt::fs::create_dir_all(crate::shell::TMPDIR);
+                    let _ = maxos_rt::fs::create_dir_all(crate::shell::TMPDIR);
                 }
             }
             _ => return None,
@@ -667,7 +667,7 @@ impl Env for Shell {
     }
 
     fn pid(&self) -> u64 {
-        vibe_rt::start::pid()
+        maxos_rt::start::pid()
     }
 
     fn last_job(&self) -> Option<u64> {

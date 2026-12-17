@@ -1,14 +1,14 @@
 //! Renders terminal scenes from handwritten byte streams to PNGs in `target/term-demo/`.
 //!
-//! `cargo run -p vibe-term --example demo --release`
+//! `cargo run -p maxos-term --example demo --release`
 
 #[path = "common/png.rs"]
 mod png;
 
 use std::fmt::Write as _;
 
-use vibe_gfx::{BlitMode, Color, GlyphCache, Point, Rect, Surface};
-use vibe_term::{Config, Key, Mods, Scheme, SelectionKind, Terminal};
+use maxos_gfx::{BlitMode, Color, GlyphCache, Point, Rect, Surface};
+use maxos_term::{Config, Key, Mods, Scheme, SelectionKind, Terminal};
 
 const OUT: &str = "target/term-demo";
 
@@ -50,13 +50,13 @@ fn cfg(scheme: Scheme) -> Config {
 // ---- byte streams ------------------------------------------------------------------------------
 
 fn prompt(dir: &str) -> String {
-    format!("\x1b[1;38;2;46;187;170mdf0@vibeos\x1b[0m:\x1b[1;34m{dir}\x1b[0m$ ")
+    format!("\x1b[1;38;2;46;187;170mdf0@maxos\x1b[0m:\x1b[1;34m{dir}\x1b[0m$ ")
 }
 
 fn shell_session() -> String {
     let mut s = String::new();
-    s += "\x1b]0;df0@vibeos: ~/projects/vibeOS\x07";
-    s += &prompt("~/projects/vibeOS");
+    s += "\x1b]0;df0@maxos: ~/projects/MaxOS\x07";
+    s += &prompt("~/projects/MaxOS");
     s += "ls -l --color\r\n";
     s += "total 48\r\n";
     let rows = [
@@ -71,20 +71,20 @@ fn shell_session() -> String {
             "\x1b[1;36mlatest\x1b[0m -> target/release",
         ),
         ("-rwxr-xr-x", " 912", "\x1b[1;32mrun-qemu.sh\x1b[0m"),
-        ("-rw-r--r--", "1.2M", "\x1b[1;31mvibeos-0.1.tar.gz\x1b[0m"),
+        ("-rw-r--r--", "1.2M", "\x1b[1;31mmaxos-0.1.tar.gz\x1b[0m"),
     ];
     for (perm, size, name) in rows {
         let _ = write!(s, "{perm} 1 df0 staff {size:>5} Nov 30 18:19 {name}\r\n");
     }
-    s += &prompt("~/projects/vibeOS");
+    s += &prompt("~/projects/MaxOS");
     s += "git status --short\r\n";
     s += " \x1b[31mM\x1b[0m libs/term/src/render.rs\r\n";
     s += "\x1b[32mA\x1b[0m  libs/term/src/boxdraw.rs\r\n";
     s += "\x1b[31m??\x1b[0m libs/term/examples/\r\n";
-    s += &prompt("~/projects/vibeOS");
+    s += &prompt("~/projects/MaxOS");
     s += "cargo build\r\n";
     s +=
-        "\x1b[1;32m   Compiling\x1b[0m vibe-term v0.1.0 (/Users/df0/projects/vibeOS/libs/term)\r\n";
+        "\x1b[1;32m   Compiling\x1b[0m maxos-term v0.1.0 (/Users/df0/projects/MaxOS/libs/term)\r\n";
     s += "\x1b[1;31merror[E0382]\x1b[0m\x1b[1m: borrow of moved value: `buf`\x1b[0m\r\n";
     s += "\x1b[1;34m  --> \x1b[0msrc/main.rs:14:20\r\n";
     s += "\x1b[1;34m   |\x1b[0m\r\n";
@@ -95,7 +95,7 @@ fn shell_session() -> String {
     s += "\x1b[1;34m14 |\x1b[0m     println!(\"{}\", buf.len());\r\n";
     s += "\x1b[1;34m   |\x1b[0m                    \x1b[1;31m^^^\x1b[0m \x1b[1;31mvalue borrowed here after move\x1b[0m\r\n";
     s += "\r\n\x1b[1;33mwarning\x1b[0m\x1b[1m: unused variable: `x`\x1b[0m (\x1b[2m1 warning emitted\x1b[0m)\r\n";
-    s += &prompt("~/projects/vibeOS");
+    s += &prompt("~/projects/MaxOS");
     s += "echo \"tests: \x1b[32m32 passed\x1b[0m\"";
     s
 }
@@ -295,9 +295,9 @@ fn htop() -> String {
             "S",
             2.1,
             0.4,
-            "/usr/lib/vibeos/compositor --vsync",
+            "/usr/lib/maxos/compositor --vsync",
         ),
-        (232, "df0", "R", 48.6, 2.3, "vibe-term --scheme lagoon-dark"),
+        (232, "df0", "R", 48.6, 2.3, "maxos-term --scheme lagoon-dark"),
         (240, "df0", "S", 1.4, 0.8, "/bin/sh -l"),
         (
             377,
@@ -305,7 +305,7 @@ fn htop() -> String {
             "R",
             91.0,
             12.2,
-            "cargo build --release -p vibe-kernel",
+            "cargo build --release -p maxos-kernel",
         ),
         (
             378,
@@ -313,7 +313,7 @@ fn htop() -> String {
             "S",
             0.3,
             0.2,
-            "rustc --crate-name vibe_gfx --edition=2024",
+            "rustc --crate-name maxos_gfx --edition=2024",
         ),
         (401, "df0", "S", 0.0, 0.1, "less CLAUDE.md"),
         (402, "df0", "S", 0.7, 0.3, "vim libs/term/src/render.rs"),
@@ -391,7 +391,7 @@ fn vim() -> String {
         ("\x1b[35m", "use \x1b[0malloc::vec::Vec;"),
         (
             "\x1b[35m",
-            "use \x1b[0mvibe_gfx::{Canvas, Color, Rect, Region};",
+            "use \x1b[0mmaxos_gfx::{Canvas, Color, Rect, Region};",
         ),
         ("", ""),
         ("\x1b[38;5;244m", "/// What one cell shows."),
@@ -562,7 +562,7 @@ fn main() {
         ][i % 4];
         t.feed(format!("test suite::case_{i:03} ... {lvl}\r\n").as_bytes());
     }
-    t.feed(prompt("~/projects/vibeOS").as_bytes());
+    t.feed(prompt("~/projects/MaxOS").as_bytes());
     t.scroll_lines(120);
     t.set_focus(false, &mut Vec::new());
     shot.save("scrollback", &mut t);
@@ -606,7 +606,7 @@ fn main() {
     for i in 0..120 {
         t.feed(
             format!(
-                "\x1b[1;32m   Compiling\x1b[0m crate-{i:03} v0.{}.{} (/Users/df0/projects/vibeOS/libs/crate-{i:03}) \x1b[2m[{:>3}/{}]\x1b[0m {}\r\n",
+                "\x1b[1;32m   Compiling\x1b[0m crate-{i:03} v0.{}.{} (/Users/df0/projects/MaxOS/libs/crate-{i:03}) \x1b[2m[{:>3}/{}]\x1b[0m {}\r\n",
                 i % 7,
                 i % 13,
                 i,
@@ -617,7 +617,7 @@ fn main() {
         );
     }
     t.feed(b"\x1b[1;32m    Finished\x1b[0m `release` profile [optimized] target(s) in 41.27s\r\n");
-    t.feed(prompt("~/projects/vibeOS").as_bytes());
+    t.feed(prompt("~/projects/MaxOS").as_bytes());
     let mut out = Vec::new();
     t.key(Key::Char('l'), Mods::NONE, &mut out);
     t.feed(&out);
@@ -631,6 +631,6 @@ fn main() {
     let mut big = Surface::new(crop.w * 3, crop.h * 3);
     let dst = big.bounds();
     big.canvas()
-        .blit_scaled(&s.view(), crop, dst, vibe_gfx::Filter::Nearest);
+        .blit_scaled(&s.view(), crop, dst, maxos_gfx::Filter::Nearest);
     write("detail-3x", &big);
 }

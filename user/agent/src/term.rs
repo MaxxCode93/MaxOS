@@ -1,6 +1,6 @@
 //! The terminal side: buffered output, input with a minimal line editor, and Ctrl-C.
 //!
-//! The streams follow `vibe_rt::tty`: startup handle 0 = input, 1 = output, then an optional
+//! The streams follow `maxos_rt::tty`: startup handle 0 = input, 1 = output, then an optional
 //! control channel. With a control channel (the GUI terminal, or a shell that gave this job
 //! its own) the agent declares CATCH_INTERRUPT, so Ctrl-C arrives as a notice and cancels the
 //! current request or tool instead of killing the program. Without one (serial console),
@@ -11,15 +11,15 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vibe_rt::Error;
-use vibe_rt::abi::{WaitItem, obj, signals};
-use vibe_rt::handle::{wait_item, wait_many};
-use vibe_rt::io::Stream;
-use vibe_rt::lineedit::{Editor, Event, NoComplete};
-use vibe_rt::process;
-use vibe_rt::secret::{self, SecretBuf};
-use vibe_rt::time::{Duration, Instant};
-use vibe_rt::tty::{Control, Notice};
+use maxos_rt::Error;
+use maxos_rt::abi::{WaitItem, obj, signals};
+use maxos_rt::handle::{wait_item, wait_many};
+use maxos_rt::io::Stream;
+use maxos_rt::lineedit::{Editor, Event, NoComplete};
+use maxos_rt::process;
+use maxos_rt::secret::{self, SecretBuf};
+use maxos_rt::time::{Duration, Instant};
+use maxos_rt::tty::{Control, Notice};
 
 /// Buffered output (flushed explicitly, before every wait).
 pub struct Out {
@@ -89,8 +89,8 @@ impl Out {
                 let _ = s.write(&self.buf);
             }
             None => {
-                for c in self.buf.chunks(vibe_rt::abi::limits::DEBUG_WRITE_MAX) {
-                    let _ = vibe_rt::sys::debug_write(c);
+                for c in self.buf.chunks(maxos_rt::abi::limits::DEBUG_WRITE_MAX) {
+                    let _ = maxos_rt::sys::debug_write(c);
                 }
             }
         }
@@ -219,7 +219,7 @@ impl In {
                 // Nothing to wait for but time.
                 match deadline {
                     Some(d) => {
-                        vibe_rt::time::sleep_until(d);
+                        maxos_rt::time::sleep_until(d);
                         return Wake::Timeout;
                     }
                     None => return Wake::Hangup,
@@ -326,7 +326,7 @@ impl In {
         }
     }
 
-    /// Reads a line with the shell's line editor (`vibe_rt::lineedit`: editing keys,
+    /// Reads a line with the shell's line editor (`maxos_rt::lineedit`: editing keys,
     /// history; Ctrl-C abandons the line, Ctrl-D on an empty line is the end).
     pub fn read_line(&mut self, out: &mut Out, prompt: &str) -> Line {
         let mut buf = Vec::new();

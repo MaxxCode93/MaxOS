@@ -1,4 +1,4 @@
-# Test data of vibe-tls
+# Test data of maxos-tls
 
 Data only; read by the tests. Nothing here is compiled into a binary.
 

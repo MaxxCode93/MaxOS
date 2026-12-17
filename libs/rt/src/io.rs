@@ -5,7 +5,7 @@
 use alloc::vec::Vec;
 use core::fmt;
 
-use vibe_abi::{obj, signals};
+use maxos_abi::{obj, signals};
 
 use crate::channel::Channel;
 use crate::error::{Error, Result};
@@ -224,7 +224,7 @@ impl Stream {
 
     pub fn write(&mut self, data: &[u8]) -> Result<()> {
         if self.kind == obj::CHANNEL {
-            for chunk in data.chunks(vibe_abi::limits::MSG_BYTES_MAX) {
+            for chunk in data.chunks(maxos_abi::limits::MSG_BYTES_MAX) {
                 loop {
                     match sys::channel_write(self.h.raw(), chunk, &[]) {
                         Err(Error::SHOULD_WAIT) => {

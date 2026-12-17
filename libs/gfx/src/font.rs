@@ -134,7 +134,7 @@ pub struct GlyphBitmap {
 ///
 /// ```
 /// # let bytes = include_bytes!("../../../assets/fonts/Lato-Regular.ttf");
-/// let font = vibe_gfx::Font::from_bytes(bytes).unwrap();
+/// let font = maxos_gfx::Font::from_bytes(bytes).unwrap();
 /// let g = font.glyph_index('A').unwrap();
 /// assert!(font.advance(g) > 0);
 /// let m = font.line_metrics(14.0);

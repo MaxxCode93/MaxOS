@@ -1,11 +1,11 @@
 //! Throughput benchmarks for the hot paths.
 //!
-//! `cargo run -p vibe-gfx --example bench --release`
+//! `cargo run -p maxos-gfx --example bench --release`
 
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use vibe_gfx::*;
+use maxos_gfx::*;
 
 static LATO: &[u8] = include_bytes!("../../../assets/fonts/Lato-Regular.ttf");
 
@@ -45,7 +45,7 @@ fn main() {
     const H: i32 = 1080;
     let full = (W * H) as u64;
     let mut screen = Surface::new(W, H);
-    println!("vibe-gfx bench — {W}x{H} target, single thread\n");
+    println!("maxos-gfx bench — {W}x{H} target, single thread\n");
 
     println!("-- fills --");
     bench("clear (opaque fill) 1920x1080", full, || screen.canvas().clear(black_box(Color::hex(0x334455))));

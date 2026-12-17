@@ -50,7 +50,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use vibe_http::dns::{self, Record};
+use maxos_http::dns::{self, Record};
 
 /// The `/web/article` page.
 pub const WEB_ARTICLE: &str = "<!DOCTYPE html>\n<html lang=en><head><meta charset=utf-8>\n\
@@ -95,7 +95,7 @@ pub const WEB_BOMB_MEMBERS: usize = 64;
 
 /// The gzip bodies (made once: compressing a MiB takes a moment in a dev build).
 fn gzip_bodies() -> &'static (Vec<u8>, Vec<u8>) {
-    use vibe_flate::{Level, gzip};
+    use maxos_flate::{Level, gzip};
     static B: std::sync::OnceLock<(Vec<u8>, Vec<u8>)> = std::sync::OnceLock::new();
     B.get_or_init(|| {
         let article = gzip::compress(WEB_ARTICLE.as_bytes(), Level::DEFAULT);
@@ -557,7 +557,7 @@ mod tests {
 
     #[test]
     fn gzip_routes_are_what_they_say() {
-        use vibe_flate::{Error, gzip};
+        use maxos_flate::{Error, gzip};
         let body = |p: &str| web_route(p).unwrap().2;
         let article = WEB_ARTICLE.as_bytes();
         for p in ["/web/gzip", "/web/x-gzip"] {

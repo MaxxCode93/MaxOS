@@ -11,7 +11,7 @@
 //! connection takes; user-added certificates (pinned unless cA=TRUE) are covered by
 //! `x509_trust.rs`.
 //!
-//! `LIMBO_JSON=/path/to/limbo.json cargo test -p vibe-tls --release --test x509_limbo --
+//! `LIMBO_JSON=/path/to/limbo.json cargo test -p maxos-tls --release --test x509_limbo --
 //! --nocapture` runs the full upstream file instead of the committed subset (its summary is
 //! printed, not asserted against the subset's counts).
 //!
@@ -21,8 +21,8 @@
 
 use std::collections::BTreeMap;
 
-use vibe_tls::roots::{RootStore, build_file};
-use vibe_tls::x509::{CertError, ServerName, verify_server_chain};
+use maxos_tls::roots::{RootStore, build_file};
+use maxos_tls::x509::{CertError, ServerName, verify_server_chain};
 
 // ---- a small JSON reader (std only) --------------------------------------------------------
 
@@ -208,7 +208,7 @@ impl Parser<'_> {
 // ---- helpers ---------------------------------------------------------------------------------
 
 /// The DER of a PEM certificate (one block). Decoded here, without the 64 KiB cap of
-/// `vibe_tls::pem`: servers send DER, and the X.509 parser's own size limit is what is under
+/// `maxos_tls::pem`: servers send DER, and the X.509 parser's own size limit is what is under
 /// test (the `pathological::nc-dos-*` certificates are 78 KB).
 fn der(pem: &str) -> Vec<u8> {
     let b = pem.trim();
@@ -697,11 +697,11 @@ struct Masked {
 /// The peer names of a leaf's own subjectAltName: dNSNames (a wildcard `*.rest` as
 /// `x.rest`) and IPv4 iPAddresses; other forms (IPv6, ...) are not peer names here.
 fn san_names(leaf: &[u8]) -> Vec<String> {
-    let Ok(c) = vibe_tls::x509::cert::Cert::parse(leaf) else {
+    let Ok(c) = maxos_tls::x509::cert::Cert::parse(leaf) else {
         return Vec::new();
     };
     let mut out = Vec::new();
-    let mut r = vibe_tls::der::Reader::new(c.san.unwrap_or(&[]));
+    let mut r = maxos_tls::der::Reader::new(c.san.unwrap_or(&[]));
     while let Ok(t) = r.any() {
         let name = match t.tag {
             0x82 => {

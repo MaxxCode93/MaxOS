@@ -4,10 +4,10 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vibe_app::{Resolution, Settings};
-use vibe_rt::sysinfo;
-use vibe_i18n::tr;
-use vibe_ui::*;
+use maxos_app::{Resolution, Settings};
+use maxos_rt::sysinfo;
+use maxos_i18n::tr;
+use maxos_ui::*;
 
 use crate::clock;
 use crate::{Msg, SECTIONS};
@@ -270,7 +270,7 @@ fn keyboard(b: &mut Builder<'_, Msg>, ids: &mut Ids) -> WidgetId {
         |b| {
             b.card().spacing(10).children(|b| {
                 b.heading(tr("Language"));
-                let names = vibe_i18n::Lang::ALL.map(|l| l.native_name());
+                let names = maxos_i18n::Lang::ALL.map(|l| l.native_name());
                 b.radio(&names, Some(0))
                     .on_select(Msg::Language)
                     .bind(&mut ids.language);
@@ -405,7 +405,7 @@ fn storage(b: &mut Builder<'_, Msg>, ids: &mut Ids) -> WidgetId {
                         b.icon(Icon::Folder, 32).tone(Tone::Accent);
                         b.column().spacing(2).fill().children(|b| {
                             b.heading(tr("Data volume"));
-                            b.caption(tr("Mounted at /data \u{b7} vibe-fs, copy-on-write"));
+                            b.caption(tr("Mounted at /data \u{b7} maxos-fs, copy-on-write"));
                         });
                         b.label(tr("Writable")).dim().bind(&mut ids.disk_state);
                     });
@@ -465,7 +465,7 @@ fn about(b: &mut Builder<'_, Msg>) -> WidgetId {
                         b.icon(Icon::Info, 44).tone(Tone::Accent);
                         b.column().spacing(2).fill().children(|b| {
                             b.title("MaxOS");
-                            b.caption(&vibe_i18n::tr_fmt("Version {0} \u{b7} {1}", &[env!("CARGO_PKG_VERSION"), about_platform()]));
+                            b.caption(&maxos_i18n::tr_fmt("Version {0} \u{b7} {1}", &[env!("CARGO_PKG_VERSION"), about_platform()]));
                         });
                     });
                 b.separator();
@@ -473,9 +473,9 @@ fn about(b: &mut Builder<'_, Msg>) -> WidgetId {
                     (
                         tr("Processor"),
                         if cpus == 1 {
-                            vibe_i18n::tr_fmt("{0} \u{d7} {1} CPU", &[&format!("{}", cpus), about_arch()])
+                            maxos_i18n::tr_fmt("{0} \u{d7} {1} CPU", &[&format!("{}", cpus), about_arch()])
                         } else {
-                            vibe_i18n::tr_fmt("{0} \u{d7} {1} CPUs", &[&format!("{}", cpus), about_arch()])
+                            maxos_i18n::tr_fmt("{0} \u{d7} {1} CPUs", &[&format!("{}", cpus), about_arch()])
                         },
                     ),
                     (tr("Memory"), format!("{} MiB", mem)),

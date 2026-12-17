@@ -3,8 +3,8 @@
 
 use alloc::vec::Vec;
 
-use vibe_gfx::{Point, Rect, Size};
-use vibe_proto::{Event, WindowKind, WindowStates};
+use maxos_gfx::{Point, Rect, Size};
+use maxos_proto::{Event, WindowKind, WindowStates};
 
 use crate::engine::{Engine, Grab};
 use crate::look::{ease_out, lerp_rect, progress, scale_rect};

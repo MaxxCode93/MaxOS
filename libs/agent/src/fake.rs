@@ -25,7 +25,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use vibe_json::{Object, Value};
+use maxos_json::{Object, Value};
 
 use crate::message::ProviderId;
 
@@ -758,7 +758,7 @@ fn s<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
 
 /// Checks a request body the way the real service would (the parts this agent uses).
 pub fn validate(provider: ProviderId, body: &[u8]) -> Result<Request, String> {
-    let v = vibe_json::parse(body).map_err(|e| format!("body is not JSON: {e}"))?;
+    let v = maxos_json::parse(body).map_err(|e| format!("body is not JSON: {e}"))?;
     let model = String::from(s(&v, "model").ok_or("model: missing")?);
     if v.get("stream").and_then(Value::as_bool) != Some(true) {
         return Err(String::from("stream: must be true"));

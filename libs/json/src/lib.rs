@@ -1,4 +1,4 @@
-//! # vibe-json — strict JSON (RFC 8259) for vibeOS
+//! # maxos-json — strict JSON (RFC 8259) for MaxOS
 //!
 //! A pure library (`no_std` + `alloc`, no syscalls): a parser that accepts exactly the RFC 8259
 //! grammar and a compact serializer.
@@ -16,7 +16,7 @@
 //!   wire format needs when a document is replayed unchanged.
 //!
 //! ```
-//! let v = vibe_json::parse(br#"{"a":[1,true,"x\u0041"]}"#).unwrap();
+//! let v = maxos_json::parse(br#"{"a":[1,true,"x\u0041"]}"#).unwrap();
 //! assert_eq!(v.get("a").and_then(|a| a.as_array()).map(|a| a.len()), Some(3));
 //! assert_eq!(v.to_string(), r#"{"a":[1,true,"xA"]}"#);
 //! ```

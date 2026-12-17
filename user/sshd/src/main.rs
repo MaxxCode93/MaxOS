@@ -4,10 +4,10 @@
 //! sshd                  start if /data/etc/sshd.conf says `enabled = yes`
 //! sshd --boot VALUE     init passes the kernel command line's `sshd=VALUE` (on, off, PORT)
 //! sshd --port N         start on port N whatever the file says (tests)
-//! sshd --report         startup handle 0 is init's status channel (`vibe_rt::initctl`)
+//! sshd --report         startup handle 0 is init's status channel (`maxos_rt::initctl`)
 //! ```
 //!
-//! The protocol is the pure library `vibe-ssh` (its docs hold the threat model and what is
+//! The protocol is the pure library `maxos-ssh` (its docs hold the threat model and what is
 //! deliberately absent); this program is the glue: one thread, one wait set over the
 //! listener, the connections and their programs, no polling. It refuses to start without an
 //! entropy source (fail closed: host and session keys need it) or without a writable
@@ -25,7 +25,7 @@
 //! authenticating, 2 sessions per connection; a few connections accepted per loop turn.
 //! When the slots are full, a newcomer pushes out a random connection of the lowest class
 //! present (no identification line yet, else key exchange not finished), and is refused only
-//! if every unauthenticated connection has its keys in place (`vibe_ssh::admit`), so silent
+//! if every unauthenticated connection has its keys in place (`maxos_ssh::admit`), so silent
 //! and banner-only connections cannot lock the owner out, however slow its login; each phase has a deadline from the connection's start (identification 5 s, key
 //! exchange 10 s, login 30 s). `authorized_keys` is read when a connection first offers a
 //! key, not at accept. Lines about connections that never authenticated are rate-limited
@@ -39,7 +39,7 @@
 //!
 //! With `--report` (init passes it), sshd tells init, through a write-only channel, when it
 //! listens, why it refuses to start, and how many logged-in connections are open: fixed
-//! codes and numbers only (`vibe_rt::initctl::Report`), never text. Settings → Remote Login
+//! codes and numbers only (`maxos_rt::initctl::Report`), never text. Settings → Remote Login
 //! shows them.
 
 #![no_std]
@@ -54,21 +54,21 @@ mod log;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 
-use vibe_rt::abi::{limits, signals};
-use vibe_rt::handle::{wait_item, wait_many};
-use vibe_rt::initctl::{Reporter, reason};
-use vibe_rt::net::{Ipv4Addr, SocketAddr, TcpListener};
-use vibe_rt::random::{self, OsRng};
-use vibe_rt::time::Instant;
-use vibe_rt::{Error, fs, println, process};
-use vibe_ssh::admit::{Admit, Slot, admit};
-use vibe_ssh::conf::{self, SshdConf};
-use vibe_ssh::keys::AuthorizedKeys;
-use vibe_ssh::{Config, KeySource, Server};
+use maxos_rt::abi::{limits, signals};
+use maxos_rt::handle::{wait_item, wait_many};
+use maxos_rt::initctl::{Reporter, reason};
+use maxos_rt::net::{Ipv4Addr, SocketAddr, TcpListener};
+use maxos_rt::random::{self, OsRng};
+use maxos_rt::time::Instant;
+use maxos_rt::{Error, fs, println, process};
+use maxos_ssh::admit::{Admit, Slot, admit};
+use maxos_ssh::conf::{self, SshdConf};
+use maxos_ssh::keys::AuthorizedKeys;
+use maxos_ssh::{Config, KeySource, Server};
 
 use conn::Conn;
 
-vibe_rt::entry!(main);
+maxos_rt::entry!(main);
 
 pub const AUTHORIZED_KEYS: &str = "/data/etc/ssh/authorized_keys";
 const MAX_CONNECTIONS: usize = 6;
@@ -77,7 +77,7 @@ const MAX_UNAUTHENTICATED: usize = 3;
 /// established sessions (the rest wait in the kernel's backlog until the next turn).
 const ACCEPTS_PER_TURN: usize = 4;
 /// Largest `authorized_keys` read (the limit Settings' editor uses too).
-const AUTHORIZED_KEYS_MAX: usize = vibe_ssh::authorized::MAX_LEN;
+const AUTHORIZED_KEYS_MAX: usize = maxos_ssh::authorized::MAX_LEN;
 /// Exit codes: a clean refusal (logged) that a restart would not fix — bad settings, and
 /// no entropy, host key or port. init restarts sshd after any other exit but 0.
 pub const EXIT_CONFIG: i32 = 2;
@@ -177,7 +177,7 @@ struct KeyProblems {
     reported: Vec<(alloc::string::String, Instant)>,
 }
 
-const KEY_PROBLEM_INTERVAL: vibe_rt::time::Duration = vibe_rt::time::Duration::from_secs(60);
+const KEY_PROBLEM_INTERVAL: maxos_rt::time::Duration = maxos_rt::time::Duration::from_secs(60);
 /// Refused lines reported per read (the rest summed up in one line).
 const KEY_PROBLEM_LINES: usize = 5;
 

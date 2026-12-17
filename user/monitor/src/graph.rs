@@ -2,11 +2,11 @@
 //! vertical lines move with time (so the graph visibly scrolls), and gaps where sampling
 //! paused (window minimized) instead of a misleading straight line.
 
-use vibe_gfx::{
+use maxos_gfx::{
     Canvas, Color, GlyphCache, GradientStop, LinearGradient, Path, Point, Rasterizer, Rect,
     TextStyle, Transform, draw_text, measure,
 };
-use vibe_ui::Theme;
+use maxos_ui::Theme;
 
 use crate::cpu::History;
 

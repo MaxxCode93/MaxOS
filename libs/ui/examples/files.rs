@@ -1,7 +1,7 @@
 //! File browser demo: a 10 000-row virtualized list with a toolbar, sidebar, context menu
 //! and status bar. Writes `target/ui-demo/files-{light,dark}-NN-*.png`.
 //!
-//! `cargo run -p vibe-ui --example files --release`
+//! `cargo run -p maxos-ui --example files --release`
 
 #[path = "apps/files.rs"]
 mod files;
@@ -9,7 +9,7 @@ mod files;
 mod harness;
 
 use harness::{fonts, out_dir, Harness, Mode};
-use vibe_ui::{Size, Theme};
+use maxos_ui::{Size, Theme};
 
 fn main() {
     let size = Size::new(920, 600);

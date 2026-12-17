@@ -16,12 +16,12 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use files_core::kinds::{self, FOLDER, OTHER};
 use files_core::listing::Entry;
 use files_core::path::{file_name, join};
-use vibe_rt::Result;
-use vibe_rt::channel::Channel;
-use vibe_rt::error::Error;
-use vibe_rt::fs::{self, KIND_DIR, KIND_FILE};
-use vibe_rt::sync::Mutex;
-use vibe_rt::time::Instant;
+use maxos_rt::Result;
+use maxos_rt::channel::Channel;
+use maxos_rt::error::Error;
+use maxos_rt::fs::{self, KIND_DIR, KIND_FILE};
+use maxos_rt::sync::Mutex;
+use maxos_rt::time::Instant;
 
 /// The worker side of the wake-up channel.
 #[derive(Clone)]
@@ -115,7 +115,7 @@ pub fn spawn<S: Send + 'static>(
     });
     let j = job.clone();
     let w = waker.clone();
-    vibe_rt::thread::Builder::new()
+    maxos_rt::thread::Builder::new()
         .stack_size(128 * 1024)
         .spawn(move || {
             let n = Notifier::new(w.clone(), period_ms);

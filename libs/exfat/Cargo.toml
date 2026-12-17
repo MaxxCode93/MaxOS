@@ -1,5 +1,5 @@
 [package]
-name = "vibe-exfat"
+name = "maxos-exfat"
 version.workspace = true
 edition.workspace = true
 

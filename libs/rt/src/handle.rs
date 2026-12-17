@@ -2,7 +2,7 @@
 
 use core::mem::{MaybeUninit, size_of};
 
-use vibe_abi::{HandleInfo, WaitItem, info};
+use maxos_abi::{HandleInfo, WaitItem, info};
 
 use crate::error::{Error, Result};
 use crate::sys;
@@ -32,7 +32,7 @@ impl Handle {
         h
     }
 
-    /// A new handle to the same object with `rights` (`vibe_abi::rights::SAME` keeps them).
+    /// A new handle to the same object with `rights` (`maxos_abi::rights::SAME` keeps them).
     pub fn duplicate(&self, rights: u32) -> Result<Handle> {
         sys::handle_duplicate(self.0, rights).map(Handle)
     }
@@ -86,7 +86,7 @@ pub fn object_info<T: Copy>(h: u32, topic: u32) -> Result<T> {
 /// Blocks until at least one item is satisfied; returns how many are. `observed` is filled in
 /// for every item (also on `TIMED_OUT`).
 pub fn wait_many(items: &mut [WaitItem], deadline: Option<Instant>) -> Result<usize> {
-    let d = deadline.map_or(vibe_abi::DEADLINE_INFINITE, |d| d.as_nanos());
+    let d = deadline.map_or(maxos_abi::DEADLINE_INFINITE, |d| d.as_nanos());
     sys::object_wait_many(items.as_mut_ptr(), items.len(), d).map(|n| n as usize)
 }
 

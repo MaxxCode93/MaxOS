@@ -2,8 +2,8 @@
 //! still reaches the serial line, whole and in order (`cargo xtask test` checks the lines:
 //! `xtask/src/consolecheck.rs`).
 
-use vibe_rt::abi::limits;
-use vibe_rt::sys;
+use maxos_rt::abi::limits;
+use maxos_rt::sys;
 
 use crate::{Test, check};
 

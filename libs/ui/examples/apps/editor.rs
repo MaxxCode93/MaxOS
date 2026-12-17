@@ -4,7 +4,7 @@
 
 #![allow(dead_code)]
 
-use vibe_ui::*;
+use maxos_ui::*;
 
 #[derive(Clone, Debug)]
 pub enum Msg {
@@ -36,7 +36,7 @@ pub struct Editor {
 }
 
 pub fn sample() -> String {
-    let mut s = String::from("fn main() {\n    let greeting = \"Hello, vibeOS\";\n    println!(\"{greeting}\");\n}\n\n");
+    let mut s = String::from("fn main() {\n    let greeting = \"Hello, MaxOS\";\n    println!(\"{greeting}\");\n}\n\n");
     for i in 0..40 {
         s.push_str(&format!("line {i:02}: the quick brown fox jumps over the lazy dog, again and again\n"));
     }

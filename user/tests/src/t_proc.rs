@@ -3,13 +3,13 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use vibe_rt::abi::{
+use maxos_rt::abi::{
     EXIT_FAULT, EXIT_KILLED, SpawnArgs, err as E, limits, rights, signals, sys as nr,
 };
-use vibe_rt::channel::Channel;
-use vibe_rt::process::{Command, Process};
-use vibe_rt::time::{Duration, Instant};
-use vibe_rt::{AsHandle, Error, sys, sysinfo};
+use maxos_rt::channel::Channel;
+use maxos_rt::process::{Command, Process};
+use maxos_rt::time::{Duration, Instant};
+use maxos_rt::{AsHandle, Error, sys, sysinfo};
 
 use crate::{Test, check, check_eq, child, err, raw};
 
@@ -66,7 +66,7 @@ fn spawn_exit() {
         let p = child("exit", &[&s], Vec::new(), None);
         check_eq!(p.wait().unwrap(), code);
         let i = p.info().unwrap();
-        check_eq!(i.state, vibe_rt::abi::state::EXITED);
+        check_eq!(i.state, maxos_rt::abi::state::EXITED);
         check_eq!(i.exit_code, code);
         check_eq!(i.threads, 0);
         check_eq!(i.handles, 0);
@@ -153,7 +153,7 @@ fn spawn_args(path: &str, args: &[u8], handles: &[u32]) -> SpawnArgs {
         handle_count: handles.len() as u64,
         name: 0,
         name_len: 0,
-        cpu: vibe_rt::abi::CPU_ANY,
+        cpu: maxos_rt::abi::CPU_ANY,
         flags: 0,
     }
 }
@@ -208,7 +208,7 @@ fn spawn_hostile() {
     // An invalid CPU falls back to the kernel's choice.
     let h = sys::process_spawn(&a).unwrap();
     // SAFETY: fresh handle.
-    let p = Process::from_handle(unsafe { vibe_rt::Handle::from_raw(h) });
+    let p = Process::from_handle(unsafe { maxos_rt::Handle::from_raw(h) });
     check_eq!(p.wait().unwrap(), 3);
     // Non-UTF-8 path and args are fine for args, rejected for paths.
     let bad = [0xffu8, 0xfe];
@@ -221,7 +221,7 @@ fn spawn_hostile() {
 fn kill_blocked() {
     for _ in 0..5 {
         let p = child("block", &[], Vec::new(), None);
-        vibe_rt::time::sleep(Duration::from_millis(1));
+        maxos_rt::time::sleep(Duration::from_millis(1));
         p.kill().unwrap();
         check_eq!(p.wait().unwrap(), EXIT_KILLED);
     }
@@ -233,7 +233,7 @@ fn kill_spinning() {
     let ps: Vec<Process> = (0..n)
         .map(|c| child("spin", &[], Vec::new(), Some(c)))
         .collect();
-    vibe_rt::time::sleep(Duration::from_millis(20));
+    maxos_rt::time::sleep(Duration::from_millis(20));
     for p in &ps {
         p.kill().unwrap();
     }
@@ -249,7 +249,7 @@ fn kill_multithreaded() {
     let mut hs = Vec::new();
     r.recv(&mut buf, &mut hs, None).unwrap();
     check_eq!(p.info().unwrap().threads, 13);
-    vibe_rt::time::sleep(Duration::from_millis(5));
+    maxos_rt::time::sleep(Duration::from_millis(5));
     p.kill().unwrap();
     check_eq!(p.wait().unwrap(), EXIT_KILLED);
     check_eq!(p.info().unwrap().threads, 0);
@@ -323,7 +323,7 @@ fn fork_bomb() {
     check!(
         e == Error::LIMIT.0 || e == Error::NO_MEMORY.0,
         "fork bomb stopped by {} after {}",
-        vibe_rt::abi::err::name(e),
+        maxos_rt::abi::err::name(e),
         n
     );
     check!(n > 10 && n < limits::PROCESSES_MAX as u64);
@@ -339,7 +339,7 @@ fn fork_bomb() {
             t.elapsed() < Duration::from_secs(30),
             "fork bomb children did not exit"
         );
-        vibe_rt::time::sleep(Duration::from_millis(5));
+        maxos_rt::time::sleep(Duration::from_millis(5));
     }
     // Capacity is back.
     let q = child("exit", &["1"], Vec::new(), None);
@@ -374,7 +374,7 @@ fn churn_round(n: usize) {
 fn settle() -> u64 {
     // Exited threads are reaped by the scheduler on their CPU at the next switch; give every
     // CPU a moment.
-    vibe_rt::time::sleep(Duration::from_millis(20));
+    maxos_rt::time::sleep(Duration::from_millis(20));
     crate::free_ram_exact()
 }
 

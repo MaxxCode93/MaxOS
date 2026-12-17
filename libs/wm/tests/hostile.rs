@@ -6,8 +6,8 @@
 mod raw;
 
 use raw::Raw;
-use vibe_proto::{Damage, ErrorCode, Event, Request, WindowFlags, WindowKind};
-use vibe_wm::*;
+use maxos_proto::{Damage, ErrorCode, Event, Request, WindowFlags, WindowKind};
+use maxos_wm::*;
 
 fn errors(evs: &[Event]) -> Vec<ErrorCode> {
     evs.iter().filter_map(|e| if let Event::Error { code, .. } = e { Some(*code) } else { None }).collect()
@@ -21,8 +21,8 @@ fn handshake_violations() {
     assert_eq!(errors(&r.take(c)), [ErrorCode::Handshake]);
     // The handle of a refused attach is given back.
     assert!(r.actions.contains(&HostAction::ReleaseBuffer { client: c, buffer: 77 }));
-    r.req(c, Request::Hello { version: vibe_proto::VERSION, app_name: "x".into(), icon: 9999 });
-    r.req(c, Request::Hello { version: vibe_proto::VERSION, app_name: "x".into(), icon: 0 });
+    r.req(c, Request::Hello { version: maxos_proto::VERSION, app_name: "x".into(), icon: 9999 });
+    r.req(c, Request::Hello { version: maxos_proto::VERSION, app_name: "x".into(), icon: 0 });
     assert_eq!(errors(&r.take(c)), [ErrorCode::Handshake]);
     let d = r.eng.client_connected().unwrap();
     r.req(d, Request::Hello { version: 999, app_name: "old".into(), icon: 0 });
@@ -61,11 +61,11 @@ fn damage_outside_the_buffer_is_clipped() {
     r.wait(300);
     let mut d = Damage::new();
     for rect in [
-        vibe_proto::Rect::new(i32::MIN, i32::MIN, i32::MAX, i32::MAX),
-        vibe_proto::Rect::new(190, 90, 1000, 1000),
-        vibe_proto::Rect::new(-5, -5, 0, -3),
-        vibe_proto::Rect::new(i32::MAX, 0, i32::MAX, 5),
-        vibe_proto::Rect::new(10, 10, 5, 5),
+        maxos_proto::Rect::new(i32::MIN, i32::MIN, i32::MAX, i32::MAX),
+        maxos_proto::Rect::new(190, 90, 1000, 1000),
+        maxos_proto::Rect::new(-5, -5, 0, -3),
+        maxos_proto::Rect::new(i32::MAX, 0, i32::MAX, 5),
+        maxos_proto::Rect::new(10, 10, 5, 5),
     ] {
         d.push(rect);
     }
@@ -87,7 +87,7 @@ fn unknown_windows_duplicates_and_limits() {
         Request::DestroyWindow { window: 9 },
         Request::Commit { window: 9, damage: Damage::new() },
         Request::SetTitle { window: 9, title: "x".into() },
-        Request::SetCursor { window: 9, shape: vibe_proto::CursorShape::Busy },
+        Request::SetCursor { window: 9, shape: maxos_proto::CursorShape::Busy },
         Request::Minimize { window: 9 },
         Request::SetMaximized { window: 9, on: true },
         Request::SetFullscreen { window: 9, on: true },
@@ -251,7 +251,7 @@ fn fuzz_requests_and_input() {
             4..=6 => {
                 let mut d = Damage::new();
                 for _ in 0..rnd() % 40 {
-                    d.push(vibe_proto::Rect::new(rnd() as i32 % 400, rnd() as i32 % 400, (rnd() % 500) as i32, (rnd() % 500) as i32));
+                    d.push(maxos_proto::Rect::new(rnd() as i32 % 400, rnd() as i32 % 400, (rnd() % 500) as i32, (rnd() % 500) as i32));
                 }
                 Request::Commit { window: win, damage: d }
             }
@@ -261,8 +261,8 @@ fn fuzz_requests_and_input() {
             10 => Request::SetMaximized { window: win, on: rnd() % 2 == 0 },
             11 => Request::SetFullscreen { window: win, on: rnd() % 2 == 0 },
             12 => Request::StartMove { window: win },
-            13 => Request::StartResize { window: win, edges: vibe_proto::Edges((rnd() % 16) as u8) },
-            14 => Request::SetCursor { window: win, shape: vibe_proto::CursorShape::Move },
+            13 => Request::StartResize { window: win, edges: maxos_proto::Edges((rnd() % 16) as u8) },
+            14 => Request::SetCursor { window: win, shape: maxos_proto::CursorShape::Move },
             _ => Request::SetClipboard { text: "c".repeat((rnd() % 50) as usize) },
         };
         r.eng.client_request(r.now, c, req, &r.mem);
@@ -273,7 +273,7 @@ fn fuzz_requests_and_input() {
         // Input.
         match rnd() % 6 {
             0 => r.eng.pointer_motion(r.now, rnd() as i32 % 800 - 80, rnd() as i32 % 600 - 60),
-            1 => r.eng.pointer_button(r.now, vibe_proto::Button::Left, rnd() % 2 == 0),
+            1 => r.eng.pointer_button(r.now, maxos_proto::Button::Left, rnd() % 2 == 0),
             2 => r.eng.key(r.now, (rnd() % 140) as u16, rnd() % 2 == 0),
             3 => r.eng.pointer_scroll(r.now, 0, rnd() as i32 % 100),
             _ => {}

@@ -6,20 +6,20 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 
-use vibe_agent::config::RelayStatus;
-use vibe_agent::{Agent, Step, Transport};
-use vibe_http::http::{self, Options, Request};
-use vibe_http::url::{Scheme, Url};
-use vibe_rt::abi::signals;
-use vibe_rt::handle::wait_item;
-use vibe_rt::net::{self, HttpConnector, SocketAddr, TcpStream};
-use vibe_rt::time::{Duration, Instant};
-use vibe_rt::{AsHandle, Error, sys};
+use maxos_agent::config::RelayStatus;
+use maxos_agent::{Agent, Step, Transport};
+use maxos_http::http::{self, Options, Request};
+use maxos_http::url::{Scheme, Url};
+use maxos_rt::abi::signals;
+use maxos_rt::handle::wait_item;
+use maxos_rt::net::{self, HttpConnector, SocketAddr, TcpStream};
+use maxos_rt::time::{Duration, Instant};
+use maxos_rt::{AsHandle, Error, sys};
 
 use crate::term::{In, Wake};
 use crate::ui::Ui;
 
-const USER_AGENT: &str = "vibeos-agent/0.1";
+const USER_AGENT: &str = "maxos-agent/0.1";
 /// No byte from the server for this long: the transfer is considered dead.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(600);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);

@@ -1,4 +1,4 @@
-//! The erasure layers of making record keys, counted through vibe-crypto's `testing` probes:
+//! The erasure layers of making record keys, counted through maxos-crypto's `testing` probes:
 //! `Sealer::new`/`Opener::new` scrub the dead stack of the key derivation (HKDF/HMAC frames
 //! hold the traffic key) on top of AES-GCM keying's own scrub, and every seal and open scrubs
 //! its record work. The residue check (`src/tests/residue.rs`) cannot tell these layers apart:
@@ -9,9 +9,9 @@
 
 use std::sync::atomic::Ordering::Relaxed;
 
-use vibe_crypto::testing::STACK_SCRUBS;
-use vibe_tls::CipherSuite;
-use vibe_tls::testing::{make_record_keys, seal_and_open_record};
+use maxos_crypto::testing::STACK_SCRUBS;
+use maxos_tls::CipherSuite;
+use maxos_tls::testing::{make_record_keys, seal_and_open_record};
 
 #[test]
 fn record_key_scrubs() {

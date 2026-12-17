@@ -2,7 +2,7 @@
 //! must equal a full repaint of the same state, pixel for pixel. Driven by a long random
 //! "monkey" session (pointer, keyboard, window operations, client commits, connects and
 //! kills, theme/layout/motion switches, screen mode changes) and by a scripted session with
-//! real vibe-ui apps.
+//! real maxos-ui apps.
 
 #![allow(dead_code)]
 
@@ -16,9 +16,9 @@ mod settings;
 mod sim;
 
 use sim::*;
-use vibe_proto::Button;
-use vibe_wm::keymap::evdev::*;
-use vibe_wm::{Config, Icon, Size, Status};
+use maxos_proto::Button;
+use maxos_wm::keymap::evdev::*;
+use maxos_wm::{Config, Icon, Size, Status};
 
 struct Rng(u32);
 
@@ -153,11 +153,11 @@ fn monkey(seed: u32, steps: usize, cfg: Config) -> usize {
                 }
                 3 => {
                     let tz = rng.range(-720, 840);
-                    s.eng.change_setting(vibe_proto::Setting::TzMinutes(tz));
+                    s.eng.change_setting(maxos_proto::Setting::TzMinutes(tz));
                 }
                 4 => {
                     let h = !s.eng.clock_24h();
-                    s.eng.change_setting(vibe_proto::Setting::Clock24h(h));
+                    s.eng.change_setting(maxos_proto::Setting::Clock24h(h));
                 }
                 _ => s.eng.set_status(Status { cpu: rng.below(101) as u8, mem_used: rng.below(1024) as u64, mem_total: 1024 }),
             },
@@ -205,7 +205,7 @@ fn monkey_reduced_motion_azerty() {
     let n = monkey(
         0x5EED_1234,
         450,
-        Config { screen: Size::new(800, 600), reduce_motion: true, layout: vibe_wm::Layout::Fr, ..Config::default() },
+        Config { screen: Size::new(800, 600), reduce_motion: true, layout: maxos_wm::Layout::Fr, ..Config::default() },
     );
     assert!(n > 100, "only {n} frames checked");
 }

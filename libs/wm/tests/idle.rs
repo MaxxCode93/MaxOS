@@ -9,8 +9,8 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use raw::Raw;
-use vibe_proto::{Damage, Request};
-use vibe_wm::*;
+use maxos_proto::{Damage, Request};
+use maxos_wm::*;
 
 struct Counting;
 
@@ -75,7 +75,7 @@ fn idle_is_free() {
         assert!(r.eng.next_event().is_none() && r.eng.next_action().is_none());
     }
     // Rendering with nothing to do touches no pixel.
-    let mut c = vibe_gfx::Canvas::new(&mut px, 2, 2, 2).unwrap();
+    let mut c = maxos_gfx::Canvas::new(&mut px, 2, 2, 2).unwrap();
     let d = r.eng.render(t, &mut c);
     assert!(d.is_empty());
     assert_eq!(px, [0; 4]);
@@ -95,7 +95,7 @@ fn steady_state_interaction_does_not_allocate() {
     let w = r.info(b, 1);
     // Warm up: pointer over the content, a small commit, a frame.
     let mut damage = Damage::new();
-    damage.push(vibe_proto::Rect::new(10, 10, 200, 20));
+    damage.push(maxos_proto::Rect::new(10, 10, 200, 20));
     let warm = |r: &mut Raw, k: i32| {
         r.now += 16;
         r.eng.pointer_motion(r.now, w.content.x + 50 + k % 7, w.content.y + 40);

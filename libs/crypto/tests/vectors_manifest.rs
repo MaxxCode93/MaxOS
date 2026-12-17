@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use vibe_crypto::hash::{Hash, Sha256};
+use maxos_crypto::hash::{Hash, Sha256};
 
 const DIRS: [&str; 4] = ["wycheproof", "speccheck", "nist", "rfc"];
 

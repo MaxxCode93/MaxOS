@@ -8,7 +8,7 @@
 //!                          (`curl -s URL | web -`); --base URL resolves its relative links
 //! ```
 //!
-//! Options: `-r`/`--raw` (the body as it is; written to a channel — a terminal, or a pipe: vibeOS
+//! Options: `-r`/`--raw` (the body as it is; written to a channel — a terminal, or a pipe: MaxOS
 //! cannot tell them apart — control characters are shown as `^X` unless `--no-escape`; a file gets
 //! the bytes unchanged), `--links` (only the links numbered in the window), `--all` (the whole
 //! page; by default the main content — `main`/`article` — when the page has one), `--max N` and
@@ -41,7 +41,7 @@ extern crate alloc;
 mod cli;
 
 #[cfg(target_os = "none")]
-vibe_rt::entry!(cli::main);
+maxos_rt::entry!(cli::main);
 
 /// Host builds (`cargo test -p web`) only exercise the library.
 #[cfg(not(target_os = "none"))]

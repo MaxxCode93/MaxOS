@@ -5,11 +5,11 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use vibe_tls::der;
-use vibe_tls::pem;
-use vibe_tls::roots::{self, RootStore, RootsError, UserCert};
-use vibe_tls::x509::cert::Cert;
-use vibe_tls::x509::{CertError, ServerName, TrustAnchors, alg, name};
+use maxos_tls::der;
+use maxos_tls::pem;
+use maxos_tls::roots::{self, RootStore, RootsError, UserCert};
+use maxos_tls::x509::cert::Cert;
+use maxos_tls::x509::{CertError, ServerName, TrustAnchors, alg, name};
 
 struct Rng(u64);
 
@@ -341,7 +341,7 @@ fn corrupted_store_files() {
         );
     }
     // A certificate longer than any certificate may be, inside the file.
-    let mut big = b"VIBEROOT".to_vec();
+    let mut big = b"MAXOSRT0".to_vec();
     big.extend_from_slice(&1u32.to_le_bytes());
     big.extend_from_slice(&1u32.to_le_bytes());
     for v in [36u32, 4, 32, 20_000] {

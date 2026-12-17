@@ -85,7 +85,7 @@ impl Phase<'_> {
     }
 
     fn read_conf(&self) -> Result<String, String> {
-        let mut fs = vibe_fs::host::open_image(&self.disk, true)?;
+        let mut fs = maxos_fs::host::open_image(&self.disk, true)?;
         let d = fs
             .read_file("/etc/desktop.conf")
             .map_err(|e| format!("host read: {e}"))?;
@@ -260,7 +260,7 @@ pub fn run(rest: &[String], quiet: bool, out: &Path) -> Result<(Report, usize), 
 
     // 4. A corrupted file: defaults and one warning.
     {
-        let mut fs = vibe_fs::host::open_image(&p.disk, false)?;
+        let mut fs = maxos_fs::host::open_image(&p.disk, false)?;
         let mut junk = b"theme = purple\n\x00\xff\xfe garbage\nkeyboard = klingon\n".to_vec();
         junk.extend((0..300u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8));
         fs.write_file("/etc/desktop.conf", &junk)

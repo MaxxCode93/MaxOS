@@ -1,9 +1,9 @@
-//! # vibe-app — writing a vibeOS GUI app
+//! # maxos-app — writing a MaxOS GUI app
 //!
 //! The glue between a program and the desktop: it connects to the compositor, creates the
-//! window and its shared pixel buffer, translates the compositor protocol ([`vibe_proto`])
-//! to toolkit events ([`vibe_ui`]) and back, and runs a single-threaded event loop that
-//! sleeps until something happens. An app is a `vibe_ui::App` plus one call to [`run`].
+//! window and its shared pixel buffer, translates the compositor protocol ([`maxos_proto`])
+//! to toolkit events ([`maxos_ui`]) and back, and runs a single-threaded event loop that
+//! sleeps until something happens. An app is a `maxos_ui::App` plus one call to [`run`].
 //!
 //! ## Recipe
 //!
@@ -20,9 +20,9 @@
 //!    bench = false
 //!
 //!    [dependencies]
-//!    vibe-rt = { workspace = true }
-//!    vibe-ui = { workspace = true }
-//!    vibe-app = { workspace = true }
+//!    maxos-rt = { workspace = true }
+//!    maxos-ui = { workspace = true }
+//!    maxos-app = { workspace = true }
 //!    ```
 //! 2. `user/hello/src/main.rs` — a complete app (a counter with a clock that ticks every
 //!    second through an extra event source):
@@ -31,10 +31,10 @@
 //!    #![no_main]
 //!    extern crate alloc;
 //!    use alloc::format;
-//!    use vibe_app::{Context, WindowOptions};
-//!    use vibe_ui::*;
+//!    use maxos_app::{Context, WindowOptions};
+//!    use maxos_ui::*;
 //!
-//!    vibe_rt::entry!(main);
+//!    maxos_rt::entry!(main);
 //!
 //!    #[derive(Clone)]
 //!    enum Msg { Add, Second, Quit }
@@ -46,7 +46,7 @@
 //!            let mut h = Hello { count: 0, label: WidgetId::NONE, clock: WidgetId::NONE, cx: cx.clone() };
 //!            ui.build(|b| {
 //!                b.column().fill().padding(20).spacing(12).children(|b| {
-//!                    b.title("Hello, vibeOS");
+//!                    b.title("Hello, MaxOS");
 //!                    b.label("Clicked 0 times").bind(&mut h.label);
 //!                    b.caption("up 0 s").bind(&mut h.clock);
 //!                    b.row().spacing(8).children(|b| {
@@ -70,7 +70,7 @@
 //!                    ui.set_text(self.label, &format!("Clicked {} times", self.count));
 //!                }
 //!                Msg::Second => {
-//!                    let s = vibe_rt::time::Instant::now().as_nanos() / 1_000_000_000;
+//!                    let s = maxos_rt::time::Instant::now().as_nanos() / 1_000_000_000;
 //!                    ui.set_text(self.clock, &format!("up {s} s"));
 //!                }
 //!                Msg::Quit => self.cx.quit(0),
@@ -79,7 +79,7 @@
 //!    }
 //!
 //!    fn main() -> i32 {
-//!        vibe_app::run(WindowOptions::new("Hello", 360, 180).app("Hello", Icon::Star), Hello::new)
+//!        maxos_app::run(WindowOptions::new("Hello", 360, 180).app("Hello", Icon::Star), Hello::new)
 //!    }
 //!    ```
 //! 3. Add one line to `assets/etc/apps.conf` (`Hello, star, /bin/hello`) so the launcher
@@ -87,7 +87,7 @@
 //!
 //! Every crate under `user/` is built and installed as `/bin/<name>`; files under `assets/`
 //! are packed into the system image at the same path. Icon names for `apps.conf` are
-//! [`vibe_ui::Icon::name`] (`folder`, `file`, `file-text`, `image`, `terminal`, `settings`,
+//! [`maxos_ui::Icon::name`] (`folder`, `file`, `file-text`, `image`, `terminal`, `settings`,
 //! `search`, `info`, `warning`, `cpu`, `memory`, `clock`, `power`, `wifi`, `network`, `volume`, `grid`,
 //! `edit`, `copy`, `star`, `sun`, `moon`, `download`, `upload`, `lock`, `user`, `eye`,
 //! `calculator`, `note`, `home`, `trash`, `refresh`, `play`, ...).
@@ -147,7 +147,7 @@
 //!
 //! [`run`] learns the desktop's UI scale before it creates the window and follows changes
 //! live. Window sizes in [`WindowOptions`] (initial, min, max) are **logical units**, like
-//! every size given to the `vibe_ui` builder (`width`, `padding`, `spacing`, icon sizes,
+//! every size given to the `maxos_ui` builder (`width`, `padding`, `spacing`, icon sizes,
 //! columns): the toolkit and `run` multiply them by the scale, so an app written for 100 %
 //! needs no change. What stays physical: the window and canvas sizes the app is told
 //! (`ui.size()`, `CanvasEvent::Resized`), pointer positions and anything the app measures
@@ -205,17 +205,17 @@ mod run;
 pub use conn::{Connection, Window, WindowOptions};
 pub use context::{Context, MAX_WATCHES, SourceId};
 pub use run::{EXIT_DISCONNECTED, run};
-pub use vibe_proto::{Event, Request, Resolution, Setting, Settings, WindowKind, WindowStates};
+pub use maxos_proto::{Event, Request, Resolution, Setting, Settings, WindowKind, WindowStates};
 
-use vibe_rt::sync::Once;
-use vibe_rt::{Error, Result};
-use vibe_ui::{Font, Fonts, Theme};
+use maxos_rt::sync::Once;
+use maxos_rt::{Error, Result};
+use maxos_ui::{Font, Fonts, Theme};
 
 /// Maps and parses a font file once for the life of the process (zero-copy from the system
 /// image). For extra fonts beyond [`fonts`] (e.g. `/fonts/SourceCodePro-Bold.ttf`).
 pub fn load_font(path: &str) -> Result<&'static Font<'static>> {
-    let bytes = vibe_rt::fs::map_static(path)?;
-    vibe_ui::leak_font(bytes).ok_or(Error::DECODE)
+    let bytes = maxos_rt::fs::map_static(path)?;
+    maxos_ui::leak_font(bytes).ok_or(Error::DECODE)
 }
 
 static FONTS: Once<Option<Fonts>> = Once::new();

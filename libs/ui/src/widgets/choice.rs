@@ -3,7 +3,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vibe_gfx::{Color, Rect, Size};
+use maxos_gfx::{Color, Rect, Size};
 
 use super::{hover_mix, Action, PopupRequest, State, WCx, WEvent};
 use crate::anim::Anim;
@@ -63,7 +63,7 @@ impl Radio {
         }
     }
 
-    fn item_at(&self, t: &Theme, r: Rect, pos: vibe_gfx::Point) -> Option<usize> {
+    fn item_at(&self, t: &Theme, r: Rect, pos: maxos_gfx::Point) -> Option<usize> {
         (0..self.items.len()).find(|&k| self.item_rect(t, r, k).contains(pos))
     }
 
@@ -216,7 +216,7 @@ impl Segmented {
         if self.tabs { Rect::new(r.x + a, r.y, b - a, r.h) } else { Rect::new(r.x + a, r.y + i, b - a, r.h - 2 * i) }
     }
 
-    fn item_at(&self, r: Rect, pos: vibe_gfx::Point) -> Option<usize> {
+    fn item_at(&self, r: Rect, pos: maxos_gfx::Point) -> Option<usize> {
         (0..self.items.len()).find(|&k| self.item_rect(r, k).contains(pos))
     }
 

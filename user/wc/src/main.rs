@@ -10,12 +10,12 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
-use vibe_rt::cli::{Io, Out};
-use vibe_rt::fs::File;
-use vibe_rt::io::Read;
-use vibe_rt::process;
+use maxos_rt::cli::{Io, Out};
+use maxos_rt::fs::File;
+use maxos_rt::io::Read;
+use maxos_rt::process;
 
-vibe_rt::entry!(main);
+maxos_rt::entry!(main);
 
 #[derive(Clone, Copy, Default)]
 struct Counts {
@@ -100,7 +100,7 @@ fn main() -> i32 {
     status
 }
 
-fn count(r: &mut dyn Read) -> vibe_rt::Result<Counts> {
+fn count(r: &mut dyn Read) -> maxos_rt::Result<Counts> {
     let mut k = Counts::default();
     let mut buf = vec![0u8; 64 * 1024];
     let mut in_word = false;

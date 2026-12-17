@@ -48,9 +48,9 @@ pub fn grouped(n: u64) -> String {
 /// `Empty`, `1 item`, `12 items` (the size column of a folder: its entry count).
 pub fn items(n: u64) -> String {
     match n {
-        0 => String::from(vibe_i18n::tr("Empty")),
-        1 => String::from(vibe_i18n::tr("1 item")),
-        n => vibe_i18n::tr_fmt("{0} items", &[format!("{n}").as_str()]),
+        0 => String::from(maxos_i18n::tr("Empty")),
+        1 => String::from(maxos_i18n::tr("1 item")),
+        n => maxos_i18n::tr_fmt("{0} items", &[format!("{n}").as_str()]),
     }
 }
 
@@ -65,7 +65,7 @@ pub fn count(n: u64, one: &str, many: &str) -> String {
 
 /// The name of month `m` (1..=12) in the current language.
 fn month_name(m: u32) -> &'static str {
-    use vibe_i18n::tr;
+    use maxos_i18n::tr;
     match m {
         1 => tr("January"),
         2 => tr("February"),
@@ -92,7 +92,7 @@ fn month_abbr(m: u32) -> &'static str {
 
 /// The name of weekday `d` (0 = Monday) in the current language.
 fn day_name(d: usize) -> &'static str {
-    use vibe_i18n::tr;
+    use maxos_i18n::tr;
     match d {
         0 => tr("Monday"),
         1 => tr("Tuesday"),
@@ -203,10 +203,10 @@ impl Clock {
         }
         let (day, sec) = self.local(ns);
         if day == self.today {
-            return vibe_i18n::tr_fmt("Today, {0}", &[self.time(sec, false).as_str()]);
+            return maxos_i18n::tr_fmt("Today, {0}", &[self.time(sec, false).as_str()]);
         }
         if day == self.today - 1 {
-            return vibe_i18n::tr_fmt("Yesterday, {0}", &[self.time(sec, false).as_str()]);
+            return maxos_i18n::tr_fmt("Yesterday, {0}", &[self.time(sec, false).as_str()]);
         }
         let (y, mo, d) = civil(day);
         let (ty, _, _) = civil(self.today);
@@ -220,12 +220,12 @@ impl Clock {
     /// The properties dialog: `Monday 30 November 2026, 14:03:22`, or `Unknown`.
     pub fn long(&self, ns: u64) -> String {
         if ns == 0 {
-            return String::from(vibe_i18n::tr("Unknown"));
+            return String::from(maxos_i18n::tr("Unknown"));
         }
         let (day, sec) = self.local(ns);
         let (y, mo, d) = civil(day);
         let wd = (day + 3).rem_euclid(7) as usize; // 1970-01-01 was a Thursday
-        vibe_i18n::tr_fmt("{0} {1} {2} {3}, {4}",
+        maxos_i18n::tr_fmt("{0} {1} {2} {3}, {4}",
             &[
                 day_name(wd),
                 format!("{d}").as_str(),

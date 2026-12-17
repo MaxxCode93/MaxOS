@@ -1,9 +1,9 @@
 [package]
-name = "vibe-agent"
+name = "maxos-agent"
 version.workspace = true
 edition.workspace = true
 
 [dependencies]
-vibe-json = { workspace = true }
-vibe-http = { workspace = true }
-vibe-crypto = { workspace = true }
+maxos-json = { workspace = true }
+maxos-http = { workspace = true }
+maxos-crypto = { workspace = true }

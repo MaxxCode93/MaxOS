@@ -36,8 +36,8 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use vibe_crypto::rand::CryptoRng;
-use vibe_crypto::x25519;
+use maxos_crypto::rand::CryptoRng;
+use maxos_crypto::x25519;
 
 pub use channel::{LOCAL_MAX_PACKET, LOCAL_WINDOW, MAX_COMMAND, Pty, Signal, WinSize};
 
@@ -130,7 +130,7 @@ impl From<AuthorizedKeys> for KeySource {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Event<'a> {
     /// The client proved possession of an authorized key. `user` is the name it gave
-    /// (untrusted text, for the log; vibeOS has one user).
+    /// (untrusted text, for the log; MaxOS has one user).
     Authenticated {
         user: &'a str,
         key: [u8; 32],

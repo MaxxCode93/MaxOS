@@ -1,10 +1,10 @@
-//! Kernel VFS adapter for `vibe-exfat` (exFAT).
+//! Kernel VFS adapter for `maxos-exfat` (exFAT).
 
 use alloc::format;
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
-use vibe_abi::{Stat, StatFs, fs as vfs};
-use vibe_exfat::{BlockDevice as ExFatBlock, DirEntry as ExFatEntry, Error as ExFatError, ExFat};
+use maxos_abi::{Stat, StatFs, fs as vfs};
+use maxos_exfat::{BlockDevice as ExFatBlock, DirEntry as ExFatEntry, Error as ExFatError, ExFat};
 
 use super::fairlock::FairMutex;
 use super::{DirEntry, FileSystem, Node, put_name};

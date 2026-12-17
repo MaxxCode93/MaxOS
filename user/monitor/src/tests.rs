@@ -272,16 +272,16 @@ fn threads_of_one_process() {
 #[test]
 fn graph_paints_line_fill_and_gaps() {
     use crate::graph::{Painter, Style};
-    use vibe_gfx::{GlyphCache, Rect, Surface};
-    let f = |b: &'static [u8]| vibe_ui::leak_font(b).unwrap();
-    let fonts = vibe_ui::Fonts {
+    use maxos_gfx::{GlyphCache, Rect, Surface};
+    let f = |b: &'static [u8]| maxos_ui::leak_font(b).unwrap();
+    let fonts = maxos_ui::Fonts {
         ui: f(include_bytes!("../../../assets/fonts/Lato-Regular.ttf")),
         light: f(include_bytes!("../../../assets/fonts/Lato-Light.ttf")),
         mono: f(include_bytes!(
             "../../../assets/fonts/SourceCodePro-Regular.ttf"
         )),
     };
-    for theme in [vibe_ui::Theme::light(fonts), vibe_ui::Theme::dark(fonts)] {
+    for theme in [maxos_ui::Theme::light(fonts), maxos_ui::Theme::dark(fonts)] {
         let mut h = History::new();
         // 0..60 s at 50 %, a pause, then 90..120 s at 100 %.
         for s in 0..=60 {
@@ -402,16 +402,16 @@ fn network_rates_and_scale() {
 #[test]
 fn network_graph_two_series() {
     use crate::graph::{Painter, Style, network_colors};
-    use vibe_gfx::{GlyphCache, Rect, Surface};
-    let f = |b: &'static [u8]| vibe_ui::leak_font(b).unwrap();
-    let fonts = vibe_ui::Fonts {
+    use maxos_gfx::{GlyphCache, Rect, Surface};
+    let f = |b: &'static [u8]| maxos_ui::leak_font(b).unwrap();
+    let fonts = maxos_ui::Fonts {
         ui: f(include_bytes!("../../../assets/fonts/Lato-Regular.ttf")),
         light: f(include_bytes!("../../../assets/fonts/Lato-Light.ttf")),
         mono: f(include_bytes!(
             "../../../assets/fonts/SourceCodePro-Regular.ttf"
         )),
     };
-    let theme = vibe_ui::Theme::light(fonts);
+    let theme = maxos_ui::Theme::light(fonts);
     let (rx_c, tx_c) = network_colors(false);
     let (mut rx, mut tx) = (History::new(), History::new());
     for s in 0..=120u64 {
@@ -461,7 +461,7 @@ fn network_graph_two_series() {
     // 600 KiB/s of 1 MiB/s is ~59 % up: the rx line crosses x=120 near y=41; tx near y=90.
     let first = (20..100).find(|&y| col(y) != bg).unwrap();
     assert!((38..=44).contains(&first), "rx line at {first}");
-    let near = |c: u32, want: vibe_gfx::Color| {
+    let near = |c: u32, want: maxos_gfx::Color| {
         let d = |s: u32| ((c >> s) & 0xff) as i32 - ((want.0 >> s) & 0xff) as i32;
         d(16).abs() + d(8).abs() + d(0).abs() < 60
     };

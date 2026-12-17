@@ -1,4 +1,4 @@
-//! The system image filesystem (read-only), format in `vibe_abi::image`.
+//! The system image filesystem (read-only), format in `maxos_abi::image`.
 //!
 //! The image stays where QEMU loaded it (its pages are reserved from the frame allocator).
 //! File data is page-aligned inside the image, so [`Node::vmo`] hands out a physical VMO over
@@ -8,8 +8,8 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use vibe_abi::image::{ALIGN, ENTRY_SIZE, Entry, HEADER_SIZE, Header, MAGIC, VERSION};
-use vibe_abi::{DirEntry, fs as vfs, limits};
+use maxos_abi::image::{ALIGN, ENTRY_SIZE, Entry, HEADER_SIZE, Header, MAGIC, VERSION};
+use maxos_abi::{DirEntry, fs as vfs, limits};
 
 use super::{FileSystem, Node, dirent};
 use crate::arch::mmu::{MapFlags, PAGE_SIZE};
@@ -213,9 +213,9 @@ impl FileSystem for InitrdFs {
         true
     }
 
-    fn statfs(&self) -> KResult<vibe_abi::StatFs> {
+    fn statfs(&self) -> KResult<maxos_abi::StatFs> {
         let blocks = self.img.bytes.len().div_ceil(PAGE_SIZE) as u64;
-        let mut s = vibe_abi::StatFs {
+        let mut s = maxos_abi::StatFs {
             block_size: PAGE_SIZE as u32,
             flags: vfs::FLAG_READ_ONLY,
             total_blocks: blocks,

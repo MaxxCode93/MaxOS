@@ -13,7 +13,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use vibe_gfx::{draw_text, draw_text_at, measure, Color, Font, Point, Rect, Size, TextStyle};
+use maxos_gfx::{draw_text, draw_text_at, measure, Color, Font, Point, Rect, Size, TextStyle};
 
 use super::scroll::BAR_W;
 use super::textfield::blink_on;

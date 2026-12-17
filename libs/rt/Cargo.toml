@@ -1,5 +1,5 @@
 [package]
-name = "vibe-rt"
+name = "maxos-rt"
 version.workspace = true
 edition.workspace = true
 
@@ -7,7 +7,7 @@ edition.workspace = true
 bench = false
 
 [dependencies]
-vibe-abi = { workspace = true }
-vibe-http = { workspace = true }
-vibe-crypto = { workspace = true }
-vibe-tls = { workspace = true }
+maxos-abi = { workspace = true }
+maxos-http = { workspace = true }
+maxos-crypto = { workspace = true }
+maxos-tls = { workspace = true }

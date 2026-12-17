@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use vibe_abi::{ReadResult, limits, signals};
+use maxos_abi::{ReadResult, limits, signals};
 
 use crate::error::{Error, Result};
 use crate::handle::{AsHandle, Handle};

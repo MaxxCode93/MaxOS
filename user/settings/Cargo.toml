@@ -9,11 +9,11 @@ test = false
 bench = false
 
 [dependencies]
-vibe-rt = { workspace = true }
-vibe-gfx = { workspace = true }
-vibe-ui = { workspace = true }
-vibe-app = { workspace = true }
-vibe-proto = { workspace = true }
-vibe-ssh = { workspace = true }
-vibe-crypto = { workspace = true }
-vibe-i18n = { workspace = true }
+maxos-rt = { workspace = true }
+maxos-gfx = { workspace = true }
+maxos-ui = { workspace = true }
+maxos-app = { workspace = true }
+maxos-proto = { workspace = true }
+maxos-ssh = { workspace = true }
+maxos-crypto = { workspace = true }
+maxos-i18n = { workspace = true }

@@ -1,7 +1,7 @@
 //! Settings window demo: renders a scripted session in the light and dark themes to
 //! `target/ui-demo/settings-{light,dark}-NN-*.png`.
 //!
-//! `cargo run -p vibe-ui --example settings --release`
+//! `cargo run -p maxos-ui --example settings --release`
 
 #[path = "common/harness.rs"]
 mod harness;
@@ -9,7 +9,7 @@ mod harness;
 mod settings;
 
 use harness::{fonts, out_dir, Harness, Mode};
-use vibe_ui::{Size, Theme};
+use maxos_ui::{Size, Theme};
 
 fn main() {
     let size = Size::new(760, 600);

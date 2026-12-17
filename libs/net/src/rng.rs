@@ -6,7 +6,7 @@
 //!   leaves the machine is computed from it except those hash outputs, which a PRF keeps
 //!   unrelated to the key and to each other;
 //! * a 32-byte **stream seed** for a ChaCha20 fast-key-erasure generator
-//!   (`vibe_crypto::rand::Csprng`) that supplies every random value sent in the clear: DHCP
+//!   (`maxos_crypto::rand::Csprng`) that supplies every random value sent in the clear: DHCP
 //!   transaction ids, ephemeral UDP and ping ports and identifiers, retransmission jitter.
 //!   Its outputs reveal nothing about the key or about its own future (or past) outputs.
 //!
@@ -14,8 +14,8 @@
 //! DHCP transaction ids: two observed ids recovered the stream and the key. The regression
 //! test `tests/isn_key.rs` replays that attack.)
 
-use vibe_crypto::rand::Csprng;
-use vibe_crypto::zeroize::Zeroize;
+use maxos_crypto::rand::Csprng;
+use maxos_crypto::zeroize::Zeroize;
 
 /// The caller's randomness for one stack.
 pub struct Seed {

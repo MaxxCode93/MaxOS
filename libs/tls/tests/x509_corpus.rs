@@ -3,16 +3,16 @@
 //! (a plain list and a [`RootStore`] file), plus deterministic chain mutations.
 //!
 //! ```sh
-//! cargo test -p vibe-tls --test x509_corpus
-//! cargo test -p vibe-tls --release --test x509_corpus -- --ignored   # regenerate live
+//! cargo test -p maxos-tls --test x509_corpus
+//! cargo test -p maxos-tls --release --test x509_corpus -- --ignored   # regenerate live
 //! ```
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use vibe_tls::roots::{self, RootStore};
-use vibe_tls::x509::{CertError, ServerName, TrustAnchors, verify_server_chain};
+use maxos_tls::roots::{self, RootStore};
+use maxos_tls::x509::{CertError, ServerName, TrustAnchors, verify_server_chain};
 
 struct Case {
     name: String,
@@ -62,7 +62,7 @@ struct List(Vec<Vec<u8>>);
 impl TrustAnchors for List {
     fn find(&self, subject: &[u8], f: &mut dyn FnMut(&[u8]) -> bool) {
         for der in &self.0 {
-            if let Ok(c) = vibe_tls::x509::cert::Cert::parse(der)
+            if let Ok(c) = maxos_tls::x509::cert::Cert::parse(der)
                 && c.subject == subject
                 && f(der)
             {
@@ -308,8 +308,8 @@ fn anchor_mutations() {
         if r.is_ok() {
             // Only bytes outside the anchor's key and subject may change (an anchor is its
             // name and key): it must still parse with the same subject and SPKI.
-            let o = vibe_tls::x509::cert::Cert::parse(&orig).unwrap();
-            let m = vibe_tls::x509::cert::Cert::parse(&a).unwrap();
+            let o = maxos_tls::x509::cert::Cert::parse(&orig).unwrap();
+            let m = maxos_tls::x509::cert::Cert::parse(&a).unwrap();
             assert_eq!((o.subject, o.spki), (m.subject, m.spki));
         }
     }
@@ -355,7 +355,7 @@ fn sloppy_anchor_store() {
 /// The CertificateVerify check on the corpus leaves: scheme/key pairing.
 #[test]
 fn tls13_scheme_pairing() {
-    use vibe_tls::x509::scheme::*;
+    use maxos_tls::x509::scheme::*;
     let c = load(&data_dir());
     let key_of = |case: &str| {
         let k = c.cases.iter().find(|k| k.name == case).unwrap();
@@ -466,14 +466,14 @@ fn server_set_live() {
     let mut store = RootStore::new();
     let added = store.add_pem(&std::fs::read(d.join("ca.pem")).unwrap());
     assert_eq!(added.len(), 1);
-    assert_eq!(added[0].outcome, Ok(vibe_tls::roots::UserCert::Ca));
+    assert_eq!(added[0].outcome, Ok(maxos_tls::roots::UserCert::Ca));
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs();
     let check = |kind: &str, host: &str| {
         let chain =
-            vibe_tls::pem::certificates(&std::fs::read(d.join(format!("{kind}.pem"))).unwrap());
+            maxos_tls::pem::certificates(&std::fs::read(d.join(format!("{kind}.pem"))).unwrap());
         let refs: Vec<&[u8]> = chain.iter().map(|v| v.as_slice()).collect();
         verdict(verify_server_chain(
             &refs,

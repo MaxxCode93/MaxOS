@@ -1,10 +1,10 @@
 [package]
-name = "vibe-wm"
+name = "maxos-wm"
 version.workspace = true
 edition.workspace = true
 
 [dependencies]
-vibe-gfx = { workspace = true }
-vibe-ui = { workspace = true }
-vibe-proto = { workspace = true }
-vibe-i18n = { workspace = true }
+maxos-gfx = { workspace = true }
+maxos-ui = { workspace = true }
+maxos-proto = { workspace = true }
+maxos-i18n = { workspace = true }

@@ -16,9 +16,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-use vibe_crypto::rand::CryptoRng;
-use vibe_crypto::x25519;
-use vibe_crypto::zeroize::Zeroize;
+use maxos_crypto::rand::CryptoRng;
+use maxos_crypto::x25519;
+use maxos_crypto::zeroize::Zeroize;
 
 use crate::client::{Client, ClientEvent};
 use crate::error::{Error, Result};
@@ -277,7 +277,7 @@ impl Session {
             1 => {
                 l.c.service_request(b"ssh-userauth")?;
                 l.pump()?;
-                l.c.userauth_request("vibe", &self.user, true)?;
+                l.c.userauth_request("max", &self.user, true)?;
                 l.pump()?;
                 if !l.s.is_authenticated() {
                     return Err(Error::proto("not authenticated"));

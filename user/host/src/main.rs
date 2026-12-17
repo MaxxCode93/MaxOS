@@ -11,11 +11,11 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
-use vibe_rt::cli::Io;
-use vibe_rt::net::{self, Ipv4Addr, Resolver, SocketAddr};
-use vibe_rt::{Error, process};
+use maxos_rt::cli::Io;
+use maxos_rt::net::{self, Ipv4Addr, Resolver, SocketAddr};
+use maxos_rt::{Error, process};
 
-vibe_rt::entry!(main);
+maxos_rt::entry!(main);
 
 fn main() -> i32 {
     let mut io = Io::take();

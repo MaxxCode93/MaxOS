@@ -59,7 +59,7 @@ fn find_window(lines: &[String], title_prefix: &str) -> Option<(R, bool)> {
 /// A fresh scratch data disk (`/data`) for the phase.
 pub fn prepare_disk(out: &Path) -> Result<String, String> {
     let p = out.join("terminal-disk.img");
-    let mut fs = vibe_fs::host::create_image(&p, 32 << 20)?;
+    let mut fs = maxos_fs::host::create_image(&p, 32 << 20)?;
     fs.sync().map_err(|e| e.to_string())?;
     Ok(p.display().to_string())
 }

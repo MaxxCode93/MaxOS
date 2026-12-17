@@ -13,10 +13,10 @@
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
-use vibe_rt::channel::Channel;
-use vibe_rt::vmo::{self, Mapping, Vmo};
-use vibe_rt::{Error, Handle};
-use vibe_wm::{ClientId, ClientMemory};
+use maxos_rt::channel::Channel;
+use maxos_rt::vmo::{self, Mapping, Vmo};
+use maxos_rt::{Error, Handle};
+use maxos_wm::{ClientId, ClientMemory};
 
 /// Messages read from one client per loop iteration.
 pub const READ_BUDGET: u32 = 32;
@@ -45,7 +45,7 @@ impl Buffer {
         let need = (stride as usize)
             .checked_mul(h as usize)
             .and_then(|p| p.checked_mul(4))
-            .filter(|&b| w >= 1 && h >= 1 && stride >= w && b <= vibe_rt::abi::limits::VMO_MAX);
+            .filter(|&b| w >= 1 && h >= 1 && stride >= w && b <= maxos_rt::abi::limits::VMO_MAX);
         // `info` fails with WRONG_TYPE for anything but a VMO.
         let size = vmo.info().map_or(0, |i| i.size as usize);
         let map = need
@@ -110,7 +110,7 @@ impl Client {
             }
         }
         if self.outbox.len() >= OUTBOX_MAX {
-            vibe_rt::println!(
+            maxos_rt::println!(
                 "compositor: client {} (pid {}) is not reading its events, disconnecting",
                 self.id.0,
                 self.pid

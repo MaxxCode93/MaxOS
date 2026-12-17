@@ -5,11 +5,11 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use vibe_rt::abi::{ReadResult, signals};
-use vibe_rt::channel::Channel;
-use vibe_rt::process::Process;
-use vibe_rt::time::{Duration, Instant};
-use vibe_rt::{AsHandle, println, sys, thread};
+use maxos_rt::abi::{ReadResult, signals};
+use maxos_rt::channel::Channel;
+use maxos_rt::process::Process;
+use maxos_rt::time::{Duration, Instant};
+use maxos_rt::{AsHandle, println, sys, thread};
 
 use crate::{Test, check, check_eq, child};
 
@@ -69,7 +69,7 @@ fn rtt(my_cpu: u32, peer_cpu: u32, n: u64) -> u64 {
                 loop {
                     match sys::channel_read(h, &mut buf, &mut [], &mut rr) {
                         Ok(_) => break,
-                        Err(vibe_rt::Error::SHOULD_WAIT) => {
+                        Err(maxos_rt::Error::SHOULD_WAIT) => {
                             a.as_handle().wait(signals::READABLE, None).unwrap();
                         }
                         Err(e) => panic!("pingpong read: {:?}", e),
@@ -176,7 +176,7 @@ fn context_switch() {
 }
 
 fn memory() {
-    vibe_rt::time::sleep(Duration::from_millis(5));
+    maxos_rt::time::sleep(Duration::from_millis(5));
     let before = crate::free_ram();
     let n = 16u64;
     let mut ps: Vec<(Process, Channel)> = Vec::new();
@@ -203,7 +203,7 @@ fn memory() {
         drop(r);
         check_eq!(p.wait().unwrap(), 0);
     }
-    vibe_rt::time::sleep(Duration::from_millis(5));
+    maxos_rt::time::sleep(Duration::from_millis(5));
     let before = crate::free_ram();
     let stop = Arc::new(AtomicU32::new(0));
     let m = 32u64;
@@ -218,7 +218,7 @@ fn memory() {
             .unwrap()
         })
         .collect();
-    vibe_rt::time::sleep(Duration::from_millis(5));
+    maxos_rt::time::sleep(Duration::from_millis(5));
     let during = crate::free_ram();
     println!(
         "bench memory_per_thread: {} KiB (kernel stack + user stack pages touched)",

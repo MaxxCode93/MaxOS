@@ -2,7 +2,7 @@
 """Independent oracle for ECDSA (P-256, P-384) and RSA (PKCS#1 v1.5, PSS) verification.
 
 Keys and signatures come from the host's OpenSSL command-line tool (Homebrew OpenSSL 3/4 by
-default; set OPENSSL=/path/to/openssl to use another), never from vibe-crypto. For every
+default; set OPENSSL=/path/to/openssl to use another), never from maxos-crypto. For every
 signature the expected verdict is OpenSSL's own, judged by libcrypto through `ctypes`
 (`EVP_DigestVerify`, `EVP_PKEY_verify`: the whole signature buffer is passed), except where this
 library's documented policy is stricter (PSS salt length = hash length, MGF1 hash = message

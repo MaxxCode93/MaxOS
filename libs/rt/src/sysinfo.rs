@@ -4,7 +4,7 @@
 use alloc::vec::Vec;
 use core::mem::{MaybeUninit, size_of};
 
-use vibe_abi::{ProcInfo, SysInfo, ThreadInfo, info};
+use maxos_abi::{ProcInfo, SysInfo, ThreadInfo, info};
 
 use crate::error::Result;
 use crate::handle::{AsHandle, Handle};
@@ -96,7 +96,7 @@ pub fn poweroff(resource: &Handle, reboot: bool) -> Result<()> {
     sys::sys_poweroff(resource.raw(), reboot as u32).map(|_| ())
 }
 
-/// A one-shot timer object: wait for `vibe_abi::signals::SIGNALED`.
+/// A one-shot timer object: wait for `maxos_abi::signals::SIGNALED`.
 #[derive(Debug)]
 pub struct Timer(Handle);
 
@@ -108,7 +108,7 @@ impl Timer {
 
     /// Arms the timer (clears `SIGNALED`); `None` disarms.
     pub fn set(&self, deadline: Option<Instant>) -> Result<()> {
-        let d = deadline.map_or(vibe_abi::DEADLINE_INFINITE, |d| d.as_nanos());
+        let d = deadline.map_or(maxos_abi::DEADLINE_INFINITE, |d| d.as_nanos());
         sys::timer_set(self.0.raw(), d).map(|_| ())
     }
 }

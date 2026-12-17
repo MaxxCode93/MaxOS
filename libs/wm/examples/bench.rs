@@ -1,7 +1,7 @@
 //! Compositor benchmarks: full-screen composite of a busy desktop at 1280×800 and 1920×1080,
 //! a small client commit end to end (copy + composite), a window-drag frame, an idle tick.
 //!
-//! `cargo run -p vibe-wm --example bench --release`
+//! `cargo run -p maxos-wm --example bench --release`
 
 #[path = "../../ui/examples/common/harness.rs"]
 mod harness;
@@ -17,9 +17,9 @@ mod sim;
 use std::time::Instant;
 
 use sim::*;
-use vibe_gfx::{Region, Surface};
-use vibe_proto::{Button, Damage, Request};
-use vibe_wm::{ClientMemory, Config, Icon, Size};
+use maxos_gfx::{Region, Surface};
+use maxos_proto::{Button, Damage, Request};
+use maxos_wm::{ClientMemory, Config, Icon, Size};
 
 fn time<F: FnMut()>(n: u32, mut f: F) -> f64 {
     f(); // warm-up
@@ -45,7 +45,7 @@ fn desktop(w: i32, h: i32) -> Sim {
 struct Buf(Vec<u32>);
 
 impl ClientMemory for Buf {
-    fn read(&self, _: vibe_wm::ClientId, _: u32, offset: usize, dst: &mut [u32]) -> bool {
+    fn read(&self, _: maxos_wm::ClientId, _: u32, offset: usize, dst: &mut [u32]) -> bool {
         match self.0.get(offset..offset + dst.len()) {
             Some(s) => {
                 dst.copy_from_slice(s);
@@ -59,7 +59,7 @@ impl ClientMemory for Buf {
 fn main() {
     for (w, h) in [(1280, 800), (1920, 1080)] {
         let t = Instant::now();
-        let e = vibe_wm::Engine::new(Config { screen: Size::new(w, h), ..Config::default() }, fonts());
+        let e = maxos_wm::Engine::new(Config { screen: Size::new(w, h), ..Config::default() }, fonts());
         println!("{w}x{h}  Engine::new (wallpaper + cursors)       {:8.0} µs", t.elapsed().as_secs_f64() * 1e6);
         drop(e);
         let mut s = desktop(w, h);
@@ -74,17 +74,17 @@ fn main() {
         println!("{w}x{h}  full composite (5 windows, panel)      {full:8.0} µs");
 
         // A small commit end to end: copy 200×20 from client memory + composite + FrameDone.
-        let c = vibe_wm::ClientId(999);
-        let mut e2 = vibe_wm::Engine::new(Config { screen: Size::new(w, h), ..Config::default() }, fonts());
+        let c = maxos_wm::ClientId(999);
+        let mut e2 = maxos_wm::Engine::new(Config { screen: Size::new(w, h), ..Config::default() }, fonts());
         let id = e2.client_connected().unwrap();
         let _ = c;
         let mem = Buf(vec![0xFF33_6699; 800 * 600]);
-        e2.client_request(0, id, Request::Hello { version: vibe_proto::VERSION, app_name: "b".into(), icon: 0 }, &mem);
+        e2.client_request(0, id, Request::Hello { version: maxos_proto::VERSION, app_name: "b".into(), icon: 0 }, &mem);
         e2.client_request(0, id, Request::CreateWindow {
             window: 1,
-            kind: vibe_proto::WindowKind::Normal,
+            kind: maxos_proto::WindowKind::Normal,
             parent: 0,
-            flags: vibe_proto::WindowFlags::RESIZABLE,
+            flags: maxos_proto::WindowFlags::RESIZABLE,
             title: "bench".into(),
             width: 800,
             height: 600,
@@ -99,7 +99,7 @@ fn main() {
         let mut now = 10_000u64;
         e2.render(now, &mut fb2.canvas());
         let mut d = Damage::new();
-        d.push(vibe_proto::Rect::new(40, 300, 200, 20));
+        d.push(maxos_proto::Rect::new(40, 300, 200, 20));
         let small = time(2000, || {
             now += 16;
             e2.client_request(now, id, Request::Commit { window: 1, damage: d }, &mem);

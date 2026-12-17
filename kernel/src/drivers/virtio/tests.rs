@@ -482,7 +482,7 @@ ktest!(
         // A private display object: the global one paces presents made through it.
         let o = crate::object::display::Display::new(d);
         let v = o
-            .framebuffer_vmo(vibe_abi::display::CACHE_DEFAULT)
+            .framebuffer_vmo(maxos_abi::display::CACHE_DEFAULT)
             .expect("vmo");
         assert_eq!(v.size(), fb.page_count() * 4096);
         for i in 0..fb.page_count() {

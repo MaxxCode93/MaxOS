@@ -49,7 +49,7 @@ pub(crate) enum Class {
     Delete,
 }
 
-/// A mounted vibe-fs volume.
+/// A mounted maxos-fs volume.
 ///
 /// All methods take `&mut self`: the filesystem is not internally synchronized. Share it
 /// between threads behind one lock (the kernel's `Mutex<Fs<..>>`); see the crate docs for
@@ -188,8 +188,8 @@ pub fn format<D: BlockDevice>(dev: &D, opts: &FormatOptions) -> Result<()> {
 pub enum Probe {
     /// Both superblock slots are all zeros: never formatted (safe to [`format`]).
     Blank,
-    /// A vibe-fs superblock signature is present (mount it; if that fails, it is damaged).
-    VibeFs,
+    /// A maxos-fs superblock signature is present (mount it; if that fails, it is damaged).
+    MaxFs,
     /// Something else is on the device (do not format it without asking).
     Other,
 }
@@ -204,7 +204,7 @@ pub fn probe<D: BlockDevice>(dev: &D) -> Result<Probe> {
     let mut b = vec![0u8; 2 * BS];
     disk.read(0, &mut b)?;
     if b[..8] == SB_MAGIC || b[BS..BS + 8] == SB_MAGIC {
-        Ok(Probe::VibeFs)
+        Ok(Probe::MaxFs)
     } else if b.iter().all(|&x| x == 0) {
         Ok(Probe::Blank)
     } else {

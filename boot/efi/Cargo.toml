@@ -1,5 +1,5 @@
 [package]
-name = "vibe-efi"
+name = "maxos-efi"
 version.workspace = true
 edition.workspace = true
 
@@ -10,10 +10,10 @@ edition.workspace = true
 path = "src/lib.rs"
 
 [[bin]]
-name = "vibe-efi"
+name = "maxos-efi"
 path = "src/main.rs"
 test = false
 bench = false
 
 [dependencies]
-vibe-fdt = { workspace = true }
+maxos-fdt = { workspace = true }

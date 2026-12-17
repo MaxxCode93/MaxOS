@@ -1,4 +1,4 @@
-//! # vibe-html — web pages as readable text
+//! # maxos-html — web pages as readable text
 //!
 //! A pure library (`no_std` + `alloc`, no syscalls, no globals): bytes of a document in, in
 //! pieces, plain text out — for a terminal and for a model, costing few tokens. No

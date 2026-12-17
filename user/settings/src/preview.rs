@@ -1,8 +1,8 @@
 //! The miniature desktops of the Appearance page: wallpaper, two windows and the panel,
 //! drawn with the palette of the theme they preview.
 
-use vibe_gfx::{Canvas, Color, GradientStop, LinearGradient, Rect};
-use vibe_ui::{Palette, Scale};
+use maxos_gfx::{Canvas, Color, GradientStop, LinearGradient, Rect};
+use maxos_ui::{Palette, Scale};
 
 /// How a tile is shown.
 #[derive(Clone, Copy, Default)]

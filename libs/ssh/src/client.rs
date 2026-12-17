@@ -11,8 +11,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use alloc::boxed::Box;
-use vibe_crypto::rand::CryptoRng;
-use vibe_crypto::x25519;
+use maxos_crypto::rand::CryptoRng;
+use maxos_crypto::x25519;
 
 use crate::error::{Error, Result};
 use crate::kex::{self, Transcript};
@@ -21,7 +21,7 @@ use crate::msg::*;
 use crate::transport::{MAX_PACKET, Receiver, Sender};
 use crate::wire::{Reader, put_bool, put_string, put_u32};
 
-pub const CLIENT_VERSION: &[u8] = b"SSH-2.0-vibeOS_testclient";
+pub const CLIENT_VERSION: &[u8] = b"SSH-2.0-MaxOS_testclient";
 
 /// What the server said (owned: tests only).
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -7,7 +7,7 @@
 
 use alloc::vec::Vec;
 
-use vibe_gfx::{GlyphCache, Point, Rect, Region, ShadowCache, Size};
+use maxos_gfx::{GlyphCache, Point, Rect, Region, ShadowCache, Size};
 
 use crate::event::{CursorShape, Event, Key, Modifiers, MouseButton, Request};
 use crate::icons::IconCache;

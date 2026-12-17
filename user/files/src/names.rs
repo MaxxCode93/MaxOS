@@ -4,7 +4,7 @@ use alloc::format;
 use alloc::string::String;
 use core::cmp::Ordering;
 
-use vibe_i18n::{tr, tr_fmt};
+use maxos_i18n::{tr, tr_fmt};
 
 /// Longest name the filesystem accepts, in bytes.
 pub const NAME_MAX: usize = 255;

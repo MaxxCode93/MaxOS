@@ -4,7 +4,7 @@
 //! a summary) instead of being killed.
 //!
 //! ```ignore
-//! let mut io = vibe_rt::cli::Io::take();
+//! let mut io = maxos_rt::cli::Io::take();
 //! let _ = writeln!(io.out, "hello");
 //! let _ = writeln!(io.err(), "grep: {}: not found", name);
 //! ```
@@ -21,7 +21,7 @@
 use alloc::vec::Vec;
 use core::fmt;
 
-use vibe_abi::obj;
+use maxos_abi::obj;
 
 use crate::error::Result;
 use crate::handle::{AsHandle, Handle};
@@ -67,7 +67,7 @@ impl Out {
                 let _ = s.write(&self.buf);
             }
             None => {
-                for c in self.buf.chunks(vibe_abi::limits::DEBUG_WRITE_MAX) {
+                for c in self.buf.chunks(maxos_abi::limits::DEBUG_WRITE_MAX) {
                     let _ = crate::sys::debug_write(c);
                 }
             }

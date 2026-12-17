@@ -15,7 +15,7 @@
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-use vibe_abi::obj;
+use maxos_abi::obj;
 
 use super::{Error, KResult, KernelObject, new_koid};
 use crate::arch::mmu::MapFlags;
@@ -49,7 +49,7 @@ struct PageTree {
 }
 
 const FANOUT: usize = PAGE_SIZE / 8;
-const _: () = assert!(FANOUT * FANOUT * PAGE_SIZE >= vibe_abi::limits::VMO_MAX);
+const _: () = assert!(FANOUT * FANOUT * PAGE_SIZE >= maxos_abi::limits::VMO_MAX);
 
 fn slot(table: PhysAddr, i: usize) -> *mut u64 {
     // SAFETY-free address computation; dereferenced by callers that own `table`.
@@ -184,7 +184,7 @@ fn commit_frame() -> KResult<PhysAddr> {
 impl Vmo {
     /// Anonymous, lazily committed VMO of `size` bytes (rounded up to pages).
     pub fn new_anon(size: usize) -> KResult<Arc<Self>> {
-        if size == 0 || size > vibe_abi::limits::VMO_MAX {
+        if size == 0 || size > maxos_abi::limits::VMO_MAX {
             return Err(Error::INVALID);
         }
         LIVE.fetch_add(1, Ordering::Relaxed);

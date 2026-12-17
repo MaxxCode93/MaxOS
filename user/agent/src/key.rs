@@ -9,9 +9,9 @@
 use alloc::format;
 use alloc::string::String;
 
-use vibe_agent::ProviderId;
-use vibe_agent::keystore::{self, Origin};
-use vibe_rt::secret::{self, SecretBuf, SecretKeeper};
+use maxos_agent::ProviderId;
+use maxos_agent::keystore::{self, Origin};
+use maxos_rt::secret::{self, SecretBuf, SecretKeeper};
 
 use crate::term::{In, Out, Reply};
 
@@ -35,7 +35,7 @@ pub fn status(k: &SecretKeeper) -> String {
                     format!("{name}: the stored record is damaged ({e}); store the key again")
                 }
             },
-            Err(vibe_rt::Error::NOT_FOUND) => format!("{name}: no key stored"),
+            Err(maxos_rt::Error::NOT_FOUND) => format!("{name}: no key stored"),
             Err(e) => format!("{name}: {}", secret::error_text(e)),
         };
         s.push_str(&line);
@@ -128,7 +128,7 @@ pub fn run(
             }
             match k.remove(name) {
                 Ok(()) => Ok(format!("removed the stored {name} key\n")),
-                Err(vibe_rt::Error::NOT_FOUND) => Ok(format!("no {name} key was stored\n")),
+                Err(maxos_rt::Error::NOT_FOUND) => Ok(format!("no {name} key was stored\n")),
                 Err(e) => Err(format!("cannot remove the key: {}", secret::error_text(e))),
             }
         }

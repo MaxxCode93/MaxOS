@@ -1165,7 +1165,7 @@ impl Handler for Screen {
             }
             (0, [], b'c') if p.raw(0) == 0 => self.reply(b"\x1b[?62;22c"),
             (b'>', [], b'c') if p.raw(0) == 0 => self.reply(b"\x1b[>1;10;0c"),
-            (b'>', [], b'q') => self.reply(b"\x1bP>|vibe-term 0.1\x1b\\"),
+            (b'>', [], b'q') => self.reply(b"\x1bP>|maxos-term 0.1\x1b\\"),
             (0, [], b'd') => {
                 let x = self.cur.x;
                 let y = n(0) - 1;

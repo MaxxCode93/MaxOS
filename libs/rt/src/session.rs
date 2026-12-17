@@ -38,7 +38,7 @@
 
 use alloc::vec::Vec;
 
-use vibe_abi::{limits, signals};
+use maxos_abi::{limits, signals};
 
 use crate::channel::Channel;
 use crate::error::{Error, Result};
@@ -57,7 +57,7 @@ pub const INPUT_MAX: usize = 64 * 1024;
 pub enum Interrupted {
     /// The program catches interrupts: an INTERRUPT notice was sent.
     Delivered,
-    /// The program was terminated (it exits with `vibe_abi::EXIT_KILLED`).
+    /// The program was terminated (it exits with `maxos_abi::EXIT_KILLED`).
     Killed,
 }
 
@@ -417,7 +417,7 @@ pub struct Capture {
     pub output: Vec<u8>,
     /// The program wrote more than `max_output` bytes (the rest was read and dropped).
     pub truncated: bool,
-    /// The exit code (`vibe_abi::EXIT_KILLED` if the deadline killed it).
+    /// The exit code (`maxos_abi::EXIT_KILLED` if the deadline killed it).
     pub code: i64,
     /// The deadline passed and the program was killed.
     pub timed_out: bool,

@@ -18,9 +18,9 @@ test = false
 bench = false
 
 [dependencies]
-vibe-abi = { workspace = true }
-vibe-i18n = { workspace = true }
-vibe-rt = { workspace = true }
-vibe-ui = { workspace = true }
-vibe-app = { workspace = true }
-vibe-archive = { workspace = true }
+maxos-abi = { workspace = true }
+maxos-i18n = { workspace = true }
+maxos-rt = { workspace = true }
+maxos-ui = { workspace = true }
+maxos-app = { workspace = true }
+maxos-archive = { workspace = true }

@@ -6,11 +6,11 @@ use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-use vibe_gfx::Size;
-use vibe_proto::{Request, Setting, Settings};
-use vibe_rt::abi::{WaitItem, limits};
-use vibe_rt::handle::AsHandle;
-use vibe_rt::{Error, Result};
+use maxos_gfx::Size;
+use maxos_proto::{Request, Setting, Settings};
+use maxos_rt::abi::{WaitItem, limits};
+use maxos_rt::handle::AsHandle;
+use maxos_rt::{Error, Result};
 
 /// Identifies a registered source (for [`Context::cancel`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -47,7 +47,7 @@ pub(crate) struct Inner<M> {
     pub(crate) focused: bool,
     pub(crate) dark: bool,
     pub(crate) screen: Size,
-    pub(crate) scale: vibe_ui::Scale,
+    pub(crate) scale: maxos_ui::Scale,
     /// The protocol id of the app's window (set by `run`).
     pub(crate) window: u32,
     pub(crate) quit: Option<i32>,
@@ -100,7 +100,7 @@ impl<M: Clone + 'static> Context<M> {
                 focused: false,
                 dark,
                 screen,
-                scale: vibe_ui::Scale::ONE,
+                scale: maxos_ui::Scale::ONE,
                 window: 0,
                 quit: None,
                 frame: None,
@@ -266,7 +266,7 @@ impl<M: Clone + 'static> Context<M> {
     }
 
     /// The desktop's UI scale (the toolkit follows it by itself; `ui.scale()` is the same).
-    pub fn scale(&self) -> vibe_ui::Scale {
+    pub fn scale(&self) -> maxos_ui::Scale {
         self.inner.borrow().scale
     }
 
@@ -393,9 +393,9 @@ impl<M: Clone + 'static> Context<M> {
         let mut i = self.inner.borrow_mut();
         i.watches.retain(|w| {
             let mut it = [WaitItem { handle: w.handle, signals: w.signals, ..Default::default() }];
-            let ok = !matches!(vibe_rt::handle::wait_many(&mut it, Some(vibe_rt::time::Instant::from_nanos(0))), Err(e) if e != Error::TIMED_OUT);
+            let ok = !matches!(maxos_rt::handle::wait_many(&mut it, Some(maxos_rt::time::Instant::from_nanos(0))), Err(e) if e != Error::TIMED_OUT);
             if !ok {
-                vibe_rt::println!("vibe-app: dropping a watch on closed handle {}", w.handle);
+                maxos_rt::println!("maxos-app: dropping a watch on closed handle {}", w.handle);
             }
             ok
         });

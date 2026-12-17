@@ -24,13 +24,13 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
-use vibe_rt::cli::Io;
-use vibe_rt::fs::{self, File, path};
-use vibe_rt::io::Read;
-use vibe_rt::process;
-use vibe_text::patch::{self, FilePatch};
+use maxos_rt::cli::Io;
+use maxos_rt::fs::{self, File, path};
+use maxos_rt::io::Read;
+use maxos_rt::process;
+use maxos_text::patch::{self, FilePatch};
 
-vibe_rt::entry!(main);
+maxos_rt::entry!(main);
 
 const USAGE: &str = "usage: patch [-p N] [-R] [--dry-run] [-i PATCHFILE] [FILE]\n";
 const MAX_SIZE: usize = 32 << 20;
@@ -313,7 +313,7 @@ fn one_file(
 }
 
 /// Writes a temporary file beside `path`, then renames it over `path`.
-fn write_atomic(target: &str, data: &[u8]) -> vibe_rt::Result<()> {
+fn write_atomic(target: &str, data: &[u8]) -> maxos_rt::Result<()> {
     if let Some(dir) = path::parent(target)
         && !dir.is_empty()
     {
@@ -324,7 +324,7 @@ fn write_atomic(target: &str, data: &[u8]) -> vibe_rt::Result<()> {
         let t = format!("{target}.patch{n}~");
         match File::create_new(&t) {
             Ok(f) => break (t, f),
-            Err(vibe_rt::Error::ALREADY_EXISTS) if n < 100 => n += 1,
+            Err(maxos_rt::Error::ALREADY_EXISTS) if n < 100 => n += 1,
             Err(e) => return Err(e),
         }
     };

@@ -1,7 +1,7 @@
 //! Shared test helpers: deterministic data generators and chunked drivers.
 #![allow(dead_code)]
 
-use vibe_flate::{Error, Progress};
+use maxos_flate::{Error, Progress};
 
 /// xorshift64*: deterministic, seedable.
 pub struct Rng(pub u64);

@@ -6,7 +6,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::any::Any;
 
-use vibe_gfx::{Canvas, GlyphCache, Point, Rect, Region, Size, TextStyle};
+use maxos_gfx::{Canvas, GlyphCache, Point, Rect, Region, Size, TextStyle};
 
 use crate::build::Builder;
 use crate::core::{Core, Stats};
@@ -60,7 +60,7 @@ pub struct CanvasDraw<'a> {
     pub canvas: Canvas<'a>,
     /// The current theme (colours, fonts).
     pub theme: &'a Theme,
-    /// Glyph cache for [`vibe_gfx::draw_text`].
+    /// Glyph cache for [`maxos_gfx::draw_text`].
     pub glyphs: &'a mut GlyphCache,
     /// Icon cache.
     pub icons: &'a mut IconCache,
@@ -83,9 +83,9 @@ impl CanvasDraw<'_> {
     }
 
     /// Draws `text` in a theme text role with its baseline at `baseline`; returns the width.
-    pub fn text(&mut self, role: TextRole, baseline: Point, text: &str, color: vibe_gfx::Color) -> f32 {
+    pub fn text(&mut self, role: TextRole, baseline: Point, text: &str, color: maxos_gfx::Color) -> f32 {
         let st: TextStyle<'static> = role.style(self.theme, color);
-        vibe_gfx::draw_text(&mut self.canvas, self.glyphs, &st, baseline, text)
+        maxos_gfx::draw_text(&mut self.canvas, self.glyphs, &st, baseline, text)
     }
 }
 
@@ -338,7 +338,7 @@ impl<M: Clone + 'static> Ui<M> {
         if old != new {
             self.core.glyphs = GlyphCache::new(crate::core::glyph_budget(new));
             self.core.icons = IconCache::new();
-            self.core.shadows = vibe_gfx::ShadowCache::new(4);
+            self.core.shadows = maxos_gfx::ShadowCache::new(4);
             self.core.close_popup(false);
             self.core.hide_tooltip();
             let k = |v: i32| (v as i64 * new.percent() as i64 / old.percent() as i64) as i32;
@@ -365,7 +365,7 @@ impl<M: Clone + 'static> Ui<M> {
                 Kind::TextArea(a) => a.invalidate(),
                 // The app drew these with the old colours: an empty surface makes the
                 // next layout send `CanvasEvent::Resized`, the app's cue to redraw.
-                Kind::Canvas(c) => c.surface = vibe_gfx::Surface::new(0, 0),
+                Kind::Canvas(c) => c.surface = maxos_gfx::Surface::new(0, 0),
                 _ => {}
             }
         }
@@ -899,7 +899,7 @@ impl<M: Clone + 'static> Ui<M> {
 
     /// Like [`Ui::draw_canvas`] (no clip), but only the region `f` returns (canvas-local) is
     /// repainted on screen — for painters that track their own damage, such as
-    /// `vibe_term::Terminal::paint`.
+    /// `maxos_term::Terminal::paint`.
     pub fn draw_canvas_damage(&mut self, id: WidgetId, f: impl FnOnce(&mut CanvasDraw<'_>) -> Region) {
         self.core.layout();
         let Some(i) = self.core.index(id) else { return };

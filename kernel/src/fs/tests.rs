@@ -3,8 +3,8 @@
 use alloc::string::ToString;
 use alloc::vec::Vec;
 
-use vibe_abi::fs as vfs;
-use vibe_abi::image::{ENTRY_SIZE, HEADER_SIZE};
+use maxos_abi::fs as vfs;
+use maxos_abi::image::{ENTRY_SIZE, HEADER_SIZE};
 
 use super::initrd::{mount_test_image, pack_for_test, validate};
 use super::{FileSystem, normalize};
@@ -23,7 +23,7 @@ ktest!(
         let fs = mount_test_image(img).unwrap();
         let root = fs.root();
         assert_eq!(root.kind(), vfs::KIND_DIR);
-        let mut ents = [vibe_abi::DirEntry::empty(); 2];
+        let mut ents = [maxos_abi::DirEntry::empty(); 2];
         let mut names = Vec::new();
         let mut cookie = 0;
         loop {

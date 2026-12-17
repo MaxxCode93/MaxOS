@@ -6,7 +6,7 @@
 
 use alloc::string::String;
 
-use vibe_gfx::{Point, Size};
+use maxos_gfx::{Point, Size};
 
 /// A logical key (layout already applied by the host).
 ///
@@ -54,7 +54,7 @@ pub enum Key {
 pub struct Modifiers {
     /// Shift.
     pub shift: bool,
-    /// Control — the shortcut modifier on vibeOS (Ctrl+C, Ctrl+A, ...).
+    /// Control — the shortcut modifier on MaxOS (Ctrl+C, Ctrl+A, ...).
     pub ctrl: bool,
     /// Alt / Option.
     pub alt: bool,

@@ -2,7 +2,7 @@
 //! display and input handles.
 //!
 //! * Maps the framebuffer, loads TrueType fonts zero-copy from `/fonts`, draws a scene with
-//!   vibe-gfx (gradient wallpaper, shadowed panels, text, live RTC clock, performance readout).
+//!   maxos-gfx (gradient wallpaper, shadowed panels, text, live RTC clock, performance readout).
 //! * One event loop on `wait_many(input READABLE, timer SIGNALED, display PRESENT_DONE)`:
 //!   pointer hover highlights tiles, clicks drop markers, keys are echoed, a ball animates at
 //!   display pace. Only damaged rectangles are redrawn and presented, never more often than the
@@ -30,19 +30,19 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vibe_gfx::{Canvas, Font, Rect, Region};
-use vibe_rt::abi::{WaitItem, signals};
-use vibe_rt::display::{self, Display, Framebuffer};
-use vibe_rt::fs::File;
-use vibe_rt::handle::{wait_item, wait_many};
-use vibe_rt::input::{self, InputEvent, InputQueue, Modifiers};
-use vibe_rt::sysinfo::Timer;
-use vibe_rt::time::{DateTime, Instant};
-use vibe_rt::{println, process, vmo};
+use maxos_gfx::{Canvas, Font, Rect, Region};
+use maxos_rt::abi::{WaitItem, signals};
+use maxos_rt::display::{self, Display, Framebuffer};
+use maxos_rt::fs::File;
+use maxos_rt::handle::{wait_item, wait_many};
+use maxos_rt::input::{self, InputEvent, InputQueue, Modifiers};
+use maxos_rt::sysinfo::Timer;
+use maxos_rt::time::{DateTime, Instant};
+use maxos_rt::{println, process, vmo};
 
 use scene::{Fonts, Marker, Scene};
 
-vibe_rt::entry!(main);
+maxos_rt::entry!(main);
 
 /// Maps a font file read-only for the rest of the program (zero-copy from the system image).
 fn load_font(path: &str) -> Result<&'static Font<'static>, String> {
@@ -299,7 +299,7 @@ impl App {
 
     /// Updates the clock strings; returns true if they changed.
     fn update_clock(&mut self) -> bool {
-        let (t, d) = match vibe_rt::time::wall_clock_ns() {
+        let (t, d) = match maxos_rt::time::wall_clock_ns() {
             Ok(ns) => {
                 let dt = DateTime::from_unix_ns(ns);
                 (
@@ -473,7 +473,7 @@ fn main() -> i32 {
                 let r = app.scene.time_rect();
                 app.add_damage(r);
             }
-            let wall_frac = vibe_rt::time::wall_clock_ns().unwrap_or(now) % 1_000_000_000;
+            let wall_frac = maxos_rt::time::wall_clock_ns().unwrap_or(now) % 1_000_000_000;
             next_clock = now + (1_000_000_000 - wall_frac) + 1_000_000;
         }
         if now >= next_stats {

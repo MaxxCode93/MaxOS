@@ -3,7 +3,7 @@
 //! Path-taking calls never reach it ([`super::UserPath`] refuses every path into it, and
 //! listings of the volume's root leave it out); these functions are the only way in, behind
 //! the `SECRET_*` syscalls, which require a resource handle with `rights::SECRETS`. Records
-//! are opaque bytes (the agent's format lives in `vibe_agent::keystore`).
+//! are opaque bytes (the agent's format lives in `maxos_agent::keystore`).
 //!
 //! A write goes to a temporary file in the store, is renamed over the record and committed
 //! before the call returns, so a power cut leaves the old record or the new one. One lock
@@ -14,8 +14,8 @@ use alloc::format;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use vibe_abi::{fs as vfs, limits};
-use vibe_crypto::zeroize::Zeroize;
+use maxos_abi::{fs as vfs, limits};
+use maxos_crypto::zeroize::Zeroize;
 
 use super::{FileSystem, Node, OpenNode};
 use crate::info;

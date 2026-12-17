@@ -5,7 +5,7 @@
 //! |---|---|
 //! | [`path`] | absolute path helpers (join, parent, name, "is inside") |
 //! | [`names`] | natural ordering, name validation, collision names (`report (2).txt`) |
-//! | [`fmt`] | human sizes, item counts and dates: `vibe_app::format`, shared with the file dialogs |
+//! | [`fmt`] | human sizes, item counts and dates: `maxos_app::format`, shared with the file dialogs |
 //! | [`kinds`] | the tiny, data-driven file type table (kind label, icon, how to open) |
 //! | [`listing`] | directory entries, sorting (folders first), filtering, the list model |
 //! | [`history`] | back / forward navigation history |
@@ -18,7 +18,7 @@ extern crate alloc;
 extern crate std;
 
 /// Shared with the desktop's file dialogs (one formatter for sizes and dates).
-pub use vibe_app::format as fmt;
+pub use maxos_app::format as fmt;
 pub mod history;
 pub mod kinds;
 pub mod listing;

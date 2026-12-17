@@ -1,11 +1,11 @@
-//! Syscall implementations (one function per call, in `vibe_abi::sys` order).
+//! Syscall implementations (one function per call, in `maxos_abi::sys` order).
 
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::mem::size_of;
 
-use vibe_abi::{
+use maxos_abi::{
     CPU_ANY, DEADLINE_INFINITE, DirEntry, EXIT_KILLED, FileInfo, HandleInfo, ReadResult, SpawnArgs,
     SysInfo, VmoInfo, WaitItem, info, limits, rights, sys, vm as prot,
 };
@@ -800,7 +800,7 @@ fn sys_info(topic: u64, buf: u64, len: u64) -> SysResult {
             let u = |x: mm::kpage::Use| k.by_use[x as usize] as u32;
             let mut free_blocks = [0u32; 16];
             free_blocks[..hist.len()].copy_from_slice(&hist);
-            let mi = vibe_abi::MemInfo {
+            let mi = maxos_abi::MemInfo {
                 total_ram: (mm::frame::stats().managed_pages * mm::PAGE_SIZE) as u64,
                 free_ram: (buddy_free * mm::PAGE_SIZE) as u64,
                 arena_free: (arena_free * mm::PAGE_SIZE) as u64,
@@ -825,9 +825,9 @@ fn sys_info(topic: u64, buf: u64, len: u64) -> SysResult {
         }
         info::PROCESSES => {
             let all = proc::all_processes();
-            let cap = len / size_of::<vibe_abi::ProcInfo>();
-            check_range(buf, cap.min(all.len()) * size_of::<vibe_abi::ProcInfo>())?;
-            let infos: Vec<vibe_abi::ProcInfo> = all.iter().take(cap).map(|p| p.info()).collect();
+            let cap = len / size_of::<maxos_abi::ProcInfo>();
+            check_range(buf, cap.min(all.len()) * size_of::<maxos_abi::ProcInfo>())?;
+            let infos: Vec<maxos_abi::ProcInfo> = all.iter().take(cap).map(|p| p.info()).collect();
             copy_to_user(buf, slice_bytes(&infos))?;
             Ok(all.len() as u64)
         }
@@ -836,8 +836,8 @@ fn sys_info(topic: u64, buf: u64, len: u64) -> SysResult {
                 .iter()
                 .flat_map(|p| p.threads())
                 .collect();
-            let cap = len / size_of::<vibe_abi::ThreadInfo>();
-            let infos: Vec<vibe_abi::ThreadInfo> =
+            let cap = len / size_of::<maxos_abi::ThreadInfo>();
+            let infos: Vec<maxos_abi::ThreadInfo> =
                 threads.iter().take(cap).map(|t| t.info()).collect();
             copy_to_user(buf, slice_bytes(&infos))?;
             Ok(threads.len() as u64)

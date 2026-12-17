@@ -17,13 +17,13 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
-use vibe_rt::cli::Io;
-use vibe_rt::fs::{self, File, path};
-use vibe_rt::io::Read;
-use vibe_rt::process;
-use vibe_text::diff::{self, MAX_WORK};
+use maxos_rt::cli::Io;
+use maxos_rt::fs::{self, File, path};
+use maxos_rt::io::Read;
+use maxos_rt::process;
+use maxos_text::diff::{self, MAX_WORK};
 
-vibe_rt::entry!(main);
+maxos_rt::entry!(main);
 
 const USAGE: &str = "usage: diff [-u] [-U N] [-q] [-r] A B\n";
 const MAX_FILE: usize = 32 << 20;
@@ -123,7 +123,7 @@ fn main() -> i32 {
 enum Trouble {
     TooBig,
     NoMemory,
-    Io(vibe_rt::Error),
+    Io(maxos_rt::Error),
 }
 
 fn read_all(name: &str, io: &mut Io) -> Result<Vec<u8>, Trouble> {

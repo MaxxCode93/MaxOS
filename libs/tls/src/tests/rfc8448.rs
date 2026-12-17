@@ -31,7 +31,7 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use vibe_crypto::hash::{Hash, Sha256};
+use maxos_crypto::hash::{Hash, Sha256};
 
 use crate::client::HRR_RANDOM;
 use crate::record::{RecordIn, RecordOut};
@@ -269,7 +269,7 @@ fn chained(steps: &[&Step]) -> usize {
         let t = s.title.as_str();
         if t == "create an ephemeral x25519 key pair" {
             let p: [u8; 32] = s.at("private key").try_into().unwrap();
-            let k = vibe_crypto::x25519::SecretKey::from_bytes(&p);
+            let k = maxos_crypto::x25519::SecretKey::from_bytes(&p);
             eq(
                 k.public_key().as_bytes(),
                 s.at("public key"),
@@ -321,7 +321,7 @@ fn chained(steps: &[&Step]) -> usize {
                 if let [(_, c, _), (_, _, spub), ..] = x25519_privs.as_slice()
                     && x25519_privs.len() == 2
                 {
-                    let peer = vibe_crypto::x25519::PublicKey(spub.as_slice().try_into().unwrap());
+                    let peer = maxos_crypto::x25519::PublicKey(spub.as_slice().try_into().unwrap());
                     let shared = c.agree(&peer, |k| k.to_vec()).unwrap();
                     eq(&shared, ikm, "X25519 shared secret");
                 }

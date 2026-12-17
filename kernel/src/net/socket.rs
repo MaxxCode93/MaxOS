@@ -2,8 +2,8 @@
 
 use alloc::sync::Arc;
 
-use vibe_abi::{obj, signals};
-use vibe_net::{Kind, Readiness, SocketId};
+use maxos_abi::{obj, signals};
+use maxos_net::{Kind, Readiness, SocketId};
 
 use crate::object::{KernelObject, SignalState, new_koid};
 

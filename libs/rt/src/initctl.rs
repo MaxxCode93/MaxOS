@@ -11,7 +11,7 @@
 //! programs it starts, the console shell and every other app never get one.
 //!
 //! What it does *not* protect: any program can write `/data/etc/sshd.conf` and
-//! `/data/etc/ssh/authorized_keys` (vibeOS has no permission bits yet), and such a change
+//! `/data/etc/ssh/authorized_keys` (MaxOS has no permission bits yet), and such a change
 //! applies at the next boot (keys: at the next connection). The capability only gates
 //! applying settings *now* (restarting the server) and watching its state.
 //!
@@ -45,7 +45,7 @@
 
 use alloc::vec::Vec;
 
-use vibe_abi::{obj, rights};
+use maxos_abi::{obj, rights};
 
 use crate::channel::Channel;
 use crate::error::{Error, Result};
@@ -403,7 +403,7 @@ impl Client {
         let mut hs = Vec::new();
         let mut last = None;
         // A queue holds at most `CHANNEL_QUEUE_MAX` messages.
-        for _ in 0..=vibe_abi::limits::CHANNEL_QUEUE_MAX {
+        for _ in 0..=maxos_abi::limits::CHANNEL_QUEUE_MAX {
             match self.ch.read(&mut buf, &mut hs) {
                 Ok(()) => {
                     if let Some(s) = SshdState::decode(&buf) {
@@ -420,7 +420,7 @@ impl Client {
 
     /// Waits for the next snapshot until `deadline` (tests, command-line tools).
     pub fn next(&self, deadline: Option<crate::time::Instant>) -> Result<SshdState> {
-        use vibe_abi::signals;
+        use maxos_abi::signals;
         loop {
             if let Some(s) = self.latest()? {
                 return Ok(s);

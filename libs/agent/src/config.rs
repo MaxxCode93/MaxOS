@@ -23,7 +23,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vibe_json::Value;
+use maxos_json::Value;
 
 use crate::keystore::Origin;
 use crate::message::ProviderId;
@@ -251,9 +251,9 @@ pub struct RelayStatus {
 }
 
 impl RelayStatus {
-    /// `{"relay":"vibeos","providers":{"anthropic":true,"deepseek":false}}`
+    /// `{"relay":"maxos","providers":{"anthropic":true,"deepseek":false}}`
     pub fn parse(body: &[u8]) -> Option<RelayStatus> {
-        let v = vibe_json::parse(body).ok()?;
+        let v = maxos_json::parse(body).ok()?;
         let p = v.get("providers")?;
         let b = |k: &str| p.get(k).and_then(Value::as_bool).unwrap_or(false);
         Some(RelayStatus {

@@ -1,8 +1,8 @@
-//! # vibe-ui — the widget toolkit of vibeOS
+//! # maxos-ui — the widget toolkit of MaxOS
 //!
 //! A retained-mode toolkit for the content area of a window. It is a pure library (no
 //! syscalls, no globals, no clock): the host feeds it events with a timestamp, lets the app
-//! react to the messages it produces, and asks it to paint into a [`vibe_gfx::Canvas`]. Only
+//! react to the messages it produces, and asks it to paint into a [`maxos_gfx::Canvas`]. Only
 //! what changed is repainted, and the repainted [`Region`] is returned for the compositor.
 //!
 //! ## Writing an app
@@ -14,7 +14,7 @@
 //! itself.
 //!
 //! ```
-//! use vibe_ui::*;
+//! use maxos_ui::*;
 //!
 //! #[derive(Clone)]
 //! enum Msg { Add, Reset, Name, Loud(bool) }
@@ -61,7 +61,7 @@
 //! let fonts = Fonts { ui: ui_font, light, mono };
 //! let mut ui = Ui::new(Theme::light(fonts), Size::new(360, 200));
 //! let mut app = Counter::new(&mut ui);
-//! let mut surface = vibe_gfx::Surface::new(360, 200);
+//! let mut surface = maxos_gfx::Surface::new(360, 200);
 //!
 //! let damage = ui.paint(&mut surface.canvas()); // first frame: everything
 //! assert_eq!(damage.bounds(), Rect::new(0, 0, 360, 200));
@@ -116,7 +116,7 @@
 //! ## Lists, menus, canvases and timers
 //!
 //! ```
-//! use vibe_ui::*;
+//! use maxos_ui::*;
 //!
 //! #[derive(Clone)]
 //! enum Msg { Context(usize), Delete, Plot(CanvasEvent), Sample }
@@ -229,7 +229,7 @@
 //! takes all input until [`Ui::close_modal`]: clicks outside it are swallowed, Tab cycles
 //! inside it, Enter/Escape find its default/cancel buttons, [`Ui::on_modal_key`] replaces
 //! the window's key hook meanwhile, and the previous focus comes back when it closes.
-//! `vibe_app::dialogs` builds the standard dialogs on it; apps build their own the same way.
+//! `maxos_app::dialogs` builds the standard dialogs on it; apps build their own the same way.
 //! [`Ui::post`] queues a message for the app.
 //!
 //! ## Layout
@@ -287,7 +287,7 @@
 //!
 //! ## Theme and icons
 //!
-//! [`Theme::light`] and [`Theme::dark`] are the vibeOS looks: calm grey-green neutrals, one
+//! [`Theme::light`] and [`Theme::dark`] are the MaxOS looks: calm grey-green neutrals, one
 //! deep teal accent, 6 px corners, hairline borders and a gapped two-pixel focus ring. All
 //! fields are public; switch at runtime with [`Ui::set_theme`]. [`Icon`] holds the desktop's
 //! 50 line icons on a 24-unit grid; [`IconCache`] rasterizes each size once and draws by
@@ -328,7 +328,7 @@ mod theme;
 mod ui;
 mod widgets;
 
-pub use vibe_gfx::{Canvas, Color, Font, Point, Rect, Region, Size};
+pub use maxos_gfx::{Canvas, Color, Font, Point, Rect, Region, Size};
 
 pub use crate::anim::Anim;
 pub use crate::build::{marker, Builder, WidgetRef};

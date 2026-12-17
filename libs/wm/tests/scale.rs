@@ -18,10 +18,10 @@ mod settings_app;
 mod sim;
 
 use raw::Raw;
-use vibe_proto::{Event, Request, Resolution, Setting, Settings, WindowFlags};
-use vibe_ui::Scale;
-use vibe_wm::keymap::evdev::*;
-use vibe_wm::*;
+use maxos_proto::{Event, Request, Resolution, Setting, Settings, WindowFlags};
+use maxos_ui::Scale;
+use maxos_wm::keymap::evdev::*;
+use maxos_wm::*;
 
 fn k(p: u16) -> Scale {
     Scale::new(p).unwrap()
@@ -231,7 +231,7 @@ fn resolution_round_trip_with_the_host() {
     );
     // It worked: re-laid out, persisted.
     r.eng.resolution_changed(Size::new(2560, 1600));
-    r.fb = vibe_gfx::Surface::new(2560, 1600);
+    r.fb = maxos_gfx::Surface::new(2560, 1600);
     r.wait(300);
     assert_eq!(r.eng.screen_size(), Size::new(2560, 1600));
     assert!(r.actions.contains(&HostAction::SettingChanged {
@@ -247,7 +247,7 @@ fn resolution_round_trip_with_the_host() {
     assert!(r.eng.change_setting(Setting::Scale(200)));
     r.actions.clear();
     r.eng.resolution_changed(Size::new(1024, 768));
-    r.fb = vibe_gfx::Surface::new(1024, 768);
+    r.fb = maxos_gfx::Surface::new(1024, 768);
     r.wait(300);
     assert_eq!(r.eng.scale(), k(125));
     assert!(r.actions.contains(&HostAction::SettingChanged {
@@ -336,7 +336,7 @@ fn damage_is_exact_at_other_scales() {
         sim.settle();
         sim.eng.resolution_changed(Size::new(1920, 1200));
         let size = sim.eng.screen_size();
-        sim.fb = vibe_gfx::Surface::new(size.w, size.h);
+        sim.fb = maxos_gfx::Surface::new(size.w, size.h);
         sim.eng.damage_all();
         sim.settle();
         assert!(sim.checks > 40, "{p}: {} checks", sim.checks);

@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use vibe_fs::{BlockDevice, Fs, Kind};
+use maxos_fs::{BlockDevice, Fs, Kind};
 
 /// The default host port of `run --ssh`.
 pub const DEFAULT_PORT: u16 = 2222;
@@ -33,9 +33,9 @@ pub fn read_pub(path: &Path) -> Result<Vec<[u8; 32]>, String> {
             ));
         }
         // The line itself is never echoed (it might be something secret pasted by mistake).
-        let k = vibe_ssh::keys::parse_public_line(line).map_err(|e| {
+        let k = maxos_ssh::keys::parse_public_line(line).map_err(|e| {
             let why = match e {
-                vibe_ssh::keys::Skipped::Options => {
+                maxos_ssh::keys::Skipped::Options => {
                     "not an \"ssh-ed25519 AAAA...\" public key line"
                 }
                 other => return format!("{} line {}: {other}", path.display(), i + 1),
@@ -50,28 +50,28 @@ pub fn read_pub(path: &Path) -> Result<Vec<[u8; 32]>, String> {
     Ok(keys)
 }
 
-/// Adds the keys of `pubfile` to `authorized_keys` in the vibe-fs image `image` (created as
+/// Adds the keys of `pubfile` to `authorized_keys` in the maxos-fs image `image` (created as
 /// a formatted image if blank). Keys already there are not repeated.
 pub fn authorize_key(image: &Path, pubfile: &Path) -> Result<(), String> {
     let keys = read_pub(pubfile)?;
-    let dev = vibe_fs::host::FileDevice::open(image, false)
+    let dev = maxos_fs::host::FileDevice::open(image, false)
         .map_err(|e| format!("{}: {e}", image.display()))?;
-    if let Ok(vibe_fs::Probe::Blank) = vibe_fs::probe(&dev) {
+    if let Ok(maxos_fs::Probe::Blank) = maxos_fs::probe(&dev) {
         let t = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos() as u64);
-        let opts = vibe_fs::FormatOptions {
+        let opts = maxos_fs::FormatOptions {
             blocks: None,
             uuid: t ^ (std::process::id() as u64).rotate_left(32),
             time: t,
         };
-        vibe_fs::format(&dev, &opts).map_err(|e| format!("mkfs: {e}"))?;
+        maxos_fs::format(&dev, &opts).map_err(|e| format!("mkfs: {e}"))?;
         eprintln!("xtask: formatted blank disk {}", image.display());
     }
     drop(dev);
-    let mut fs = vibe_fs::host::open_image(image, false)?;
+    let mut fs = maxos_fs::host::open_image(image, false)?;
     let mut text = read_file(&mut fs, AUTHORIZED_KEYS)?.unwrap_or_default();
-    let (have, _) = vibe_ssh::AuthorizedKeys::parse(&text);
+    let (have, _) = maxos_ssh::AuthorizedKeys::parse(&text);
     let mut added = 0;
     for k in keys {
         if have.contains(&k) {
@@ -80,9 +80,9 @@ pub fn authorize_key(image: &Path, pubfile: &Path) -> Result<(), String> {
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
         }
-        text.push_str(&vibe_ssh::keys::openssh_line(&k, "added by cargo xtask"));
+        text.push_str(&maxos_ssh::keys::openssh_line(&k, "added by cargo xtask"));
         text.push('\n');
-        eprintln!("xtask: authorized {}", vibe_ssh::keys::fingerprint(&k));
+        eprintln!("xtask: authorized {}", maxos_ssh::keys::fingerprint(&k));
         added += 1;
     }
     if added > 0 {
@@ -109,7 +109,7 @@ pub fn read_file_bytes<D: BlockDevice>(
 ) -> Result<Option<Vec<u8>>, String> {
     let ino = match fs.resolve(path) {
         Ok(i) => i,
-        Err(vibe_fs::Error::NotFound) => return Ok(None),
+        Err(maxos_fs::Error::NotFound) => return Ok(None),
         Err(e) => return Err(format!("{path}: {e}")),
     };
     let mut out = Vec::new();
@@ -141,7 +141,7 @@ pub fn write_file<D: BlockDevice>(fs: &mut Fs<D>, path: &str, data: &[u8]) -> Re
             fs.truncate(i, 0).map_err(|e| format!("{path}: {e}"))?;
             i
         }
-        Err(vibe_fs::Error::NotFound) => fs
+        Err(maxos_fs::Error::NotFound) => fs
             .create(dir, name, Kind::File)
             .map_err(|e| format!("{path}: {e}"))?,
         Err(e) => return Err(format!("{path}: {e}")),

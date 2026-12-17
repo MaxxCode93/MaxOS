@@ -1,5 +1,5 @@
 //! Host-side helpers (feature `std`): a file-backed block device, copying host directory
-//! trees in and out, and the `vibefs` command-line tool. The build system uses
+//! trees in and out, and the `maxfs` command-line tool. The build system uses
 //! [`create_image`] + [`import_dir`] to produce pre-populated disk images.
 
 use std::boxed::Box;
@@ -189,26 +189,26 @@ fn tree<D: BlockDevice>(fs: &mut Fs<D>, dir: Ino, prefix: &str) -> Result<()> {
 }
 
 const USAGE: &str = "usage:
-  vibefs mkfs <image> [--size N]        create a formatted image (default 64M; K/M/G/T suffixes)
-  vibefs ls <image> [path]              list a directory
-  vibefs tree <image> [path]            show the tree
-  vibefs cat <image> <path>             print a file
-  vibefs put <image> <host-file> <path> copy a host file in
-  vibefs import <image> <host-dir> <path> copy a host directory tree in
-  vibefs get <image> <path> <host-file> copy a file out
-  vibefs mkdir <image> <path>           create a directory (and parents)
-  vibefs rm <image> <path>              remove a file or empty directory
-  vibefs mv <image> <from> <to>         rename
-  vibefs stat <image> <path>            show attributes
-  vibefs df <image>                     show usage
-  vibefs fsck <image>                   full consistency check";
+  maxfs mkfs <image> [--size N]        create a formatted image (default 64M; K/M/G/T suffixes)
+  maxfs ls <image> [path]              list a directory
+  maxfs tree <image> [path]            show the tree
+  maxfs cat <image> <path>             print a file
+  maxfs put <image> <host-file> <path> copy a host file in
+  maxfs import <image> <host-dir> <path> copy a host directory tree in
+  maxfs get <image> <path> <host-file> copy a file out
+  maxfs mkdir <image> <path>           create a directory (and parents)
+  maxfs rm <image> <path>              remove a file or empty directory
+  maxfs mv <image> <from> <to>         rename
+  maxfs stat <image> <path>            show attributes
+  maxfs df <image>                     show usage
+  maxfs fsck <image>                   full consistency check";
 
-/// Runs the `vibefs` tool with `args` (without the program name). Returns the exit code.
+/// Runs the `maxfs` tool with `args` (without the program name). Returns the exit code.
 pub fn cli(args: &[String]) -> i32 {
     match cli_inner(args) {
         Ok(code) => code,
         Err(e) => {
-            std::eprintln!("vibefs: {e}");
+            std::eprintln!("maxfs: {e}");
             1
         }
     }

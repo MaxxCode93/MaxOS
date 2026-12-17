@@ -1,13 +1,13 @@
-//! One client connection: the socket, the [`vibe_ssh::Server`] state machine, and a
-//! `vibe_rt::session::Session` per started channel.
+//! One client connection: the socket, the [`maxos_ssh::Server`] state machine, and a
+//! `maxos_rt::session::Session` per started channel.
 //!
 //! Everything is non-blocking; [`Conn::step`] does whatever is ready and [`Conn::wait_items`]
 //! says what to wait for next, so an idle connection takes no wakeups. Back-pressure:
 //!
-//! * client → program: the SSH channel window ([`vibe_ssh::server::LOCAL_WINDOW`]) is
+//! * client → program: the SSH channel window ([`maxos_ssh::server::LOCAL_WINDOW`]) is
 //!   re-opened only for bytes the program's input queue took (`Session::send` keeps at most
 //!   `INPUT_MAX` >= the window, so nothing is ever dropped); in a pty, typed bytes go through
-//!   `vibe_ssh::typed::TypedInput`: what the program's queue accepted stays ahead of a
+//!   `maxos_ssh::typed::TypedInput`: what the program's queue accepted stays ahead of a
 //!   Ctrl-C, type-ahead still waiting for room is discarded by it, and the interrupt is
 //!   never held back;
 //! * program → client: output is read from the program only when the client's window and our
@@ -20,20 +20,20 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::log::Log;
-use vibe_rt::abi::{WaitItem, signals};
-use vibe_rt::channel::Channel;
-use vibe_rt::handle::wait_item;
-use vibe_rt::net::{SocketAddr, TcpStream};
-use vibe_rt::process::Command;
-use vibe_rt::random::OsRng;
-use vibe_rt::session::{READ_BUDGET, Session};
-use vibe_rt::time::{Duration, Instant};
-use vibe_rt::tty::{Control, WinSize};
-use vibe_rt::{AsHandle, Error, println, sys};
-use vibe_ssh::admit::Slot;
-use vibe_ssh::keys::fingerprint;
-use vibe_ssh::typed::{Sink, TypedInput};
-use vibe_ssh::{Event, Server, Signal};
+use maxos_rt::abi::{WaitItem, signals};
+use maxos_rt::channel::Channel;
+use maxos_rt::handle::wait_item;
+use maxos_rt::net::{SocketAddr, TcpStream};
+use maxos_rt::process::Command;
+use maxos_rt::random::OsRng;
+use maxos_rt::session::{READ_BUDGET, Session};
+use maxos_rt::time::{Duration, Instant};
+use maxos_rt::tty::{Control, WinSize};
+use maxos_rt::{AsHandle, Error, println, sys};
+use maxos_ssh::admit::Slot;
+use maxos_ssh::keys::fingerprint;
+use maxos_ssh::typed::{Sink, TypedInput};
+use maxos_ssh::{Event, Server, Signal};
 
 /// How long a failing connection may take to flush its DISCONNECT.
 const LINGER: Duration = Duration::from_secs(2);
@@ -550,7 +550,7 @@ fn deliver(
     Act::None
 }
 
-fn winsize(s: vibe_ssh::WinSize) -> WinSize {
+fn winsize(s: maxos_ssh::WinSize) -> WinSize {
     WinSize {
         cols: if s.cols == 0 { 80 } else { s.cols },
         rows: if s.rows == 0 { 24 } else { s.rows },

@@ -1,6 +1,6 @@
 //! NIST CAVP response files (`tests/vectors/nist/`, see the README there): AES KAT (ECB
 //! GFSbox, KeySbox, VarKey, VarTxt), GCM encryption and decryption, ECDSA SigVer (FIPS 186-4),
-//! RSA SigVer PKCS#1 v1.5 and PSS (FIPS 186-3). Every case that matches what vibe-crypto
+//! RSA SigVer PKCS#1 v1.5 and PSS (FIPS 186-3). Every case that matches what maxos-crypto
 //! implements is run; every other case is counted as skipped, by policy (a parameter this
 //! library refuses or does not offer: IV other than 96 bits, tags shorter than 128 bits,
 //! curves other than P-256/P-384, SHA-1/SHA-224, RSA below 2048 bits, PSS salt length other than
@@ -11,12 +11,12 @@
 mod common;
 
 use common::{hex, read};
-use vibe_crypto::Error;
-use vibe_crypto::aead::{Aes128Gcm, Aes256Gcm};
-use vibe_crypto::cipher::{Aes128, Aes256};
-use vibe_crypto::ecdsa::{p256, p384};
-use vibe_crypto::hash::{Hash, Sha256, Sha384, Sha512};
-use vibe_crypto::rsa::{PublicKey, RsaHash};
+use maxos_crypto::Error;
+use maxos_crypto::aead::{Aes128Gcm, Aes256Gcm};
+use maxos_crypto::cipher::{Aes128, Aes256};
+use maxos_crypto::ecdsa::{p256, p384};
+use maxos_crypto::hash::{Hash, Sha256, Sha384, Sha512};
+use maxos_crypto::rsa::{PublicKey, RsaHash};
 
 /// One case: the bracketed parameters in force and the `name = value` lines of its block
 /// (a bare word such as `FAIL` becomes `(FAIL, "")`).

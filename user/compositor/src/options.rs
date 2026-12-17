@@ -3,15 +3,15 @@
 
 use alloc::vec::Vec;
 
-use vibe_rt::println;
-use vibe_wm::AppEntry;
+use maxos_rt::println;
+use maxos_wm::AppEntry;
 
 /// Where the launcher's app list lives in the system image.
 pub const APPS_CONF: &str = "/etc/apps.conf";
 
 /// Desktop options. Unknown tokens are ignored (init forwards the whole kernel command line).
 /// The desktop *settings* tokens (`kbd=`, `theme=`, `tz=`, `hosttz=`, `reducemotion`,
-/// `clock=`, `scale=`, `res=`) are read by [`vibe_wm::prefs::Overrides`]: they override the preferences file
+/// `clock=`, `scale=`, `res=`) are read by [`maxos_wm::prefs::Overrides`]: they override the preferences file
 /// for this boot (see `prefs.rs`).
 ///
 /// | token | effect |
@@ -50,14 +50,14 @@ impl Options {
     }
 }
 
-pub use vibe_wm::apps::{Grant, caps};
+pub use maxos_wm::apps::{Grant, caps};
 
 /// Reads the launcher's app list (empty, with a log line, if the file is missing); problems
 /// are logged one line each.
 pub fn load_apps() -> (Vec<AppEntry>, Vec<Grant>) {
-    match vibe_rt::fs::map_static(APPS_CONF) {
+    match maxos_rt::fs::map_static(APPS_CONF) {
         Ok(b) => {
-            let a = vibe_wm::apps::parse(core::str::from_utf8(b).unwrap_or(""));
+            let a = maxos_wm::apps::parse(core::str::from_utf8(b).unwrap_or(""));
             for p in &a.problems {
                 println!("compositor: {}:{}", APPS_CONF, p);
             }

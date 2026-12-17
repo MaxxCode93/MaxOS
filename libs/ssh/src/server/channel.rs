@@ -13,7 +13,7 @@ use super::{Ev, Server};
 use crate::error::{Error, Result};
 use crate::msg::*;
 use crate::wire::{Reader, put_string, put_u32};
-use vibe_crypto::rand::CryptoRng;
+use maxos_crypto::rand::CryptoRng;
 
 /// The receive window each channel offers (and the most the glue must be able to buffer).
 pub const LOCAL_WINDOW: u32 = 64 * 1024;

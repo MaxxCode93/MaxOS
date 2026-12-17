@@ -8,7 +8,7 @@
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 
-use vibe_abi::{obj, rights, signals};
+use maxos_abi::{obj, rights, signals};
 
 use crate::object::{Error, KResult, KernelObject, ObjRef, SignalState, new_koid};
 use crate::sync::{Once, SpinLock};

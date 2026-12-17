@@ -12,7 +12,7 @@ mod review;
 use std::rc::Rc;
 use std::vec::Vec;
 
-use vibe_crypto::rand::CryptoRng;
+use maxos_crypto::rand::CryptoRng;
 
 use crate::client::{Client, ClientEvent};
 use crate::error::Error;
@@ -204,7 +204,7 @@ impl Pair {
         self.c.service_request(b"ssh-userauth").unwrap();
         assert!(self.pump());
         assert_eq!(self.c.take_events(), [ClientEvent::ServiceAccept]);
-        self.c.userauth_request("vibe", &user_key(), true).unwrap();
+        self.c.userauth_request("max", &user_key(), true).unwrap();
         assert!(self.pump());
         assert_eq!(self.c.take_events(), [ClientEvent::AuthSuccess]);
         assert_eq!(self.take(), [Got::Authenticated(*user_key().public())]);

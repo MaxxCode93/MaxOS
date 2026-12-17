@@ -1,4 +1,4 @@
-//! The protected secret store (`vibe_abi::sys::SECRET_*`) and buffers for secret bytes.
+//! The protected secret store (`maxos_abi::sys::SECRET_*`) and buffers for secret bytes.
 //!
 //! The store is a directory on the data volume that no path-taking call reaches; a program
 //! needs a resource handle with `rights::SECRETS`. The launcher gives one, through the
@@ -14,8 +14,8 @@
 use alloc::vec::Vec;
 use core::fmt;
 
-use vibe_abi::{limits, obj, rights};
-use vibe_crypto::zeroize::Zeroize;
+use maxos_abi::{limits, obj, rights};
+use maxos_crypto::zeroize::Zeroize;
 
 use crate::error::{Error, Result};
 use crate::handle::Handle;

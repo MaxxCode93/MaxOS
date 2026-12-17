@@ -2,7 +2,7 @@
 //! kernel object (an open node + position).
 //!
 //! The system image (`-initrd`) is mounted read-only at `/` ([`initrd`]). The first suitable
-//! virtio-blk disk is mounted read-write at `/data` ([`disk`]: vibe-fs, formatted on first
+//! virtio-blk disk is mounted read-write at `/data` ([`disk`]: maxos-fs, formatted on first
 //! use if blank). Path operations (open with flags, mkdir, unlink, rename, stat, ...) live in
 //! [`ops`]; background write-back and `sync` in [`writeback`].
 //!
@@ -32,7 +32,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use vibe_abi::{DirEntry, Stat, StatFs, fs as vfs, limits, obj};
+use maxos_abi::{DirEntry, Stat, StatFs, fs as vfs, limits, obj};
 
 use crate::object::vmo::Vmo;
 use crate::object::{Error, KResult, KernelObject, new_koid};
@@ -41,7 +41,7 @@ use crate::{info, warn};
 
 /// A file, directory or device inside a filesystem.
 pub trait Node: Send + Sync {
-    /// `vibe_abi::fs::KIND_*`.
+    /// `maxos_abi::fs::KIND_*`.
     fn kind(&self) -> u32;
     /// Bytes; number of entries for a directory.
     fn size(&self) -> u64;

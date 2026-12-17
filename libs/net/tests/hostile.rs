@@ -4,8 +4,8 @@
 mod common;
 
 use common::*;
-use vibe_net::wire::{eth, icmp, ipv4, tcp as wtcp, udp};
-use vibe_net::*;
+use maxos_net::wire::{eth, icmp, ipv4, tcp as wtcp, udp};
+use maxos_net::*;
 
 /// A small zoo of valid frames to mutate.
 fn seeds() -> Vec<Vec<u8>> {
@@ -103,9 +103,9 @@ fn seeds() -> Vec<Vec<u8>> {
     // ARP request for us.
     let mut a = vec![0u8; 60];
     eth::emit(&mut a, MacAddr::BROADCAST, mac(2), eth::TYPE_ARP);
-    vibe_net::wire::arp::emit(
+    maxos_net::wire::arp::emit(
         &mut a[14..],
-        &vibe_net::wire::arp::Packet {
+        &maxos_net::wire::arp::Packet {
             op: 1,
             sha: mac(2),
             spa: ip(2),
@@ -151,7 +151,7 @@ fn random_frames_never_panic() {
                 f[30..34].copy_from_slice(&ip(1).0);
                 f[24] = 0;
                 f[25] = 0;
-                let c = vibe_net::wire::checksum(&f[14..34]);
+                let c = maxos_net::wire::checksum(&f[14..34]);
                 f[24..26].copy_from_slice(&c.to_be_bytes());
             }
         }
@@ -205,7 +205,7 @@ fn mutated_frames_never_panic() {
             if f.len() >= 14 + ihl {
                 f[24] = 0;
                 f[25] = 0;
-                let c = vibe_net::wire::checksum(&f[14..14 + ihl]);
+                let c = maxos_net::wire::checksum(&f[14..14 + ihl]);
                 f[24..26].copy_from_slice(&c.to_be_bytes());
             }
         }
@@ -270,8 +270,8 @@ fn hostile_tcp_options_and_sequence_numbers() {
             f[o + 16] = 0;
             f[o + 17] = 0;
             let len = f.len() - o;
-            let c = vibe_net::wire::fold(vibe_net::wire::sum(
-                vibe_net::wire::pseudo_sum(ip(2), ip(1), 6, len),
+            let c = maxos_net::wire::fold(maxos_net::wire::sum(
+                maxos_net::wire::pseudo_sum(ip(2), ip(1), 6, len),
                 &f[o..],
             ));
             f[o + 16..o + 18].copy_from_slice(&c.to_be_bytes());

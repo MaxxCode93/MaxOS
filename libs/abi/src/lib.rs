@@ -1,4 +1,4 @@
-//! vibeOS kernel <-> userspace ABI. The single source of truth for syscall numbers, error codes,
+//! MaxOS kernel <-> userspace ABI. The single source of truth for syscall numbers, error codes,
 //! signal bits, rights, shared `#[repr(C)]` structs, limits and the system-image format.
 //!
 //! # Calling convention
@@ -955,7 +955,7 @@ const _: () = assert!(
 /// address, which work even without a NIC). IPv4 only today: every address crosses the ABI
 /// as a [`SockAddr`] with a `family` field and 16 address bytes, so IPv6 needs no new calls.
 /// Configured by DHCP at boot unless the kernel command line says `ip=ADDR/PREFIX,GATEWAY[,DNS]`
-/// (static) or `net=off`. The kernel does not resolve names: `vibe_rt::net` reads the DNS
+/// (static) or `net=off`. The kernel does not resolve names: `maxos_rt::net` reads the DNS
 /// servers from `NET_INFO` and resolves in userspace. `NET_CONFIGURE` needs `MANAGE` or
 /// `rights::NET_ADMIN` on a resource; whoever shows the interface follows it with a net watch
 /// (`sys::NET_WATCH`, signalled on link and configuration changes) rather than polling.
@@ -1218,7 +1218,7 @@ pub mod info {
 pub const EXIT_KILLED: i64 = -9;
 /// The process faulted (bad access, undefined instruction, ...).
 pub const EXIT_FAULT: i64 = -11;
-/// `vibe-rt`'s exit code after a panic.
+/// `maxos-rt`'s exit code after a panic.
 pub const EXIT_PANIC: i64 = 101;
 
 /// `THREAD_CREATE` / `SpawnArgs::cpu`: let the kernel pick.
@@ -1323,7 +1323,7 @@ pub struct StartupInfo {
     pub stack_size: u64,
 }
 
-pub const STARTUP_MAGIC: u32 = 0x5649_4245; // "VIBE"
+pub const STARTUP_MAGIC: u32 = 0x4D41_584F; // "MAXO"
 pub const STARTUP_VERSION: u32 = 1;
 
 /// `info::HANDLE`.
@@ -1546,7 +1546,7 @@ pub struct StatFs {
     /// Blocks available for new data (free minus a small reserve kept for deletions).
     pub avail_blocks: u64,
     pub fs_id: u64,
-    /// Filesystem type and device, UTF-8, NUL padded (e.g. `vibefs vda`).
+    /// Filesystem type and device, UTF-8, NUL padded (e.g. `maxfs vda`).
     pub name: [u8; 32],
 }
 
@@ -1666,7 +1666,7 @@ const _: () = assert!(
         && core::mem::size_of::<StatFs>() == 72
 );
 
-/// The system image ("vibe image"): a read-only archive loaded with QEMU `-initrd`, packed by
+/// The system image ("maxos image"): a read-only archive loaded with QEMU `-initrd`, packed by
 /// `xtask` and mounted at `/` by the kernel.
 ///
 /// ```text
@@ -1678,7 +1678,7 @@ const _: () = assert!(
 /// Directories are implicit (every path prefix). All integers little-endian. Page-aligned file
 /// data lets the kernel hand a file out as a VMO of the image's own physical pages (zero-copy).
 pub mod image {
-    pub const MAGIC: [u8; 8] = *b"VIBEIMG1";
+    pub const MAGIC: [u8; 8] = *b"MAXOSIMG";
     pub const VERSION: u32 = 1;
     pub const ALIGN: u64 = 4096;
 

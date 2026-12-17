@@ -6,7 +6,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::any::Any;
 
-use vibe_gfx::{Canvas, GlyphCache, Point, Rect, Size};
+use maxos_gfx::{Canvas, GlyphCache, Point, Rect, Size};
 
 use super::{Action, ScrollBar, State, TextAlign, Tone, WCx, WEvent};
 use crate::event::{Key, Modifiers, MouseButton};
@@ -72,7 +72,7 @@ pub struct RowPaint<'p, 'c> {
     pub hovered: bool,
     /// The theme.
     pub theme: &'p Theme,
-    /// Glyph cache for [`vibe_gfx::draw_text`].
+    /// Glyph cache for [`maxos_gfx::draw_text`].
     pub glyphs: &'p mut GlyphCache,
     /// Icon cache.
     pub icons: &'p mut IconCache,
@@ -743,7 +743,7 @@ impl ListView {
     }
 }
 
-fn draw_cell(p: &mut Painter<'_, '_>, r: Rect, text: &str, role: TextRole, col: vibe_gfx::Color, align: TextAlign) {
+fn draw_cell(p: &mut Painter<'_, '_>, r: Rect, text: &str, role: TextRole, col: maxos_gfx::Color, align: TextAlign) {
     if r.w <= 0 {
         return;
     }

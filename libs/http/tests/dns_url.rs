@@ -1,5 +1,5 @@
-use vibe_http::dns::{self, DnsError, Record, Resolution};
-use vibe_http::url::{Scheme, Url, UrlError};
+use maxos_http::dns::{self, DnsError, Record, Resolution};
+use maxos_http::url::{Scheme, Url, UrlError};
 
 #[test]
 fn url_parsing() {

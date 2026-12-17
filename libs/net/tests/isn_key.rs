@@ -3,7 +3,7 @@
 //! wire as DHCP transaction ids. xorshift64* is invertible, so observed ids recovered the
 //! stream state and, running it backwards, the key.
 //!
-//! The fixed design (`vibe_net::rng`) takes the key and the wire stream as two independent
+//! The fixed design (`maxos_net::rng`) takes the key and the wire stream as two independent
 //! inputs. These tests check that independence on the real wire (DHCP frames from a `Stack`),
 //! and replay the attack: given a full 64-bit stream output (more than the 32 bits a DHCP id
 //! shows) the old generator gave up its state and key instantly; the new one gives nothing.
@@ -11,16 +11,16 @@
 //! default:
 //!
 //! ```sh
-//! cargo test -p vibe-net --release --test isn_key -- --ignored --nocapture
+//! cargo test -p maxos-net --release --test isn_key -- --ignored --nocapture
 //! ```
 
 mod common;
 
 use common::*;
-use vibe_net::dhcp;
-use vibe_net::rng::{Rng, Seed};
-use vibe_net::wire::{eth, ipv4, udp};
-use vibe_net::*;
+use maxos_net::dhcp;
+use maxos_net::rng::{Rng, Seed};
+use maxos_net::wire::{eth, ipv4, udp};
+use maxos_net::*;
 
 fn seed(isn: u8, stream: u8) -> Seed {
     Seed {

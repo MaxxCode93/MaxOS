@@ -14,7 +14,7 @@ pub struct Opts {
     /// Where to extract (default: the working directory).
     pub dir: Option<String>,
     pub archive: String,
-    /// Members to list or extract (patterns: see `vibe_archive::path::matches`); empty: all.
+    /// Members to list or extract (patterns: see `maxos_archive::path::matches`); empty: all.
     pub members: Vec<String>,
 }
 

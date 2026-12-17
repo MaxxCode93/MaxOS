@@ -1,7 +1,7 @@
 [package]
-name = "vibe-ui"
+name = "maxos-ui"
 version.workspace = true
 edition.workspace = true
 
 [dependencies]
-vibe-gfx = { workspace = true }
+maxos-gfx = { workspace = true }

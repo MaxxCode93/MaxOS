@@ -1,4 +1,4 @@
-//! # vibe-crypto — the vibeOS cryptography library
+//! # maxos-crypto — the MaxOS cryptography library
 //!
 //! A pure library (`no_std`, no `alloc`, no globals, no syscalls, no floating point) linked
 //! into userspace programs and, for the CSPRNG, into the kernel. Original code, but every
@@ -48,8 +48,8 @@
 //!   Re-check after a compiler upgrade (then classify every `b.cond`/`cbz`/`tbz` of the secret
 //!   functions in the emitted `.s`):
 //!   ```text
-//!   cargo rustc -p vibe-crypto --release --target aarch64-unknown-none -- --emit asm
-//!   cargo rustc -p vibe-crypto --target aarch64-unknown-none -- --emit asm
+//!   cargo rustc -p maxos-crypto --release --target aarch64-unknown-none -- --emit asm
+//!   cargo rustc -p maxos-crypto --target aarch64-unknown-none -- --emit asm
 //!   ```
 //! * **Misuse-resistant types.** Keys, nonces and tags are fixed-size arrays. Secret types
 //!   (`x25519::SecretKey`, `ed25519::SigningKey`, `Scalar`, AEAD and MAC states, the CSPRNG)
@@ -62,14 +62,14 @@
 //!   signature failed.
 //!
 //! ## Not here
-//! X.509 and TLS 1.3 live in `vibe-tls` on top of this crate. P-256/P-384 ECDHE (a
+//! X.509 and TLS 1.3 live in `maxos-tls` on top of this crate. P-256/P-384 ECDHE (a
 //! constant-time scalar multiplication) is not planned: the [`ecdsa`] arithmetic is
 //! verify-only and variable time.
 //!
 //! ## Testing
-//! `cargo test -p vibe-crypto` runs the official vectors (RFCs, NIST CAVP, Wycheproof, the
+//! `cargo test -p maxos-crypto` runs the official vectors (RFCs, NIST CAVP, Wycheproof, the
 //! "Taming the many EdDSAs" cases), differential tests against a big-integer reference and
-//! structural tests. Heavier runs are `#[ignore]`d: `cargo test -p vibe-crypto --release --
+//! structural tests. Heavier runs are `#[ignore]`d: `cargo test -p maxos-crypto --release --
 //! --ignored`. `user/tests` repeats known answers on the target (aarch64, HVF and TCG).
 
 #![no_std]

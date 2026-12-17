@@ -3,7 +3,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vibe_gfx::{Rect, Size};
+use maxos_gfx::{Rect, Size};
 
 use super::{State, TextAlign, Tone};
 use crate::icons::Icon;
@@ -53,7 +53,7 @@ impl Label {
         let lh = self.role.line_height(t);
         let style = self.role.style(t, t.colors.text);
         if !self.wrap {
-            let w = ceil(vibe_gfx::measure(&style, &self.text)) as i32;
+            let w = ceil(maxos_gfx::measure(&style, &self.text)) as i32;
             return Size::new(w, lh);
         }
         let mut lines = Vec::new();

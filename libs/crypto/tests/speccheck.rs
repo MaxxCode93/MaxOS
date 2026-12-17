@@ -21,7 +21,7 @@
 mod common;
 
 use common::{Json, hex, read};
-use vibe_crypto::ed25519::{Signature, VerifyingKey};
+use maxos_crypto::ed25519::{Signature, VerifyingKey};
 
 fn verdict(pk: &[u8], msg: &[u8], sig: &[u8]) -> bool {
     let Ok(pk) = <[u8; 32]>::try_from(pk) else {

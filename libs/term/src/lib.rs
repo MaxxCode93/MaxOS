@@ -1,8 +1,8 @@
-//! # vibe-term — the terminal emulator core of vibeOS
+//! # maxos-term — the terminal emulator core of MaxOS
 //!
 //! A complete terminal as a pure library (`no_std` + `alloc`, no syscalls, no globals, no
 //! clock): an xterm-compatible escape-sequence parser and screen model with scrollback,
-//! selection, input encoding, and a damage-driven renderer onto a [`vibe_gfx::Canvas`].
+//! selection, input encoding, and a damage-driven renderer onto a [`maxos_gfx::Canvas`].
 //! The terminal *app* is a thin host around one [`Terminal`]: it moves bytes between the
 //! shell and the terminal, forwards input, and paints when asked.
 //!
@@ -30,13 +30,13 @@
 //!   [`Terminal::resize`] (or [`Terminal::resize_to_fit`]) and tell the program (`TIOCSWINSZ`
 //!   / `SIGWINCH`) when it changed.
 //!
-//! Time is a `u64` in milliseconds from any fixed origin (the same clock as `vibe-ui`).
+//! Time is a `u64` in milliseconds from any fixed origin (the same clock as `maxos-ui`).
 //!
 //! ## Example: a host loop
 //!
 //! ```
-//! use vibe_gfx::{GlyphCache, Surface};
-//! use vibe_term::{Config, Key, Mods, Scheme, SelectionKind, Terminal};
+//! use maxos_gfx::{GlyphCache, Surface};
+//! use maxos_term::{Config, Key, Mods, Scheme, SelectionKind, Terminal};
 //!
 //! let mut term = Terminal::new(80, 24, Config { scheme: Scheme::light(), ..Config::default() });
 //! let size = term.pixel_size_for(80, 24); // window content size for 80×24
@@ -45,7 +45,7 @@
 //! let mut to_shell = Vec::new();
 //!
 //! // Bytes from the shell (here: a prompt and a cursor position request).
-//! term.feed(b"\x1b]0;~\x07\x1b[1;32muser@vibe\x1b[0m:~$ \x1b[6n");
+//! term.feed(b"\x1b]0;~\x07\x1b[1;32muser@maxos\x1b[0m:~$ \x1b[6n");
 //! to_shell.extend(term.take_replies()); // "\x1b[1;20R": write it to the shell
 //! assert_eq!(term.title(), "~");
 //!
@@ -68,10 +68,10 @@
 //!
 //! // Double-click selects a word; copy it.
 //! term.select_start(2, 0, SelectionKind::Word);
-//! assert_eq!(term.selection_text().as_deref(), Some("user@vibe:~"));
+//! assert_eq!(term.selection_text().as_deref(), Some("user@maxos:~"));
 //!
 //! // Window resized by the user.
-//! if term.resize_to_fit(vibe_gfx::Size::new(500, 300)) {
+//! if term.resize_to_fit(maxos_gfx::Size::new(500, 300)) {
 //!     let (cols, rows) = term.size(); // tell the pty
 //!     assert!(cols < 80 && rows < 24);
 //! }
@@ -111,7 +111,7 @@ mod tests;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vibe_gfx::{Canvas, Font, GlyphCache, Point, Region, Size};
+use maxos_gfx::{Canvas, Font, GlyphCache, Point, Region, Size};
 
 pub use input::{Key, Mods, MouseAction, MouseButton, MouseEvent};
 pub use scheme::Scheme;

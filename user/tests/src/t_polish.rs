@@ -5,10 +5,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use vibe_rt::abi::{EXIT_KILLED, rights};
-use vibe_rt::channel::Channel;
-use vibe_rt::time::{Duration, Instant};
-use vibe_rt::{AsHandle, Error, Handle, println, process, sys, sysinfo, thread};
+use maxos_rt::abi::{EXIT_KILLED, rights};
+use maxos_rt::channel::Channel;
+use maxos_rt::time::{Duration, Instant};
+use maxos_rt::{AsHandle, Error, Handle, println, process, sys, sysinfo, thread};
 
 use crate::{Test, check, check_eq};
 
@@ -102,12 +102,12 @@ pub fn settle_channels(base: (u64, u64)) -> (u64, u64) {
         if s == base || t0.elapsed() > Duration::from_secs(2) {
             return s;
         }
-        vibe_rt::time::sleep(Duration::from_millis(2));
+        maxos_rt::time::sleep(Duration::from_millis(2));
     }
 }
 
 /// `b1` queued towards `a1` and `a1` towards `b1`, every handle closed.
-pub fn two_cycle() -> vibe_rt::Result<()> {
+pub fn two_cycle() -> maxos_rt::Result<()> {
     let (a0, a1) = Channel::create()?;
     let (b0, b1) = Channel::create()?;
     a0.write(b"x", &mut vec![b1.into_handle()])?;
@@ -117,7 +117,7 @@ pub fn two_cycle() -> vibe_rt::Result<()> {
 
 /// `n` channels: the reading end of channel `i` is queued towards the reading end of channel
 /// `i + 1` (mod n), every handle closed.
-pub fn ring(n: usize) -> vibe_rt::Result<()> {
+pub fn ring(n: usize) -> maxos_rt::Result<()> {
     let mut w = Vec::new();
     let mut r = Vec::new();
     for _ in 0..n {
@@ -317,7 +317,7 @@ fn cycle_storm(n: u32, racers: bool, pinned: bool) {
             .unwrap(),
         );
     }
-    vibe_rt::time::sleep(Duration::from_millis(600));
+    maxos_rt::time::sleep(Duration::from_millis(600));
     stop.store(true, Ordering::Relaxed);
     for t in ts {
         t.join().unwrap();
@@ -375,8 +375,8 @@ fn scattered(rng: &mut crate::t_soak::Rng, lane: usize) -> usize {
     (a & !((2 << 20) - 1)) + lane * 4096
 }
 
-fn map_touch_unmap(v: &vibe_rt::vmo::Vmo, addr: usize, tag: u64) -> bool {
-    let Ok(m) = v.map_fixed(addr, 0, 4096, vibe_rt::vmo::READ | vibe_rt::vmo::WRITE) else {
+fn map_touch_unmap(v: &maxos_rt::vmo::Vmo, addr: usize, tag: u64) -> bool {
+    let Ok(m) = v.map_fixed(addr, 0, 4096, maxos_rt::vmo::READ | maxos_rt::vmo::WRITE) else {
         return true; // collided with another lane's live mapping: fine
     };
     let p = m.addr() as *mut u64;
@@ -390,7 +390,7 @@ fn map_touch_unmap(v: &vibe_rt::vmo::Vmo, addr: usize, tag: u64) -> bool {
 
 /// Mapping and unmapping at ever new addresses must not leave page tables behind.
 fn scattered_map_unmap() {
-    let v = vibe_rt::vmo::Vmo::create(4096).unwrap();
+    let v = maxos_rt::vmo::Vmo::create(4096).unwrap();
     let mut rng = crate::t_soak::Rng(0x9e37_79b9_7f4a_7c15);
     for _ in 0..16 {
         check!(map_touch_unmap(&v, scattered(&mut rng, 0), 1));
@@ -419,7 +419,7 @@ fn scattered_map_unmap_threads() {
             thread::Builder::new()
                 .cpu(t as u32)
                 .spawn(move || {
-                    let v = vibe_rt::vmo::Vmo::create(4096).unwrap();
+                    let v = maxos_rt::vmo::Vmo::create(4096).unwrap();
                     // Same seed on every thread: they hit the same blocks, own lanes.
                     let mut rng = crate::t_soak::Rng(0x1234_5678_9abc_def1);
                     let deadline = Instant::after(Duration::from_millis(400));
@@ -439,7 +439,7 @@ fn scattered_map_unmap_threads() {
     for t in ts {
         check_eq!(t.join().unwrap(), 0);
     }
-    vibe_rt::time::sleep(Duration::from_millis(5));
+    maxos_rt::time::sleep(Duration::from_millis(5));
     let lost = before.saturating_sub(crate::free_ram());
     check!(
         lost < 512 * 1024,
@@ -453,11 +453,11 @@ fn scattered_map_unmap_threads() {
 /// The resource init lends the suite (`BASIC | OPEN_PROCESS | NET_ADMIN`, no power off),
 /// taken once.
 pub(crate) fn resource() -> Option<&'static Handle> {
-    static RES: vibe_rt::sync::Mutex<Option<&'static Handle>> = vibe_rt::sync::Mutex::new(None);
+    static RES: maxos_rt::sync::Mutex<Option<&'static Handle>> = maxos_rt::sync::Mutex::new(None);
     static TAKEN: AtomicBool = AtomicBool::new(false);
     let mut g = RES.lock();
     if !TAKEN.swap(true, Ordering::AcqRel) {
-        *g = process::take_startup_handle_of_type(vibe_rt::abi::obj::RESOURCE)
+        *g = process::take_startup_handle_of_type(maxos_rt::abi::obj::RESOURCE)
             .map(|h| &*alloc::boxed::Box::leak(alloc::boxed::Box::new(h)));
     }
     *g
@@ -478,7 +478,7 @@ fn process_open_rights() {
         process::Process::open(&weak, pid, rights::SAME).err(),
         Some(Error::ACCESS)
     );
-    let v = vibe_rt::vmo::Vmo::create(4096).unwrap();
+    let v = maxos_rt::vmo::Vmo::create(4096).unwrap();
     check_eq!(
         sys::process_open(v.as_handle().raw(), pid, rights::SAME),
         Err(Error::WRONG_TYPE)
@@ -600,7 +600,7 @@ fn shell_kill_any_pid() {
 
 // ---- memory accounting ----------------------------------------------------------------------
 
-fn my_info() -> vibe_rt::abi::ProcInfo {
+fn my_info() -> maxos_rt::abi::ProcInfo {
     let me = sysinfo::processes()
         .unwrap()
         .into_iter()
@@ -617,9 +617,9 @@ fn mapper_child() -> i32 {
     if ch.recv(&mut buf, &mut hs, None).is_err() || hs.len() != 1 {
         return 3;
     }
-    let v = vibe_rt::vmo::Vmo::from_handle(hs.pop().unwrap());
+    let v = maxos_rt::vmo::Vmo::from_handle(hs.pop().unwrap());
     let len = v.info().map(|i| i.size as usize).unwrap_or(0);
-    let Ok(m) = v.map(0, len, vibe_rt::vmo::READ | vibe_rt::vmo::WRITE) else {
+    let Ok(m) = v.map(0, len, maxos_rt::vmo::READ | maxos_rt::vmo::WRITE) else {
         return 4;
     };
     for off in (0..len).step_by(4096) {
@@ -640,16 +640,16 @@ fn memory_accounting() {
     let near = |got: u64, want: u64| got >= want && got <= want + NOISE;
     let i0 = my_info();
     check_eq!(i0.private_bytes + i0.shared_bytes, i0.mem_bytes);
-    let v = vibe_rt::vmo::Vmo::create(PAGES * 4096).unwrap();
+    let v = maxos_rt::vmo::Vmo::create(PAGES * 4096).unwrap();
     let m = v
-        .map(0, PAGES * 4096, vibe_rt::vmo::READ | vibe_rt::vmo::WRITE)
+        .map(0, PAGES * 4096, maxos_rt::vmo::READ | maxos_rt::vmo::WRITE)
         .unwrap();
     for off in (0..PAGES * 4096).step_by(4096) {
         // SAFETY: inside our own RW mapping.
         unsafe { (m.addr() as *mut u8).add(off).write_volatile(1) };
     }
     // Splitting the mapping (protecting half) keeps it private: both pieces are ours.
-    sys::vm_protect(m.addr(), PAGES / 2 * 4096, vibe_rt::vmo::READ).unwrap();
+    sys::vm_protect(m.addr(), PAGES / 2 * 4096, maxos_rt::vmo::READ).unwrap();
     let i1 = my_info();
     check!(
         near(i1.private_bytes - i0.private_bytes, BYTES),
@@ -741,7 +741,7 @@ fn console_flood() {
                     let (mut worst, mut sum, mut k) = (0u64, 0u64, 0u64);
                     while !stop.load(Ordering::Relaxed) {
                         let want = Instant::after(Duration::from_millis(1));
-                        vibe_rt::time::sleep_until(want);
+                        maxos_rt::time::sleep_until(want);
                         let late = Instant::now().as_nanos().saturating_sub(want.as_nanos());
                         worst = worst.max(late);
                         sum += late;
@@ -752,7 +752,7 @@ fn console_flood() {
                 .unwrap(),
         );
     }
-    vibe_rt::time::sleep(Duration::from_millis(20));
+    maxos_rt::time::sleep(Duration::from_millis(20));
     let mut chunk = [b' '; 4096];
     chunk[4095] = b'\n';
     let t0 = Instant::now();
@@ -798,7 +798,7 @@ fn bench_hot_paths() {
     let (a, b) = Channel::create().unwrap();
     let (ha, hb) = (a.as_handle().raw(), b.as_handle().raw());
     let mut buf = [0u8; 64];
-    let mut rr = vibe_rt::abi::ReadResult::default();
+    let mut rr = maxos_rt::abi::ReadResult::default();
     let msg = [7u8; 16];
     for _ in 0..1000 {
         sys::channel_write(ha, &msg, &[]).unwrap();
@@ -812,12 +812,12 @@ fn bench_hot_paths() {
     println!("bench channel_write_read: {} ns", per_ns(t, n));
     // wait_many on ready handles (`a` is WRITABLE): returns at once.
     for k in [1usize, 4, 8] {
-        let mut items: Vec<vibe_rt::abi::WaitItem> = (0..k)
-            .map(|_| vibe_rt::handle::wait_item(&a, vibe_rt::abi::signals::WRITABLE))
+        let mut items: Vec<maxos_rt::abi::WaitItem> = (0..k)
+            .map(|_| maxos_rt::handle::wait_item(&a, maxos_rt::abi::signals::WRITABLE))
             .collect();
         let t = Instant::now();
         for _ in 0..n {
-            vibe_rt::handle::wait_many(&mut items, None).unwrap();
+            maxos_rt::handle::wait_many(&mut items, None).unwrap();
         }
         println!("bench wait_many_{}: {} ns", k, per_ns(t, n));
     }
@@ -888,14 +888,14 @@ fn counter_poke_child(args: &[&str]) -> i32 {
 fn el0_counters() {
     for op in ["vct", "pct", "vtl"] {
         let p = crate::child("polish.counterpoke", &[op], Vec::new(), None);
-        check_eq!(p.wait().unwrap(), vibe_rt::abi::EXIT_FAULT);
+        check_eq!(p.wait().unwrap(), maxos_rt::abi::EXIT_FAULT);
     }
 }
 
 /// `child:polish.cursorexit`: becomes the display controller (tracking on, cursor shown), says
 /// so on its startup channel and exits at once.
 fn cursor_exit_child() -> i32 {
-    let Some(d) = vibe_rt::display::Display::take_startup() else {
+    let Some(d) = maxos_rt::display::Display::take_startup() else {
         return 3;
     };
     let ch = Channel::from_handle(process::take_startup_handle(0).expect("channel"));
@@ -912,8 +912,8 @@ fn display_controller_race() {
     let Some(d) = crate::t_display::display() else {
         return;
     };
-    if d.info().unwrap().flags & vibe_rt::abi::display::FLAG_NO_HW_CURSOR != 0 {
-        vibe_rt::println!("  (no hardware cursor: skipped)");
+    if d.info().unwrap().flags & maxos_rt::abi::display::FLAG_NO_HW_CURSOR != 0 {
+        maxos_rt::println!("  (no hardware cursor: skipped)");
         return;
     }
     let img = [0xff00_00ffu32; 64 * 64];
@@ -935,8 +935,8 @@ fn display_controller_race() {
         check_eq!(p.wait().unwrap(), 0);
         let f = d.info().unwrap().flags;
         check!(
-            f & vibe_rt::abi::display::FLAG_CURSOR_TRACKING != 0
-                && f & vibe_rt::abi::display::FLAG_CURSOR_VISIBLE != 0,
+            f & maxos_rt::abi::display::FLAG_CURSOR_TRACKING != 0
+                && f & maxos_rt::abi::display::FLAG_CURSOR_VISIBLE != 0,
             "round {}: our cursor state was reset by the exiting controller (flags {:#x})",
             i,
             f

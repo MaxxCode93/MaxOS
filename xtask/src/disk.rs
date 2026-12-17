@@ -1,6 +1,6 @@
 //! Disk images: scratch disks for tests, the persistent disk `cargo xtask run` attaches by
-//! default, and the `cargo xtask disk` passthrough to the `vibefs` host tool (all under
-//! `target/vibeos/`).
+//! default, and the `cargo xtask disk` passthrough to the `maxfs` host tool (all under
+//! `target/maxos/`).
 
 use std::path::PathBuf;
 
@@ -22,7 +22,7 @@ pub const TEST_FS_DISK_MIB: u64 = 64;
 /// Fresh scratch disks for `cargo xtask test`: a zeroed writable one, a read-only one with
 /// a known pattern, and a blank one the kernel formats and mounts at `/data` (`data=vdc`).
 pub fn test_drives() -> Result<Vec<Drive>, String> {
-    let dir = crate::root().join("target").join("vibeos");
+    let dir = crate::root().join("target").join("maxos");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let rw = dir.join("test-disk.img");
     let f = std::fs::File::create(&rw).map_err(|e| format!("{}: {e}", rw.display()))?;
@@ -66,9 +66,9 @@ pub fn user_drive(path: &str) -> Result<Drive, String> {
 /// Size of the default persistent disk (sparse on the host).
 pub const DEFAULT_DISK_MIB: u64 = 256;
 
-/// `target/vibeos/disk.img`: the persistent disk `run` attaches unless `--disk`/`--no-disk`.
+/// `target/maxos/disk.img`: the persistent disk `run` attaches unless `--disk`/`--no-disk`.
 pub fn default_disk_path() -> PathBuf {
-    crate::root().join("target").join("vibeos").join("disk.img")
+    crate::root().join("target").join("maxos").join("disk.img")
 }
 
 /// The default persistent disk, created blank (the kernel formats it on first boot) if
@@ -93,7 +93,7 @@ pub fn default_drive() -> Result<Drive, String> {
 const DISK_USAGE: &str = "\
 usage: cargo xtask disk [--image FILE] <command> [args]
 
-Inspects or changes a vibe-fs disk image from the host (default: target/vibeos/disk.img,
+Inspects or changes a maxos-fs disk image from the host (default: target/maxos/disk.img,
 the disk `cargo xtask run` attaches). Paths inside the image are absolute (`/` = /data in
 the guest). Do not modify an image while QEMU is using it.
 
@@ -114,7 +114,7 @@ commands:
   blank [--size N]        create a fresh blank image (the kernel formats it at boot)
 ";
 
-/// `cargo xtask disk ...`: forwards to `vibe_fs::host::cli` with the image path inserted.
+/// `cargo xtask disk ...`: forwards to `maxos_fs::host::cli` with the image path inserted.
 pub fn main(args: &[String]) -> Result<std::process::ExitCode, String> {
     let mut img = default_disk_path();
     let mut rest: Vec<String> = Vec::new();
@@ -137,7 +137,7 @@ pub fn main(args: &[String]) -> Result<std::process::ExitCode, String> {
         match r.iter().position(|a| a == "--size") {
             Some(i) => r
                 .get(i + 1)
-                .and_then(|s| vibe_fs::host::parse_size(s))
+                .and_then(|s| maxos_fs::host::parse_size(s))
                 .ok_or_else(|| "bad --size".to_string()),
             None => Ok(DEFAULT_DISK_MIB << 20),
         }
@@ -158,7 +158,7 @@ pub fn main(args: &[String]) -> Result<std::process::ExitCode, String> {
                 "--size".into(),
                 format!("{size}"),
             ];
-            return Ok(exit(vibe_fs::host::cli(&a)));
+            return Ok(exit(maxos_fs::host::cli(&a)));
         }
         _ => {}
     }
@@ -168,17 +168,17 @@ pub fn main(args: &[String]) -> Result<std::process::ExitCode, String> {
             img.display()
         ));
     }
-    if let Ok(dev) = vibe_fs::host::FileDevice::open(&img, true) {
-        match vibe_fs::probe(&dev) {
-            Ok(vibe_fs::Probe::Blank) => {
+    if let Ok(dev) = maxos_fs::host::FileDevice::open(&img, true) {
+        match maxos_fs::probe(&dev) {
+            Ok(maxos_fs::Probe::Blank) => {
                 return Err(format!(
                     "{}: blank image, not formatted yet (the kernel formats it at the first \
                      boot; or `cargo xtask disk mkfs`)",
                     img.display()
                 ));
             }
-            Ok(vibe_fs::Probe::Other) => {
-                return Err(format!("{}: not a vibe-fs image", img.display()));
+            Ok(maxos_fs::Probe::Other) => {
+                return Err(format!("{}: not a maxos-fs image", img.display()));
             }
             _ => {}
         }
@@ -205,7 +205,7 @@ pub fn main(args: &[String]) -> Result<std::process::ExitCode, String> {
     }
     let mut a = vec![cmd, img.display().to_string()];
     a.extend(rest.into_iter().skip(1));
-    Ok(exit(vibe_fs::host::cli(&a)))
+    Ok(exit(maxos_fs::host::cli(&a)))
 }
 
 fn exit(code: i32) -> std::process::ExitCode {

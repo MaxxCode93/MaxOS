@@ -9,7 +9,7 @@
 //!   POSIX shells do for a file `execve` refuses. An empty file is an empty script (status 0).
 //! * Anything else is not a program.
 //!
-//! vibe-fs has no permission bits: any text file can be run this way when named with a path.
+//! maxos-fs has no permission bits: any text file can be run this way when named with a path.
 
 /// Bytes of the file the shell reads to decide (one bounded read).
 pub const PROBE: usize = 512;

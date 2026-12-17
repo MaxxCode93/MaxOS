@@ -1,10 +1,10 @@
-//! Kernel VFS adapter for `vibe-fat` (FAT32).
+//! Kernel VFS adapter for `maxos-fat` (FAT32).
 
 use alloc::format;
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
-use vibe_abi::{Stat, StatFs, fs as vfs};
-use vibe_fat::{BlockDevice as FatBlock, DirEntry as FatEntry, Error as FatError, Fat32};
+use maxos_abi::{Stat, StatFs, fs as vfs};
+use maxos_fat::{BlockDevice as FatBlock, DirEntry as FatEntry, Error as FatError, Fat32};
 
 use super::fairlock::FairMutex;
 use super::{DirEntry, FileSystem, Node, put_name};

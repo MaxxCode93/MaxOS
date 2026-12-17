@@ -3,7 +3,7 @@
 //! built at compile time), eight bytes per step.
 //!
 //! (Not the POSIX `cksum` CRC, which is not reflected and appends the length, nor the CRC-32C
-//! of `vibe-fs`: different polynomials or bit orders, so nothing to share.)
+//! of `maxos-fs`: different polynomials or bit orders, so nothing to share.)
 
 const POLY: u32 = 0xedb8_8320;
 

@@ -1,4 +1,4 @@
-//! Filesystem syscalls (`vibe_abi::sys::FS_FIRST..=FS_LAST`): path operations, stat/statfs,
+//! Filesystem syscalls (`maxos_abi::sys::FS_FIRST..=FS_LAST`): path operations, stat/statfs,
 //! truncate, sync, positional I/O, times, and the secret store (`SECRET_*`, behind a resource
 //! with `rights::SECRETS`). `FS_OPEN` and the stream calls live in `handlers`.
 
@@ -6,7 +6,7 @@ use alloc::string::String;
 use alloc::vec;
 use core::mem::size_of;
 
-use vibe_abi::{Stat, StatFs, VolumeInfo, fs as vfs, limits, rights, sys};
+use maxos_abi::{Stat, StatFs, VolumeInfo, fs as vfs, limits, rights, sys};
 
 use super::SysResult;
 use crate::fs::{self, File, ops, secrets};
@@ -15,7 +15,7 @@ use crate::proc::usercopy::{Pod, check_range, copy_from_user, copy_to_user, copy
 use crate::proc;
 
 // SAFETY: repr(C) structs of integers and byte arrays without padding (sizes asserted in
-// vibe-abi), so every byte is initialised and any bit pattern is valid.
+// maxos-abi), so every byte is initialised and any bit pattern is valid.
 unsafe impl Pod for Stat {}
 // SAFETY: as above.
 unsafe impl Pod for StatFs {}
@@ -82,7 +82,7 @@ fn volume_info(v: &fs::volumes::Volume) -> VolumeInfo {
     out
 }
 
-/// Bytes moved per filesystem call by the read/write syscalls: big enough for vibe-fs to do
+/// Bytes moved per filesystem call by the read/write syscalls: big enough for maxos-fs to do
 /// direct multi-block I/O, small enough that one call holds a volume's lock only briefly.
 pub const IO_CHUNK: usize = 256 * 1024;
 

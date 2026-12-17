@@ -2,7 +2,7 @@
 //!
 //! * [`image_roots`]: the system trust store `/etc/ssl/roots.bin`, built at image-build time
 //!   from the build host's own CA bundle (`--ca-bundle FILE`, else `/etc/ssl/cert.pem` on
-//!   macOS or the usual Linux paths) with `vibe_tls::roots::build_file`. Nothing is
+//!   macOS or the usual Linux paths) with `maxos_tls::roots::build_file`. Nothing is
 //!   downloaded and no bundle is committed. No bundle: an image without roots (HTTPS then
 //!   fails closed). The test configuration adds the throw-away test CA.
 //! * [`test_certs`]: the throw-away CA and server certificates under `target/tls-test/`
@@ -41,7 +41,7 @@ pub fn image_roots(root: &Path, list: &Path) -> Result<Option<Vec<u8>>, String> 
     let mut from = String::new();
     if let Some(b) = &bundle {
         let text = std::fs::read(b).map_err(|e| format!("CA bundle {}: {e}", b.display()))?;
-        certs = vibe_tls::pem::certificates(&text);
+        certs = maxos_tls::pem::certificates(&text);
         from = format!("{} ({} certificates)", b.display(), certs.len());
     }
     if crate::selftest() {
@@ -62,7 +62,7 @@ pub fn image_roots(root: &Path, list: &Path) -> Result<Option<Vec<u8>>, String> 
         );
         return Ok(None);
     }
-    let (file, skipped) = vibe_tls::roots::build_file(&certs);
+    let (file, skipped) = maxos_tls::roots::build_file(&certs);
     let mut text = format!(
         "# Trust anchors of the image ({}), from {from}; built {}\n",
         list.display(),
@@ -72,8 +72,8 @@ pub fn image_roots(root: &Path, list: &Path) -> Result<Option<Vec<u8>>, String> 
             .unwrap_or(0)
     );
     for (i, der) in certs.iter().enumerate() {
-        let subject = vibe_tls::x509::cert::subject_of(der)
-            .map(vibe_tls::x509::name::describe)
+        let subject = maxos_tls::x509::cert::subject_of(der)
+            .map(maxos_tls::x509::name::describe)
             .unwrap_or_else(|| "<unparsable>".into());
         let fp: Vec<String> = sha256(der).iter().map(|b| format!("{b:02x}")).collect();
         match skipped.iter().find(|(j, _)| *j == i) {
@@ -105,7 +105,7 @@ pub fn image_roots(root: &Path, list: &Path) -> Result<Option<Vec<u8>>, String> 
 }
 
 fn sha256(b: &[u8]) -> [u8; 32] {
-    use vibe_crypto::hash::{Hash, Sha256};
+    use maxos_crypto::hash::{Hash, Sha256};
     Sha256::digest(b)
 }
 

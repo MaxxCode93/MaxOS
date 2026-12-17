@@ -2,7 +2,7 @@
 //! its state changes (see [`Ui::draw_canvas`](crate::Ui::draw_canvas)); window repaints just
 //! blit it. Raw input is forwarded to the app as [`CanvasEvent`]s.
 
-use vibe_gfx::{BlitMode, Color, Point, Rect, Surface};
+use maxos_gfx::{BlitMode, Color, Point, Rect, Surface};
 
 use super::{Action, CanvasEvent, State, WCx, WEvent};
 use crate::event::{CursorShape, Key};

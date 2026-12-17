@@ -1,5 +1,5 @@
 [package]
-name = "vibe-abi"
+name = "maxos-abi"
 version.workspace = true
 edition.workspace = true
 

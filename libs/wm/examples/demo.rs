@@ -1,7 +1,7 @@
 //! Scripted desktop sessions rendered to `target/wm-demo/wm-{light,dark}-NN-*.png`: real
-//! vibe-ui apps as clients speaking encoded vibe-proto through in-memory channels.
+//! maxos-ui apps as clients speaking encoded maxos-proto through in-memory channels.
 //!
-//! `cargo run -p vibe-wm --example demo --release`
+//! `cargo run -p maxos-wm --example demo --release`
 
 #[path = "../../ui/examples/common/harness.rs"]
 mod harness;
@@ -15,9 +15,9 @@ mod settings;
 mod sim;
 
 use sim::*;
-use vibe_proto::Button;
-use vibe_wm::keymap::evdev::*;
-use vibe_wm::{Config, Icon, Size};
+use maxos_proto::Button;
+use maxos_wm::keymap::evdev::*;
+use maxos_wm::{Config, Icon, Size};
 
 fn script(dark: bool, check: bool) {
     let cfg = Config { screen: Size::new(1280, 800), dark, apps: demo_apps(), ..Config::default() };
@@ -55,10 +55,10 @@ fn script(dark: bool, check: bool) {
     s.settle();
     s.shot("windows");
     let w = s.window(term);
-    s.zoom("titlebar", vibe_gfx::Rect::new(w.frame.x - 20, w.frame.y - 12, 300, 70), 3);
-    s.zoom("corner", vibe_gfx::Rect::new(w.frame.right() - 40, w.frame.bottom() - 30, 80, 70), 6);
-    s.zoom("panel", vibe_gfx::Rect::new(0, 730, 520, 70), 2);
-    s.zoom("panel-right", vibe_gfx::Rect::new(1000, 730, 280, 70), 3);
+    s.zoom("titlebar", maxos_gfx::Rect::new(w.frame.x - 20, w.frame.y - 12, 300, 70), 3);
+    s.zoom("corner", maxos_gfx::Rect::new(w.frame.right() - 40, w.frame.bottom() - 30, 80, 70), 6);
+    s.zoom("panel", maxos_gfx::Rect::new(0, 730, 520, 70), 2);
+    s.zoom("panel-right", maxos_gfx::Rect::new(1000, 730, 280, 70), 3);
 
     // Focus change: click the Settings title bar (it comes to the front).
     let w = s.window(set);
@@ -166,13 +166,13 @@ fn script(dark: bool, check: bool) {
 
 /// All cursor images on light and dark backgrounds, zoomed 3×.
 fn cursor_sheet() {
-    use vibe_gfx::{BlitMode, Color, Filter, Point, Rect, Surface};
-    let set = vibe_wm::CursorSet::new(32);
-    let n = vibe_wm::CursorKind::ALL.len() as i32;
+    use maxos_gfx::{BlitMode, Color, Filter, Point, Rect, Surface};
+    let set = maxos_wm::CursorSet::new(32);
+    let n = maxos_wm::CursorKind::ALL.len() as i32;
     let mut s = Surface::new(n * 40, 80);
     s.canvas().fill_rect(Rect::new(0, 0, n * 40, 40), Color::hex(0xE8F0EF));
     s.canvas().fill_rect(Rect::new(0, 40, n * 40, 40), Color::hex(0x0E1E22));
-    for (k, kind) in vibe_wm::CursorKind::ALL.iter().enumerate() {
+    for (k, kind) in maxos_wm::CursorKind::ALL.iter().enumerate() {
         let img = set.get(*kind);
         for row in 0..2 {
             let at = Point::new(k as i32 * 40 + 4, row * 40 + 4);

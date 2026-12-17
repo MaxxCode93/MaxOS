@@ -1,5 +1,5 @@
 [package]
-name = "vibe-http"
+name = "maxos-http"
 version.workspace = true
 edition.workspace = true
 

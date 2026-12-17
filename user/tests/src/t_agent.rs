@@ -10,13 +10,13 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vibe_rt::abi::signals;
-use vibe_rt::channel::Channel;
-use vibe_rt::handle::{wait_item, wait_many};
-use vibe_rt::process::{Command, Process};
-use vibe_rt::time::{Duration, Instant};
-use vibe_rt::tty::{Control, Notice, WinSize};
-use vibe_rt::{Error, fs, net, println, sysinfo};
+use maxos_rt::abi::signals;
+use maxos_rt::channel::Channel;
+use maxos_rt::handle::{wait_item, wait_many};
+use maxos_rt::process::{Command, Process};
+use maxos_rt::time::{Duration, Instant};
+use maxos_rt::tty::{Control, Notice, WinSize};
+use maxos_rt::{Error, fs, net, println, sysinfo};
 
 use crate::{Test, check, check_eq};
 
@@ -467,7 +467,7 @@ fn cancellation() {
             p,
             r.text
         );
-        vibe_rt::time::sleep(Duration::from_millis(200));
+        maxos_rt::time::sleep(Duration::from_millis(200));
         let t0 = Instant::now();
         r.ctl.send(Notice::Interrupt).unwrap();
         check_eq!(r.finish(10), 130);
@@ -491,7 +491,7 @@ fn cancellation() {
             "--workspace",
             &ws,
         ]);
-        vibe_rt::time::sleep(Duration::from_millis(800));
+        maxos_rt::time::sleep(Duration::from_millis(800));
         r.ctl.send(Notice::Interrupt).unwrap();
         check_eq!(r.finish(10), 130);
     }

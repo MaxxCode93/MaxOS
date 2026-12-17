@@ -1,6 +1,6 @@
 //! Toolkit benchmarks at 1280×800 with a ~200-widget window.
 //!
-//! `cargo run -p vibe-ui --example bench --release`
+//! `cargo run -p maxos-ui --example bench --release`
 
 #[path = "common/harness.rs"]
 mod harness;
@@ -8,8 +8,8 @@ mod harness;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use vibe_gfx::Surface;
-use vibe_ui::*;
+use maxos_gfx::Surface;
+use maxos_ui::*;
 
 #[derive(Clone)]
 #[allow(dead_code)]
@@ -95,7 +95,7 @@ fn us(d: Duration) -> String {
 fn main() {
     let fonts = harness::fonts();
     let size = Size::new(1280, 800);
-    println!("vibe-ui bench — {}x{} window\n", size.w, size.h);
+    println!("maxos-ui bench — {}x{} window\n", size.w, size.h);
 
     // Build.
     let mut ui: Ui<Msg> = Ui::new(Theme::light(fonts), size);

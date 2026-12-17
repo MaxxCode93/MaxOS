@@ -100,7 +100,7 @@ impl Transform {
 /// Builder methods return `&mut Self` for chaining:
 ///
 /// ```
-/// use vibe_gfx::Path;
+/// use maxos_gfx::Path;
 /// let mut p = Path::new();
 /// p.move_to(2.0, 12.0).line_to(12.0, 2.0).line_to(22.0, 12.0).close(); // a roof
 /// p.rect(5.0, 12.0, 14.0, 10.0);

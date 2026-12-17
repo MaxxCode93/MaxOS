@@ -4,9 +4,9 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vibe_gfx::{Canvas, GlyphCache, Point, Rect, Region, ShadowCache, Size, Surface};
-use vibe_proto::{Event, Request};
-use vibe_ui::{Fonts, IconCache, Scale};
+use maxos_gfx::{Canvas, GlyphCache, Point, Rect, Region, ShadowCache, Size, Surface};
+use maxos_proto::{Event, Request};
+use maxos_ui::{Fonts, IconCache, Scale};
 
 use crate::cursor::{CursorImage, CursorKind, CursorSet};
 use crate::keymap::{Keyboard, Layout};
@@ -36,7 +36,7 @@ pub(crate) struct Client {
     pub id: ClientId,
     pub greeted: bool,
     pub name: String,
-    pub icon: vibe_ui::Icon,
+    pub icon: maxos_ui::Icon,
     pub windows: u32,
     pub queued: u32,
     pub errors: u32,
@@ -68,7 +68,7 @@ pub struct Engine {
     pub(crate) show_clock: bool,
     pub(crate) tz_minutes: i32,
     pub(crate) clock_24h: bool,
-    pub(crate) language: vibe_i18n::Lang,
+    pub(crate) language: maxos_i18n::Lang,
 
     pub(crate) fonts: Fonts,
     pub(crate) look: Look,
@@ -153,8 +153,8 @@ pub struct WindowInfo {
 }
 
 /// The screen size as a protocol resolution.
-pub(crate) fn res_of(s: Size) -> vibe_proto::Resolution {
-    vibe_proto::Resolution::new(s.w.clamp(0, u16::MAX as i32) as u16, s.h.clamp(0, u16::MAX as i32) as u16)
+pub(crate) fn res_of(s: Size) -> maxos_proto::Resolution {
+    maxos_proto::Resolution::new(s.w.clamp(0, u16::MAX as i32) as u16, s.h.clamp(0, u16::MAX as i32) as u16)
 }
 
 /// Glyph cache budget: 512 KiB at 100 %, growing with the glyph area (scale²).
@@ -192,10 +192,10 @@ fn corner_mask(r: i32) -> Vec<u8> {
 
 impl Engine {
     /// Creates the engine for a screen of `cfg.screen` pixels. `fonts` are the desktop fonts
-    /// (as for vibe-ui). Renders the wallpaper and rasterizes the cursors (a few ms).
+    /// (as for maxos-ui). Renders the wallpaper and rasterizes the cursors (a few ms).
     pub fn new(cfg: Config, fonts: Fonts) -> Engine {
-        let screen = Size::new(cfg.screen.w.clamp(64, vibe_gfx::MAX_DIM), cfg.screen.h.clamp(64, vibe_gfx::MAX_DIM));
-        let scale = Scale::new(vibe_proto::clamp_scale(res_of(screen), cfg.scale)).unwrap_or(Scale::ONE);
+        let screen = Size::new(cfg.screen.w.clamp(64, maxos_gfx::MAX_DIM), cfg.screen.h.clamp(64, maxos_gfx::MAX_DIM));
+        let scale = Scale::new(maxos_proto::clamp_scale(res_of(screen), cfg.scale)).unwrap_or(Scale::ONE);
         let look = Look::new(fonts, cfg.dark, scale);
         let corner_r = look.radius - look.line;
         let mut kbd = Keyboard::new(cfg.layout);
@@ -210,7 +210,7 @@ impl Engine {
             tz_minutes: cfg.tz_minutes,
             clock_24h: cfg.clock_24h,
             language: {
-                vibe_i18n::set(cfg.language);
+                maxos_i18n::set(cfg.language);
                 cfg.language
             },
             fonts,
@@ -287,11 +287,11 @@ impl Engine {
     }
 
     /// Changes the UI scale (lowered to the largest one allowed on this screen, see
-    /// [`vibe_proto::scale_allowed`]): rebuilds the look, cursors and shell, keeps every
+    /// [`maxos_proto::scale_allowed`]): rebuilds the look, cursors and shell, keeps every
     /// normal window's logical size and relative position (re-fitting maximized, tiled and
     /// fullscreen ones), rescales size limits, configures every window and tells clients.
     pub fn set_scale(&mut self, scale: Scale) {
-        let scale = Scale::new(vibe_proto::clamp_scale(res_of(self.screen), scale.percent())).unwrap_or(Scale::ONE);
+        let scale = Scale::new(maxos_proto::clamp_scale(res_of(self.screen), scale.percent())).unwrap_or(Scale::ONE);
         let old = self.look.s;
         if scale == old {
             return;
@@ -372,10 +372,10 @@ impl Engine {
         self.resize_screen(size);
         if self.screen != before.0 {
             let r = res_of(self.screen);
-            self.actions.push_back(HostAction::SettingChanged { setting: vibe_proto::Setting::Resolution { w: r.width, h: r.height } });
+            self.actions.push_back(HostAction::SettingChanged { setting: maxos_proto::Setting::Resolution { w: r.width, h: r.height } });
         }
         if self.look.s != before.1 {
-            self.actions.push_back(HostAction::SettingChanged { setting: vibe_proto::Setting::Scale(self.look.s.percent()) });
+            self.actions.push_back(HostAction::SettingChanged { setting: maxos_proto::Setting::Scale(self.look.s.percent()) });
         }
         self.broadcast_settings();
     }
@@ -383,13 +383,13 @@ impl Engine {
     /// Changes the screen size (mode change): re-renders the wallpaper, re-fits maximized,
     /// tiled and fullscreen windows, keeps the others reachable, repaints everything.
     pub fn resize_screen(&mut self, size: Size) {
-        let size = Size::new(size.w.clamp(64, vibe_gfx::MAX_DIM), size.h.clamp(64, vibe_gfx::MAX_DIM));
+        let size = Size::new(size.w.clamp(64, maxos_gfx::MAX_DIM), size.h.clamp(64, maxos_gfx::MAX_DIM));
         if size == self.screen {
             return;
         }
         self.screen = size;
         self.wallpaper = wallpaper(size, self.look.dark);
-        let s = Scale::new(vibe_proto::clamp_scale(res_of(size), self.look.s.percent())).unwrap_or(Scale::ONE);
+        let s = Scale::new(maxos_proto::clamp_scale(res_of(size), self.look.s.percent())).unwrap_or(Scale::ONE);
         if s != self.look.s {
             // The new screen is too small for the scale: lower it first (it re-lays out).
             self.set_scale(s);
@@ -521,17 +521,17 @@ impl Engine {
     }
 
     /// The interface language.
-    pub fn language(&self) -> vibe_i18n::Lang {
+    pub fn language(&self) -> maxos_i18n::Lang {
         self.language
     }
 
     /// Sets the interface language and tells the subscribed clients.
-    pub fn set_language(&mut self, l: vibe_i18n::Lang) {
+    pub fn set_language(&mut self, l: maxos_i18n::Lang) {
         if l == self.language {
             return;
         }
         self.language = l;
-        vibe_i18n::set(l);
+        maxos_i18n::set(l);
         self.panel.dirty = true;
         self.launcher.dirty = true;
         self.menu.dirty = true;
@@ -541,8 +541,8 @@ impl Engine {
     }
 
     /// The current desktop settings.
-    pub fn settings(&self) -> vibe_proto::Settings {
-        vibe_proto::Settings {
+    pub fn settings(&self) -> maxos_proto::Settings {
+        maxos_proto::Settings {
             dark: self.look.dark,
             layout: String::from(self.kbd.layout().code()),
             tz_minutes: self.tz_minutes,
@@ -559,8 +559,8 @@ impl Engine {
     /// Validates and applies a setting as a change made by the user (or a client): returns
     /// false (nothing changed) for an invalid value. A real change emits
     /// [`HostAction::SettingChanged`] for the host to persist.
-    pub fn change_setting(&mut self, s: vibe_proto::Setting) -> bool {
-        use vibe_proto::Setting;
+    pub fn change_setting(&mut self, s: maxos_proto::Setting) -> bool {
+        use maxos_proto::Setting;
         let changed = match &s {
             Setting::Dark(v) => {
                 let c = *v != self.look.dark;
@@ -574,7 +574,7 @@ impl Engine {
                 c
             }
             Setting::TzMinutes(m) => {
-                if !(vibe_proto::TZ_MIN_MINUTES..=vibe_proto::TZ_MAX_MINUTES).contains(m) {
+                if !(maxos_proto::TZ_MIN_MINUTES..=maxos_proto::TZ_MAX_MINUTES).contains(m) {
                     return false;
                 }
                 let c = *m != self.tz_minutes;
@@ -592,20 +592,20 @@ impl Engine {
                 c
             }
             Setting::Language(name) => {
-                let Some(l) = vibe_i18n::Lang::from_code(name) else { return false };
+                let Some(l) = maxos_i18n::Lang::from_code(name) else { return false };
                 let c = l != self.language;
                 self.set_language(l);
                 c
             }
             Setting::Scale(v) => {
-                let Some(k) = Scale::new(*v).filter(|_| vibe_proto::scale_allowed(res_of(self.screen), *v)) else { return false };
+                let Some(k) = Scale::new(*v).filter(|_| maxos_proto::scale_allowed(res_of(self.screen), *v)) else { return false };
                 let c = k != self.look.s;
                 self.set_scale(k);
                 c
             }
             Setting::Resolution { w, h } => {
-                let r = vibe_proto::Resolution::new(*w, *h);
-                if !vibe_proto::resolution_allowed(r, res_of(self.screen), res_of(self.boot_screen)) {
+                let r = maxos_proto::Resolution::new(*w, *h);
+                if !maxos_proto::resolution_allowed(r, res_of(self.screen), res_of(self.boot_screen)) {
                     return false;
                 }
                 if self.fixed_resolution && r != res_of(self.screen) {
@@ -643,14 +643,14 @@ impl Engine {
     }
 
     /// Sends `settings` in the event the client subscribed with.
-    pub(crate) fn send_settings(&mut self, client: ClientId, settings: vibe_proto::Settings) {
+    pub(crate) fn send_settings(&mut self, client: ClientId, settings: maxos_proto::Settings) {
         let full = self.clients.iter().any(|c| c.id == client && c.settings_sub >= 2);
         let ev = if full {
             Event::FullSettings { settings }
         } else {
             // Exactly what a version-1 client decodes: the newer fields at their defaults.
-            let d = vibe_proto::Settings::default();
-            Event::Settings { settings: vibe_proto::Settings { scale: d.scale, resolution: d.resolution, boot_resolution: d.boot_resolution, ..settings } }
+            let d = maxos_proto::Settings::default();
+            Event::Settings { settings: maxos_proto::Settings { scale: d.scale, resolution: d.resolution, boot_resolution: d.boot_resolution, ..settings } }
         };
         self.send(client, ev);
     }
@@ -929,12 +929,12 @@ impl Engine {
         }
         let id = ClientId(self.next_client);
         self.next_client = self.next_client.wrapping_add(1).max(1);
-        self.clients.push(Client { id, greeted: false, name: String::new(), icon: vibe_ui::Icon::Grid, windows: 0, queued: 0, errors: 0, settings_sub: 0 });
+        self.clients.push(Client { id, greeted: false, name: String::new(), icon: maxos_ui::Icon::Grid, windows: 0, queued: 0, errors: 0, settings_sub: 0 });
         Some(id)
     }
 
     /// Decodes and handles one message from a client. A message that does not decode is
-    /// answered with [`vibe_proto::Event::Error`] and counted; too many errors queue
+    /// answered with [`maxos_proto::Event::Error`] and counted; too many errors queue
     /// [`HostAction::Disconnect`]. See [`Engine::client_request`] for buffers.
     pub fn client_message(&mut self, now: u64, client: ClientId, bytes: &[u8], handles: &[u32], mem: &dyn ClientMemory) {
         match Request::decode(bytes, handles) {
@@ -944,7 +944,7 @@ impl Engine {
                 for &h in handles {
                     self.actions.push_back(HostAction::ReleaseBuffer { client, buffer: h });
                 }
-                self.protocol_error(client, vibe_proto::ErrorCode::Malformed, 0);
+                self.protocol_error(client, maxos_proto::ErrorCode::Malformed, 0);
             }
         }
     }

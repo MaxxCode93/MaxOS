@@ -1,5 +1,5 @@
 [package]
-name = "vibe-ntfs"
+name = "maxos-ntfs"
 version.workspace = true
 edition.workspace = true
 

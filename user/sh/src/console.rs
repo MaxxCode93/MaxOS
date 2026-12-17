@@ -1,7 +1,7 @@
 //! The serial console's terminal. A console object is a raw byte stream: it has no control
 //! channel, and a program reading it directly would see Ctrl-C as the byte `0x03`. So a shell
 //! started on the console (by init) does what the GUI terminal does: it runs the real shell
-//! in a `vibe_rt::session` (channels plus a control channel, `TERM=dumb` so the serial log
+//! in a `maxos_rt::session` (channels plus a control channel, `TERM=dumb` so the serial log
 //! stays plain text) and relays bytes both ways, turning `0x03` into an interrupt. Ctrl-C
 //! then follows the same rule everywhere: delivered to a program that catches it, otherwise
 //! the program is terminated.
@@ -11,14 +11,14 @@
 
 use alloc::vec::Vec;
 
-use vibe_rt::Handle;
-use vibe_rt::abi::WaitItem;
-use vibe_rt::abi::{limits, signals};
-use vibe_rt::handle::{wait_item, wait_many};
-use vibe_rt::io::Stream;
-use vibe_rt::process::Command;
-use vibe_rt::session::{READ_BUDGET, Session};
-use vibe_rt::tty::{Control, WinSize};
+use maxos_rt::Handle;
+use maxos_rt::abi::WaitItem;
+use maxos_rt::abi::{limits, signals};
+use maxos_rt::handle::{wait_item, wait_many};
+use maxos_rt::io::Stream;
+use maxos_rt::process::Command;
+use maxos_rt::session::{READ_BUDGET, Session};
+use maxos_rt::tty::{Control, WinSize};
 
 /// The size assumed for the serial line (it cannot tell).
 const SIZE: WinSize = WinSize {
@@ -33,7 +33,7 @@ pub fn relay(mut console: Stream, mut out: Stream, root: Option<Handle>) -> i32 
     let mut s = match Session::spawn_with(cmd, Some(SIZE), root.into_iter().collect()) {
         Ok(s) => s,
         Err(e) => {
-            vibe_rt::println!("sh: cannot start the console shell: {}", e);
+            maxos_rt::println!("sh: cannot start the console shell: {}", e);
             return 2;
         }
     };
@@ -100,7 +100,7 @@ pub fn relay(mut console: Stream, mut out: Stream, root: Option<Handle>) -> i32 
                     s.close_input();
                 }
                 Ok(k) => forward(&mut s, &buf[..k]),
-                Err(vibe_rt::Error::SHOULD_WAIT) => {}
+                Err(maxos_rt::Error::SHOULD_WAIT) => {}
                 Err(_) => {
                     input_open = false;
                     s.close_input();

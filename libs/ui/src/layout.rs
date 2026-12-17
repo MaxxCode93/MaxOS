@@ -7,7 +7,7 @@
 //! and clip are unchanged and that holds no dirty node, so a local change only touches the
 //! path from the change up to the first node whose size did not change.
 
-use vibe_gfx::{Rect, Size};
+use maxos_gfx::{Rect, Size};
 
 use crate::core::Core;
 use crate::node::{flag, Align, Justify};

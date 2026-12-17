@@ -5,15 +5,15 @@
 //!   [`SignalState`] from [`KernelObject::signals`] and so plug into `OBJECT_WAIT_MANY`.
 //! * [`HandleTable`] — per-process `u32` handles with rights and generation numbers (stale
 //!   handles are detected).
-//! * [`Error`] — syscall error codes (from `vibe-abi`).
+//! * [`Error`] — syscall error codes (from `maxos-abi`).
 //!
 //! # Adding an object type ([`display`] and [`input_queue`] are worked examples)
 //!
 //! 1. Define the struct and implement [`KernelObject`]: `obj_type()` returns its
-//!    `vibe_abi::obj::*` constant, `koid()` a [`new_koid`] taken at creation.
+//!    `maxos_abi::obj::*` constant, `koid()` a [`new_koid`] taken at creation.
 //! 2. If it is waitable, embed a [`SignalState`] and return it from `signals()`. Call
 //!    `signals.update(clear, set)` whenever the state changes — it is IRQ-safe, so an input
-//!    interrupt handler can assert `vibe_abi::signals::READABLE` directly. That is all
+//!    interrupt handler can assert `maxos_abi::signals::READABLE` directly. That is all
 //!    `OBJECT_WAIT_MANY` needs: waiting, deadlines, cancellation and kill all work unchanged.
 //! 3. Memory userspace maps is a `vmo::Vmo::new_physical(base, size, MapFlags::UNCACHED or
 //!    READ)` for one physical run, or `vmo::Vmo::new_source(pages, size, flags)` for pages
@@ -21,7 +21,7 @@
 //!    WRITE | MAP` and the process maps it with `VM_MAP`.
 //! 4. Get the first handle to userspace: append it to the startup handles in
 //!    `proc::start_init` (`kernel/src/proc/mod.rs`); init finds it with
-//!    `vibe_rt::process::take_startup_handle_of_type(obj::DISPLAY)` and passes it on (e.g. to
+//!    `maxos_rt::process::take_startup_handle_of_type(obj::DISPLAY)` and passes it on (e.g. to
 //!    the compositor) through `Command::handle` or a channel message.
 //! 5. Syscalls: document them in `libs/abi/src/lib.rs`, add match arms in
 //!    `kernel/src/syscall/handlers.rs::call` (display/input/clock: `syscall/gfx.rs`, numbers
@@ -51,9 +51,9 @@ use core::sync::atomic::{AtomicU64, Ordering};
 pub use handle::{HandleEntry, HandleTable};
 pub use signal::SignalState;
 
-use vibe_abi::{err, obj};
+use maxos_abi::{err, obj};
 
-/// A syscall error (positive `vibe_abi::err` code; returned to userspace negated).
+/// A syscall error (positive `maxos_abi::err` code; returned to userspace negated).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Error(pub i64);
 
@@ -110,7 +110,7 @@ pub fn new_koid() -> u64 {
 
 /// Implemented by every object userspace can hold a handle to.
 pub trait KernelObject: Any + Send + Sync {
-    /// `vibe_abi::obj::*`.
+    /// `maxos_abi::obj::*`.
     fn obj_type(&self) -> u32;
     fn koid(&self) -> u64;
     /// Waitable objects return their signal state.

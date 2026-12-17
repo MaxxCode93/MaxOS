@@ -1,5 +1,5 @@
 //! The terminal **control channel**: how a terminal (or a shell) tells the program it runs the
-//! window size and that the user pressed Ctrl-C. vibeOS has no pty layer; this small side
+//! window size and that the user pressed Ctrl-C. MaxOS has no pty layer; this small side
 //! channel next to the byte streams replaces `TIOCSWINSZ`, `SIGWINCH` and `SIGINT`.
 //!
 //! # Convention
@@ -35,7 +35,7 @@
 
 use alloc::vec::Vec;
 
-use vibe_abi::{obj, signals};
+use maxos_abi::{obj, signals};
 
 use crate::channel::Channel;
 use crate::error::{Error, Result};

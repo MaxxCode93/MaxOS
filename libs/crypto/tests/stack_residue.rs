@@ -10,11 +10,11 @@
 //! its first 51-bit limb. aarch64 hosts only (the same check runs on the target in t_crypto).
 #![cfg(target_arch = "aarch64")]
 
-use vibe_crypto::curve25519::scalar::Scalar;
-use vibe_crypto::ed25519::SigningKey;
-use vibe_crypto::hash::{Hash, Sha512};
-use vibe_crypto::testing::{copy_dead_stack, paint_stack};
-use vibe_crypto::x25519::{self, PublicKey, SecretKey};
+use maxos_crypto::curve25519::scalar::Scalar;
+use maxos_crypto::ed25519::SigningKey;
+use maxos_crypto::hash::{Hash, Sha512};
+use maxos_crypto::testing::{copy_dead_stack, paint_stack};
+use maxos_crypto::x25519::{self, PublicKey, SecretKey};
 
 const REGION: usize = 64 * 1024;
 
@@ -55,7 +55,7 @@ fn do_dh(a: &[u8; 32], peer: &[u8; 32]) -> bool {
 #[inline(never)]
 fn do_agree(a: &[u8; 32], peer: &[u8; 32]) -> [u8; 32] {
     let k = SecretKey::from_bytes(a);
-    k.agree(&PublicKey(*peer), |s| vibe_crypto::hash::Sha256::digest(s))
+    k.agree(&PublicKey(*peer), |s| maxos_crypto::hash::Sha256::digest(s))
         .unwrap()
 }
 
@@ -185,7 +185,7 @@ fn words(w: &[u64]) -> Vec<u8> {
 /// The raw key, two words of a middle round key, two of the last, and H as stored.
 #[inline(never)]
 fn aes_needles(key: &[u8]) -> Vec<(&'static str, Vec<u8>)> {
-    use vibe_crypto::testing::{aes_round_key_words, gcm_h_words};
+    use maxos_crypto::testing::{aes_round_key_words, gcm_h_words};
     let rounds = if key.len() == 16 { 10 } else { 14 };
     let mid = aes_round_key_words(key, 5);
     let last = aes_round_key_words(key, rounds);
@@ -204,7 +204,7 @@ fn aes_needles(key: &[u8]) -> Vec<(&'static str, Vec<u8>)> {
 /// The construction the review measured: `new` then moved into the sequence keys.
 #[inline(never)]
 fn aes128_by_value() -> u8 {
-    use vibe_crypto::aead::{Aes128Gcm, OpeningKey, SealingKey};
+    use maxos_crypto::aead::{Aes128Gcm, OpeningKey, SealingKey};
     let mut s = SealingKey::new(Aes128Gcm::new(&K128), &[7u8; 12]);
     let mut buf = [0x55u8; 200];
     let t = s.seal_in_place(b"aad", &mut buf).unwrap();
@@ -234,11 +234,11 @@ fn aes_gcm_new_by_value_residue_is_the_documented_one() {
     }
 }
 
-/// Keys a boxed sequence key in place (the way vibe-tls does), seals and opens a few records,
+/// Keys a boxed sequence key in place (the way maxos-tls does), seals and opens a few records,
 /// drops everything.
 #[inline(never)]
-fn in_place<A: vibe_crypto::aead::Aead>(unkeyed: fn() -> A, key: &A::Key) -> u8 {
-    use vibe_crypto::aead::{OpeningKey, SealingKey};
+fn in_place<A: maxos_crypto::aead::Aead>(unkeyed: fn() -> A, key: &A::Key) -> u8 {
+    use maxos_crypto::aead::{OpeningKey, SealingKey};
     let mut s = Box::new(SealingKey::new(unkeyed(), &[7u8; 12]));
     s.set_key(key).unwrap();
     let mut o = Box::new(OpeningKey::new(unkeyed(), &[7u8; 12]));
@@ -265,7 +265,7 @@ fn residue_of(needles: &[(&str, Vec<u8>)], f: impl Fn() -> u8) -> Vec<String> {
 
 #[test]
 fn aes128_gcm_keyed_in_place_leaves_no_key_material() {
-    use vibe_crypto::aead::Aes128Gcm;
+    use maxos_crypto::aead::Aes128Gcm;
     let needles = aes_needles(&K128);
     let left = residue_of(&needles, || in_place(Aes128Gcm::unkeyed, &K128));
     assert!(left.is_empty(), "AES-128-GCM left: {left:?}");
@@ -273,7 +273,7 @@ fn aes128_gcm_keyed_in_place_leaves_no_key_material() {
 
 #[test]
 fn aes256_gcm_keyed_in_place_leaves_no_key_material() {
-    use vibe_crypto::aead::Aes256Gcm;
+    use maxos_crypto::aead::Aes256Gcm;
     let needles = aes_needles(&K256);
     let mut n2 = needles.clone();
     n2.push(("raw key, second half", K256[16..].to_vec()));
@@ -283,7 +283,7 @@ fn aes256_gcm_keyed_in_place_leaves_no_key_material() {
 
 #[test]
 fn chacha20_poly1305_keyed_in_place_leaves_no_key() {
-    use vibe_crypto::aead::ChaCha20Poly1305;
+    use maxos_crypto::aead::ChaCha20Poly1305;
     let needles = vec![
         ("key, first half", K256[..16].to_vec()),
         ("key, second half", K256[16..].to_vec()),
@@ -292,12 +292,12 @@ fn chacha20_poly1305_keyed_in_place_leaves_no_key() {
     assert!(left.is_empty(), "ChaCha20-Poly1305 left: {left:?}");
 }
 
-/// `chacha20-poly1305@openssh.com` keyed in a box (the way vibe-ssh does), then packets; the
+/// `chacha20-poly1305@openssh.com` keyed in a box (the way maxos-ssh does), then packets; the
 /// last operation is `last` (0 seal, 1 decrypt_length, 2 open), so its frames are the ones
 /// left below.
 #[inline(never)]
 fn openssh_in_place(last: u8) -> u8 {
-    use vibe_crypto::aead::ChaCha20Poly1305OpenSsh;
+    use maxos_crypto::aead::ChaCha20Poly1305OpenSsh;
     let mut c = Box::new(ChaCha20Poly1305OpenSsh::unkeyed());
     c.set_key(&K64);
     let mut acc = 0u8;
@@ -343,7 +343,7 @@ fn chacha20_poly1305_openssh_keyed_in_place_leaves_no_key() {
 /// stack must hold no round key.
 #[inline(never)]
 fn key_only_128() -> u8 {
-    use vibe_crypto::aead::{Aes128Gcm, SealingKey};
+    use maxos_crypto::aead::{Aes128Gcm, SealingKey};
     let mut s = Box::new(SealingKey::new(Aes128Gcm::unkeyed(), &[7u8; 12]));
     s.set_key(&K128).unwrap();
     s.is_keyed() as u8

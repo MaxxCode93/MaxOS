@@ -1,4 +1,4 @@
-//! Service control (`vibe_rt::initctl`): the manager init runs, driven here in-process with
+//! Service control (`maxos_rt::initctl`): the manager init runs, driven here in-process with
 //! fake servers (`tests child:fakesshd MODE`) for the hostile cases, and init's own instance
 //! (the capability init gave this suite) against the real `/bin/sshd`.
 
@@ -6,18 +6,18 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use vibe_rt::abi::{obj, rights};
-use vibe_rt::channel::Channel;
-use vibe_rt::handle::wait_many;
-use vibe_rt::initctl::manager::{self, Manager, Program};
-use vibe_rt::initctl::{self, CONNECT_MAGIC, Client, Phase, Report, SshdState, reason};
-use vibe_rt::net::TcpStream;
-use vibe_rt::process::{self, Command};
-use vibe_rt::session::Session;
-use vibe_rt::sync::Mutex;
-use vibe_rt::time::{Duration, Instant, sleep};
-use vibe_rt::vmo::Vmo;
-use vibe_rt::{Error, Handle, fs, println, random, sysinfo};
+use maxos_rt::abi::{obj, rights};
+use maxos_rt::channel::Channel;
+use maxos_rt::handle::wait_many;
+use maxos_rt::initctl::manager::{self, Manager, Program};
+use maxos_rt::initctl::{self, CONNECT_MAGIC, Client, Phase, Report, SshdState, reason};
+use maxos_rt::net::TcpStream;
+use maxos_rt::process::{self, Command};
+use maxos_rt::session::Session;
+use maxos_rt::sync::Mutex;
+use maxos_rt::time::{Duration, Instant, sleep};
+use maxos_rt::vmo::Vmo;
+use maxos_rt::{Error, Handle, fs, println, random, sysinfo};
 
 use crate::{Test, check, check_eq};
 
@@ -237,7 +237,7 @@ pub fn fake_sshd(args: &[&str]) -> i32 {
                 initctl::take_startup().is_some() || initctl::take_startup_for_launcher().is_some();
             // On the output stream (a terminal, an ssh session), else the console; taken after
             // the search so the search sees the streams as they were passed.
-            let mut io = vibe_rt::cli::Io::take();
+            let mut io = maxos_rt::cli::Io::take();
             let _ = core::fmt::Write::write_fmt(
                 &mut io.out,
                 format_args!("nocap: {}\n", if found { "FOUND" } else { "none" }),
@@ -276,7 +276,7 @@ fn capability_is_not_inherited() {
     check_eq!(run(vec![a.into_handle()]), 0);
     let mut s = Session::spawn(
         Command::new("/bin/tests").args(["child:fakesshd", "nocap"]),
-        Some(vibe_rt::tty::WinSize {
+        Some(maxos_rt::tty::WinSize {
             cols: 80,
             rows: 24,
             width_px: 0,
@@ -614,7 +614,7 @@ fn bad_clients() {
     let bad = Client::connect(&cap).unwrap();
     pump(&mut m, Duration::from_secs(5), |m| m.clients() == 2);
     // Oversized messages and handles: strikes, then dropped.
-    let big = vec![0u8; vibe_rt::abi::limits::MSG_BYTES_MAX];
+    let big = vec![0u8; maxos_rt::abi::limits::MSG_BYTES_MAX];
     for i in 0..manager::CLIENT_STRIKES {
         if i % 2 == 0 {
             let _ = bad.channel().write(&big, &mut Vec::new());
@@ -633,7 +633,7 @@ fn bad_clients() {
     let w = |data: &[u8], hs: Vec<Handle>| {
         let mut hs = hs;
         let raw: Vec<u32> = hs.iter().map(|h| h.raw()).collect();
-        if vibe_rt::sys::channel_write(cap.raw(), data, &raw).is_ok() {
+        if maxos_rt::sys::channel_write(cap.raw(), data, &raw).is_ok() {
             for h in hs.drain(..) {
                 let _ = h.into_raw();
             }
@@ -697,16 +697,16 @@ fn init_survives_malformed_control() {
         };
         let raw = |data: &[u8], h: Option<Handle>| {
             let hs: Vec<u32> = h.iter().map(|h| h.raw()).collect();
-            if vibe_rt::sys::channel_write(cap.raw(), data, &hs).is_ok() {
+            if maxos_rt::sys::channel_write(cap.raw(), data, &hs).is_ok() {
                 let _ = h.map(Handle::into_raw);
             }
         };
-        raw(&vec![0x41; vibe_rt::abi::limits::MSG_BYTES_MAX], None);
+        raw(&vec![0x41; maxos_rt::abi::limits::MSG_BYTES_MAX], None);
         raw(b"VSC1", Some(Vmo::create(4096).unwrap().into_handle()));
         raw(b"VSC", None);
         let c = Client::connect(cap).unwrap();
         check!(c.next(Some(Instant::after(Duration::from_secs(5)))).is_ok());
-        let big = vec![0u8; vibe_rt::abi::limits::MSG_BYTES_MAX];
+        let big = vec![0u8; maxos_rt::abi::limits::MSG_BYTES_MAX];
         for _ in 0..20 {
             let _ = c.channel().write(&big, &mut Vec::new());
         }
@@ -739,7 +739,7 @@ fn init_sshds() -> usize {
         .filter(|p| {
             p.parent == init
                 && sysinfo::name_str(&p.name) == "sshd"
-                && p.state != vibe_rt::abi::state::EXITED
+                && p.state != maxos_rt::abi::state::EXITED
         })
         .count()
 }
@@ -772,13 +772,13 @@ fn init_runs_sshd() {
             println!("  skipped: no capability");
             return;
         };
-        let saved = fs::read(vibe_ssh::conf::PATH).ok();
+        let saved = fs::read(maxos_ssh::conf::PATH).ok();
         let c = Client::connect(cap).unwrap();
         let first = c
             .next(Some(Instant::after(Duration::from_secs(5))))
             .unwrap();
         check!(!first.boot.present, "a test boot has no sshd= argument");
-        let write = |text: &str| fs::write_atomic(vibe_ssh::conf::PATH, text.as_bytes()).unwrap();
+        let write = |text: &str| fs::write_atomic(maxos_ssh::conf::PATH, text.as_bytes()).unwrap();
         write(&alloc::format!(
             "# initctl test\nenabled = yes\nport = {PORT_A}\nalive_count = 2\n"
         ));
@@ -791,7 +791,7 @@ fn init_runs_sshd() {
         // is rewritten at the next start.
         let pub_key = || {
             fs::read_to_string(HOST_PUB).ok().and_then(|t| {
-                vibe_ssh::keys::parse_public_line(t.lines().next().unwrap_or("").trim()).ok()
+                maxos_ssh::keys::parse_public_line(t.lines().next().unwrap_or("").trim()).ok()
             })
         };
         let served = s.host_key;
@@ -799,8 +799,8 @@ fn init_runs_sshd() {
         check_eq!(pub_key(), served);
         for forge in [false, true] {
             if forge {
-                let other = vibe_ssh::HostKey::from_seed(&[0x77; 32]);
-                let line = vibe_ssh::keys::openssh_line(other.public(), "forged") + "\n";
+                let other = maxos_ssh::HostKey::from_seed(&[0x77; 32]);
+                let line = maxos_ssh::keys::openssh_line(other.public(), "forged") + "\n";
                 fs::write(HOST_PUB, line.as_bytes()).unwrap();
             } else {
                 fs::remove_file(HOST_PUB).unwrap();
@@ -811,9 +811,9 @@ fn init_runs_sshd() {
             check_eq!(pub_key(), served);
         }
         // Port change: restarts on the new port only.
-        let text = vibe_ssh::conf::edit(
-            &fs::read_to_string(vibe_ssh::conf::PATH).unwrap(),
-            vibe_ssh::conf::Edit {
+        let text = maxos_ssh::conf::edit(
+            &fs::read_to_string(maxos_ssh::conf::PATH).unwrap(),
+            maxos_ssh::conf::Edit {
                 enabled: None,
                 port: Some(PORT_B),
             },
@@ -827,9 +827,9 @@ fn init_runs_sshd() {
         check!(!accepts(PORT_A));
         check_eq!(init_sshds(), 1);
         // Off: refused, gone.
-        let text = vibe_ssh::conf::edit(
+        let text = maxos_ssh::conf::edit(
             &text,
-            vibe_ssh::conf::Edit {
+            maxos_ssh::conf::Edit {
                 enabled: Some(false),
                 port: None,
             },
@@ -849,8 +849,8 @@ fn init_runs_sshd() {
             (reason::CONF_LINE, 3, 2)
         );
         match saved {
-            Some(b) => fs::write_atomic(vibe_ssh::conf::PATH, &b).unwrap(),
-            None => fs::remove_file(vibe_ssh::conf::PATH).unwrap(),
+            Some(b) => fs::write_atomic(maxos_ssh::conf::PATH, &b).unwrap(),
+            None => fs::remove_file(maxos_ssh::conf::PATH).unwrap(),
         }
         c.reload_sshd().unwrap();
         let restored = wait_state(&c, |s| {

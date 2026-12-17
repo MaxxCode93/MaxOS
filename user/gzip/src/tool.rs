@@ -1,10 +1,10 @@
-//! What `gzip`, `tar` and `unzip` share on vibeOS: the streams and messages, Ctrl-C, files
+//! What `gzip`, `tar` and `unzip` share on MaxOS: the streams and messages, Ctrl-C, files
 //! written under a temporary name and renamed into place, error text.
 //!
 //! **Output**: data (`gzip -c`) and text go to startup handle 1, in order; text is buffered
 //! and flushed before data and at exit. Messages ([`Ui::msg`]) go to the error stream when
-//! the parent declared one (`vibe_rt::process::take_stderr`, each written whole at once),
-//! else with the output, in order (`vibe_rt::cli`'s rule).
+//! the parent declared one (`maxos_rt::process::take_stderr`, each written whole at once),
+//! else with the output, in order (`maxos_rt::cli`'s rule).
 //!
 //! **Ctrl-C**: [`Ui::catch_interrupts`] asks the terminal to deliver it instead of killing the
 //! program, which then checks [`Ui::interrupted`] between chunks and removes its temporary
@@ -15,10 +15,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use vibe_rt::Error;
-use vibe_rt::fs::File;
-use vibe_rt::io::Stream;
-use vibe_rt::tty::{Control, Notice};
+use maxos_rt::Error;
+use maxos_rt::fs::File;
+use maxos_rt::io::Stream;
+use maxos_rt::tty::{Control, Notice};
 
 /// I/O chunk size.
 pub const BUF: usize = 64 * 1024;
@@ -27,7 +27,7 @@ pub const BUF: usize = 64 * 1024;
 #[derive(Debug)]
 pub enum Fail {
     Sys(Error),
-    Flate(vibe_flate::Error),
+    Flate(maxos_flate::Error),
     /// A message for the user.
     Msg(String),
     Interrupted,
@@ -45,8 +45,8 @@ impl From<Error> for Fail {
     }
 }
 
-impl From<vibe_flate::Error> for Fail {
-    fn from(e: vibe_flate::Error) -> Fail {
+impl From<maxos_flate::Error> for Fail {
+    fn from(e: maxos_flate::Error) -> Fail {
         Fail::Flate(e)
     }
 }
@@ -97,12 +97,12 @@ impl Ui {
     /// Takes startup handles 0 (input) and 1 (output), the terminal control channel and the
     /// error stream.
     pub fn take(prog: &'static str) -> (Ui, Option<Stream>) {
-        let input = vibe_rt::process::take_startup_handle(0).and_then(|h| Stream::new(h).ok());
-        let out = vibe_rt::process::take_startup_handle(1).and_then(|h| Stream::new(h).ok());
+        let input = maxos_rt::process::take_startup_handle(0).and_then(|h| Stream::new(h).ok());
+        let out = maxos_rt::process::take_startup_handle(1).and_then(|h| Stream::new(h).ok());
         let ui = Ui {
             prog,
             out,
-            err: vibe_rt::process::take_stderr().and_then(|h| Stream::new(h).ok()),
+            err: maxos_rt::process::take_stderr().and_then(|h| Stream::new(h).ok()),
             text: Vec::new(),
             ctl: Control::from_startup(),
             catching: false,
@@ -157,8 +157,8 @@ impl Ui {
             }
             Some(_) => {}
             None => {
-                for c in t.chunks(vibe_rt::abi::limits::DEBUG_WRITE_MAX) {
-                    let _ = vibe_rt::sys::debug_write(c);
+                for c in t.chunks(maxos_rt::abi::limits::DEBUG_WRITE_MAX) {
+                    let _ = maxos_rt::sys::debug_write(c);
                 }
             }
         }
@@ -248,7 +248,7 @@ impl Temp {
             Some((d, _)) => format!("{d}/"),
             None => String::new(),
         };
-        let pid = vibe_rt::process::pid();
+        let pid = maxos_rt::process::pid();
         for n in 0..1000 {
             let path = format!("{dir}.{pid}-{n}.part");
             match File::create_new(&path) {
@@ -278,7 +278,7 @@ impl Temp {
             let _ = f.set_modified(t.saturating_mul(1_000_000_000));
         }
         self.file = None;
-        let r = vibe_rt::fs::rename(&self.path, target);
+        let r = maxos_rt::fs::rename(&self.path, target);
         if r.is_ok() {
             self.path.clear();
         }
@@ -290,7 +290,7 @@ impl Drop for Temp {
     fn drop(&mut self) {
         self.file = None;
         if !self.path.is_empty() {
-            let _ = vibe_rt::fs::remove_file(&self.path);
+            let _ = maxos_rt::fs::remove_file(&self.path);
         }
     }
 }

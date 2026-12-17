@@ -8,7 +8,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use vibe_abi::{Stat, StatFs, fs as vfs, rights};
+use maxos_abi::{Stat, StatFs, fs as vfs, rights};
 
 use super::{
     File, FileSystem, Node, Resolved, UserPath, is_mount_point, mount_for, resolve_comps,
@@ -188,7 +188,7 @@ pub fn statfs(path: &str) -> KResult<StatFs> {
 pub fn list(path: &str) -> KResult<Vec<String>> {
     let (f, _) = open(path, vfs::READ | vfs::DIRECTORY)?;
     let mut out = Vec::new();
-    let mut ents = alloc::vec![vibe_abi::DirEntry::empty(); 16];
+    let mut ents = alloc::vec![maxos_abi::DirEntry::empty(); 16];
     loop {
         let n = f.readdir(&mut ents)?;
         if n == 0 {

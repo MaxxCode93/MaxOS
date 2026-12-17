@@ -10,7 +10,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vibe_http::sse;
+use maxos_http::sse;
 
 use crate::Event;
 use crate::message::{Block, Message, ProviderId};
@@ -163,7 +163,7 @@ pub fn make(id: ProviderId) -> Box<dyn Provider> {
 /// text itself.
 pub(crate) fn error_body(body: &[u8]) -> ApiError {
     let mut e = ApiError::default();
-    if let Ok(v) = vibe_json::parse(body)
+    if let Ok(v) = maxos_json::parse(body)
         && let Some(err) = v.get("error")
     {
         let s = |k: &str| err.get(k).and_then(|x| x.as_str()).unwrap_or("");
@@ -182,7 +182,7 @@ pub(crate) fn error_body(body: &[u8]) -> ApiError {
             return e;
         }
     }
-    let text = vibe_http::push::text_snippet(body, 300);
+    let text = maxos_http::push::text_snippet(body, 300);
     e.message = String::from(text.trim());
     e
 }

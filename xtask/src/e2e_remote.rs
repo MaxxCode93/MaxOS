@@ -204,13 +204,13 @@ pub fn looks(rest: &[String], quiet: bool, out: &Path) -> Result<(Report, usize)
         if pct == 100 {
             // authorized_keys with bytes that are not UTF-8: a comment (ignored) and a key
             // line (refused alone); the valid key is still listed, as sshd reads it.
-            let mut fs = vibe_fs::host::create_image(&disk, 64 << 20)?;
+            let mut fs = maxos_fs::host::create_image(&disk, 64 << 20)?;
             let mut keys = Vec::new();
-            let k1 = vibe_ssh::HostKey::from_seed(&[0x31; 32]);
-            let k2 = vibe_ssh::HostKey::from_seed(&[0x32; 32]);
-            keys.extend_from_slice(vibe_ssh::keys::openssh_line(k1.public(), "good").as_bytes());
+            let k1 = maxos_ssh::HostKey::from_seed(&[0x31; 32]);
+            let k2 = maxos_ssh::HostKey::from_seed(&[0x32; 32]);
+            keys.extend_from_slice(maxos_ssh::keys::openssh_line(k1.public(), "good").as_bytes());
             keys.extend_from_slice(b"\n# caf\xe9\n");
-            keys.extend_from_slice(vibe_ssh::keys::openssh_line(k2.public(), "caf").as_bytes());
+            keys.extend_from_slice(maxos_ssh::keys::openssh_line(k2.public(), "caf").as_bytes());
             keys.extend_from_slice(b"\xe9\n");
             crate::ssh::write_file(&mut fs, "/etc/ssh/authorized_keys", &keys)?;
             fs.sync().map_err(|e| e.to_string())?;

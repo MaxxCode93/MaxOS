@@ -2,7 +2,7 @@
 
 use alloc::string::String;
 
-use vibe_gfx::{Color, Rect, Size};
+use maxos_gfx::{Color, Rect, Size};
 
 use super::{hover_mix, Action, ButtonStyle, State, WCx, WEvent};
 use crate::anim::Anim;

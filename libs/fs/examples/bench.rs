@@ -1,17 +1,17 @@
-//! vibe-fs benchmarks on an in-memory device that counts requests (under QEMU/HVF each device
+//! maxos-fs benchmarks on an in-memory device that counts requests (under QEMU/HVF each device
 //! request costs ~100 µs, so request counts matter more than host MB/s).
 //!
-//! `cargo run -p vibe-fs --release --example bench`
+//! `cargo run -p maxos-fs --release --example bench`
 
 use std::time::Instant;
 
-use vibe_fs::{FormatOptions, Fs, IoCounts, Kind, MemDevice, MountOptions, ROOT_INO};
+use maxos_fs::{FormatOptions, Fs, IoCounts, Kind, MemDevice, MountOptions, ROOT_INO};
 
 const MIB: u64 = 1 << 20;
 
 fn fresh(bytes: u64) -> Fs<MemDevice> {
     let dev = MemDevice::new(bytes);
-    vibe_fs::format(&dev, &FormatOptions::default()).unwrap();
+    maxos_fs::format(&dev, &FormatOptions::default()).unwrap();
     Fs::mount(dev, MountOptions::default()).unwrap()
 }
 

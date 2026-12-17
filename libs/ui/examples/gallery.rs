@@ -1,13 +1,13 @@
 //! Every widget and icon on one page, in both themes, with a few states forced (hover,
 //! focus, disabled). Writes `target/ui-demo/gallery-{light,dark}-*.png`.
 //!
-//! `cargo run -p vibe-ui --example gallery --release`
+//! `cargo run -p maxos-ui --example gallery --release`
 
 #[path = "common/harness.rs"]
 mod harness;
 
 use harness::{fonts, out_dir, Harness, Mode};
-use vibe_ui::*;
+use maxos_ui::*;
 
 #[derive(Clone)]
 enum Msg {
@@ -31,7 +31,7 @@ fn build(ui: &mut Ui<Msg>) -> Gallery {
         b.row().fill().padding(20).spacing(20).align_items(Align::Start).children(|b| {
             b.column().spacing(14).fill().children(|b| {
                 b.title("Gallery");
-                b.caption("Every widget of vibe-ui in its usual states.");
+                b.caption("Every widget of maxos-ui in its usual states.");
                 b.row().spacing(8).children(|b| {
                     b.button("Primary").primary().on_click(Msg::Nop).bind(&mut g.primary);
                     b.button("Secondary").on_click(Msg::Nop);

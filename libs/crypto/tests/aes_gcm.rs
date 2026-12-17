@@ -4,8 +4,8 @@
 //! byte, wrong nonces, lengths, buffers after failure, the sealing/opening keys, erasure).
 //!
 //! ```sh
-//! cargo test -p vibe-crypto --test aes_gcm
-//! cargo test -p vibe-crypto --release --test aes_gcm -- --ignored   # live oracle, more cases
+//! cargo test -p maxos-crypto --test aes_gcm
+//! cargo test -p maxos-crypto --release --test aes_gcm -- --ignored   # live oracle, more cases
 //! ```
 
 mod common;
@@ -15,10 +15,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use common::{Json, Rng, hex, hex_n, vectors, wycheproof};
-use vibe_crypto::Error;
-use vibe_crypto::aead::{Aead, Aes128Gcm, Aes256Gcm, OpeningKey, SealingKey, aes_gcm};
-use vibe_crypto::cipher::{Aes128, Aes256};
-use vibe_crypto::mac::Tag16;
+use maxos_crypto::Error;
+use maxos_crypto::aead::{Aead, Aes128Gcm, Aes256Gcm, OpeningKey, SealingKey, aes_gcm};
+use maxos_crypto::cipher::{Aes128, Aes256};
+use maxos_crypto::mac::Tag16;
 
 // ---- one interface over both key sizes ---------------------------------------------------------
 
@@ -723,7 +723,7 @@ macro_rules! in_place_case {
 
 #[test]
 fn keyed_in_place_and_unkeyed_refusals() {
-    use vibe_crypto::aead::ChaCha20Poly1305;
+    use maxos_crypto::aead::ChaCha20Poly1305;
     in_place_case!(Aes128Gcm, 16);
     in_place_case!(Aes256Gcm, 32);
     in_place_case!(ChaCha20Poly1305, 32);
@@ -734,7 +734,7 @@ fn keyed_in_place_and_unkeyed_refusals() {
 /// wrong output length, a too-long input) leaves `out` all zero.
 #[test]
 fn encrypt_errors_leave_no_plaintext_in_out() {
-    use vibe_crypto::aead::ChaCha20Poly1305;
+    use maxos_crypto::aead::ChaCha20Poly1305;
     let pt = *b"attack at dawn, 0123456789abcdef";
     let n = [0u8; 12];
     macro_rules! case {

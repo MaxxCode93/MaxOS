@@ -3,7 +3,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vibe_gfx::{Rect, Size};
+use maxos_gfx::{Rect, Size};
 
 use super::{hover_mix, Action, State, WCx, WEvent};
 use crate::edit::EditBuffer;

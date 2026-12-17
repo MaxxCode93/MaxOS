@@ -1,6 +1,6 @@
 //! Damage-driven painting of the widget tree and the overlay layer.
 
-use vibe_gfx::{Canvas, GlyphCache, Rect, Region, ShadowCache};
+use maxos_gfx::{Canvas, GlyphCache, Rect, Region, ShadowCache};
 
 use crate::core::{Core, Stats};
 use crate::icons::IconCache;

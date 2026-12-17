@@ -1,11 +1,11 @@
 //! Hostile input: a deterministic generator of malformed markup and targeted pathological
 //! pages. Nothing may panic; output, memory and work stay within their budgets. Work is
-//! asserted on a counter ([`vibe_html::Stats::steps`]), never on wall time.
+//! asserted on a counter ([`maxos_html::Stats::steps`]), never on wall time.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use vibe_html::{Extractor, Kind, Mode, Options, Page};
+use maxos_html::{Extractor, Kind, Mode, Options, Page};
 
 // ---- per-thread allocation accounting -----------------------------------------------------
 
@@ -219,7 +219,7 @@ fn run(doc: &[u8], piece: usize, o: Options) -> Page {
 fn opts(max: usize) -> Options {
     Options {
         max,
-        base: vibe_html::url::request("http://h.test/dir/").ok(),
+        base: maxos_html::url::request("http://h.test/dir/").ok(),
         ..Options::default()
     }
 }
@@ -237,12 +237,12 @@ fn check_bounds(doc: &[u8], p: &Page, max: usize) {
         "steps {} for {bytes} bytes",
         p.stats.steps
     );
-    assert!(p.stats.deepest <= vibe_html::extract::MAX_DEPTH);
-    assert!(p.links.len() <= vibe_html::extract::MAX_LINKS);
+    assert!(p.stats.deepest <= maxos_html::extract::MAX_DEPTH);
+    assert!(p.links.len() <= maxos_html::extract::MAX_LINKS);
     assert!(
         p.title
             .as_ref()
-            .is_none_or(|t| t.chars().count() <= vibe_html::extract::MAX_TITLE)
+            .is_none_or(|t| t.chars().count() <= maxos_html::extract::MAX_TITLE)
     );
     assert!(
         !p.text
@@ -382,7 +382,7 @@ fn rendering_stays_within_a_few_times_the_input() {
 
 #[test]
 fn every_limit() {
-    use vibe_html::extract::{MAX_DEPTH, MAX_LINKS, MAX_TITLE};
+    use maxos_html::extract::{MAX_DEPTH, MAX_LINKS, MAX_TITLE};
     // Nesting beyond the stack: flattened, said in the notes, text kept.
     let doc = format!(
         "{}deep text{}",

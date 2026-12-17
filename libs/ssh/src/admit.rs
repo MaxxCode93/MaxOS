@@ -28,7 +28,7 @@
 //! `MaxStartups`. Against that only network controls help (a port reachable only from where
 //! the owner is: `cargo xtask run --ssh` forwards from 127.0.0.1 only).
 
-use vibe_crypto::rand::CryptoRng;
+use maxos_crypto::rand::CryptoRng;
 
 /// How far a connection got (ordered).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

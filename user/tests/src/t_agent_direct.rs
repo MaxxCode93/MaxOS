@@ -13,14 +13,14 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vibe_rt::abi::{rights, signals};
-use vibe_rt::channel::Channel;
-use vibe_rt::handle::{wait_item, wait_many};
-use vibe_rt::process::{Command, Process};
-use vibe_rt::secret::{LAUNCH_RIGHTS, SecretBuf, SecretKeeper};
-use vibe_rt::time::{Duration, Instant};
-use vibe_rt::tty::{Control, Notice, WinSize};
-use vibe_rt::{Error, Handle, fs, net, println, sysinfo};
+use maxos_rt::abi::{rights, signals};
+use maxos_rt::channel::Channel;
+use maxos_rt::handle::{wait_item, wait_many};
+use maxos_rt::process::{Command, Process};
+use maxos_rt::secret::{LAUNCH_RIGHTS, SecretBuf, SecretKeeper};
+use maxos_rt::time::{Duration, Instant};
+use maxos_rt::tty::{Control, Notice, WinSize};
+use maxos_rt::{Error, Handle, fs, net, println, sysinfo};
 
 use crate::{Test, check, check_eq};
 
@@ -126,7 +126,7 @@ fn capability() -> Handle {
 /// The fake key stored for `p` (read through the store).
 fn stored_key(k: &SecretKeeper, p: &str) -> Option<SecretBuf> {
     let rec = k.read(p).ok()?;
-    let r = vibe_agent::keystore::parse(rec.as_slice(), p).ok()?;
+    let r = maxos_agent::keystore::parse(rec.as_slice(), p).ok()?;
     let mut key = SecretBuf::with_capacity(r.key.len());
     let _ = key.push(r.key);
     Some(key)
@@ -387,14 +387,14 @@ fn key_goes_nowhere_else() {
     let saved = k.read("anthropic").unwrap();
     let key = stored_key(&k, "anthropic").unwrap();
     let origin =
-        vibe_agent::keystore::Origin::parse(&format!("https://other.test:{port}")).unwrap();
-    let mut rec = SecretBuf::with_capacity(vibe_agent::keystore::record_len(
-        vibe_agent::ProviderId::Anthropic,
+        maxos_agent::keystore::Origin::parse(&format!("https://other.test:{port}")).unwrap();
+    let mut rec = SecretBuf::with_capacity(maxos_agent::keystore::record_len(
+        maxos_agent::ProviderId::Anthropic,
         &origin,
         key.as_slice(),
     ));
-    vibe_agent::keystore::encode(
-        vibe_agent::ProviderId::Anthropic,
+    maxos_agent::keystore::encode(
+        maxos_agent::ProviderId::Anthropic,
         &origin,
         key.as_slice(),
         rec.vec_mut(),
@@ -485,7 +485,7 @@ fn key_commands() {
     // status: provider, origin, fingerprint; never the key.
     let mut r = spawn(&["key", "status"], true);
     check_eq!(r.finish(20), 0, "{}", r.text);
-    let fp = vibe_agent::keystore::fingerprint(old.as_slice());
+    let fp = maxos_agent::keystore::fingerprint(old.as_slice());
     check!(
         r.text.contains(&format!(
             "deepseek: key stored, sent only to https://tls.test:{port}, SHA-256 {fp}"
@@ -629,11 +629,11 @@ fn killed_mid_request() {
             ],
             true,
         );
-        vibe_rt::time::sleep(Duration::from_millis(700));
+        maxos_rt::time::sleep(Duration::from_millis(700));
         r.p.kill().unwrap();
         check_eq!(
             r.p.wait_deadline(Some(Instant::after(Duration::from_secs(10)))),
-            Ok(vibe_rt::abi::EXIT_KILLED)
+            Ok(maxos_rt::abi::EXIT_KILLED)
         );
     }
 }
@@ -665,7 +665,7 @@ fn hidden_prompt_leftovers() {
         return;
     };
     let saved = k.read("deepseek").unwrap();
-    let quiet = || vibe_rt::time::sleep(Duration::from_millis(400));
+    let quiet = || maxos_rt::time::sleep(Duration::from_millis(400));
     let mut r = spawn(
         &[
             "--provider",
@@ -716,7 +716,7 @@ fn hidden_prompt_leftovers() {
     // 4. A paste split across messages: the line break, then the rest a little later.
     let at = ask(&mut r);
     r.send("\r");
-    vibe_rt::time::sleep(Duration::from_millis(100));
+    maxos_rt::time::sleep(Duration::from_millis(100));
     r.send("sk-fake-LEAKMARK4-0123456789\r");
     check!(r.until_after(at, "not stored", 10), "{:?}", r.text);
     quiet();
@@ -769,14 +769,14 @@ fn hidden_prompt_leftovers() {
 fn rebind(k: &SecretKeeper, p: &str, origin: &str) -> SecretBuf {
     let saved = k.read(p).unwrap();
     let key = stored_key(k, p).unwrap();
-    let pid = vibe_agent::ProviderId::parse(p).unwrap();
-    let origin = vibe_agent::keystore::Origin::parse(origin).unwrap();
-    let mut rec = SecretBuf::with_capacity(vibe_agent::keystore::record_len(
+    let pid = maxos_agent::ProviderId::parse(p).unwrap();
+    let origin = maxos_agent::keystore::Origin::parse(origin).unwrap();
+    let mut rec = SecretBuf::with_capacity(maxos_agent::keystore::record_len(
         pid,
         &origin,
         key.as_slice(),
     ));
-    vibe_agent::keystore::encode(pid, &origin, key.as_slice(), rec.vec_mut()).unwrap();
+    maxos_agent::keystore::encode(pid, &origin, key.as_slice(), rec.vec_mut()).unwrap();
     k.write(p, rec.as_slice()).unwrap();
     saved
 }

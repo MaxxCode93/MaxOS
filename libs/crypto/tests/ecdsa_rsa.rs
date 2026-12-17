@@ -4,7 +4,7 @@
 //!   with the host's OpenSSL (keys, signatures and the expected verdicts are OpenSSL's, or this
 //!   library's documented stricter policy where they differ). `oracle_live` (ignored) makes a
 //!   fresh set and checks it the same way:
-//!   `cargo test -p vibe-crypto --release --test ecdsa_rsa -- --ignored`.
+//!   `cargo test -p maxos-crypto --release --test ecdsa_rsa -- --ignored`.
 //! * RFC 6979 appendix A.2.5/A.2.6 known answers (cross-checked with OpenSSL before they were
 //!   committed: the public keys derive from the listed private keys, every signature verifies).
 //! * Input mutations: every bit of `r`, `s`, the digest and the public key; malformed DER;
@@ -15,11 +15,11 @@
 mod common;
 
 use common::{Big, Json, Rng, hex};
-use vibe_crypto::Error;
-use vibe_crypto::bigint::{self, Modulus};
-use vibe_crypto::ecdsa::{p256, p384};
-use vibe_crypto::hash::{Hash, Sha256, Sha384, Sha512};
-use vibe_crypto::rsa::{PublicKey, RsaHash};
+use maxos_crypto::Error;
+use maxos_crypto::bigint::{self, Modulus};
+use maxos_crypto::ecdsa::{p256, p384};
+use maxos_crypto::hash::{Hash, Sha256, Sha384, Sha512};
+use maxos_crypto::rsa::{PublicKey, RsaHash};
 
 fn unhex(s: &str) -> Vec<u8> {
     if s == "-" { Vec::new() } else { hex(s) }
@@ -1251,7 +1251,7 @@ fn timings() {
 #[cfg(target_arch = "aarch64")]
 #[test]
 fn stack_depth() {
-    use vibe_crypto::testing::{copy_dead_stack, paint_stack};
+    use maxos_crypto::testing::{copy_dead_stack, paint_stack};
     const REGION: usize = 48 * 1024;
     fn depth(f: &dyn Fn()) -> usize {
         paint_stack::<REGION>(0xa5);
@@ -1285,7 +1285,7 @@ fn stack_depth() {
     let ec = depth(&|| assert!(ecdsa_ok("p384", &pk, &dd, &sg)));
     eprintln!("stack: ECDSA P-384 verify {ec} bytes");
     assert!(rsa > 1024 && ec > 256, "measurement failed");
-    // vibe_rt threads have at least 16 KiB: leave room for the caller.
+    // maxos_rt threads have at least 16 KiB: leave room for the caller.
     assert!(rsa <= 12 * 1024, "RSA verify uses {rsa} bytes of stack");
     assert!(ec <= 8 * 1024, "ECDSA verify uses {ec} bytes of stack");
 }

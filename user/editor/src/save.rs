@@ -1,8 +1,8 @@
 //! The atomic-save plan and the texts shown about the document.
 //!
-//! **Atomic save** (performed by the app with `vibe_rt::fs`): write the encoded text to a
+//! **Atomic save** (performed by the app with `maxos_rt::fs`): write the encoded text to a
 //! temporary file *in the same directory* ([`temp_path`]), `sync_all` it, then `rename` it
-//! over the target (atomic on vibe-fs: after a crash the disk shows the old file or the new
+//! over the target (atomic on maxos-fs: after a crash the disk shows the old file or the new
 //! one, never a mix), then `fs::sync` so the rename is durable. On any error the temporary
 //! file is removed and the target is untouched.
 
@@ -38,7 +38,7 @@ pub fn is_temp_name(name: &str) -> bool {
 /// The window title: "• name — Editor" when modified.
 pub fn title(name: &str, modified: bool, read_only: bool) -> String {
     let ro = if read_only {
-        format!(" ({})", vibe_i18n::tr("read-only"))
+        format!(" ({})", maxos_i18n::tr("read-only"))
     } else {
         String::new()
     };
@@ -47,7 +47,7 @@ pub fn title(name: &str, modified: bool, read_only: bool) -> String {
         if modified { "• " } else { "" },
         name,
         ro,
-        vibe_i18n::tr("Editor")
+        maxos_i18n::tr("Editor")
     )
 }
 
@@ -55,7 +55,7 @@ pub fn title(name: &str, modified: bool, read_only: bool) -> String {
 pub fn display_name(path: Option<&str>) -> &str {
     match path {
         Some(p) => p.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or(p),
-        None => vibe_i18n::tr("Untitled"),
+        None => maxos_i18n::tr("Untitled"),
     }
 }
 

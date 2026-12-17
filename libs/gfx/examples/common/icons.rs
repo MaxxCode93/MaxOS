@@ -2,7 +2,7 @@
 
 #![allow(dead_code)]
 
-use vibe_gfx::{Canvas, Color, Path, Rasterizer, Transform};
+use maxos_gfx::{Canvas, Color, Path, Rasterizer, Transform};
 
 /// How an icon is painted.
 pub enum Paint {

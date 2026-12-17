@@ -9,9 +9,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use files_core::path::join;
-use vibe_i18n::tr;
-use vibe_rt::fs;
-use vibe_ui::*;
+use maxos_i18n::tr;
+use maxos_rt::fs;
+use maxos_ui::*;
 
 use crate::computer::fit;
 use crate::places::{Places, THIS_PC};

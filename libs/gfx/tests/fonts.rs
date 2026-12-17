@@ -1,6 +1,6 @@
 //! Font parsing, rasterization sweeps, text measurement and malformed-input robustness.
 
-use vibe_gfx::*;
+use maxos_gfx::*;
 
 const FONTS: [(&str, &[u8]); 4] = [
     ("Lato-Regular", include_bytes!("../../../assets/fonts/Lato-Regular.ttf")),

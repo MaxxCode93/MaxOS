@@ -26,7 +26,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-use vibe_abi::{limits, obj, signals};
+use maxos_abi::{limits, obj, signals};
 
 use super::handle::HandleEntry;
 use super::{Error, KResult, KernelObject, ObjRef, SignalState, downcast_ref, new_koid};

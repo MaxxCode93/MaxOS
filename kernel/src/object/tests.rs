@@ -5,7 +5,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::time::Duration;
 
-use vibe_abi::{limits, rights, signals};
+use maxos_abi::{limits, rights, signals};
 
 use super::channel::{Channel, Message};
 use super::signal::{self, WaitOutcome};

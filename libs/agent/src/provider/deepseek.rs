@@ -25,8 +25,8 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vibe_http::sse;
-use vibe_json::{Object, Value};
+use maxos_http::sse;
+use maxos_json::{Object, Value};
 
 use super::anthropic::tool_input;
 use super::{
@@ -220,7 +220,7 @@ impl Decoder for Dec {
             self.ended = true;
             return Ok(Flow::End);
         }
-        let v = vibe_json::parse(ev.data.as_bytes())
+        let v = maxos_json::parse(ev.data.as_bytes())
             .map_err(|_| malformed("chunk is not valid JSON"))?;
         if let Some(e) = v.get("error") {
             let s = |k: &str| String::from(e.get(k).and_then(Value::as_str).unwrap_or(""));

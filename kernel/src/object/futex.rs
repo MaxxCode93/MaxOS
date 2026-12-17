@@ -1,4 +1,4 @@
-//! Futexes: block on a user address while it holds an expected value; `vibe-rt` builds its
+//! Futexes: block on a user address while it holds an expected value; `maxos-rt` builds its
 //! mutexes and condition variables on them. Futexes are private to a process (keyed by
 //! `(pid, address)`).
 //!

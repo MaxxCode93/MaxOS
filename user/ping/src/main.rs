@@ -14,14 +14,14 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
-use vibe_rt::cli::Io;
-use vibe_rt::handle::{wait_item, wait_many};
-use vibe_rt::net::{self, Ipv4Addr, PingSocket};
-use vibe_rt::time::{Duration, Instant};
-use vibe_rt::tty::Control;
-use vibe_rt::{Error, process};
+use maxos_rt::cli::Io;
+use maxos_rt::handle::{wait_item, wait_many};
+use maxos_rt::net::{self, Ipv4Addr, PingSocket};
+use maxos_rt::time::{Duration, Instant};
+use maxos_rt::tty::Control;
+use maxos_rt::{Error, process};
 
-vibe_rt::entry!(main);
+maxos_rt::entry!(main);
 
 const USAGE: &str = "usage: ping HOST [-c COUNT] [-i INTERVAL] [-s SIZE] [-W TIMEOUT]\n";
 
@@ -144,7 +144,7 @@ fn main() -> i32 {
         } else {
             next_send
         };
-        let mut items = vec![wait_item(&sock, vibe_rt::abi::signals::READABLE)];
+        let mut items = vec![wait_item(&sock, maxos_rt::abi::signals::READABLE)];
         if catches && let Some(h) = io.interrupt_handle() {
             items.push(wait_item(h, Control::SIGNALS));
         }
@@ -153,7 +153,7 @@ fn main() -> i32 {
             let _ = io.out.write_str("^C\n");
             break;
         }
-        if items[0].observed & vibe_rt::abi::signals::READABLE != 0 {
+        if items[0].observed & maxos_rt::abi::signals::READABLE != 0 {
             // Drain every reply that is there.
             while let Ok(r) = sock.recv_echo(Some(Instant::from_nanos(0))) {
                 let idx = r.seq as usize;

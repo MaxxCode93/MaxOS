@@ -4,11 +4,11 @@
 
 use std::time::Instant;
 
-use vibe_crypto::ed25519::SigningKey;
-use vibe_tls::roots::{RootStore, UserCert};
-use vibe_tls::x509::cert::Cert;
-use vibe_tls::x509::name::{self, check_name_constraints};
-use vibe_tls::x509::{CertError, ServerName, verify_server_chain};
+use maxos_crypto::ed25519::SigningKey;
+use maxos_tls::roots::{RootStore, UserCert};
+use maxos_tls::x509::cert::Cert;
+use maxos_tls::x509::name::{self, check_name_constraints};
+use maxos_tls::x509::{CertError, ServerName, verify_server_chain};
 
 const NOW: u64 = 1_893_456_000; // 2030-01-01
 
@@ -158,7 +158,7 @@ fn user_server_cert_is_pinned_not_a_ca() {
     );
     let mut store = RootStore::new();
     assert_eq!(store.add_der(device.clone()), Ok(UserCert::Pinned));
-    assert!(vibe_tls::x509::TrustAnchors::is_pinned(&store, &device));
+    assert!(maxos_tls::x509::TrustAnchors::is_pinned(&store, &device));
     // Its own name: accepted.
     assert_eq!(check(&[&device], &[&device], "intranet.test"), Ok(()));
     // The device's key issues for bank.example: refused.
@@ -549,10 +549,10 @@ fn pem_scan_is_linear() {
     let t0 = Instant::now();
     let mut t = b"-----BEGIN CERTIFICATE-----\n".repeat(100_000);
     t.extend_from_slice(b"-----END CERTIFICATE-----\n");
-    assert!(vibe_tls::pem::certificates(&t).is_empty());
+    assert!(maxos_tls::pem::certificates(&t).is_empty());
     // Dashes everywhere (each a possible marker start).
     let dashes = vec![b'-'; 3_000_000];
-    assert!(vibe_tls::pem::certificates(&dashes).is_empty());
+    assert!(maxos_tls::pem::certificates(&dashes).is_empty());
     let el = t0.elapsed();
     // Quadratic scanning took minutes on the first input; linear is milliseconds.
     assert!(el.as_secs() < 5, "{el:?}");
@@ -562,7 +562,7 @@ fn pem_scan_is_linear() {
     let mut t = b"-----BEGIN CERTIFICATE-----\n".repeat(1000);
     t.extend_from_slice(base64(&c).as_bytes());
     t.extend_from_slice(b"\n-----END CERTIFICATE-----\n");
-    assert_eq!(vibe_tls::pem::certificates(&t), vec![c]);
+    assert_eq!(maxos_tls::pem::certificates(&t), vec![c]);
 }
 
 // ---- item 13: iPAddress SAN lengths ------------------------------------------------------
@@ -640,11 +640,11 @@ fn names_as_text() {
         d.starts_with("CN=xxx") && d.ends_with("...") && d.len() < 300,
         "{d}"
     );
-    assert_eq!(vibe_tls::x509::cert::subject_of(&long), None);
+    assert_eq!(maxos_tls::x509::cert::subject_of(&long), None);
     let k = key(70);
     let c = cert("iss", "subj", &k, Some(&[bc(true)]), &k);
     assert_eq!(
-        name::describe(vibe_tls::x509::cert::subject_of(&c).unwrap()),
+        name::describe(maxos_tls::x509::cert::subject_of(&c).unwrap()),
         "CN=subj"
     );
 }

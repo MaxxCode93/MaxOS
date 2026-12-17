@@ -43,7 +43,7 @@ fn cached_reads_do_not_allocate() {
     }
     fs.sync().unwrap();
     let mut buf = vec![0u8; 1 << 20];
-    let warm = |fs: &mut vibe_fs::Fs<vibe_fs::MemDevice>, buf: &mut [u8]| {
+    let warm = |fs: &mut maxos_fs::Fs<maxos_fs::MemDevice>, buf: &mut [u8]| {
         fs.read_at(small, 0, &mut buf[..64]).unwrap();
         fs.read_at(mid, 100, &mut buf[..10_000]).unwrap();
         fs.read_at(big, 4096 * 3 + 5, &mut buf[..8192]).unwrap();

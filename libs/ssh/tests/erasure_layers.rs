@@ -1,4 +1,4 @@
-//! The erasure layers of a key exchange, counted (`vibe_ssh::testing`): the server's and the
+//! The erasure layers of a key exchange, counted (`maxos_ssh::testing`): the server's and the
 //! client's exchange steps each scrub their dead stack (`kex::scrub_exchange`), and the
 //! derivation's temporaries (`K1`, `K2` of each direction key, both keys after installation,
 //! the shared secret's encoding) are all zero right after their erasure. The dead-stack
@@ -11,7 +11,7 @@
 
 use std::sync::atomic::Ordering::Relaxed;
 
-use vibe_ssh::testing::{
+use maxos_ssh::testing::{
     ERASURES_CHECKED, ERASURES_MISSED, EXCHANGE_SCRUBS, PHASES, Session, exchange_counts,
 };
 

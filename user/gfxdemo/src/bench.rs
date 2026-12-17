@@ -5,10 +5,10 @@
 use alloc::vec::Vec;
 use core::hint::black_box;
 
-use vibe_gfx::{BlitMode, Canvas, Color, Point, Rect, View};
-use vibe_rt::display::{self, Display};
-use vibe_rt::println;
-use vibe_rt::time::{Duration, Instant};
+use maxos_gfx::{BlitMode, Canvas, Color, Point, Rect, View};
+use maxos_rt::display::{self, Display};
+use maxos_rt::println;
+use maxos_rt::time::{Duration, Instant};
 
 /// Band colours of the final frame (top: cached, middle: write-combine, bottom: device).
 pub const BANDS: [u32; 3] = [0x00c0_3030, 0x0030_c030, 0x0030_30c0];

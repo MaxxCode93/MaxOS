@@ -1,9 +1,9 @@
-//! # vibe-wm — the compositor engine and desktop shell of vibeOS
+//! # maxos-wm — the compositor engine and desktop shell of MaxOS
 //!
 //! Everything the compositor process does except talking to the kernel: the scene (windows,
 //! stacking, focus, move/resize/maximize/minimize/fullscreen, snapping), server-side window
 //! decorations, damage-tracked compositing, the client protocol state machine
-//! ([`vibe_proto`]), keyboard layouts and auto-repeat, cursor images, and the built-in shell
+//! ([`maxos_proto`]), keyboard layouts and auto-repeat, cursor images, and the built-in shell
 //! (wallpaper, panel with taskbar / status / clock, app launcher, quick-settings & power menu,
 //! Alt-Tab switcher).
 //!
@@ -13,14 +13,14 @@
 //!
 //! ## Host contract
 //!
-//! **Setup.** Parse the fonts once (`vibe_ui::leak_font`), build a [`Config`] (screen size,
+//! **Setup.** Parse the fonts once (`maxos_ui::leak_font`), build a [`Config`] (screen size,
 //! theme, layout, the launcher's [`AppEntry`] list) and call [`Engine::new`]. Map the
-//! framebuffer and wrap it in a `vibe_gfx::Canvas` for every frame.
+//! framebuffer and wrap it in a `maxos_gfx::Canvas` for every frame.
 //!
 //! **Inputs** (each takes `now`, a monotonic time in ms):
 //! - pointer: [`Engine::pointer_motion`] (absolute screen pixels; scale the tablet's
 //!   0..32767 range first), [`Engine::pointer_motion_relative`], [`Engine::pointer_button`]
-//!   ([`vibe_proto::Button`]; [`button_from_evdev`] maps `BTN_*`), [`Engine::pointer_scroll`]
+//!   ([`maxos_proto::Button`]; [`button_from_evdev`] maps `BTN_*`), [`Engine::pointer_scroll`]
 //!   (pixels; a wheel notch ≈ [`WHEEL_NOTCH`] px);
 //! - keyboard: [`Engine::key`] with raw evdev codes (layout, modifiers, Caps Lock, dead
 //!   keys and auto-repeat are done here);
@@ -38,19 +38,19 @@
 //! positions and sizes in the API stay physical pixels. A scale change keeps each window's
 //! logical size and relative position (re-fitting maximized / tiled / fullscreen ones) and
 //! tells clients through `Configure` + the settings event. A resolution requested through
-//! [`vibe_proto::Setting::Resolution`] is not applied by the engine: it emits
+//! [`maxos_proto::Setting::Resolution`] is not applied by the engine: it emits
 //! [`HostAction::SetResolution`]; the host switches the display and reports the outcome with
 //! [`Engine::resolution_changed`].
 //!
-//! **Desktop settings.** [`Engine::settings`] reports the current [`vibe_proto::Settings`];
-//! clients read and change them through the protocol ([`vibe_proto::Request::GetSettings`],
-//! [`vibe_proto::Request::SetSetting`]), the user through the shell (quick menu, layout chip).
+//! **Desktop settings.** [`Engine::settings`] reports the current [`maxos_proto::Settings`];
+//! clients read and change them through the protocol ([`maxos_proto::Request::GetSettings`],
+//! [`maxos_proto::Request::SetSetting`]), the user through the shell (quick menu, layout chip).
 //! The engine validates and applies every change at once (repaint + client notification) and,
 //! for changes made by a client or the user (not the host's own `set_*` calls), emits
 //! [`HostAction::SettingChanged`] so the host can persist it. [`prefs`] is the pure parser /
 //! serializer of the preferences file and the defaults < file < command line resolution.
 //!
-//! **Client memory.** When a client attaches a buffer ([`vibe_proto::Request::AttachBuffer`],
+//! **Client memory.** When a client attaches a buffer ([`maxos_proto::Request::AttachBuffer`],
 //! one `Vmo` handle), the glue maps the `Vmo` read-only. On commit the engine copies the
 //! damaged rows through the glue's [`ClientMemory`] into its own private copy, so a client
 //! drawing during the copy cannot tear the screen and the client buffer is never read while
@@ -59,10 +59,10 @@
 //!
 //! **Outputs.**
 //! - pixels: when [`Engine::frame_due`]`(now)`, call [`Engine::render`] with a canvas over
-//!   the framebuffer; it returns the damaged [`vibe_gfx::Region`] to present (flush exactly
+//!   the framebuffer; it returns the damaged [`maxos_gfx::Region`] to present (flush exactly
 //!   those rectangles). Frames are paced to [`Config::frame_interval_ms`].
 //! - client messages: [`Engine::next_event`] until `None` → encode with
-//!   [`vibe_proto::Event::encode`] and write to the client's channel;
+//!   [`maxos_proto::Event::encode`] and write to the client's channel;
 //! - host actions: [`Engine::next_action`] ([`HostAction`]: launch, power off, reboot,
 //!   release a buffer, disconnect a misbehaving client);
 //! - cursor: [`Engine::take_cursor`] (image changed: upload [`Engine::cursor_image`] with
@@ -74,7 +74,7 @@
 //! do no work and allocate nothing.
 //!
 //! ```ignore
-//! // The glue loop (pseudo-Rust; `sys` is the vibeOS syscall layer).
+//! // The glue loop (pseudo-Rust; `sys` is the MaxOS syscall layer).
 //! let mut eng = Engine::new(config, fonts);
 //! loop {
 //!     let deadline = eng.next_deadline();               // None: sleep until an event
@@ -95,7 +95,7 @@
 //!     }
 //!     for (id, ch) in clients.readable() {
 //!         while let Some((bytes, handles)) = ch.read() {              // bounded per loop
-//!             match vibe_proto::Request::decode(&bytes, &handles) {
+//!             match maxos_proto::Request::decode(&bytes, &handles) {
 //!                 Ok(req) => {
 //!                     if let Request::AttachBuffer { buffer, .. } = &req { maps.map(id, *buffer) }
 //!                     eng.client_request(now, id, req, &maps);
@@ -117,7 +117,7 @@
 //! }
 //! ```
 //!
-//! ## Limits (per client, enforced; violations answer [`vibe_proto::Event::Error`], then
+//! ## Limits (per client, enforced; violations answer [`maxos_proto::Event::Error`], then
 //! disconnect after [`MAX_ERRORS`])
 //!
 //! [`MAX_CLIENTS`] clients, [`MAX_WINDOWS_PER_CLIENT`] windows each ([`MAX_WINDOWS`] in
@@ -159,9 +159,9 @@ use alloc::vec::Vec;
 pub use cursor::{CursorImage, CursorKind, CursorSet};
 pub use engine::{Engine, Stats, WindowInfo};
 pub use keymap::{KeyEvent, Keyboard, Layout};
-pub use vibe_i18n::Lang;
-pub use vibe_gfx::{Point, Rect, Region, Size};
-pub use vibe_ui::{Fonts, Icon};
+pub use maxos_i18n::Lang;
+pub use maxos_gfx::{Point, Rect, Region, Size};
+pub use maxos_ui::{Fonts, Icon};
 pub use window::Mode;
 
 /// Maximum simultaneously connected clients.
@@ -230,8 +230,8 @@ pub struct Config {
     /// Cursor image size in pixels at 100 % (32 = 1×); images are rasterized at this size
     /// times the UI scale, at most 64.
     pub cursor_size: i32,
-    /// UI scale in percent (one of [`vibe_proto::SCALES`]; lowered to
-    /// [`vibe_proto::clamp_scale`] if the screen is too small for it).
+    /// UI scale in percent (one of [`maxos_proto::SCALES`]; lowered to
+    /// [`maxos_proto::clamp_scale`] if the screen is too small for it).
     pub scale: u16,
     /// The mode the display booted in (offered by the Settings app; default: `screen`).
     pub boot_screen: Option<Size>,
@@ -296,7 +296,7 @@ pub enum HostAction {
     ReleaseBuffer {
         /// Owner.
         client: ClientId,
-        /// The handle from [`vibe_proto::Request::AttachBuffer`].
+        /// The handle from [`maxos_proto::Request::AttachBuffer`].
         buffer: u32,
     },
     /// The client misbehaved (too many errors, not draining its events): close its channel
@@ -309,7 +309,7 @@ pub enum HostAction {
     /// persist it (see [`prefs`]). Not emitted for the host's own `set_*` calls.
     SettingChanged {
         /// The new value.
-        setting: vibe_proto::Setting,
+        setting: maxos_proto::Setting,
     },
     /// The user asked for another screen mode (validated): switch the display to it, then
     /// call [`Engine::resolution_changed`] with the mode the display is in afterwards
@@ -343,10 +343,10 @@ impl ClientMemory for NoMemory {
     }
 }
 
-/// Maps an evdev button code (`BTN_LEFT` …) to a [`vibe_proto::Button`].
-pub fn button_from_evdev(code: u16) -> Option<vibe_proto::Button> {
+/// Maps an evdev button code (`BTN_LEFT` …) to a [`maxos_proto::Button`].
+pub fn button_from_evdev(code: u16) -> Option<maxos_proto::Button> {
     use keymap::evdev::*;
-    use vibe_proto::Button;
+    use maxos_proto::Button;
     Some(match code {
         BTN_LEFT => Button::Left,
         BTN_RIGHT => Button::Right,

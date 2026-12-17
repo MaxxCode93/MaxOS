@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use vibe_i18n::ES;
+use maxos_i18n::ES;
 
 /// Directories (relative to the repository root) whose sources are checked.
 const SCANNED: &[&str] = &["user/settings/src", "libs/wm/src", "user/about/src", "user/widgets/src", "user/monitor/src", "user/terminal/src", "user/calc/src", "user/editor/src", "user/files/src", "libs/app/src"];
@@ -86,7 +86,7 @@ fn keys_in(src: &str) -> Vec<String> {
 
 #[test]
 fn key_scanner_reads_calls_and_escapes() {
-    let src = "a(tr(\"One\")); x.str(\"no\"); vibe_i18n::tr(\"Two \\u{b7} \\\"q\\\"\"); tr_fmt(\"{0} files\", &[n]); tr(name); s\\\n    .tr(\"Joined \\\n     text\")";
+    let src = "a(tr(\"One\")); x.str(\"no\"); maxos_i18n::tr(\"Two \\u{b7} \\\"q\\\"\"); tr_fmt(\"{0} files\", &[n]); tr(name); s\\\n    .tr(\"Joined \\\n     text\")";
     assert_eq!(keys_in(src), vec!["One", "Two \u{b7} \"q\"", "Joined text", "{0} files"]);
 }
 

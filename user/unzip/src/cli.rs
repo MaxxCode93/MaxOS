@@ -1,4 +1,4 @@
-//! unzip: lists (`-l`) and extracts zip archives (format: `vibe_archive::zip`): stored and
+//! unzip: lists (`-l`) and extracts zip archives (format: `maxos_archive::zip`): stored and
 //! deflated entries, zip64, names in UTF-8 or CP437.
 //!
 //! Every file is streamed through a 64 KiB buffer to a temporary name next to its target,
@@ -9,7 +9,7 @@
 //! long; encrypted entries, methods other than stored/deflated, symbolic links and special
 //! files. Permissions in the archive are ignored. The whole archive is refused (status 2) when
 //! it is not a zip file, its central directory is larger than
-//! `vibe_archive::zip::MAX_CENTRAL_DIRECTORY` or inconsistent, or the entries to extract
+//! `maxos_archive::zip::MAX_CENTRAL_DIRECTORY` or inconsistent, or the entries to extract
 //! overlap (the shape of the overlapping-entry zip bombs; also duplicates).
 //!
 //! Status: 0 ok, 1 entries skipped or failed, 2 not a usable zip file or bad usage.
@@ -20,11 +20,11 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use gzip::tool::{BUF, Fail, Temp, Ui, describe};
-use vibe_archive::path;
-use vibe_archive::zip::{self, Directory, Entries, Entry};
-use vibe_flate::Inflater;
-use vibe_flate::crc32::Crc32;
-use vibe_rt::fs::{self, File};
+use maxos_archive::path;
+use maxos_archive::zip::{self, Directory, Entries, Entry};
+use maxos_flate::Inflater;
+use maxos_flate::crc32::Crc32;
+use maxos_rt::fs::{self, File};
 
 use crate::args::{self, ArgError, Opts};
 
@@ -33,7 +33,7 @@ const SHOW: usize = 512;
 
 pub fn main() -> i32 {
     let (mut ui, _input) = Ui::take("unzip");
-    let argv: Vec<&str> = vibe_rt::process::args().skip(1).collect();
+    let argv: Vec<&str> = maxos_rt::process::args().skip(1).collect();
     let o = match args::parse(&argv) {
         Ok(o) => o,
         Err(ArgError::Help) => {
@@ -99,7 +99,7 @@ fn read_exact_at(f: &File, buf: &mut [u8], mut at: u64) -> Result<(), Fail> {
     Ok(())
 }
 
-fn bad(e: vibe_archive::Error) -> Fail {
+fn bad(e: maxos_archive::Error) -> Fail {
     Fail::Msg(format!("{e}"))
 }
 
@@ -427,9 +427,9 @@ impl Unzip {
     }
 
     /// A write failed: a full disk ends the extraction, anything else skips the file.
-    fn write_failed(&mut self, show: &str, err: vibe_rt::Error) -> Result<(), Fail> {
+    fn write_failed(&mut self, show: &str, err: maxos_rt::Error) -> Result<(), Fail> {
         self.refuse(format_args!("{show}: {}", describe(err)));
-        if err == vibe_rt::Error::NO_SPACE {
+        if err == maxos_rt::Error::NO_SPACE {
             self.ui.msg(format_args!("stopping: the disk is full"));
             self.full = true;
         }

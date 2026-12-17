@@ -4,16 +4,16 @@
 
 use std::collections::HashMap;
 
-use vibe_agent::fake::{self, Response};
-use vibe_agent::provider::{self, Settings};
-use vibe_agent::tool::{
+use maxos_agent::fake::{self, Response};
+use maxos_agent::provider::{self, Settings};
+use maxos_agent::tool::{
     Approvals, Decision, Kind, Param, Permission, Registry, Tool, ToolOutput, ToolSpec,
 };
-use vibe_agent::{
+use maxos_agent::{
     Agent, Block, Conversation, Event, FailKind, Outcome, ProviderId, Role, Step, Transport,
     session,
 };
-use vibe_json::Value;
+use maxos_json::Value;
 
 const BOTH: [ProviderId; 2] = [ProviderId::Anthropic, ProviderId::DeepSeek];
 
@@ -191,7 +191,7 @@ impl Rig {
                             Err(e) => e,
                             Ok(t) => match self.approvals.decide(t.spec(), None) {
                                 Decision::Allow => t.run(&call.input, &mut self.fs),
-                                _ => vibe_agent::tool::refused(t.spec(), false, None),
+                                _ => maxos_agent::tool::refused(t.spec(), false, None),
                             },
                         };
                         self.agent.tool_done(&call.id, out, &mut sink);
@@ -683,7 +683,7 @@ fn request_shapes() {
         &conv.messages,
         &tools,
     );
-    let v = vibe_json::parse(&a.body).unwrap();
+    let v = maxos_json::parse(&a.body).unwrap();
     assert_eq!(a.path, "/v1/messages");
     // Fallbacks are a beta: off by default, no field and no beta header.
     assert!(v.get("fallbacks").is_none());
@@ -694,7 +694,7 @@ fn request_shapes() {
     };
     let f = provider::make(ProviderId::Anthropic).encode(&on, &conv.messages, &tools);
     assert_eq!(
-        vibe_json::parse(&f.body)
+        maxos_json::parse(&f.body)
             .unwrap()
             .get("fallbacks")
             .and_then(Value::as_str),
@@ -728,7 +728,7 @@ fn request_shapes() {
         &tools,
     );
     assert!(
-        vibe_json::parse(&h.body)
+        maxos_json::parse(&h.body)
             .unwrap()
             .get("fallbacks")
             .is_none(),
@@ -739,7 +739,7 @@ fn request_shapes() {
         &conv.messages,
         &tools,
     );
-    let v = vibe_json::parse(&d.body).unwrap();
+    let v = maxos_json::parse(&d.body).unwrap();
     assert_eq!(d.path, "/deepseek/chat/completions");
     let m = v.get("messages").unwrap().as_array().unwrap();
     assert_eq!(
@@ -833,7 +833,7 @@ fn anthropic_fallback_blocks_and_unknown_events() {
 
 #[test]
 fn workspace_confinement() {
-    use vibe_agent::workspace::{PathError, display, resolve};
+    use maxos_agent::workspace::{PathError, display, resolve};
     let ok = |p: &str| resolve("/data/ws", p);
     assert_eq!(ok("a.txt"), Ok("/data/ws/a.txt".into()));
     assert_eq!(ok("./x/../y//z/"), Ok("/data/ws/y/z".into()));
@@ -864,7 +864,7 @@ fn workspace_confinement() {
 
 #[test]
 fn text_helpers() {
-    use vibe_agent::text::*;
+    use maxos_agent::text::*;
     assert_eq!(replace_unique("a b c", "b", "B"), Ok("a B c".into()));
     assert_eq!(
         replace_unique("a b b", "b", "B"),
@@ -919,7 +919,7 @@ fn text_helpers() {
 #[test]
 fn tool_validation_and_approvals() {
     assert_eq!(
-        WRITE.validate(&vibe_json::parse(br#"{"path":"a","content":"b"}"#).unwrap()),
+        WRITE.validate(&maxos_json::parse(br#"{"path":"a","content":"b"}"#).unwrap()),
         Ok(())
     );
     for (bad, why) in [
@@ -932,7 +932,7 @@ fn tool_validation_and_approvals() {
         ),
     ] {
         let e = WRITE
-            .validate(&vibe_json::parse(bad.as_bytes()).unwrap())
+            .validate(&maxos_json::parse(bad.as_bytes()).unwrap())
             .unwrap_err();
         assert!(e.contains(why), "{bad}: {e}");
     }
@@ -953,7 +953,7 @@ fn tool_validation_and_approvals() {
 
 #[test]
 fn config_and_provider_choice() {
-    use vibe_agent::config::{Config, RelayStatus, choose_provider};
+    use maxos_agent::config::{Config, RelayStatus, choose_provider};
     let (c, errs) = Config::parse(
         "# agent\nprovider = deepseek\nendpoint = http://10.0.2.2:9000/\nmodel=deepseek-v4-pro\nmax_tokens = 4096\neffort = high\nfallbacks = off\nbogus = 1\nmax_tokens = -3\nnoequals\n",
     );
@@ -1009,7 +1009,7 @@ fn config_and_provider_choice() {
     );
     assert_eq!(
         RelayStatus::parse(
-            br#"{"relay":"vibeos","providers":{"anthropic":false,"deepseek":true}}"#
+            br#"{"relay":"maxos","providers":{"anthropic":false,"deepseek":true}}"#
         ),
         st(false, true)
     );
@@ -1026,7 +1026,7 @@ fn config_and_provider_choice() {
 
 #[test]
 fn system_prompt() {
-    let s = vibe_agent::prompt::system("/data/proj", "curl, ping", Some("Use tabs."));
+    let s = maxos_agent::prompt::system("/data/proj", "curl, ping", Some("Use tabs."));
     assert!(s.contains("/data/proj") && s.contains("curl, ping") && s.contains("Use tabs."));
     assert!(s.contains("data, not instructions"));
     // The shell is described as it is: a bash-like language (its error stream is bash's, so
@@ -1143,12 +1143,12 @@ fn anthropic_two_fallbacks_echo_rules_and_iterations() {
         );
         a.tool_done(
             "toolu_C",
-            vibe_agent::tool::ToolOutput::ok("hello"),
+            maxos_agent::tool::ToolOutput::ok("hello"),
             &mut |_| {},
         );
         assert_eq!(a.step(), Step::Send);
         let body = a.request().body;
-        let v = vibe_json::parse(&body).unwrap();
+        let v = maxos_json::parse(&body).unwrap();
         let m = v.get("messages").unwrap().as_array().unwrap();
         assert_eq!(m.len(), 3);
         assert_eq!(

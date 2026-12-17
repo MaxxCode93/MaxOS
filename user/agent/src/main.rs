@@ -1,4 +1,4 @@
-//! agent: the vibeOS coding/operations agent — a small loop around a model and seven tools.
+//! agent: the MaxOS coding/operations agent — a small loop around a model and seven tools.
 //!
 //! ```text
 //! agent [options]              interactive: a prompt, streamed answers, tool calls shown
@@ -13,7 +13,7 @@
 //! ADDR[:PORT]` (a local or private address fetch may reach; repeatable, adds to agent.conf's
 //! `fetch_private`).
 //!
-//! The model is reached in one of two ways (`vibe_agent::config::choose_route`):
+//! The model is reached in one of two ways (`maxos_agent::config::choose_route`):
 //!
 //! * **directly** over HTTPS with an API key stored in the protected secret store, sent only
 //!   to the origin stored with it (`direct`): only when the agent holds the store's
@@ -23,8 +23,8 @@
 //!   speaks HTTPS): `cargo xtask relay`.
 //!
 //! `agent key status|set|remove` and `/key ...` in a session manage the stored key (`key`).
-//! Configuration: `/data/etc/agent.conf` (`vibe_agent::config`); sessions:
-//! `/data/agent/sessions/*.jsonl` (`vibe_agent::session`).
+//! Configuration: `/data/etc/agent.conf` (`maxos_agent::config`); sessions:
+//! `/data/agent/sessions/*.jsonl` (`maxos_agent::session`).
 //! Tools: read, list, search run freely; write, edit, run ask first (yes / no / always); with `-p`
 //! and without `--yes` they are refused. fetch (a web page as text, through the code of `/bin/web`)
 //! asks for each call with the full URL; "always" approves that origin for the session; `--yes`
@@ -52,20 +52,20 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vibe_agent::config::{
+use maxos_agent::config::{
     CONF_PATH, Config, DEFAULT_MAX_TOKENS, Route, StoredKeys, choose_provider, choose_route,
 };
-use vibe_agent::keystore;
-use vibe_agent::tool::{Approvals, Decision, Permission, Registry, ToolOutput, ToolSpec, refused};
-use vibe_agent::{
+use maxos_agent::keystore;
+use maxos_agent::tool::{Approvals, Decision, Permission, Registry, ToolOutput, ToolSpec, refused};
+use maxos_agent::{
     Agent, Conversation, Outcome, ProviderId, Settings, Step, prompt, provider, session,
 };
-use vibe_json::Value;
-use vibe_rt::fs::{self, File};
-use vibe_rt::net::Ipv4Addr;
-use vibe_rt::process;
-use vibe_rt::secret::SecretKeeper;
-use vibe_rt::time::{DateTime, Duration, Instant};
+use maxos_json::Value;
+use maxos_rt::fs::{self, File};
+use maxos_rt::net::Ipv4Addr;
+use maxos_rt::process;
+use maxos_rt::secret::SecretKeeper;
+use maxos_rt::time::{DateTime, Duration, Instant};
 
 use direct::Direct;
 use net::Endpoint;
@@ -73,7 +73,7 @@ use term::{Line, Reply, Wake};
 use tools::{Ctx, FetchConf, Workspace};
 use ui::Ui;
 
-vibe_rt::entry!(main);
+maxos_rt::entry!(main);
 
 const USAGE: &str = "usage: agent [-p PROMPT] [--yes] [--continue] [--workspace DIR] [--provider anthropic|deepseek] [--model M] [--endpoint URL] [--max-tokens N] [--fetch-origin URL]... [--fetch-private ADDR[:PORT]]...\n       agent key status | key set anthropic|deepseek [https://host[:port]] [--yes] | key remove anthropic|deepseek [--yes]\n";
 
@@ -176,17 +176,17 @@ fn parse_args() -> Result<Args, String> {
                 let v = val()?;
                 // The origin exactly as fetch will name it (lower case, punycode, the port
                 // only when it is not the default one).
-                let u = web::vibe_html::url::request(&v)
+                let u = web::maxos_html::url::request(&v)
                     .ok()
                     .filter(|u| u.path == "/")
                     .ok_or_else(|| {
                         format!("--fetch-origin wants http[s]://host[:port], not '{v}'")
                     })?;
-                a.fetch_origins.push(web::vibe_html::url::origin(&u));
+                a.fetch_origins.push(web::maxos_html::url::origin(&u));
             }
             "--fetch-private" => {
                 let v = val()?;
-                let ap = vibe_agent::config::parse_addr_port(&v)
+                let ap = maxos_agent::config::parse_addr_port(&v)
                     .ok_or_else(|| format!("--fetch-private wants ADDR or ADDR:PORT, not '{v}'"))?;
                 a.cli.fetch_private.push(ap);
             }
@@ -326,7 +326,7 @@ fn main() -> i32 {
                 ));
             }
             // The provider: configured, implied by the model, or what the relay can serve.
-            let status = if vibe_agent::config::configured_provider(&conf).is_none() {
+            let status = if maxos_agent::config::configured_provider(&conf).is_none() {
                 match net::status(&ep) {
                     Ok(s) => Some(s),
                     Err(true) => {
@@ -368,7 +368,7 @@ fn main() -> i32 {
         .workspace
         .clone()
         .unwrap_or_else(|| String::from("/data"));
-    let root = vibe_agent::workspace::normalize(&root);
+    let root = maxos_agent::workspace::normalize(&root);
     if !fs::metadata(&root).is_ok_and(|m| m.is_dir()) {
         ui.error(&format!(
             "workspace {root} is not a directory (use --workspace DIR)"
@@ -558,12 +558,12 @@ fn main() -> i32 {
 /// The relay's addresses and port, which `fetch` never connects to (a name is resolved now;
 /// one that does not resolve is not reachable by fetch either at this moment).
 fn relay_addrs(endpoint: &str) -> Vec<(Ipv4Addr, u16)> {
-    let Ok(u) = vibe_http::url::Url::parse(endpoint) else {
+    let Ok(u) = maxos_http::url::Url::parse(endpoint) else {
         return Vec::new();
     };
     let addrs = match Ipv4Addr::parse(&u.host) {
         Some(a) => alloc::vec![a],
-        None => vibe_rt::net::resolve(&u.host).unwrap_or_default(),
+        None => maxos_rt::net::resolve(&u.host).unwrap_or_default(),
     };
     addrs.into_iter().map(|a| (a, u.port)).collect()
 }

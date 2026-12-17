@@ -50,7 +50,7 @@ impl RawMutex {
             }
         }
         while self.state.swap(CONTENDED, Ordering::Acquire) != UNLOCKED {
-            let _ = sys::futex_wait(self.state.as_ptr(), CONTENDED, vibe_abi::DEADLINE_INFINITE);
+            let _ = sys::futex_wait(self.state.as_ptr(), CONTENDED, maxos_abi::DEADLINE_INFINITE);
         }
     }
 
@@ -164,7 +164,7 @@ impl Condvar {
         let seq = self.seq.load(Ordering::Relaxed);
         let m = guard.m;
         drop(guard);
-        let d = deadline.map_or(vibe_abi::DEADLINE_INFINITE, |d| d.as_nanos());
+        let d = deadline.map_or(maxos_abi::DEADLINE_INFINITE, |d| d.as_nanos());
         let r = sys::futex_wait(self.seq.as_ptr(), seq, d);
         (m.lock(), r == Err(crate::Error::TIMED_OUT))
     }

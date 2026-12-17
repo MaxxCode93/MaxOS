@@ -36,7 +36,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vibe_abi::{WaitItem, obj, rights, signals};
+use maxos_abi::{WaitItem, obj, rights, signals};
 
 use super::{BootArg, CAP_RIGHTS, CONNECT_MAGIC, Phase, RELOAD_SSHD, Report, SshdState, reason};
 use crate::channel::Channel;

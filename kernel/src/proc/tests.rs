@@ -3,7 +3,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use vibe_abi::{limits, vm as prot};
+use maxos_abi::{limits, vm as prot};
 
 use super::elf::{self, Image};
 use super::usercopy::check_range;

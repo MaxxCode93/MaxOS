@@ -1,9 +1,9 @@
-//! Display, input and wall-clock syscalls (`vibe_abi::sys` 100..=127).
+//! Display, input and wall-clock syscalls (`maxos_abi::sys` 100..=127).
 
 use alloc::vec;
 use core::mem::size_of;
 
-use vibe_abi::{
+use maxos_abi::{
     DisplayInfo, DisplayRect, InputDeviceInfo, InputQueueInfo, display as dabi, input as iabi,
     rights, sys,
 };
@@ -138,15 +138,15 @@ fn input_read(h: u32, buf: u64, cap: u64) -> SysResult {
     if cap == 0 || cap > iabi::READ_MAX {
         return Err(Error::INVALID);
     }
-    check_range(buf as usize, cap * size_of::<vibe_abi::InputEvent>())?;
+    check_range(buf as usize, cap * size_of::<maxos_abi::InputEvent>())?;
     let mut tmp = vec![InputEvent::default(); cap.min(256)];
-    let mut out = vec![vibe_abi::InputEvent::default(); cap.min(256)];
+    let mut out = vec![maxos_abi::InputEvent::default(); cap.min(256)];
     // Fault on a bad buffer *before* dequeuing anything, so no event is lost to it.
     let mut probed = 0;
     while probed < cap {
         let k = (cap - probed).min(out.len());
         copy_to_user(
-            buf as usize + probed * size_of::<vibe_abi::InputEvent>(),
+            buf as usize + probed * size_of::<maxos_abi::InputEvent>(),
             slice_bytes(&out[..k]),
         )?;
         probed += k;
@@ -163,7 +163,7 @@ fn input_read(h: u32, buf: u64, cap: u64) -> SysResult {
         for (o, e) in out.iter_mut().zip(&tmp[..n]) {
             *o = input_queue::to_abi(e);
         }
-        let at = buf as usize + done * size_of::<vibe_abi::InputEvent>();
+        let at = buf as usize + done * size_of::<maxos_abi::InputEvent>();
         // Only fails if another thread unmapped the buffer meanwhile: its own fault.
         copy_to_user(at, slice_bytes(&out[..n]))?;
         done += n;

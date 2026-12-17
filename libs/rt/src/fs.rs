@@ -8,7 +8,7 @@
 //! paths up to [`PATH_MAX`] bytes.
 //!
 //! ```ignore
-//! use vibe_rt::fs::{self, File, OpenOptions, SeekFrom};
+//! use maxos_rt::fs::{self, File, OpenOptions, SeekFrom};
 //!
 //! fs::create_dir_all("/data/notes")?;
 //! fs::write("/data/notes/todo.txt", "buy milk\n")?;
@@ -46,15 +46,15 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use vibe_abi::{Stat, StatFs, fs as vfs, sys as nr};
+use maxos_abi::{Stat, StatFs, fs as vfs, sys as nr};
 
 use crate::error::{Error, Result};
 use crate::handle::{AsHandle, Handle};
 use crate::sys;
 use crate::vmo::Vmo;
 
-pub use vibe_abi::fs::{KIND_DEVICE, KIND_DIR, KIND_FILE};
-pub use vibe_abi::limits::{NAME_MAX, PATH_MAX};
+pub use maxos_abi::fs::{KIND_DEVICE, KIND_DIR, KIND_FILE};
+pub use maxos_abi::limits::{NAME_MAX, PATH_MAX};
 
 /// Raw filesystem syscalls (validated by the kernel; prefer the typed API).
 pub mod raw {
@@ -107,22 +107,22 @@ pub mod raw {
         call(nr::FS_STATFS, [a, l, out, core::mem::size_of::<StatFs>() as u64, 0, 0])?;
         Ok(s)
     }
-    pub fn volumes(out: &mut [vibe_abi::VolumeInfo]) -> Result<usize> {
+    pub fn volumes(out: &mut [maxos_abi::VolumeInfo]) -> Result<usize> {
         let ptr = out.as_mut_ptr() as u64;
-        let n = call(vibe_abi::sys::FS_VOLUMES, [ptr, out.len() as u64, 0, 0, 0, 0])?;
+        let n = call(maxos_abi::sys::FS_VOLUMES, [ptr, out.len() as u64, 0, 0, 0, 0])?;
         Ok(n as usize)
     }
     pub fn mount_volume(dev: &str) -> Result<()> {
         let (a, l) = p(dev);
-        call(vibe_abi::sys::FS_MOUNT, [a, l, 0, 0, 0, 0]).map(drop)
+        call(maxos_abi::sys::FS_MOUNT, [a, l, 0, 0, 0, 0]).map(drop)
     }
     pub fn eject_volume(dev: &str) -> Result<()> {
         let (a, l) = p(dev);
-        call(vibe_abi::sys::FS_EJECT, [a, l, 0, 0, 0, 0]).map(drop)
+        call(maxos_abi::sys::FS_EJECT, [a, l, 0, 0, 0, 0]).map(drop)
     }
     pub fn format_volume(dev: &str) -> Result<()> {
         let (a, l) = p(dev);
-        call(vibe_abi::sys::FS_FORMAT, [a, l, 0, 0, 0, 0]).map(drop)
+        call(maxos_abi::sys::FS_FORMAT, [a, l, 0, 0, 0, 0]).map(drop)
     }
     pub fn sync() -> Result<()> {
         call(nr::FS_SYNC, [0; 6]).map(drop)
@@ -147,7 +147,7 @@ pub mod raw {
         let a = [h as u64, buf.as_ptr() as u64, buf.len() as u64, off, 0, 0];
         call(nr::FILE_WRITE_AT, a).map(|v| v as usize)
     }
-    /// `vibe_abi::fs::TIME_OMIT` / `TIME_NOW` are accepted.
+    /// `maxos_abi::fs::TIME_OMIT` / `TIME_NOW` are accepted.
     pub fn file_set_times(h: u32, crtime: u64, mtime: u64) -> Result<()> {
         call(nr::FILE_SET_TIMES, [h as u64, crtime, mtime, 0, 0, 0]).map(drop)
     }
@@ -230,7 +230,7 @@ pub struct FsStats {
     /// Blocks usable for new data (a small reserve is kept so deletions always work).
     pub avail_blocks: u64,
     pub fs_id: u64,
-    /// e.g. `vibefs vda`, `system image`.
+    /// e.g. `maxfs vda`, `system image`.
     pub name: String,
     flags: u32,
 }
@@ -349,7 +349,7 @@ impl File {
         OpenOptions::new()
     }
 
-    /// Opens with raw `vibe_abi::fs` flags.
+    /// Opens with raw `maxos_abi::fs` flags.
     pub fn open_flags(path: &str, flags: u32) -> Result<File> {
         // SAFETY: fresh handle owned by us.
         sys::fs_open(&crate::env::absolute(path), flags)
@@ -665,8 +665,8 @@ pub fn exists(path: &str) -> bool {
 }
 
 /// Every volume of every disk (at most 32).
-pub fn volumes() -> Result<alloc::vec::Vec<vibe_abi::VolumeInfo>> {
-    let mut v = alloc::vec![vibe_abi::VolumeInfo::default(); 32];
+pub fn volumes() -> Result<alloc::vec::Vec<maxos_abi::VolumeInfo>> {
+    let mut v = alloc::vec![maxos_abi::VolumeInfo::default(); 32];
     let n = raw::volumes(&mut v)?;
     v.truncate(n);
     Ok(v)
@@ -742,7 +742,7 @@ impl DirEntry {
 /// Iterator over a directory's entries (unspecified order; the system image lists sorted).
 pub struct ReadDir {
     dir: File,
-    buf: Vec<vibe_abi::DirEntry>,
+    buf: Vec<maxos_abi::DirEntry>,
     pos: usize,
     done: bool,
 }
@@ -762,7 +762,7 @@ impl Iterator for ReadDir {
             if self.done {
                 return None;
             }
-            self.buf.resize(16, vibe_abi::DirEntry::empty());
+            self.buf.resize(16, maxos_abi::DirEntry::empty());
             match sys::file_readdir(self.dir.h(), &mut self.buf) {
                 Ok(0) => {
                     self.done = true;

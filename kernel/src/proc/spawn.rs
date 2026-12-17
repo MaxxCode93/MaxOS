@@ -1,6 +1,6 @@
 //! Process creation and the startup protocol.
 //!
-//! The main thread starts at the ELF entry with `x0` pointing to a `vibe_abi::StartupInfo`
+//! The main thread starts at the ELF entry with `x0` pointing to a `maxos_abi::StartupInfo`
 //! placed at the top of its stack, followed by the handle array and the argument blob:
 //!
 //! ```text
@@ -11,7 +11,7 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use vibe_abi::{STARTUP_MAGIC, STARTUP_VERSION, StartupInfo, fs as vfs, limits, vm as prot};
+use maxos_abi::{STARTUP_MAGIC, STARTUP_VERSION, StartupInfo, fs as vfs, limits, vm as prot};
 
 use super::Process;
 use super::elf;

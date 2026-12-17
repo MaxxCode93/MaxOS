@@ -2,8 +2,8 @@
 //! painting and message passing are not timed) at 1280×800@100, 1920×1200@150 and
 //! 2560×1600@200, reported as median and spread over repeated rounds.
 //!
-//! `cargo run -p vibe-wm --example profile --release [-- FILTER] [--rounds N] [--cold]`
-//! `cargo run -p vibe-wm --example profile --release -- --loop SCENARIO SCALE SECS` repeats
+//! `cargo run -p maxos-wm --example profile --release [-- FILTER] [--rounds N] [--cold]`
+//! `cargo run -p maxos-wm --example profile --release -- --loop SCENARIO SCALE SECS` repeats
 //! one scenario (for a sampling profiler such as `sample <pid>`).
 //!
 //! `--cold` evicts the CPU caches (touches 64 MiB) before every timed frame: closer to what an
@@ -23,9 +23,9 @@ mod sim;
 use std::time::Instant;
 
 use sim::*;
-use vibe_proto::Button;
-use vibe_wm::keymap::evdev::*;
-use vibe_wm::{Config, Icon, Size, Status};
+use maxos_proto::Button;
+use maxos_wm::keymap::evdev::*;
+use maxos_wm::{Config, Icon, Size, Status};
 
 struct Opts {
     rounds: usize,
@@ -423,7 +423,7 @@ fn main() {
             let mut n = 0;
             while t.elapsed().as_secs_f64() < secs {
                 let cfg = Config { screen: Size::new(w, h), scale, ..Config::default() };
-                std::hint::black_box(vibe_wm::Engine::new(cfg, fonts()));
+                std::hint::black_box(maxos_wm::Engine::new(cfg, fonts()));
                 n += 1;
             }
             println!("{name}: {n} rounds");
@@ -472,7 +472,7 @@ fn main() {
         for _ in 0..o.rounds.min(5) {
             let (i0, _) = counters();
             let t = Instant::now();
-            let mut e = vibe_wm::Engine::new(
+            let mut e = maxos_wm::Engine::new(
                 Config {
                     screen: Size::new(w, h),
                     scale,
@@ -484,7 +484,7 @@ fn main() {
             setup.push(t.elapsed().as_secs_f64() * 1e6);
             let (i1, _) = counters();
             setup_i.push(i1.saturating_sub(i0) as f64);
-            let mut fb = vibe_gfx::Surface::new(w, h);
+            let mut fb = maxos_gfx::Surface::new(w, h);
             let (i0, _) = counters();
             let t = Instant::now();
             e.render(0, &mut fb.canvas());

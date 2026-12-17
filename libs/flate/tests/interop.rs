@@ -1,5 +1,5 @@
 //! Interoperability with the host's own tools, both directions (`#[ignore]`: run with
-//! `cargo test -p vibe-flate --release -- --ignored`). Each test says `skipped` when its tool
+//! `cargo test -p maxos-flate --release -- --ignored`). Each test says `skipped` when its tool
 //! is missing. Files are generated under `target/flate-interop/`; nothing is downloaded.
 //!
 //! * `gzip`: reads ours at every level; we read its `-1`..`-9`.
@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
-use vibe_flate::{Level, deflate, gzip, inflate, zlib};
+use maxos_flate::{Level, deflate, gzip, inflate, zlib};
 
 fn dir(name: &str) -> PathBuf {
     let d = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

@@ -6,15 +6,15 @@
 //! sent while Ctrl, Alt or Logo is held. So: plain typing goes through `Text`; Ctrl/Alt
 //! combinations through `KeyDown`; named keys always through `KeyDown`.
 
-use vibe_term::{Key, Mods};
-use vibe_ui::{Key as UKey, Modifiers};
+use maxos_term::{Key, Mods};
+use maxos_ui::{Key as UKey, Modifiers};
 
 /// What a key press means to the terminal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     /// Encode and send to the program.
     Send(Key, Mods),
-    /// Ctrl-C: interrupt the program (see `vibe_rt::tty`).
+    /// Ctrl-C: interrupt the program (see `maxos_rt::tty`).
     Interrupt,
     /// Copy the selection to the clipboard (Ctrl+Shift+C, Ctrl+Insert).
     Copy,

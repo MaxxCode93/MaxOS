@@ -1,6 +1,6 @@
 //! Memory objects and mappings.
 
-use vibe_abi::{VmoInfo, info, vm};
+use maxos_abi::{VmoInfo, info, vm};
 
 use crate::error::Result;
 use crate::handle::{AsHandle, Handle, object_info};
@@ -11,7 +11,7 @@ use crate::sys;
 pub struct Vmo(Handle);
 
 /// `Vmo::map` protection flags.
-pub use vibe_abi::vm::{EXEC, READ, WRITE};
+pub use maxos_abi::vm::{EXEC, READ, WRITE};
 
 impl Vmo {
     /// Anonymous zero-filled memory of `size` bytes (rounded up to pages).

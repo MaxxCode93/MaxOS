@@ -1,10 +1,10 @@
 //! The test data fetched from outside (the RFC 8448 text, the x509-limbo subset and its
 //! licence) cannot change silently: `tests/data/SHA256SUMS` lists the SHA-256 of each,
-//! computed here with vibe-crypto's SHA-256.
+//! computed here with maxos-crypto's SHA-256.
 
 use std::path::Path;
 
-use vibe_crypto::hash::{Hash, Sha256};
+use maxos_crypto::hash::{Hash, Sha256};
 
 #[test]
 fn fetched_data_matches_the_manifest() {

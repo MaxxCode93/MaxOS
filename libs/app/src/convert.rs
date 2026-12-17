@@ -1,8 +1,8 @@
-//! Protocol ⇄ toolkit translation (the table in `vibe_proto`'s crate docs).
+//! Protocol ⇄ toolkit translation (the table in `maxos_proto`'s crate docs).
 
-use vibe_gfx::Point;
-use vibe_proto::{Button, Event as PEvent, Key as PKey, KeyState, Modifiers as PMods};
-use vibe_ui::{
+use maxos_gfx::Point;
+use maxos_proto::{Button, Event as PEvent, Key as PKey, KeyState, Modifiers as PMods};
+use maxos_ui::{
     CursorShape as UCursor, Event as UEvent, Key as UKey, Modifiers as UMods, MouseButton,
 };
 
@@ -119,8 +119,8 @@ pub fn to_ui_events(ev: &PEvent, mut out: impl FnMut(UEvent)) {
 }
 
 /// The protocol cursor for a toolkit cursor.
-pub fn proto_cursor(s: UCursor) -> vibe_proto::CursorShape {
-    use vibe_proto::CursorShape as C;
+pub fn proto_cursor(s: UCursor) -> maxos_proto::CursorShape {
+    use maxos_proto::CursorShape as C;
     match s {
         UCursor::Default => C::Default,
         UCursor::Pointer => C::Pointer,

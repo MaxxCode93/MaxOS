@@ -1,4 +1,4 @@
-//! The hermetic fake model server: plays `vibe_agent::fake` scripts in both wire formats,
+//! The hermetic fake model server: plays `maxos_agent::fake` scripts in both wire formats,
 //! on an ephemeral port of the host's loopback (the guest reaches it at `10.0.2.2:PORT`,
 //! passed on the kernel command line as `agenttest=PORT`).
 //!
@@ -8,7 +8,7 @@
 //! use it directly as its endpoint, and the relay can use it as its upstream.
 //!
 //! Scenarios (rate limits, overload, cut and malformed streams, slow trickle, a hanging
-//! server) are picked by the model name: `vibe_agent::fake::Scenario`.
+//! server) are picked by the model name: `maxos_agent::fake::Scenario`.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -17,8 +17,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use vibe_agent::ProviderId;
-use vibe_agent::fake;
+use maxos_agent::ProviderId;
+use maxos_agent::fake;
 
 /// Largest request body accepted.
 const BODY_MAX: usize = 32 << 20;
@@ -210,7 +210,7 @@ pub fn fill(r: &mut fake::Response, req: &HttpRequest, redirect_origin: &str) {
 pub enum Plan {
     /// A small JSON response.
     Json { status: u16, body: String },
-    /// A scripted response (`vibe_agent::fake`).
+    /// A scripted response (`maxos_agent::fake`).
     Stream(fake::Response),
 }
 
@@ -221,7 +221,7 @@ pub fn plan(req: &HttpRequest, attempts: &mut Attempts) -> Plan {
             return Plan::Json {
                 status: 200,
                 body: String::from(
-                    r#"{"relay":"vibeos-fake","providers":{"anthropic":true,"deepseek":true}}"#,
+                    r#"{"relay":"maxos-fake","providers":{"anthropic":true,"deepseek":true}}"#,
                 ),
             };
         }

@@ -1,6 +1,6 @@
-//! `vibe_http::netconf`: the field checks and the all-or-nothing file parser.
+//! `maxos_http::netconf`: the field checks and the all-or-nothing file parser.
 
-use vibe_http::netconf::*;
+use maxos_http::netconf::*;
 
 #[test]
 fn fields() {

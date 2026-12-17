@@ -3,20 +3,20 @@
 //! leave the destination, links, special files, overlapping or lying zip entries, corrupt and
 //! truncated data: refused, no partial files), a decompression bomb decoded in bounded memory
 //! (the process's private memory sampled while it runs), a full disk (a clean error, the
-//! partial file removed, the space back), and `vibe-flate`'s throughput in the guest.
+//! partial file removed, the space back), and `maxos-flate`'s throughput in the guest.
 
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use vibe_flate::crc32::crc32;
-use vibe_flate::{Level, gzip};
-use vibe_rt::fs;
-use vibe_rt::println;
-use vibe_rt::process::Command;
-use vibe_rt::session::{Capture, capture};
-use vibe_rt::time::{Duration, Instant};
+use maxos_flate::crc32::crc32;
+use maxos_flate::{Level, gzip};
+use maxos_rt::fs;
+use maxos_rt::println;
+use maxos_rt::process::Command;
+use maxos_rt::session::{Capture, capture};
+use maxos_rt::time::{Duration, Instant};
 
 use crate::{Test, check, check_eq};
 
@@ -341,7 +341,7 @@ fn zip_file(entries: &[Z], dup: Option<usize>) -> Vec<u8> {
     let mut count = 0u16;
     for e in entries {
         let body = if e.deflate {
-            vibe_flate::deflate::deflate_to_vec(e.data, Level::DEFAULT)
+            maxos_flate::deflate::deflate_to_vec(e.data, Level::DEFAULT)
         } else {
             e.data.to_vec()
         };

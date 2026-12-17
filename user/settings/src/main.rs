@@ -1,7 +1,7 @@
-//! settings: the vibeOS Settings app — appearance, display, network, keyboard, date & time,
+//! settings: the MaxOS Settings app — appearance, display, network, keyboard, date & time,
 //! storage, about.
 //!
-//! Every control talks to the compositor through `vibe_app`'s settings API: a change is a
+//! Every control talks to the compositor through `maxos_app`'s settings API: a change is a
 //! `SetSetting` request, applied to the whole desktop at once and saved by the compositor in
 //! `/data/etc/desktop.conf`; the app's controls only ever show what the compositor reports
 //! back (`watch_settings`), so they stay right when the shell's quick menu changes something.
@@ -25,17 +25,17 @@ mod remote;
 
 use alloc::format;
 use alloc::string::String;
-use vibe_i18n::{tr, tr_fmt};
+use maxos_i18n::{tr, tr_fmt};
 
-use vibe_app::dialogs::{DialogMsg, Dialogs};
-use vibe_app::{Context, Resolution, Setting, Settings, WindowOptions};
-use vibe_rt::fs;
-use vibe_rt::process::Command;
-use vibe_ui::*;
+use maxos_app::dialogs::{DialogMsg, Dialogs};
+use maxos_app::{Context, Resolution, Setting, Settings, WindowOptions};
+use maxos_rt::fs;
+use maxos_rt::process::Command;
+use maxos_ui::*;
 
 use pages::Ids;
 
-vibe_rt::entry!(main);
+maxos_rt::entry!(main);
 
 /// Sidebar sections, in order.
 pub const SECTIONS: [(&str, Icon); 8] = [
@@ -119,7 +119,7 @@ struct SettingsApp {
 
 impl SettingsApp {
     fn new(ui: &mut Ui<Msg>, cx: &Context<Msg>) -> SettingsApp {
-        let fonts = vibe_app::fonts().ok();
+        let fonts = maxos_app::fonts().ok();
         let (light, dark) = match fonts {
             Some(f) => (Theme::light(f).colors, Theme::dark(f).colors),
             None => (ui.theme().colors, ui.theme().colors),
@@ -154,7 +154,7 @@ impl SettingsApp {
         a.net.init(ui);
         a.remote.init(ui);
         // `settings --page N` opens a section directly (tests, shortcuts).
-        let mut args = vibe_rt::process::args().skip(1);
+        let mut args = maxos_rt::process::args().skip(1);
         while let Some(a0) = args.next() {
             if a0 == "--page"
                 && let Some(n) = args.next().and_then(|v| v.parse::<usize>().ok())
@@ -198,7 +198,7 @@ impl SettingsApp {
 
     /// Updates the clock texts and schedules the next tick just after the next second.
     fn tick(&mut self, ui: &mut Ui<Msg>) {
-        let Ok(ns) = vibe_rt::time::wall_clock_ns() else {
+        let Ok(ns) = maxos_rt::time::wall_clock_ns() else {
             ui.set_text(self.ids.time, tr("No clock"));
             ui.set_text(self.ids.date, tr("This machine has no real-time clock"));
             self.ticking = false;
@@ -238,8 +238,8 @@ impl SettingsApp {
         // Another language: every text is rebuilt now (open windows follow at once).
         let rebuilt = !first && old.language != self.settings.language;
         if rebuilt {
-            if let Some(l) = vibe_i18n::Lang::from_code(&self.settings.language) {
-                vibe_i18n::set(l);
+            if let Some(l) = maxos_i18n::Lang::from_code(&self.settings.language) {
+                maxos_i18n::set(l);
             }
             self.rebuild_language(ui);
         }
@@ -250,7 +250,7 @@ impl SettingsApp {
         ui.set_checked(self.ids.motion, s.reduce_motion);
         ui.set_selected(self.ids.layout, Some(match s.layout.as_str() { "fr" => 1, "latam" => 2, _ => 0 }));
         ui.set_text(self.ids.layout_hint, layout_hint(&s.layout));
-        let li = vibe_i18n::Lang::ALL.iter().position(|l| l.code() == s.language.as_str()).unwrap_or(0);
+        let li = maxos_i18n::Lang::ALL.iter().position(|l| l.code() == s.language.as_str()).unwrap_or(0);
         ui.set_selected(self.ids.language, Some(li));
         ui.set_selected(self.ids.zone, Some(clock::zone_index(s.tz_minutes)));
         ui.set_value(self.ids.offset, s.tz_minutes as f32);
@@ -265,7 +265,7 @@ impl SettingsApp {
         self.net.draw_glyph(ui);
         if self.ticking {
             // New zone or format: show it now, keep the tick schedule.
-            if let Ok(ns) = vibe_rt::time::wall_clock_ns() {
+            if let Ok(ns) = maxos_rt::time::wall_clock_ns() {
                 let t = clock::local(ns, tz);
                 ui.set_text(self.ids.time, &clock::time_text(&t, h24));
                 ui.set_text(self.ids.date, &clock::date_text(&t));
@@ -314,7 +314,7 @@ impl SettingsApp {
             ui.set_selected(self.ids.resolution, Some(k));
         }
         // Scales that would leave less than the minimum logical screen are disabled.
-        let allowed = pages::SCALES.map(|p| vibe_proto::scale_allowed(res, p));
+        let allowed = pages::SCALES.map(|p| maxos_proto::scale_allowed(res, p));
         ui.set_items_enabled(self.ids.scale, &allowed);
         if let Some(k) = pages::SCALES.iter().position(|&p| p == s.scale) {
             ui.set_selected(self.ids.scale, Some(k));
@@ -335,16 +335,16 @@ impl SettingsApp {
             .min();
         match blocked {
             Some(p) => {
-                let need_w = vibe_proto::MIN_LOGICAL_W * p as u32 / 100;
-                let need_h = vibe_proto::MIN_LOGICAL_H * p as u32 / 100;
+                let need_w = maxos_proto::MIN_LOGICAL_W * p as u32 / 100;
+                let need_h = maxos_proto::MIN_LOGICAL_H * p as u32 / 100;
                 ui.set_text(
                     self.ids.scale_note,
                     &tr_fmt("{0} % and above need a screen of at least {1} \u{d7} {2}, so that it stays at least {3} \u{d7} {4} at that size.", &[
                             num(p).as_str(),
                             num(need_w).as_str(),
                             num(need_h).as_str(),
-                            num(vibe_proto::MIN_LOGICAL_W).as_str(),
-                            num(vibe_proto::MIN_LOGICAL_H).as_str(),
+                            num(maxos_proto::MIN_LOGICAL_W).as_str(),
+                            num(maxos_proto::MIN_LOGICAL_H).as_str(),
                         ]),
                 );
                 ui.set_visible(self.ids.scale_note, true);
@@ -361,7 +361,7 @@ impl SettingsApp {
                             pages::res_text(res).as_str(),
                         ]),
                 );
-                vibe_rt::println!(
+                maxos_rt::println!(
                     "settings: resolution {}x{} refused",
                     want.width,
                     want.height
@@ -379,7 +379,7 @@ impl SettingsApp {
             static NOTED: core::sync::atomic::AtomicBool =
                 core::sync::atomic::AtomicBool::new(false);
             if !NOTED.swap(true, core::sync::atomic::Ordering::Relaxed) {
-                vibe_rt::println!("settings: resolution fixed at {}x{}", res.width, res.height);
+                maxos_rt::println!("settings: resolution fixed at {}x{}", res.width, res.height);
             }
         }
     }
@@ -589,13 +589,13 @@ impl App for SettingsApp {
                 _ => "us",
             }))),
             Msg::Language(i) => {
-                if let Some(l) = vibe_i18n::Lang::ALL.get(i) {
+                if let Some(l) = maxos_i18n::Lang::ALL.get(i) {
                     self.set(Setting::Language(String::from(l.code())));
                 }
             }
             // Logged so automated checks can see which layout produced the text.
             Msg::Typed => {
-                vibe_rt::println!("settings: test field {:?}", ui.text(self.ids.test_field))
+                maxos_rt::println!("settings: test field {:?}", ui.text(self.ids.test_field))
             }
             Msg::Zone(i) => {
                 if let Some((m, _)) = clock::ZONES.get(i) {
@@ -618,7 +618,7 @@ impl App for SettingsApp {
                     && m != self.settings.resolution
                 {
                     self.pending_res = Some(m);
-                    vibe_rt::println!("settings: resolution {}x{} requested", m.width, m.height);
+                    maxos_rt::println!("settings: resolution {}x{} requested", m.width, m.height);
                     self.set(Setting::Resolution {
                         w: m.width,
                         h: m.height,
@@ -629,7 +629,7 @@ impl App for SettingsApp {
                 if let Some(&p) = pages::SCALES.get(i)
                     && p != self.settings.scale
                 {
-                    vibe_rt::println!("settings: scale {} requested", p);
+                    maxos_rt::println!("settings: scale {} requested", p);
                     self.set(Setting::Scale(p));
                 }
             }
@@ -644,14 +644,14 @@ impl App for SettingsApp {
             Msg::Dialog(m) => self.dialogs.update(ui, m),
             Msg::OpenAbout => match Command::new("/bin/about").spawn() {
                 Ok(_) => {}
-                Err(e) => vibe_rt::println!("settings: cannot start /bin/about: {:?}", e),
+                Err(e) => maxos_rt::println!("settings: cannot start /bin/about: {:?}", e),
             },
         }
     }
 }
 
 fn main() -> i32 {
-    vibe_app::run(
+    maxos_app::run(
         WindowOptions::new("Settings", 800, 560)
             .min_size(640, 440)
             .app("Settings", Icon::Settings),

@@ -10,7 +10,7 @@
 
 use alloc::vec::Vec;
 
-use vibe_abi::signals;
+use maxos_abi::signals;
 
 use crate::channel::Channel;
 use crate::error::{Error, Result};

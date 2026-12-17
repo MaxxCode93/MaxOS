@@ -2,7 +2,7 @@
 
 use core::time::Duration;
 
-use vibe_abi::{display as dabi, input as iabi, signals};
+use maxos_abi::{display as dabi, input as iabi, signals};
 
 use super::Error;
 use super::display::Display;
@@ -178,7 +178,7 @@ ktest!(
 ktest!(
     fn framebuffer_vmo_memory_types() {
         use crate::arch::mmu::MapFlags;
-        use vibe_abi::vm as prot;
+        use maxos_abi::vm as prot;
         let Some(dev) = display::get() else {
             kprint!("  no display, skipped\n");
             return;

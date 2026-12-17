@@ -2,9 +2,9 @@
 
 use alloc::vec::Vec;
 
-use vibe_rt::abi::{err as E, limits, rights, sys as nr, vm};
-use vibe_rt::vmo::{self, Vmo};
-use vibe_rt::{AsHandle, Error, sys};
+use maxos_rt::abi::{err as E, limits, rights, sys as nr, vm};
+use maxos_rt::vmo::{self, Vmo};
+use maxos_rt::{AsHandle, Error, sys};
 
 use crate::{Test, check, check_eq, err, raw};
 
@@ -119,7 +119,7 @@ fn map_rights() {
     let nomap = Vmo::from_handle(v.as_handle().duplicate(rights::READ).unwrap());
     check_eq!(nomap.map(0, 4096, vmo::READ).err(), Some(Error::ACCESS));
     // Mapping a non-VMO.
-    let (c, _d) = vibe_rt::channel::Channel::create().unwrap();
+    let (c, _d) = maxos_rt::channel::Channel::create().unwrap();
     check_eq!(
         sys::vm_map(c.as_handle().raw(), 0, 4096, vm::READ, 0),
         Err(Error::WRONG_TYPE)
@@ -312,7 +312,7 @@ fn large_alloc() {
 /// `child:eatcount`: touches pages of a 1 GiB mapping one by one, counting them in the shared
 /// page (startup handle 0) after each, until a fault for lack of memory kills it.
 pub fn eat_count_child() -> i32 {
-    let counter = Vmo::from_handle(vibe_rt::process::take_startup_handle(0).expect("counter"));
+    let counter = Vmo::from_handle(maxos_rt::process::take_startup_handle(0).expect("counter"));
     let c = counter
         .map(0, 4096, vmo::READ | vmo::WRITE)
         .expect("map counter");
@@ -333,9 +333,9 @@ pub fn eat_count_child() -> i32 {
 fn user_memory_until_exhaustion() {
     // How much an application gets before the kernel says no, against what was reported free:
     // the gap is the user reserve, page tables, and what the kernel keeps in its arenas.
-    let free = vibe_rt::sysinfo::system().unwrap().free_ram;
+    let free = maxos_rt::sysinfo::system().unwrap().free_ram;
     if free > (limits::VMO_MAX as u64) * 9 / 10 {
-        vibe_rt::println!(
+        maxos_rt::println!(
             "  {} MiB free: more than one VMO can take, skipped",
             free >> 20
         );
@@ -349,7 +349,7 @@ fn user_memory_until_exhaustion() {
     // SAFETY: inside our mapping of the shared page.
     let pages = unsafe { (c.as_ptr() as *const u64).read_volatile() };
     let got = pages * 4096;
-    vibe_rt::println!(
+    maxos_rt::println!(
         "  user memory: obtained {} KiB of {} KiB free ({} KiB short), child exit {}",
         got >> 10,
         free >> 10,

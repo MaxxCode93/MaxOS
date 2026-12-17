@@ -1,4 +1,4 @@
-//! Network subsystem: kernel glue around the pure `vibe-net` stack.
+//! Network subsystem: kernel glue around the pure `maxos-net` stack.
 //!
 //! * One [`Stack`] (the NIC, if any, plus loopback) behind a sleeping mutex. Socket syscalls
 //!   lock it, do their step, then let the stack transmit what became sendable and publish
@@ -37,7 +37,7 @@ use alloc::sync::Weak;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-use vibe_net::{Config, Ipv4Addr, Link, Readiness, SocketId, Stack};
+use maxos_net::{Config, Ipv4Addr, Link, Readiness, SocketId, Stack};
 
 use crate::drivers::net::NetDevice;
 use crate::sync::{Mutex, Once, SpinLock, WaitQueue};
@@ -45,11 +45,11 @@ use crate::time::{self, Instant};
 use crate::{bootargs, info, sched, warn};
 
 /// The stack's randomness: the ISN/port SipHash key and the seed of the generator for values
-/// sent in the clear, two separate CSPRNG draws (see `vibe_net::rng` for why they must stay
+/// sent in the clear, two separate CSPRNG draws (see `maxos_net::rng` for why they must stay
 /// unrelated). Without an entropy source the network still runs, on clock-derived values that
 /// an observer can guess: say so once.
 /// Filled in place: no copy of the key is left in a returned value.
-fn stack_seed(seed: &mut vibe_net::rng::Seed) {
+fn stack_seed(seed: &mut maxos_net::rng::Seed) {
     let ok = crate::random::fill(&mut seed.isn_key).is_ok()
         && crate::random::fill(&mut seed.stream).is_ok();
     if !ok {
@@ -71,7 +71,7 @@ struct Shape {
     link_up: bool,
     addr: Option<(Ipv4Addr, u8)>,
     gateway: Option<Ipv4Addr>,
-    dns: [Option<Ipv4Addr>; vibe_net::dhcp::MAX_DNS],
+    dns: [Option<Ipv4Addr>; maxos_net::dhcp::MAX_DNS],
     dhcp: bool,
 }
 
@@ -187,14 +187,14 @@ pub fn init() {
     };
     let ram = crate::mm::frame::managed_pages() * crate::mm::PAGE_SIZE;
     let cfg = Config {
-        mac: dev.map(|d| vibe_net::MacAddr(d.mac())),
+        mac: dev.map(|d| maxos_net::MacAddr(d.mac())),
         mtu: dev.map_or(1500, |d| d.mtu()),
-        max_sockets: vibe_abi::net::SOCKETS_MAX,
+        max_sockets: maxos_abi::net::SOCKETS_MAX,
         // Socket buffers may take at most 1/8 of RAM (and never more than 64 MiB).
         buffer_budget: (ram / 8).min(64 << 20),
         ..Config::default()
     };
-    let mut seed = vibe_net::rng::Seed {
+    let mut seed = maxos_net::rng::Seed {
         isn_key: [0; 16],
         stream: [0; 32],
     };

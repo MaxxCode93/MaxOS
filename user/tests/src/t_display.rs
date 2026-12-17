@@ -4,17 +4,17 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use vibe_rt::abi::{
+use maxos_rt::abi::{
     DisplayRect, EXIT_FAULT, EXIT_PANIC, InputDeviceInfo, InputEvent, display as dabi,
     input as iabi, rights, signals, sys as nr,
 };
-use vibe_rt::display::{Display, Rect};
-use vibe_rt::error::Error;
-use vibe_rt::input::InputQueue;
-use vibe_rt::sync::Once;
-use vibe_rt::time::{DateTime, Duration, Instant};
-use vibe_rt::vmo::{self, Vmo};
-use vibe_rt::{AsHandle, Handle, sys};
+use maxos_rt::display::{Display, Rect};
+use maxos_rt::error::Error;
+use maxos_rt::input::InputQueue;
+use maxos_rt::sync::Once;
+use maxos_rt::time::{DateTime, Duration, Instant};
+use maxos_rt::vmo::{self, Vmo};
+use maxos_rt::{AsHandle, Handle, sys};
 
 use crate::{Test, check, check_eq, child, err, raw};
 
@@ -79,7 +79,7 @@ pub fn init() {
 pub(crate) fn display() -> Option<&'static Display> {
     let d = DEVICES.get().and_then(|d| d.display.as_ref());
     if d.is_none() {
-        vibe_rt::println!("  (no display handle: skipped)");
+        maxos_rt::println!("  (no display handle: skipped)");
     }
     d
 }
@@ -87,7 +87,7 @@ pub(crate) fn display() -> Option<&'static Display> {
 pub(crate) fn input() -> Option<&'static InputQueue> {
     let q = DEVICES.get().and_then(|d| d.input.as_ref());
     if q.is_none() {
-        vibe_rt::println!("  (no input handle: skipped)");
+        maxos_rt::println!("  (no input handle: skipped)");
     }
     q
 }
@@ -115,7 +115,7 @@ fn no_hw_cursor(d: &Display) -> bool {
     check_eq!((j.cursor_x, j.cursor_y), (10, 20));
     d.hide_cursor().unwrap();
     check_eq!(cursor_state(d.info().unwrap().flags), 0);
-    vibe_rt::println!("  (no hardware cursor: refusals checked, cursor tests skipped)");
+    maxos_rt::println!("  (no hardware cursor: refusals checked, cursor tests skipped)");
     true
 }
 
@@ -136,7 +136,7 @@ fn info() {
     check!(i.presented_seq <= i.submitted_seq || i.submitted_seq == 0);
     check!(i.cursor_x >= 0 && (i.cursor_x as u32) < i.width);
     let hi = d.as_handle().info().unwrap();
-    check_eq!(hi.obj_type, vibe_rt::abi::obj::DISPLAY);
+    check_eq!(hi.obj_type, maxos_rt::abi::obj::DISPLAY);
 }
 
 fn present_pacing() {
@@ -172,7 +172,7 @@ fn present_pacing() {
             .unwrap(),
         last
     );
-    // Huge rects are clipped; more than RECTS_MAX are split by vibe-rt.
+    // Huge rects are clipped; more than RECTS_MAX are split by maxos-rt.
     let s = d
         .present(&[Rect::new(u32::MAX - 5, 3, u32::MAX, u32::MAX)])
         .unwrap();
@@ -376,14 +376,14 @@ fn controller_death_resets() {
                     t0.elapsed() < Duration::from_secs(5),
                     "child never took over"
                 );
-                vibe_rt::time::sleep(Duration::from_millis(1));
+                maxos_rt::time::sleep(Duration::from_millis(1));
             }
             p.kill().unwrap();
         }
         let code = p.wait().unwrap();
         match how {
             "exit" => check_eq!(code, 0),
-            "hang" => check_eq!(code, vibe_rt::abi::EXIT_KILLED),
+            "hang" => check_eq!(code, maxos_rt::abi::EXIT_KILLED),
             _ => check_eq!(code, EXIT_FAULT),
         }
         // The kernel reset the cursor when the controller died; we can take over at once.
@@ -415,7 +415,7 @@ fn mode_change() {
     if orig.flags & dabi::FLAG_FIXED_MODE != 0 {
         check_eq!(d.set_mode(800, 600).err(), Some(Error::UNSUPPORTED));
         check_eq!(d.info().unwrap().mode_serial, orig.mode_serial);
-        vibe_rt::println!("  (fixed mode: refusal checked, mode change skipped)");
+        maxos_rt::println!("  (fixed mode: refusal checked, mode change skipped)");
         return;
     }
     let mut old = d.map_framebuffer().unwrap();
@@ -698,7 +698,7 @@ fn input_queue() {
     );
     check_eq!(
         q.as_handle().info().unwrap().obj_type,
-        vibe_rt::abi::obj::INPUT_QUEUE
+        maxos_rt::abi::obj::INPUT_QUEUE
     );
 }
 
@@ -723,7 +723,7 @@ fn wall_clock() {
         (123_456_789, "Tue", "Nov")
     );
     check_eq!(DateTime::from_unix_ns(951_782_400 * 1_000_000_000).day, 29);
-    let a = match vibe_rt::time::wall_clock_ns() {
+    let a = match maxos_rt::time::wall_clock_ns() {
         Ok(a) => a,
         Err(e) => {
             check_eq!(e, Error::UNSUPPORTED);
@@ -733,8 +733,8 @@ fn wall_clock() {
     let now = DateTime::from_unix_ns(a);
     check!(now.year >= 2024 && now.year < 2100, "year {}", now.year);
     let m0 = Instant::now();
-    vibe_rt::time::sleep(Duration::from_millis(20));
-    let b = vibe_rt::time::wall_clock_ns().unwrap();
+    maxos_rt::time::sleep(Duration::from_millis(20));
+    let b = maxos_rt::time::wall_clock_ns().unwrap();
     let mono = m0.elapsed().as_nanos() as u64;
     let wall = b.saturating_sub(a);
     check!(

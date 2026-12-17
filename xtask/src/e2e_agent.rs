@@ -59,11 +59,11 @@ fn disk_path(out: &Path) -> PathBuf {
 /// the agent asks the relay).
 pub fn prepare_disk(out: &Path, relay_port: u16) -> Result<String, String> {
     let p = disk_path(out);
-    let mut fs = vibe_fs::host::create_image(&p, DISK_MIB << 20)?;
-    let e = |x: vibe_fs::Error| x.to_string();
+    let mut fs = maxos_fs::host::create_image(&p, DISK_MIB << 20)?;
+    let e = |x: maxos_fs::Error| x.to_string();
     let etc = fs.mkdir_all("/etc").map_err(e)?;
     let conf = fs
-        .create(etc, "agent.conf", vibe_fs::Kind::File)
+        .create(etc, "agent.conf", maxos_fs::Kind::File)
         .map_err(e)?;
     let text = format!("# written by cargo xtask e2e\nendpoint = http://10.0.2.2:{relay_port}\n");
     fs.write_at(conf, 0, text.as_bytes()).map_err(e)?;
@@ -102,7 +102,7 @@ pub fn run(s: &mut Session, out: &Path) -> Result<Report, String> {
     let rows = wait_rows(s, "Ctrl-C cancels", 20)?;
     r.check(
         rows.iter().any(|l| {
-            *l == format!("vibeOS agent: deepseek / deepseek-flash via http://10.0.2.2:{port}")
+            *l == format!("MaxOS agent: deepseek / deepseek-flash via http://10.0.2.2:{port}")
         }) && has(&rows, "workspace /data. Ctrl-C cancels"),
         || format!("banner (provider from the relay's /status): {rows:?}"),
     );
@@ -179,7 +179,7 @@ pub fn run(s: &mut Session, out: &Path) -> Result<Report, String> {
     let log = s.serial_lines();
     let bad: Vec<&String> = log
         .iter()
-        .filter(|l| l.contains("panic in pid") || l.contains("VIBEOS-PANIC"))
+        .filter(|l| l.contains("panic in pid") || l.contains("MAXOS-PANIC"))
         .collect();
     r.check(bad.is_empty(), || format!("bad log lines: {bad:?}"));
     Ok(r)
@@ -197,7 +197,7 @@ fn launch_agent(s: &mut Session) -> Result<(), String> {
 fn direct(s: &mut Session, out: &Path, r: &mut Report, port: u16) -> Result<(), String> {
     let (key, _) = crate::tlsfront::fake_keys()?;
     let key = FAKE_KEY.get_or_init(|| key).clone();
-    let fp = vibe_agent::keystore::fingerprint(key.as_bytes());
+    let fp = maxos_agent::keystore::fingerprint(key.as_bytes());
     let origin = format!("https://tls.test:{port}");
 
     // 5. Store a key from the session (the relay is still configured).
@@ -260,7 +260,7 @@ fn direct(s: &mut Session, out: &Path, r: &mut Report, port: u16) -> Result<(), 
     let joined = rows.concat();
     r.check(
         joined.contains(&format!("via {origin} (stored key)"))
-            && has(&rows, "vibeOS agent: anthropic /"),
+            && has(&rows, "MaxOS agent: anthropic /"),
         || format!("direct banner: {rows:?}"),
     );
     type_line(s, "say Answered over TLS from the launcher.")?;
@@ -329,8 +329,8 @@ pub fn check_keys(out: &Path, log: &[String], r: &mut Report) -> Result<(), Stri
 
 /// After the boot: the file and the session on the disk.
 pub fn check_disk(out: &Path, r: &mut Report) -> Result<(), String> {
-    let mut fs = vibe_fs::host::open_image(&disk_path(out), true)?;
-    let read = |fs: &mut vibe_fs::Fs<_>, p: &str| -> Result<Vec<u8>, String> {
+    let mut fs = maxos_fs::host::open_image(&disk_path(out), true)?;
+    let read = |fs: &mut maxos_fs::Fs<_>, p: &str| -> Result<Vec<u8>, String> {
         let ino = fs.resolve(p).map_err(|e| format!("{p}: {e}"))?;
         let size = fs.stat(ino).map_err(|e| e.to_string())?.size as usize;
         let mut b = vec![0u8; size];
@@ -368,7 +368,7 @@ pub fn check_disk(out: &Path, r: &mut Report) -> Result<(), String> {
         r.check(messages >= 8, || {
             format!("session has {messages} message lines")
         });
-        match vibe_agent::session::load(&text) {
+        match maxos_agent::session::load(&text) {
             Ok(l) => r.check(
                 l.conversation.messages.len() == 8 && l.dropped_lines == 0,
                 || {

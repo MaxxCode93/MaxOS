@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent oracle for vibe-crypto, written by the security reviewer of the crypto branch
+"""Independent oracle for maxos-crypto, written by the security reviewer of the crypto branch
 (not by the library's author): emits test vectors (one per line, space-separated hex fields,
 "-" for empty) computed with slow big-integer reference code written from the RFCs (RFC 8032
 section 6, RFC 7748 section 5, RFC 8439, OpenSSH PROTOCOL.chacha20poly1305) plus

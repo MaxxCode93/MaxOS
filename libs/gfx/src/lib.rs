@@ -1,4 +1,4 @@
-//! # vibe-gfx — the 2D graphics library of vibeOS
+//! # maxos-gfx — the 2D graphics library of MaxOS
 //!
 //! Pure computation (no syscalls, no globals, no I/O), `no_std` + `alloc`, zero dependencies.
 //! Used by the compositor, the widget toolkit and every GUI application.
@@ -29,7 +29,7 @@
 //! ## Example
 //!
 //! ```
-//! use vibe_gfx::*;
+//! use maxos_gfx::*;
 //!
 //! // Long-lived state: fonts, glyph cache, shadow cache.
 //! let font = Font::from_bytes(include_bytes!("../../../assets/fonts/Lato-Regular.ttf")).unwrap();

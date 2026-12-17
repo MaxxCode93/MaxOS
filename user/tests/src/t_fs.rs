@@ -2,10 +2,10 @@
 
 use alloc::vec::Vec;
 
-use vibe_rt::abi::{DirEntry, err as E, fs as vfs, sys as nr};
-use vibe_rt::fs::{self, File, SeekFrom};
-use vibe_rt::vmo;
-use vibe_rt::{AsHandle, Error, sys};
+use maxos_rt::abi::{DirEntry, err as E, fs as vfs, sys as nr};
+use maxos_rt::fs::{self, File, SeekFrom};
+use maxos_rt::vmo;
+use maxos_rt::{AsHandle, Error, sys};
 
 use crate::{Test, check, check_eq, err, raw};
 
@@ -90,7 +90,7 @@ fn readdir() {
 fn errors() {
     check_eq!(File::open("/nope").err(), Some(Error::NOT_FOUND));
     check_eq!(File::open("/bin/init/x").err(), Some(Error::NOT_DIR));
-    // The kernel takes absolute paths only; vibe_rt resolves relative ones against the
+    // The kernel takes absolute paths only; maxos_rt resolves relative ones against the
     // working directory (`/data` or `/` here, so `..` reaches `/`).
     check_eq!(
         sys::fs_open("bin/init", vfs::READ).err(),
@@ -176,7 +176,7 @@ fn hostile() {
     );
     check_eq!(raw(nr::FILE_SEEK, [h, 0, 99, 0, 0, 0]), err(E::INVALID));
     // File ops on non-files.
-    let v = vibe_rt::vmo::Vmo::create(4096).unwrap();
+    let v = maxos_rt::vmo::Vmo::create(4096).unwrap();
     check_eq!(
         sys::file_read(v.as_handle().raw(), &mut [0; 4]),
         Err(Error::WRONG_TYPE)

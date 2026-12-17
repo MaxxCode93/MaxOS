@@ -8,10 +8,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use vibe_rt::abi::{CPU_ANY, ReadResult, signals};
-use vibe_rt::channel::Channel;
-use vibe_rt::time::{Duration, Instant};
-use vibe_rt::{AsHandle, println, sys, thread};
+use maxos_rt::abi::{CPU_ANY, ReadResult, signals};
+use maxos_rt::channel::Channel;
+use maxos_rt::time::{Duration, Instant};
+use maxos_rt::{AsHandle, println, sys, thread};
 
 use crate::{Test, check_eq, child};
 
@@ -58,9 +58,9 @@ pub fn spinners_child(args: &[&str]) -> i32 {
 /// of a desktop at rest: `serial tests child:schedstat 20` from a screenshot script).
 pub fn schedstat_child(args: &[&str]) -> i32 {
     let secs: u64 = args.first().and_then(|a| a.parse().ok()).unwrap_or(10);
-    let a = vibe_rt::sysinfo::system().unwrap();
-    vibe_rt::time::sleep(Duration::from_secs(secs));
-    let b = vibe_rt::sysinfo::system().unwrap();
+    let a = maxos_rt::sysinfo::system().unwrap();
+    maxos_rt::time::sleep(Duration::from_secs(secs));
+    let b = maxos_rt::sysinfo::system().unwrap();
     let dt = (b.uptime_ns - a.uptime_ns).max(1);
     let cpus = b.cpu_count as usize;
     let idle: u64 = (0..cpus).map(|i| b.idle_ns[i] - a.idle_ns[i]).sum();
@@ -79,7 +79,7 @@ pub fn schedstat_child(args: &[&str]) -> i32 {
     0
 }
 
-fn sched_counters(a: &vibe_rt::abi::SysInfo, b: &vibe_rt::abi::SysInfo) -> (u64, u64) {
+fn sched_counters(a: &maxos_rt::abi::SysInfo, b: &maxos_rt::abi::SysInfo) -> (u64, u64) {
     (b.irqs - a.irqs, b.ipis - a.ipis)
 }
 
@@ -109,7 +109,7 @@ fn rtt_unpinned(n: u64) -> u64 {
                 loop {
                     match sys::channel_read(h, &mut buf, &mut [], &mut rr) {
                         Ok(_) => break,
-                        Err(vibe_rt::Error::SHOULD_WAIT) => {
+                        Err(maxos_rt::Error::SHOULD_WAIT) => {
                             a.as_handle().wait(signals::READABLE, None).unwrap();
                         }
                         Err(e) => panic!("pingpong read: {:?}", e),
@@ -145,12 +145,12 @@ fn wake_latency(spin: usize) -> (u64, u64, u64) {
             .unwrap()
         })
         .collect();
-    vibe_rt::time::sleep(Duration::from_millis(30));
+    maxos_rt::time::sleep(Duration::from_millis(30));
     let sleeper = thread::spawn(|| {
         let mut late = Vec::with_capacity(200);
         for _ in 0..200 {
             let d = Instant::now() + Duration::from_millis(1);
-            vibe_rt::time::sleep_until(d);
+            maxos_rt::time::sleep_until(d);
             late.push(Instant::now().as_nanos() - d.as_nanos());
         }
         late

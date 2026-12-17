@@ -7,11 +7,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use sh::syntax::{self, Function};
-use vibe_rt::abi::{obj, state};
-use vibe_rt::io::Stream;
-use vibe_rt::process::{self, Process};
-use vibe_rt::tty::Control;
-use vibe_rt::{Error, Handle, fs, sysinfo};
+use maxos_rt::abi::{obj, state};
+use maxos_rt::io::Stream;
+use maxos_rt::process::{self, Process};
+use maxos_rt::tty::Control;
+use maxos_rt::{Error, Handle, fs, sysinfo};
 
 use crate::exec::Flow;
 use crate::input::In;
@@ -158,7 +158,7 @@ pub fn main() -> i32 {
         process::take_startup_handle(0),
         process::take_startup_handle(1),
     ) else {
-        vibe_rt::println!("sh: needs input and output handles");
+        maxos_rt::println!("sh: needs input and output handles");
         return 2;
     };
     let (Ok(input), Ok(out)) = (Stream::new(i), Stream::new(o)) else {
@@ -272,9 +272,9 @@ pub fn read_script(path: &str) -> Result<String, (i32, &'static str)> {
     if path == crate::exec::DEV_NULL {
         return Ok(String::new());
     }
-    let cannot = |e: vibe_rt::Error| {
+    let cannot = |e: maxos_rt::Error| {
         (
-            if e == vibe_rt::Error::NOT_FOUND {
+            if e == maxos_rt::Error::NOT_FOUND {
                 127
             } else {
                 126
@@ -463,7 +463,7 @@ impl Shell {
             }
             // Not ours: any process, if we hold the root resource.
             None => match &self.root {
-                Some(r) => match Process::open(r, pid, vibe_rt::abi::rights::SAME) {
+                Some(r) => match Process::open(r, pid, maxos_rt::abi::rights::SAME) {
                     Ok(p) => {
                         let _ = p.kill();
                         let code = p.wait().unwrap_or(0);

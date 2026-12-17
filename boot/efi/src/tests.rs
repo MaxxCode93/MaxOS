@@ -2,12 +2,12 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use vibe_fdt::Fdt;
-use vibe_fdt::tree::Tree;
+use maxos_fdt::Fdt;
+use maxos_fdt::tree::Tree;
 
 use crate::*;
 
-/// QEMU's `virt` tree (shared with vibe-fdt's tests).
+/// QEMU's `virt` tree (shared with maxos-fdt's tests).
 const QEMU_VIRT: &[u8] = include_bytes!("../../../libs/fdt/testdata/qemu-virt.dtb");
 
 fn d(ty: u32, start: u64, pages: u64) -> MemDesc {
@@ -237,7 +237,7 @@ fn kernel_placement() {
 #[test]
 fn cmdline_file() {
     assert_eq!(
-        cmdline(b"# vibeOS boot arguments\nscale=150  res=1920x1200\n\n kbd=fr # layout\r\n"),
+        cmdline(b"# MaxOS boot arguments\nscale=150  res=1920x1200\n\n kbd=fr # layout\r\n"),
         "scale=150 res=1920x1200 kbd=fr"
     );
     assert_eq!(cmdline(b""), "");
@@ -292,7 +292,7 @@ fn patched_qemu_tree_reads_back() {
     assert_eq!(f.bootargs(), "scale=150 kbd=fr");
     assert_eq!(f.initrd(), Some((0x5000_0000, 0x5054_5000)));
     assert_eq!(
-        f.chosen().unwrap().prop_u64("vibeos,loader-ticks"),
+        f.chosen().unwrap().prop_u64("maxos,loader-ticks"),
         Some(123_456)
     );
     let fb = f.find_compatible("simple-framebuffer").next().unwrap();

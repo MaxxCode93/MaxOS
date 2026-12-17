@@ -10,7 +10,7 @@
 //! selected lines per file, `-q` prints nothing and stops at the first selected line, `-o`
 //! prints each match on its own line, `-w` matches whole words only, `-x` whole lines only.
 //! Without FILEs (and without `-r`) it reads its input. With several files, or `-r`, each
-//! line starts with `FILE:`. Regular expressions run in linear time (`vibe_text::regex`).
+//! line starts with `FILE:`. Regular expressions run in linear time (`maxos_text::regex`).
 //! Status: 0 a line was selected, 1 none, 2 an error (with `-q`, 0 if a line was selected).
 
 #![no_std]
@@ -23,14 +23,14 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
-use vibe_rt::cli::{Io, Out};
-use vibe_rt::fs::{self, File, path};
-use vibe_rt::io::Read;
-use vibe_rt::process;
-use vibe_text::lines::{LineReader, push_u64};
-use vibe_text::regex::{self, Captures, Regex};
+use maxos_rt::cli::{Io, Out};
+use maxos_rt::fs::{self, File, path};
+use maxos_rt::io::Read;
+use maxos_rt::process;
+use maxos_text::lines::{LineReader, push_u64};
+use maxos_text::regex::{self, Captures, Regex};
 
-vibe_rt::entry!(main);
+maxos_rt::entry!(main);
 
 const USAGE: &str = "usage: grep [-EFGinvrlcqowx] [-e PATTERN]... [PATTERN] [FILE...]\n";
 
@@ -340,7 +340,7 @@ impl Searcher<'_> {
             pos = if next > pos {
                 next
             } else {
-                pos + vibe_text::utf8::len_at(l, pos)
+                pos + maxos_text::utf8::len_at(l, pos)
             };
         }
     }

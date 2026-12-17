@@ -26,7 +26,7 @@ pub struct Opts {
     /// Leading components removed from names when extracting.
     pub strip: usize,
     /// Files to archive, or members to list or extract (patterns: see
-    /// `vibe_archive::path::matches`).
+    /// `maxos_archive::path::matches`).
     pub names: Vec<String>,
 }
 

@@ -3,9 +3,9 @@
 mod common;
 
 use common::*;
-use vibe_net::tcp::State;
-use vibe_net::wire::tcp as wtcp;
-use vibe_net::*;
+use maxos_net::tcp::State;
+use maxos_net::wire::tcp as wtcp;
+use maxos_net::*;
 
 fn state(n: &mut Net, h: usize, s: SocketId) -> Option<State> {
     n.s(h).socket_info(s).ok().and_then(|i| i.tcp_state)

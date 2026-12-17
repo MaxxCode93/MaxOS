@@ -13,7 +13,7 @@ mod notes;
 mod settings;
 
 use harness::{fonts, Harness, Mode};
-use vibe_ui::{Size, Theme};
+use maxos_ui::{Size, Theme};
 
 fn themes() -> [(&'static str, Theme); 2] {
     [("light", Theme::light(fonts())), ("dark", Theme::dark(fonts()))]
@@ -58,8 +58,8 @@ fn editor_incremental_equals_full() {
 
 /// Deterministic pseudo-random input: pointer moves, clicks (left/right/double), drags,
 /// wheel, keys with modifiers, text, waits. Every step is damage-checked; nothing may panic.
-fn monkey<A: vibe_ui::App>(h: &mut Harness<A>, seed: u64, steps: usize) {
-    use vibe_ui::{Key, Modifiers, MouseButton, Point};
+fn monkey<A: maxos_ui::App>(h: &mut Harness<A>, seed: u64, steps: usize) {
+    use maxos_ui::{Key, Modifiers, MouseButton, Point};
     let mut s = seed;
     let mut rnd = move |n: u64| {
         s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -127,7 +127,7 @@ fn monkey_editor() {
     }
 }
 
-/// Long randomized run over many seeds: `cargo test -p vibe-ui --release -- --ignored`.
+/// Long randomized run over many seeds: `cargo test -p maxos-ui --release -- --ignored`.
 #[test]
 #[ignore]
 fn monkey_long() {

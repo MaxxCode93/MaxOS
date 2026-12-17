@@ -5,7 +5,7 @@
 //! (time-driven: the host asks [`Keyboard::next_repeat`] and calls [`Keyboard::repeat`]).
 //! Shipped layouts: [`Layout::Us`] (ANSI QWERTY) and [`Layout::Fr`] (AZERTY with dead `^`/`¨`).
 
-use vibe_proto::{Key, KeyState, Modifiers};
+use maxos_proto::{Key, KeyState, Modifiers};
 
 /// Linux evdev key codes used by the compositor (the values virtio-input reports).
 #[allow(missing_docs)]

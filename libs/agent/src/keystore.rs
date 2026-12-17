@@ -5,7 +5,7 @@
 //! printable ASCII, each ending in LF, in this order:
 //!
 //! ```text
-//! vibe-agent-key 1
+//! maxos-agent-key 1
 //! provider anthropic
 //! origin https://api.anthropic.com
 //! key <the key>
@@ -28,12 +28,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use vibe_crypto::hash::{Hash, Sha256};
+use maxos_crypto::hash::{Hash, Sha256};
 
 use crate::message::ProviderId;
 
 /// The first line of every record.
-pub const VERSION_LINE: &str = "vibe-agent-key 1";
+pub const VERSION_LINE: &str = "maxos-agent-key 1";
 pub const KEY_MIN: usize = 8;
 pub const KEY_MAX: usize = 512;
 /// Largest record (the store's own limit is larger).
@@ -181,7 +181,7 @@ pub fn parse<'a>(bytes: &'a [u8], name: &str) -> Result<Record<'a>, &'static str
     }
     let lines: Vec<&'a [u8]> = bytes[..bytes.len() - 1].split(|&b| b == b'\n').collect();
     if lines.first() != Some(&VERSION_LINE.as_bytes()) {
-        return Err("not a vibe-agent-key 1 record");
+        return Err("not a maxos-agent-key 1 record");
     }
     if lines.len() != 4 {
         return Err("record does not have exactly four lines");

@@ -1,5 +1,5 @@
 [package]
-name = "vibe-fdt"
+name = "maxos-fdt"
 version.workspace = true
 edition.workspace = true
 

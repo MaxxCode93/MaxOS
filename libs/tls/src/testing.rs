@@ -19,7 +19,7 @@ pub fn record_key_needles(suite: CipherSuite, secret: &[u8]) -> Vec<Vec<u8>> {
     expand_label(suite.hash(), &s, b"key", b"", &mut key[..kl]);
     let mut out = vec![key[..kl].to_vec()];
     if suite != CipherSuite::ChaCha20Poly1305Sha256 {
-        use vibe_crypto::testing::{aes_round_key_words, gcm_h_words};
+        use maxos_crypto::testing::{aes_round_key_words, gcm_h_words};
         let last_round = if kl == 16 { 10 } else { 14 };
         let words = |w: &[u64]| w.iter().flat_map(|x| x.to_ne_bytes()).collect::<Vec<u8>>();
         for round in [5, last_round] {

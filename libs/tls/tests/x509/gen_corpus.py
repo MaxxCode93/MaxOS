@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Throw-away X.509 test corpus for vibe-tls, built with the host's OpenSSL.
+"""Throw-away X.509 test corpus for maxos-tls, built with the host's OpenSSL.
 
     python3 -I libs/tls/tests/x509/gen_corpus.py corpus OUTDIR   # the path-validation cases
     python3 -I libs/tls/tests/x509/gen_corpus.py server OUTDIR   # certificates for TLS servers
@@ -106,7 +106,7 @@ def time_(t):
     return tlv(0x18, d.strftime("%Y%m%d%H%M%SZ").encode())
 
 
-def name(cn, org="vibe-tls test"):
+def name(cn, org="maxos-tls test"):
     return seq(
         set_(seq(oid("2.5.4.10"), utf8(org))),
         set_(seq(oid("2.5.4.3"), utf8(cn))),
@@ -920,9 +920,9 @@ def server(out):
     now = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
     nb, na = now - 86400, now + 10 * 365 * 86400
     ca_k = m.key("srv_ca", "p256")
-    ca = m.cert("vibe-tls test CA", ca_k, exts=CA_EXTS, nb=nb, na=na)
+    ca = m.cert("maxos-tls test CA", ca_k, exts=CA_EXTS, nb=nb, na=na)
     int_k = m.key("srv_int", "p256")
-    int_ = m.cert("vibe-tls test intermediate", int_k, "vibe-tls test CA", ca_k, exts=CA_EXTS,
+    int_ = m.cert("maxos-tls test intermediate", int_k, "maxos-tls test CA", ca_k, exts=CA_EXTS,
                   nb=nb, na=na)
     names = ("localhost", "tls.test", "*.wild.test")
     ips = ("127.0.0.1", "10.0.2.2")
@@ -937,14 +937,14 @@ def server(out):
     for kind, kk in (("rsa2048", "rsa2048"), ("p256", "p256"), ("p384", "p384"),
                      ("ed25519", "ed25519")):
         k = m.key("srv_" + kind, kk)
-        leaf = m.cert("server " + kind, k, "vibe-tls test intermediate", int_k,
+        leaf = m.cert("server " + kind, k, "maxos-tls test intermediate", int_k,
                       exts=leaf_exts(names, ips), nb=nb, na=na)
         emit(kind, leaf, [int_], k)
     k = m.key("srv_expired", "p256")
-    emit("expired", m.cert("server expired", k, "vibe-tls test intermediate", int_k,
+    emit("expired", m.cert("server expired", k, "maxos-tls test intermediate", int_k,
                            exts=leaf_exts(names, ips), nb=nb - 3 * 86400, na=nb), [int_], k)
     k = m.key("srv_wronghost", "p256")
-    emit("wronghost", m.cert("server wronghost", k, "vibe-tls test intermediate", int_k,
+    emit("wronghost", m.cert("server wronghost", k, "maxos-tls test intermediate", int_k,
                              exts=leaf_exts(("other.test",)), nb=nb, na=na), [int_], k)
     other_k = m.key("srv_other_ca", "p256")
     other = m.cert("untrusted test CA", other_k, exts=CA_EXTS, nb=nb, na=na)

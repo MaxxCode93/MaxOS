@@ -11,12 +11,12 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
-use vibe_rt::cli::{Io, Out};
-use vibe_rt::fs::File;
-use vibe_rt::io::Read;
-use vibe_rt::process;
+use maxos_rt::cli::{Io, Out};
+use maxos_rt::fs::File;
+use maxos_rt::io::Read;
+use maxos_rt::process;
 
-vibe_rt::entry!(main);
+maxos_rt::entry!(main);
 
 fn main() -> i32 {
     let mut io = Io::take();
@@ -55,7 +55,7 @@ fn count_arg<'a>(args: &'a [&'a str]) -> Option<(u64, &'a [&'a str])> {
     }
 }
 
-fn head(r: &mut dyn Read, mut n: u64, out: &mut Out) -> vibe_rt::Result<()> {
+fn head(r: &mut dyn Read, mut n: u64, out: &mut Out) -> maxos_rt::Result<()> {
     let mut buf = vec![0u8; 16 * 1024];
     while n > 0 {
         let k = r.read(&mut buf)?;

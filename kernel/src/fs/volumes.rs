@@ -44,7 +44,7 @@ const MS_RESERVED_TYPE: [u8; 16] = [
 /// Filesystem found in a volume (by signature only).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fs {
-    /// MaxOS's own filesystem (`vibefs` in the code).
+    /// MaxOS's own filesystem (`maxfs` in the code).
     MaxFs,
     Fat32,
     Fat16,
@@ -215,9 +215,12 @@ pub fn classify(b: &[u8]) -> Fs {
     if b.len() < 512 {
         return Fs::Unknown;
     }
-    let magic = b"VIBEFS\0\x01";
+    let magic = b"MAXFS\0\0\x01";
+    let legacy = b"VIBEFS\0\x01";
     // Superblock slots are blocks 0 and 1 (4 KiB blocks); either may hold the newest commit.
-    if &b[0..8] == magic || (b.len() >= 4104 && &b[4096..4104] == magic) {
+    let s0 = &b[0..8] == magic || &b[0..8] == legacy;
+    let s1 = b.len() >= 4104 && (&b[4096..4104] == magic || &b[4096..4104] == legacy);
+    if s0 || s1 {
         Fs::MaxFs
     } else if &b[3..11] == b"NTFS    " {
         Fs::Ntfs

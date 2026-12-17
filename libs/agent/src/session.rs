@@ -18,7 +18,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vibe_json::{Object, Value};
+use maxos_json::{Object, Value};
 
 use crate::message::{Conversation, Message, ProviderId};
 use crate::provider::Usage;
@@ -91,7 +91,7 @@ pub struct Loaded {
 pub fn load(text: &str) -> Result<Loaded, String> {
     let mut lines = text.split('\n').filter(|l| !l.trim().is_empty());
     let first = lines.next().ok_or("empty session file")?;
-    let h = vibe_json::parse(first.as_bytes()).map_err(|e| format!("bad session header: {e}"))?;
+    let h = maxos_json::parse(first.as_bytes()).map_err(|e| format!("bad session header: {e}"))?;
     if h.get("type").and_then(Value::as_str) != Some("session") {
         return Err(String::from("not a session log"));
     }
@@ -110,7 +110,7 @@ pub fn load(text: &str) -> Result<Loaded, String> {
     let rest: Vec<&str> = lines.collect();
     let mut dropped = 0;
     for (i, l) in rest.iter().enumerate() {
-        let Ok(v) = vibe_json::parse(l.as_bytes()) else {
+        let Ok(v) = maxos_json::parse(l.as_bytes()) else {
             dropped = rest.len() - i;
             break;
         };

@@ -6,7 +6,7 @@
 //! * [`input`] — unified, timestamped evdev-style event stream ([`input::InputQueue`]).
 //!   Backed by virtio-input (keyboard, tablet, mouse).
 //! * [`block`] — [`block::BlockDevice`] trait + registry. Backed by virtio-blk, and by
-//!   [`partition`] for vibeOS GPT partitions (the data volume of a UEFI boot disk).
+//!   [`partition`] for MaxOS GPT partitions (the data volume of a UEFI boot disk).
 //! * [`entropy`] — random bytes from the host (virtio-rng), when present.
 //! * [`rtc`] — wall-clock time from the PL031 real-time clock, when present.
 //! * [`pci`] — PCI host bridges (ECAM), enumeration, BAR assignment, INTx and MSI-X.

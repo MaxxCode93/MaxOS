@@ -1,19 +1,19 @@
 //! Host throughput numbers (not a pass/fail test):
 //!
 //! ```sh
-//! cargo test -p vibe-crypto --release --test bench -- --ignored --nocapture
+//! cargo test -p maxos-crypto --release --test bench -- --ignored --nocapture
 //! ```
 
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use vibe_crypto::aead::{Aes128Gcm, Aes256Gcm, ChaCha20Poly1305};
-use vibe_crypto::cipher::ChaCha20;
-use vibe_crypto::ed25519::SigningKey;
-use vibe_crypto::hash::{Hash, Sha256, Sha512};
-use vibe_crypto::mac::{HmacSha256, Poly1305};
-use vibe_crypto::rand::Csprng;
-use vibe_crypto::x25519;
+use maxos_crypto::aead::{Aes128Gcm, Aes256Gcm, ChaCha20Poly1305};
+use maxos_crypto::cipher::ChaCha20;
+use maxos_crypto::ed25519::SigningKey;
+use maxos_crypto::hash::{Hash, Sha256, Sha512};
+use maxos_crypto::mac::{HmacSha256, Poly1305};
+use maxos_crypto::rand::Csprng;
+use maxos_crypto::x25519;
 
 /// Runs `f` until `min` has elapsed; returns calls per second.
 fn rate(min: Duration, mut f: impl FnMut()) -> f64 {

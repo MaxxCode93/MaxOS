@@ -7,8 +7,8 @@
 use alloc::vec::Vec;
 use core::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
-use vibe_gfx::{Color, Mask, Path, Point, Rasterizer, Surface, Transform};
-use vibe_proto::CursorShape;
+use maxos_gfx::{Color, Mask, Path, Point, Rasterizer, Surface, Transform};
+use maxos_proto::CursorShape;
 
 /// The cursor images the compositor provides.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -89,10 +89,10 @@ pub struct CursorImage {
 
 impl CursorImage {
     /// A read-only view (blit source for the software cursor).
-    pub fn view(&self) -> vibe_gfx::View<'_> {
-        vibe_gfx::View::new(&self.pixels, self.width, self.height, self.width as usize).unwrap_or_else(|| {
+    pub fn view(&self) -> maxos_gfx::View<'_> {
+        maxos_gfx::View::new(&self.pixels, self.width, self.height, self.width as usize).unwrap_or_else(|| {
             // Unreachable by construction; an empty view keeps this total.
-            vibe_gfx::View::new(&[], 0, 0, 0).expect("empty view")
+            maxos_gfx::View::new(&[], 0, 0, 0).expect("empty view")
         })
     }
 }

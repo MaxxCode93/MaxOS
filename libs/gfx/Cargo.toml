@@ -1,5 +1,5 @@
 [package]
-name = "vibe-gfx"
+name = "maxos-gfx"
 version.workspace = true
 edition.workspace = true
 

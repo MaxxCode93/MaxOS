@@ -8,11 +8,11 @@ use alloc::vec::Vec;
 use core::arch::asm;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-use vibe_rt::abi::{CPU_ANY, state};
-use vibe_rt::process::Process;
-use vibe_rt::sync::{Condvar, Mutex};
-use vibe_rt::time::{Duration, Instant};
-use vibe_rt::{println, sys, sysinfo, thread};
+use maxos_rt::abi::{CPU_ANY, state};
+use maxos_rt::process::Process;
+use maxos_rt::sync::{Condvar, Mutex};
+use maxos_rt::time::{Duration, Instant};
+use maxos_rt::{println, sys, sysinfo, thread};
 
 use crate::bench_sched::work;
 use crate::t_soak::Rng;
@@ -217,7 +217,7 @@ fn stats() {
             .unwrap()
         })
         .collect();
-    vibe_rt::time::sleep(Duration::from_millis(20));
+    maxos_rt::time::sleep(Duration::from_millis(20));
     let s = sysinfo::system().unwrap();
     let ts = sysinfo::threads().unwrap();
     stop.store(1, Ordering::Relaxed);
@@ -288,7 +288,7 @@ fn soak() {
                         }
                         match below(&mut rng, 4) {
                             0 => thread::yield_now(),
-                            1 => vibe_rt::time::sleep(Duration::from_micros(below(&mut rng, 300))),
+                            1 => maxos_rt::time::sleep(Duration::from_micros(below(&mut rng, 300))),
                             _ => {
                                 let t = Instant::now();
                                 let d = Duration::from_micros(below(&mut rng, 200));
@@ -320,7 +320,7 @@ fn soak() {
                         cv.notify_all();
                         drop(g);
                         if below(&mut rng, 8) == 0 {
-                            vibe_rt::time::sleep(Duration::from_micros(below(&mut rng, 200)));
+                            maxos_rt::time::sleep(Duration::from_micros(below(&mut rng, 200)));
                         }
                     } else {
                         while g.is_empty() && stop.load(Ordering::Acquire) == 0 {
@@ -357,7 +357,7 @@ fn soak() {
                                         while t.elapsed() < Duration::from_micros(spin) {
                                             core::hint::spin_loop();
                                         }
-                                        vibe_rt::time::sleep(Duration::from_micros(spin / 2));
+                                        maxos_rt::time::sleep(Duration::from_micros(spin / 2));
                                     })
                             })
                             .filter_map(|r| r.ok())
@@ -382,7 +382,7 @@ fn soak() {
                             kills += 1;
                         }
                     }
-                    _ => vibe_rt::time::sleep(Duration::from_micros(below(&mut rng, 2000))),
+                    _ => maxos_rt::time::sleep(Duration::from_micros(below(&mut rng, 2000))),
                 }
                 kids.retain(|k| !matches!(k.try_wait(), Ok(Some(_))));
                 while kids.len() > 8 {
@@ -406,7 +406,7 @@ fn soak() {
     let mut last_change = Instant::now();
     let mut next_report = Instant::now() + Duration::from_secs(30);
     while t0.elapsed() < Duration::from_secs(secs) {
-        vibe_rt::time::sleep(Duration::from_millis(250));
+        maxos_rt::time::sleep(Duration::from_millis(250));
         let now: Vec<u64> = progress.iter().map(|p| p.load(Ordering::Relaxed)).collect();
         let ring_moved = now[..RING].iter().sum::<u64>() > last[..RING].iter().sum::<u64>();
         let pc_moved = now[RING..] != last[RING..];
@@ -457,7 +457,7 @@ fn soak() {
     while (s.process_count != base.process_count || s.thread_count != base.thread_count)
         && t.elapsed() < Duration::from_secs(2)
     {
-        vibe_rt::time::sleep(Duration::from_millis(5));
+        maxos_rt::time::sleep(Duration::from_millis(5));
         s = sysinfo::system().unwrap();
     }
     check_eq!(s.process_count, base.process_count);

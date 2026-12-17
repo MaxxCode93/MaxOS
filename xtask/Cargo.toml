@@ -4,12 +4,12 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-vibe-abi = { workspace = true }
-vibe-fs = { workspace = true, features = ["std"] }
-vibe-http = { workspace = true }
-vibe-json = { workspace = true }
-vibe-agent = { workspace = true }
-vibe-ssh = { workspace = true }
-vibe-tls = { workspace = true }
-vibe-crypto = { workspace = true }
-vibe-flate = { workspace = true }
+maxos-abi = { workspace = true }
+maxos-fs = { workspace = true, features = ["std"] }
+maxos-http = { workspace = true }
+maxos-json = { workspace = true }
+maxos-agent = { workspace = true }
+maxos-ssh = { workspace = true }
+maxos-tls = { workspace = true }
+maxos-crypto = { workspace = true }
+maxos-flate = { workspace = true }

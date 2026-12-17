@@ -12,13 +12,13 @@ extern crate alloc;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
-use vibe_rt::cli::{Io, Out};
-use vibe_rt::fs::File;
-use vibe_rt::io::Read;
-use vibe_rt::process;
-use vibe_text::lines::{LineReader, push_u64_width};
+use maxos_rt::cli::{Io, Out};
+use maxos_rt::fs::File;
+use maxos_rt::io::Read;
+use maxos_rt::process;
+use maxos_text::lines::{LineReader, push_u64_width};
 
-vibe_rt::entry!(main);
+maxos_rt::entry!(main);
 
 const USAGE: &str = "usage: uniq [-c] [-d] [-u] [-i] [FILE]\n";
 
@@ -87,7 +87,7 @@ fn same(a: &[u8], b: &[u8], icase: bool) -> bool {
     }
 }
 
-fn uniq(r: &mut dyn Read, o: &Opts, out: &mut Out) -> vibe_rt::Result<()> {
+fn uniq(r: &mut dyn Read, o: &Opts, out: &mut Out) -> maxos_rt::Result<()> {
     let mut lr = LineReader::new();
     let mut prev: Vec<u8> = Vec::new();
     let mut n: u64 = 0;

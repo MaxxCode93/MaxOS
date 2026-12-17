@@ -3,8 +3,8 @@
 use alloc::format;
 use alloc::string::String;
 
-use vibe_i18n::{tr, tr_fmt};
-use vibe_rt::error::Error;
+use maxos_i18n::{tr, tr_fmt};
+use maxos_rt::error::Error;
 
 /// Why something failed, for the errors people can act on (`None` for the rest).
 fn known(e: Error) -> Option<&'static str> {

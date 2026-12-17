@@ -10,11 +10,11 @@
 //!
 //! Names: dotted IPv4 addresses are used as is; then `/etc/hosts`; then DNS (UDP, the
 //! servers DHCP or `ip=` configured, A records, CNAME chains, retries with timeouts) through
-//! the wire code in `vibe_http::dns`. The kernel never parses DNS.
+//! the wire code in `maxos_http::dns`. The kernel never parses DNS.
 //!
 //! ```ignore
-//! use vibe_rt::io::{Read, Write};
-//! use vibe_rt::net::TcpStream;
+//! use maxos_rt::io::{Read, Write};
+//! use maxos_rt::net::TcpStream;
 //! let mut s = TcpStream::connect("10.0.2.2:8080")?;
 //! s.write_all(b"GET / HTTP/1.0\r\n\r\n")?;
 //! let mut page = alloc::vec::Vec::new();
@@ -27,10 +27,10 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use vibe_abi::{
+use maxos_abi::{
     DEADLINE_INFINITE, DatagramInfo, NetConfig, NetInfo, SockAddr, SocketInfo, net as nabi,
 };
-use vibe_http::dns;
+use maxos_http::dns;
 
 use crate::error::{Error, Result};
 use crate::handle::{AsHandle, Handle};
@@ -624,10 +624,10 @@ fn decode(n: NetInfo) -> Interface {
 
 /// Every socket the network stack holds (all processes, plus connections closing in the
 /// background and ones waiting to be accepted).
-pub fn sockets() -> Result<Vec<vibe_abi::NetSocket>> {
+pub fn sockets() -> Result<Vec<maxos_abi::NetSocket>> {
     let mut cap = 64;
     loop {
-        let mut v = vec![vibe_abi::NetSocket::default(); cap];
+        let mut v = vec![maxos_abi::NetSocket::default(); cap];
         let total = sys::net_sockets(&mut v)?;
         if total <= cap {
             v.truncate(total);
@@ -637,7 +637,7 @@ pub fn sockets() -> Result<Vec<vibe_abi::NetSocket>> {
     }
 }
 
-/// TCP state name (`vibe_abi::net::TCP_*`).
+/// TCP state name (`maxos_abi::net::TCP_*`).
 pub fn tcp_state_name(s: u32) -> &'static str {
     match s {
         nabi::TCP_CLOSED => "CLOSED",
@@ -667,7 +667,7 @@ pub struct Watch {
 
 impl Watch {
     /// The signal (`signals::SIGNALED`) a change asserts.
-    pub const SIGNAL: u32 = vibe_abi::signals::SIGNALED;
+    pub const SIGNAL: u32 = maxos_abi::signals::SIGNALED;
 
     pub fn new() -> Result<Watch> {
         let h = sys::net_watch()?;
@@ -737,8 +737,8 @@ pub fn set_link(resource: &Handle, up: bool) -> Result<()> {
 
 // ---- saved configuration ------------------------------------------------------------------
 
-/// The `/data/etc/net.conf` format and its field checks (pure: `vibe_http::netconf`).
-pub use vibe_http::netconf as conf;
+/// The `/data/etc/net.conf` format and its field checks (pure: `maxos_http::netconf`).
+pub use maxos_http::netconf as conf;
 
 /// Why [`load_conf`] found no usable configuration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -965,7 +965,7 @@ pub fn error_text(e: Error) -> &'static str {
     }
 }
 
-// ---- HTTP glue (`vibe_http` over TCP) -----------------------------------------------------
+// ---- HTTP glue (`maxos_http` over TCP) -----------------------------------------------------
 
 /// Where an HTTP transfer failed (tools map these to exit codes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -977,20 +977,20 @@ pub enum HttpNetError {
     /// Reading or writing the connection failed.
     Io(Error),
     /// `https://` through a connector without TLS ([`HttpConnector`]; use
-    /// `vibe_rt::tls::HttpsConnector`).
+    /// `maxos_rt::tls::HttpsConnector`).
     TlsUnsupported,
     /// The TLS handshake or connection failed (certificate, protocol, truncation).
-    Tls(vibe_tls::Error),
+    Tls(maxos_tls::Error),
     /// HTTPS without an entropy source (fails closed, nothing sent).
     NoEntropy,
     /// HTTPS without a wall clock (fails closed, nothing sent).
     NoTime,
 }
 
-/// A TCP connection as a `vibe_http::http::Conn`.
+/// A TCP connection as a `maxos_http::http::Conn`.
 pub struct HttpConn(pub TcpStream);
 
-impl vibe_http::http::Conn for HttpConn {
+impl maxos_http::http::Conn for HttpConn {
     type Error = HttpNetError;
     fn read(&mut self, buf: &mut [u8]) -> core::result::Result<usize, HttpNetError> {
         match self.0.read(buf) {
@@ -1007,7 +1007,7 @@ impl vibe_http::http::Conn for HttpConn {
 
 /// Opens plain HTTP connections: resolves, connects (within `connect_timeout` and `deadline`)
 /// and applies `deadline` to every read and write. `https://` URLs are refused
-/// ([`HttpNetError::TlsUnsupported`]): `vibe_rt::tls::HttpsConnector` handles both (and links
+/// ([`HttpNetError::TlsUnsupported`]): `maxos_rt::tls::HttpsConnector` handles both (and links
 /// the TLS code, which programs that only speak plain HTTP do not pay for).
 pub struct HttpConnector {
     pub deadline: Option<Instant>,
@@ -1028,14 +1028,14 @@ impl HttpConnector {
     }
 }
 
-impl vibe_http::http::Connector for HttpConnector {
+impl maxos_http::http::Connector for HttpConnector {
     type Error = HttpNetError;
     type Conn = HttpConn;
     fn connect(
         &mut self,
-        url: &vibe_http::url::Url,
+        url: &maxos_http::url::Url,
     ) -> core::result::Result<HttpConn, HttpNetError> {
-        if url.scheme == vibe_http::url::Scheme::Https {
+        if url.scheme == maxos_http::url::Scheme::Https {
             return Err(HttpNetError::TlsUnsupported);
         }
         let addrs = self

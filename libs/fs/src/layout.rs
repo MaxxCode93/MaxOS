@@ -45,7 +45,8 @@ pub(crate) fn bitmap_blocks(total: u64) -> u64 {
 
 // ---- superblock ------------------------------------------------------------------------------
 
-pub(crate) const SB_MAGIC: [u8; 8] = *b"VIBEFS\0\x01";
+pub(crate) const SB_MAGIC: [u8; 8] = *b"MAXFS\0\0\x01";
+pub(crate) const SB_MAGIC_LEGACY: [u8; 8] = *b"VIBEFS\0\x01";
 pub(crate) const VERSION: u32 = 1;
 /// Feature bits this implementation understands. Unknown `incompat` bits refuse the mount,
 /// unknown `ro_compat` bits force a read-only mount, unknown `compat` bits are ignored.
@@ -100,7 +101,8 @@ impl Super {
 
     /// Decodes and checks a superblock; `None` if it is not a valid one (torn, blank, foreign).
     pub fn decode(b: &[u8]) -> Option<Super> {
-        if b[0..8] != SB_MAGIC || crc32c(&b[..BS - 4]) != get32(b, BS - 4) {
+        let magic_ok = b[0..8] == SB_MAGIC || b[0..8] == SB_MAGIC_LEGACY;
+        if !magic_ok || crc32c(&b[..BS - 4]) != get32(b, BS - 4) {
             return None;
         }
         if get32(b, 8) != VERSION || get32(b, 24) != BS as u32 {

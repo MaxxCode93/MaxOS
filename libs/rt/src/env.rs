@@ -373,7 +373,7 @@ mod tests {
         // The room kept for it: the most a declaration adds (no environment before it, the
         // largest index a spawn allows).
         let mut out = Vec::from(&b"p"[..]);
-        declare(&mut out, "stderr", vibe_abi::limits::SPAWN_HANDLES_MAX - 1);
+        declare(&mut out, "stderr", maxos_abi::limits::SPAWN_HANDLES_MAX - 1);
         assert_eq!(out.len() - 1, DECL_ROOM);
     }
 

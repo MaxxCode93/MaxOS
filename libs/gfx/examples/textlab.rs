@@ -1,11 +1,11 @@
 //! Text rendering comparison sheet: contrast settings × sizes × dark/light backgrounds.
 //!
-//! `cargo run -p vibe-gfx --example textlab --release -- out.png`
+//! `cargo run -p maxos-gfx --example textlab --release -- out.png`
 
 #[path = "common/png.rs"]
 mod png;
 
-use vibe_gfx::*;
+use maxos_gfx::*;
 
 fn main() {
     let out = std::env::args().nth(1).unwrap_or_else(|| "target/gfx-textlab.png".into());

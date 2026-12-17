@@ -4,16 +4,16 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
-use vibe_rt::abi::{
+use maxos_rt::abi::{
     self, HandleInfo, WaitItem, err as E, info, limits, obj, rights, signals, sys as nr,
 };
-use vibe_rt::channel::Channel;
-use vibe_rt::handle::{wait_item, wait_many};
-use vibe_rt::sync::{Condvar, Mutex};
-use vibe_rt::sysinfo::{self, Timer};
-use vibe_rt::time::{Duration, Instant};
-use vibe_rt::vmo::Vmo;
-use vibe_rt::{AsHandle, Error, process, sys, thread};
+use maxos_rt::channel::Channel;
+use maxos_rt::handle::{wait_item, wait_many};
+use maxos_rt::sync::{Condvar, Mutex};
+use maxos_rt::sysinfo::{self, Timer};
+use maxos_rt::time::{Duration, Instant};
+use maxos_rt::vmo::Vmo;
+use maxos_rt::{AsHandle, Error, process, sys, thread};
 
 use crate::{Test, check, check_eq, err, raw};
 
@@ -270,7 +270,7 @@ fn wait_cancel_on_close() {
         wait_many(&mut it, Some(Instant::after(Duration::from_secs(10))))
     })
     .unwrap();
-    vibe_rt::time::sleep(Duration::from_millis(5));
+    maxos_rt::time::sleep(Duration::from_millis(5));
     sys::handle_close(raw_b).unwrap();
     let r = t.join().unwrap();
     check_eq!(r, Err(Error::CANCELED));
@@ -280,7 +280,7 @@ fn wait_cancel_on_close() {
 fn sleep_accuracy() {
     for ms in [1u64, 5, 10] {
         let t = Instant::now();
-        vibe_rt::time::sleep(Duration::from_millis(ms));
+        maxos_rt::time::sleep(Duration::from_millis(ms));
         let e = t.elapsed();
         check!(e >= Duration::from_millis(ms), "slept {:?} < {} ms", e, ms);
         check!(
@@ -379,7 +379,7 @@ fn futex() {
             .unwrap(),
         );
     }
-    vibe_rt::time::sleep(Duration::from_millis(5));
+    maxos_rt::time::sleep(Duration::from_millis(5));
     word.store(1, Ordering::Release);
     sys::futex_wake(word.as_ptr(), u32::MAX).unwrap();
     for h in hs {
@@ -434,7 +434,7 @@ fn thread_limit() {
     for h in hs {
         h.join().unwrap();
     }
-    let me = vibe_rt::sysinfo::threads()
+    let me = maxos_rt::sysinfo::threads()
         .unwrap()
         .into_iter()
         .filter(|t| t.pid == process::pid() && t.state != abi::state::EXITED)
@@ -494,7 +494,7 @@ fn mutex_condvar() {
 /// CPU time of the process (what a system monitor computes its graphs and CPU % from).
 fn cpu_accounting() {
     let spin = crate::child("spin", &[], Vec::new(), Some(0));
-    vibe_rt::time::sleep(Duration::from_millis(20));
+    maxos_rt::time::sleep(Duration::from_millis(20));
     let pid = spin.pid();
     let cpu_of = || {
         sysinfo::processes()
@@ -504,7 +504,7 @@ fn cpu_accounting() {
             .map_or(0, |p| p.cpu_ns)
     };
     let (a, ca) = (sysinfo::system().unwrap(), cpu_of());
-    vibe_rt::time::sleep(Duration::from_millis(200));
+    maxos_rt::time::sleep(Duration::from_millis(200));
     let (b, cb) = (sysinfo::system().unwrap(), cpu_of());
     spin.kill().unwrap();
     let _ = spin.wait();

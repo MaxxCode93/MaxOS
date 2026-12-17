@@ -7,7 +7,7 @@
 //! * `sha{256,384,512}WithRSAEncryption` with NULL or absent parameters (RFC 4055 section 5:
 //!   implementations MUST accept both; RFC 8017 appendix A.2.4 likewise; OpenSSL and Go do).
 //!   The outer and TBS AlgorithmIdentifiers must still be byte-identical ([`super::cert`]),
-//!   and the PKCS#1 DigestInfo inside the signature stays NULL-only (vibe-crypto's policy);
+//!   and the PKCS#1 DigestInfo inside the signature stays NULL-only (maxos-crypto's policy);
 //!   any other parameters are refused;
 //! * `RSASSA-PSS` with explicit parameters: hash SHA-256/384/512 (its parameters NULL or
 //!   absent, both of which RFC 4055 section 2.1 requires verifiers to accept), MGF1 with the
@@ -21,15 +21,15 @@
 //! smaller moduli [`CertError::WeakKey`]), `id-ecPublicKey` with namedCurve P-256 or P-384
 //! (uncompressed points; RFC 5480), `id-Ed25519`.
 //!
-//! All of this is public data: the code (and the vibe-crypto verifiers it calls) is variable
+//! All of this is public data: the code (and the maxos-crypto verifiers it calls) is variable
 //! time by design.
 
 use alloc::vec::Vec;
 
-use vibe_crypto::ecdsa::{p256, p384};
-use vibe_crypto::ed25519;
-use vibe_crypto::hash::{Hash, Sha256, Sha384, Sha512};
-use vibe_crypto::rsa::{self, RsaHash};
+use maxos_crypto::ecdsa::{p256, p384};
+use maxos_crypto::ed25519;
+use maxos_crypto::hash::{Hash, Sha256, Sha384, Sha512};
+use maxos_crypto::rsa::{self, RsaHash};
 
 use super::CertError;
 use crate::der::{self, Reader};
@@ -629,7 +629,7 @@ mod tests {
             public_key(&spki(&ed_null, &b)).err(),
             Some(CertError::BadEncoding)
         );
-        // A small-order point (the identity) is refused by vibe-crypto.
+        // A small-order point (the identity) is refused by maxos-crypto.
         let mut id = [0u8; 32];
         id[0] = 1;
         assert_eq!(

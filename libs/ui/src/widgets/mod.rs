@@ -5,7 +5,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vibe_gfx::{Color, Point, Rect, Region, Size};
+use maxos_gfx::{Color, Point, Rect, Region, Size};
 
 use crate::event::{CursorShape, Key, Modifiers, MouseButton, Request};
 use crate::node::{Insets, WidgetId};

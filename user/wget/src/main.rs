@@ -1,5 +1,5 @@
-//! wget: download a URL to a file (HTTP/1.1 over `vibe_http`; `https://` over TLS 1.3,
-//! `vibe_rt::tls`, the certificate checked against the system trust store and the host).
+//! wget: download a URL to a file (HTTP/1.1 over `maxos_http`; `https://` over TLS 1.3,
+//! `maxos_rt::tls`, the certificate checked against the system trust store and the host).
 //!
 //! `wget [-q] [-O FILE] [-T SECS] URL` saves to the URL's file name (`index.html` for a
 //! directory), or FILE (`-O -`: standard output), following redirects. On a terminal a
@@ -24,22 +24,22 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
-use vibe_http::http::{self, Error as HErr, Options, Request};
-use vibe_http::url::Url;
-use vibe_rt::cli::Io;
-use vibe_rt::fs::File;
-use vibe_rt::net::{self, HttpNetError};
-use vibe_rt::process;
-use vibe_rt::time::{Duration, Instant};
-use vibe_rt::tls::{self, HttpsConnector, Problem};
+use maxos_http::http::{self, Error as HErr, Options, Request};
+use maxos_http::url::Url;
+use maxos_rt::cli::Io;
+use maxos_rt::fs::File;
+use maxos_rt::net::{self, HttpNetError};
+use maxos_rt::process;
+use maxos_rt::time::{Duration, Instant};
+use maxos_rt::tls::{self, HttpsConnector, Problem};
 
-vibe_rt::entry!(main);
+maxos_rt::entry!(main);
 
 const USAGE: &str = "usage: wget [-q] [-O FILE] [-T SECS] URL\n";
 
 /// `p` against the working directory (inherited from the shell; `/data` by default).
 fn home_path(p: &str) -> String {
-    vibe_rt::env::absolute(p).into_owned()
+    maxos_rt::env::absolute(p).into_owned()
 }
 
 struct Size(u64);
@@ -173,7 +173,7 @@ fn main() -> i32 {
         &mut conn,
         Request::get(url.clone()),
         &opts,
-        "Wget/1.21 (vibeOS)",
+        "Wget/1.21 (MaxOS)",
         &mut |t| {
             if let http::Trace::Redirect(u) = t {
                 redirects.push(alloc::format!("{u}"));

@@ -1,4 +1,4 @@
-//! Network syscalls (`vibe_abi::sys::NET_FIRST..=NET_LAST`): sockets and the interface.
+//! Network syscalls (`maxos_abi::sys::NET_FIRST..=NET_LAST`): sockets and the interface.
 //!
 //! Every call copies user memory in or out *outside* the stack lock (`net::with` runs only
 //! kernel-memory work), so a faulting or paged-out user buffer never stalls the network.
@@ -8,11 +8,11 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use vibe_abi::{
+use maxos_abi::{
     DEADLINE_INFINITE, DatagramInfo, NetConfig, NetInfo, NetSocket, SockAddr, SocketInfo,
     net as nabi, rights, signals, sys,
 };
-use vibe_net::{Error as NErr, IpAddr, Ipv4Addr, Kind, Shutdown, SocketAddr, Stack, tcp};
+use maxos_net::{Error as NErr, IpAddr, Ipv4Addr, Kind, Shutdown, SocketAddr, Stack, tcp};
 
 use super::SysResult;
 use crate::net::{self, NetWatch, Socket};
@@ -25,7 +25,7 @@ use crate::proc::usercopy::{
 use crate::time::Instant;
 
 // SAFETY: repr(C) structs of integers and byte arrays without implicit padding (sizes
-// asserted in vibe-abi), so every byte is initialised and any bit pattern is valid.
+// asserted in maxos-abi), so every byte is initialised and any bit pattern is valid.
 unsafe impl Pod for SockAddr {}
 // SAFETY: as above.
 unsafe impl Pod for DatagramInfo {}
@@ -523,7 +523,7 @@ pub fn info() -> NetInfo {
         }
     }
     if let Some(s) = i.dhcp {
-        use vibe_net::dhcp::State as D;
+        use maxos_net::dhcp::State as D;
         ni.flags |= nabi::FLAG_DHCP;
         ni.dhcp_state = match s {
             D::Init | D::Selecting => nabi::DHCP_SELECTING,
@@ -649,7 +649,7 @@ fn net_sockets(out: u64, cap: u64) -> SysResult {
     let owners = n.owners();
     // A page of records at a time (a thousand sockets would need a block of over 100 KiB),
     // the stack locked only while a batch is taken.
-    let per = (PIECE / rec).min(PIECE / core::mem::size_of::<vibe_net::SocketSummary>());
+    let per = (PIECE / rec).min(PIECE / core::mem::size_of::<maxos_net::SocketSummary>());
     let mut batch = alloc::vec::Vec::new();
     batch.try_reserve_exact(per).map_err(|_| Error::NO_MEMORY)?;
     let mut recs: alloc::vec::Vec<NetSocket> = alloc::vec::Vec::new();

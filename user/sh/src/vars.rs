@@ -1,4 +1,4 @@
-//! The shell's variables. Exported ones are mirrored in `vibe_rt::env` (what programs
+//! The shell's variables. Exported ones are mirrored in `maxos_rt::env` (what programs
 //! inherit); the rest live only here. The table is shared copy-on-write, so a command
 //! substitution saves it for nothing and pays one copy only if it assigns.
 
@@ -6,7 +6,7 @@ use alloc::collections::BTreeMap;
 use alloc::rc::Rc;
 use alloc::string::String;
 
-use vibe_rt::env;
+use maxos_rt::env;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Var {

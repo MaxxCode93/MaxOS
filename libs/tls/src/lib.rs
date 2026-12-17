@@ -1,9 +1,9 @@
-//! # vibe-tls — a TLS 1.3 client and X.509 path validation as a pure library
+//! # maxos-tls — a TLS 1.3 client and X.509 path validation as a pure library
 //!
 //! `no_std` + `alloc`, no syscalls, no globals: bytes, the time (Unix seconds, for certificate
-//! validity) and randomness (a [`CryptoRng`](vibe_crypto::rand::CryptoRng)) in; bytes and
-//! application data out. `vibe_rt::tls` does the I/O; everything here is tested on the host,
-//! against OpenSSL too. The cryptography is `vibe-crypto`'s.
+//! validity) and randomness (a [`CryptoRng`](maxos_crypto::rand::CryptoRng)) in; bytes and
+//! application data out. `maxos_rt::tls` does the I/O; everything here is tested on the host,
+//! against OpenSSL too. The cryptography is `maxos-crypto`'s.
 //!
 //! | module | what |
 //! |---|---|
@@ -23,7 +23,7 @@
 //!   `TLS_AES_256_GCM_SHA384`. Key exchange: x25519 only (the all-zero shared secret is
 //!   refused). A HelloRetryRequest with a cookie is followed; one asking for another group is
 //!   [`Error::UnsupportedGroup`]: there is no P-256 key share, which would need a constant-time
-//!   P-256 scalar multiplication (vibe-crypto's P-256 is verify-only and variable time).
+//!   P-256 scalar multiplication (maxos-crypto's P-256 is verify-only and variable time).
 //! * Extensions sent: server_name (DNS names only), supported_versions, supported_groups,
 //!   key_share, signature_algorithms, ALPN (when configured), cookie (after an HRR). The
 //!   legacy session id is random and a ChangeCipherSpec precedes our second flight
@@ -52,8 +52,8 @@
 //!   for any name (a user certificate has no store trust bits: its EKU is its only statement
 //!   of purpose); any other is **pinned**: accepted only as the exact certificate a server
 //!   presents, after the host name, validity and the other leaf checks, never as an issuer.
-//!   Anything able to write `/data/etc/ssl/certs` controls HTTPS trust (vibeOS has no file
-//!   permissions yet); `vibe_rt::tls` logs every certificate it loads (escaped subject and
+//!   Anything able to write `/data/etc/ssl/certs` controls HTTPS trust (MaxOS has no file
+//!   permissions yet); `maxos_rt::tls` logs every certificate it loads (escaped subject and
 //!   file name, CA or pinned and why, SHA-256) and every one it refuses, capped, with a
 //!   summary of the counts.
 //! * No revocation (CRL, OCSP) and no distrust-after dates: a revoked or distrusted certificate
@@ -83,7 +83,7 @@
 //!
 //! ## Testing
 //!
-//! `cargo test -p vibe-tls` runs the state-machine tests against a scripted server (every
+//! `cargo test -p maxos-tls` runs the state-machine tests against a scripted server (every
 //! forbidden path), the RFC 8448 key-schedule values, a recorded OpenSSL session replayed byte
 //! for byte, deterministic fuzzing of the server's byte stream, and the X.509 corpus and
 //! fuzzing, x509-limbo (a filtered subset, `tests/x509_limbo.rs`), the RFC 8448 traces
@@ -91,7 +91,7 @@
 //! replayed byte for byte (basic, a real HelloRetryRequest, AES-256-GCM with KeyUpdates both
 //! ways). Feature `testing` adds the test-only `Config::probe_hello_retry` (see
 //! `Cargo.toml` for what feature unification does with it).
-//! `cargo test -p vibe-tls --release -- --ignored --test-threads 1` adds the live
+//! `cargo test -p maxos-tls --release -- --ignored --test-threads 1` adds the live
 //! runs against `openssl s_server` on 127.0.0.1 (each suite and key type, HelloRetryRequest,
 //! KeyUpdate both ways, large transfers, TLS 1.2-only servers, bad chains) and regenerates
 //! the X.509 corpus.

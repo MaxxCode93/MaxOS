@@ -2,8 +2,8 @@
 //! and a seeded impairment model (loss, duplication, reordering, delay).
 #![allow(dead_code)]
 
-use vibe_net::wire::{eth, ipv4, tcp as wtcp};
-use vibe_net::*;
+use maxos_net::wire::{eth, ipv4, tcp as wtcp};
+use maxos_net::*;
 
 pub const MS: u64 = 1_000_000;
 pub const S: u64 = 1_000_000_000;
@@ -127,7 +127,7 @@ pub fn config(n: u8) -> Config {
 
 /// A deterministic stack seed for simulations (the kernel draws real ones from its CSPRNG):
 /// both parts expanded from `x` with SplitMix64.
-pub fn seed(x: u64) -> vibe_net::rng::Seed {
+pub fn seed(x: u64) -> maxos_net::rng::Seed {
     let mut s = x;
     let mut next = || {
         s = s.wrapping_add(0x9e37_79b9_7f4a_7c15);
@@ -136,7 +136,7 @@ pub fn seed(x: u64) -> vibe_net::rng::Seed {
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         z ^ (z >> 31)
     };
-    let mut seed = vibe_net::rng::Seed {
+    let mut seed = maxos_net::rng::Seed {
         isn_key: [0; 16],
         stream: [0; 32],
     };

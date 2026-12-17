@@ -10,12 +10,12 @@ extern crate alloc;
 use alloc::format;
 use alloc::string::String;
 
-use vibe_app::{Context, WindowOptions};
-use vibe_i18n::{tr, tr_fmt};
-use vibe_rt::sysinfo;
-use vibe_ui::*;
+use maxos_app::{Context, WindowOptions};
+use maxos_i18n::{tr, tr_fmt};
+use maxos_rt::sysinfo;
+use maxos_ui::*;
 
-vibe_rt::entry!(main);
+maxos_rt::entry!(main);
 
 #[derive(Clone)]
 enum Msg {
@@ -206,7 +206,7 @@ impl App for About {
 }
 
 fn main() -> i32 {
-    vibe_app::run(
+    maxos_app::run(
         WindowOptions::new("About MaxOS", 460, 440)
             .app("About", Icon::Info)
             .min_size(380, 400)

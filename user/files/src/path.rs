@@ -1,4 +1,4 @@
-//! Absolute, `/`-separated path helpers (the same rules as `vibe_rt::fs::path`, kept here so
+//! Absolute, `/`-separated path helpers (the same rules as `maxos_rt::fs::path`, kept here so
 //! the pure modules stay host-testable).
 
 use alloc::string::String;

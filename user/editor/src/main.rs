@@ -1,13 +1,13 @@
-//! editor: the vibeOS plain-text editor.
+//! editor: the MaxOS plain-text editor.
 //!
 //! `/bin/editor [path]` opens `path` (a missing file becomes a new document saved there);
 //! without an argument it starts with an untitled document. `--bench` additionally logs
 //! timings, memory and CPU use on the serial console (see `MERGE-NOTES.md` / the report).
 //!
-//! The text view is the toolkit's text area (`vibe_ui`, line index + damage-tracked
+//! The text view is the toolkit's text area (`maxos_ui`, line index + damage-tracked
 //! painting); this file is the document model around it: files in and out (atomic save,
 //! encodings, line endings, see the `editor` library), find/replace, go to line, view
-//! options, and the unsaved-changes questions through `vibe_app::dialogs`.
+//! options, and the unsaved-changes questions through `maxos_app::dialogs`.
 
 #![no_std]
 #![no_main]
@@ -22,15 +22,15 @@ use core::ops::Range;
 use editor::doc::{self, LineEnding};
 use editor::find;
 use editor::save::{self, display_name, group};
-use vibe_app::dialogs::{DialogMsg, Dialogs, FileDialog, MessageBox, describe};
-use vibe_app::{Context, WindowOptions};
-use vibe_i18n::{tr, tr_fmt};
-use vibe_rt::fs;
-use vibe_rt::println;
-use vibe_rt::time::Instant;
-use vibe_ui::*;
+use maxos_app::dialogs::{DialogMsg, Dialogs, FileDialog, MessageBox, describe};
+use maxos_app::{Context, WindowOptions};
+use maxos_i18n::{tr, tr_fmt};
+use maxos_rt::fs;
+use maxos_rt::println;
+use maxos_rt::time::Instant;
+use maxos_ui::*;
 
-vibe_rt::entry!(main);
+maxos_rt::entry!(main);
 
 /// Zoom steps (pixels); the theme's monospace size is 100 %.
 const SIZES: [f32; 15] = [
@@ -170,7 +170,7 @@ fn now_us() -> u64 {
 
 impl Editor {
     fn new(ui: &mut Ui<Msg>, cx: &Context<Msg>) -> Editor {
-        let mut args = vibe_rt::process::args().skip(1);
+        let mut args = maxos_rt::process::args().skip(1);
         let mut bench = false;
         let mut path = None;
         for a in args.by_ref() {
@@ -484,7 +484,7 @@ impl Editor {
         let t0 = now_us();
         let md = match fs::metadata(path) {
             Ok(m) => m,
-            Err(vibe_rt::Error::NOT_FOUND)
+            Err(maxos_rt::Error::NOT_FOUND)
                 if fs::path::parent(path)
                     .is_some_and(|d| fs::metadata(d).is_ok_and(|m| m.is_dir())) =>
             {
@@ -638,8 +638,8 @@ impl Editor {
                 println!("editor: save {} failed: {:?}", path, e);
                 let name = display_name(Some(path));
                 let why = match e {
-                    vibe_rt::Error::READ_ONLY => tr_fmt("“{0}” is on a read-only disk, nothing was written. Use Save As to keep a copy on a writable disk.", &[name]),
-                    vibe_rt::Error::NO_SPACE => {
+                    maxos_rt::Error::READ_ONLY => tr_fmt("“{0}” is on a read-only disk, nothing was written. Use Save As to keep a copy on a writable disk.", &[name]),
+                    maxos_rt::Error::NO_SPACE => {
                         let free = fs::statfs(path).map(|s| s.avail_bytes()).unwrap_or(0);
                         tr_fmt("There is not enough space on the disk to save “{0}” ({1} KB needed, {2} KB free). The file on disk was not changed.", &[
                             name,
@@ -647,8 +647,8 @@ impl Editor {
                             format!("{}", free / 1024).as_str(),
                         ])
                     }
-                    vibe_rt::Error::NOT_FOUND => tr_fmt("The folder of “{0}” no longer exists. Choose another place with Save As.", &[name]),
-                    vibe_rt::Error::IS_DIR => tr_fmt("“{0}” is a folder.", &[path]),
+                    maxos_rt::Error::NOT_FOUND => tr_fmt("The folder of “{0}” no longer exists. Choose another place with Save As.", &[name]),
+                    maxos_rt::Error::IS_DIR => tr_fmt("“{0}” is a folder.", &[path]),
                     e => tr_fmt("“{0}” could not be saved: {1}. The file on disk was not changed.", &[name, format!("{}", describe(e)).as_str()]),
                 };
                 self.ask = Ask::SaveFailed;
@@ -1053,8 +1053,8 @@ impl Editor {
 
     fn bench_tick(&mut self, ui: &mut Ui<Msg>) {
         self.report_memory(ui);
-        let me = vibe_rt::process::pid();
-        if let Ok(ps) = vibe_rt::sysinfo::processes()
+        let me = maxos_rt::process::pid();
+        if let Ok(ps) = maxos_rt::sysinfo::processes()
             && let Some(p) = ps.iter().find(|p| p.pid == me)
         {
             println!(
@@ -1116,21 +1116,21 @@ fn shortcut(key: Key, m: Modifiers) -> Option<Msg> {
 /// like every command-line program does (`editor home/a.txt` typed in `/data` is
 /// `/data/home/a.txt`), not from the home folder.
 fn absolute(p: &str) -> String {
-    fs::path::resolve("/", &vibe_rt::env::absolute(p))
+    fs::path::resolve("/", &maxos_rt::env::absolute(p))
 }
 
 /// The atomic save: temporary file in the same folder, `sync_all`, `rename` over the target,
 /// `sync`. On failure the temporary file is removed and the target left as it was.
-fn write_atomic(path: &str, bytes: &[u8]) -> vibe_rt::Result<()> {
+fn write_atomic(path: &str, bytes: &[u8]) -> maxos_rt::Result<()> {
     if fs::metadata(path).is_ok_and(|m| m.is_dir()) {
-        return Err(vibe_rt::Error::IS_DIR);
+        return Err(maxos_rt::Error::IS_DIR);
     }
     let mut n = 0;
     let (tmp, f) = loop {
         let tmp = save::temp_path(path, n);
         match fs::File::create_new(&tmp) {
             Ok(f) => break (tmp, f),
-            Err(vibe_rt::Error::ALREADY_EXISTS) if n < 16 => {
+            Err(maxos_rt::Error::ALREADY_EXISTS) if n < 16 => {
                 // A leftover of a crash mid-save: replace it.
                 let _ = fs::remove_file(&tmp);
                 n += 1;
@@ -1230,7 +1230,7 @@ impl Editor {
             Msg::Menu => self.menu(ui),
             Msg::New => self.guard(ui, After::New),
             Msg::NewWindow => {
-                if let Err(e) = vibe_rt::process::Command::new("/bin/editor").spawn() {
+                if let Err(e) = maxos_rt::process::Command::new("/bin/editor").spawn() {
                     self.say(ui, &tr_fmt("Cannot start a new window: {0}", &[format!("{e:?}").as_str()]));
                 }
             }
@@ -1399,7 +1399,7 @@ impl Editor {
 }
 
 fn main() -> i32 {
-    vibe_app::run(
+    maxos_app::run(
         WindowOptions::new("Editor", 760, 540)
             .min_size(360, 240)
             .app("Editor", Icon::Edit),

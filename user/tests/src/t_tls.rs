@@ -1,4 +1,4 @@
-//! TLS on the target: the recorded OpenSSL session replayed through `vibe-tls` (known answer
+//! TLS on the target: the recorded OpenSSL session replayed through `maxos-tls` (known answer
 //! for the AEADs, X25519, ECDSA P-256 and the key schedule on aarch64), the system trust
 //! store, then — when `cargo xtask test` started its `openssl s_server` peers (`tlstest=` on
 //! the command line) — real handshakes through virtio-net: every key type, a
@@ -12,17 +12,17 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use vibe_crypto::rand::Csprng;
-use vibe_http::http::{self, Error as HErr, Options, Request};
-use vibe_http::url::Url;
-use vibe_rt::net::{self, HttpNetError};
-use vibe_rt::process::Command;
-use vibe_rt::session::{Capture, capture};
-use vibe_rt::time::{Duration, Instant};
-use vibe_rt::tls::{self, HttpsConnector, Problem, TlsError, TlsStream};
-use vibe_rt::{println, random, sysinfo};
-use vibe_tls::roots::RootStore;
-use vibe_tls::{Client, Config};
+use maxos_crypto::rand::Csprng;
+use maxos_http::http::{self, Error as HErr, Options, Request};
+use maxos_http::url::Url;
+use maxos_rt::net::{self, HttpNetError};
+use maxos_rt::process::Command;
+use maxos_rt::session::{Capture, capture};
+use maxos_rt::time::{Duration, Instant};
+use maxos_rt::tls::{self, HttpsConnector, Problem, TlsError, TlsStream};
+use maxos_rt::{println, random, sysinfo};
+use maxos_tls::roots::RootStore;
+use maxos_tls::{Client, Config};
 
 use crate::{Test, check, check_eq};
 
@@ -164,10 +164,10 @@ fn replay(file: &[u8]) {
     let now = u64::from_be_bytes(r.take(8).try_into().unwrap());
     let seed = r.u8();
     let probe = r.u8() & 1 != 0;
-    let suites: Vec<vibe_tls::CipherSuite> = (0..r.u8())
+    let suites: Vec<maxos_tls::CipherSuite> = (0..r.u8())
         .map(|_| {
             let c = u16::from_be_bytes(r.take(2).try_into().unwrap());
-            vibe_tls::CipherSuite::from_code(c).unwrap()
+            maxos_tls::CipherSuite::from_code(c).unwrap()
         })
         .collect();
     let (host, anchor, alpn) = (r.sec(), r.sec(), r.sec());
@@ -262,26 +262,26 @@ fn recorded_session() {
 
 /// No record key, AES key-schedule word or GHASH `H` in dead stack after the record keys are
 /// made, and after a seal and an open, for the three suites, on the target's own code
-/// generation (`vibe_tls::testing`; the host test is `libs/tls/src/tests/residue.rs`). The
+/// generation (`maxos_tls::testing`; the host test is `libs/tls/src/tests/residue.rs`). The
 /// scrub count is checked too: each layer hides another's removal from the residue check alone
 /// (`libs/tls/tests/erasure_layers.rs` on the host).
 fn record_key_residue() {
     use core::sync::atomic::Ordering::Relaxed;
-    use vibe_crypto::testing::{STACK_SCRUBS, copy_dead_stack, paint_stack};
-    use vibe_tls::testing::{make_record_keys, record_key_needles, seal_and_open_record};
+    use maxos_crypto::testing::{STACK_SCRUBS, copy_dead_stack, paint_stack};
+    use maxos_tls::testing::{make_record_keys, record_key_needles, seal_and_open_record};
     const REGION: usize = 64 * 1024;
     let mut dead = vec![0u8; REGION];
     for (suite, n) in [
-        (vibe_tls::CipherSuite::Aes128GcmSha256, 32),
-        (vibe_tls::CipherSuite::Aes256GcmSha384, 48),
-        (vibe_tls::CipherSuite::ChaCha20Poly1305Sha256, 32),
+        (maxos_tls::CipherSuite::Aes128GcmSha256, 32),
+        (maxos_tls::CipherSuite::Aes256GcmSha384, 48),
+        (maxos_tls::CipherSuite::ChaCha20Poly1305Sha256, 32),
     ] {
         let secret: Vec<u8> = (0..n)
             .map(|i| (i as u8).wrapping_mul(37).wrapping_add(11))
             .collect();
         let needles = record_key_needles(suite, &secret);
         // Per key: the derivation's scrub, plus AES-GCM keying's own.
-        let keys = if suite == vibe_tls::CipherSuite::ChaCha20Poly1305Sha256 {
+        let keys = if suite == maxos_tls::CipherSuite::ChaCha20Poly1305Sha256 {
             2
         } else {
             4
@@ -289,7 +289,7 @@ fn record_key_residue() {
         for (what, f, scrubs) in [
             (
                 "make",
-                make_record_keys as fn(vibe_tls::CipherSuite, &[u8]) -> bool,
+                make_record_keys as fn(maxos_tls::CipherSuite, &[u8]) -> bool,
                 keys,
             ),
             // One record scrub each for the seal and the open.
@@ -366,9 +366,9 @@ fn handshakes() {
     }
     // A real HelloRetryRequest: the client offers no key share (test-only probe), so the
     // server (a `-stateless` OpenSSL: the retry carries a cookie) must ask for x25519.
-    let tcp = vibe_rt::net::TcpStream::connect_deadline(
-        vibe_rt::net::SocketAddr::v4(
-            vibe_rt::net::Ipv4Addr::new(10, 0, 2, 2),
+    let tcp = maxos_rt::net::TcpStream::connect_deadline(
+        maxos_rt::net::SocketAddr::v4(
+            maxos_rt::net::Ipv4Addr::new(10, 0, 2, 2),
             port("hrr").unwrap(),
         ),
         deadline(30),
@@ -414,7 +414,7 @@ fn failures() {
     check!(
         matches!(
             e,
-            TlsError::Tls(vibe_tls::Error::Protocol { alert: 10, .. })
+            TlsError::Tls(maxos_tls::Error::Protocol { alert: 10, .. })
         ),
         "{:?}",
         e
@@ -424,8 +424,8 @@ fn failures() {
 /// Waits for what the non-blocking stream needs (`READABLE`, plus `WRITABLE` while it has
 /// records to send), until `end`.
 fn nb_wait(s: &TlsStream, end: Option<Instant>) -> Result<(), TlsError> {
-    use vibe_rt::AsHandle;
-    use vibe_rt::abi::signals;
+    use maxos_rt::AsHandle;
+    use maxos_rt::abi::signals;
     let mut sig = signals::READABLE | signals::PEER_CLOSED;
     if s.wants_write() {
         sig |= signals::WRITABLE;
@@ -442,7 +442,7 @@ fn nb_get(host: &str, port: u16, cfg: Arc<Config>) -> Result<Vec<u8>, TlsError> 
     let end = deadline(30);
     let addr = net::resolve(host).map_err(TlsError::Io)?[0];
     let tcp =
-        vibe_rt::net::TcpStream::connect_deadline(vibe_rt::net::SocketAddr::v4(addr, port), end)
+        maxos_rt::net::TcpStream::connect_deadline(maxos_rt::net::SocketAddr::v4(addr, port), end)
             .map_err(TlsError::Io)?;
     let mut s = TlsStream::start(tcp, host, cfg)?;
     check!(s.is_handshaking());
@@ -465,7 +465,7 @@ fn nb_get(host: &str, port: u16, cfg: Arc<Config>) -> Result<Vec<u8>, TlsError> 
         match s.try_read(&mut buf) {
             Ok(0) => return Ok(out),
             Ok(n) => out.extend_from_slice(&buf[..n]),
-            Err(TlsError::Io(vibe_rt::Error::SHOULD_WAIT)) => nb_wait(&s, end)?,
+            Err(TlsError::Io(maxos_rt::Error::SHOULD_WAIT)) => nb_wait(&s, end)?,
             Err(e) => return Err(e),
         }
     }
@@ -512,7 +512,7 @@ fn nonblocking_same_answers() {
         check!(
             matches!(
                 e,
-                TlsError::Tls(vibe_tls::Error::Protocol { alert: 10, .. })
+                TlsError::Tls(maxos_tls::Error::Protocol { alert: 10, .. })
             ),
             "{:?}",
             e
@@ -537,7 +537,7 @@ fn port_after_a_skip() {
     let p = port("tls12").unwrap();
     let tcp = |end| {
         let addr = net::resolve("tls.test").unwrap()[0];
-        vibe_rt::net::TcpStream::connect_deadline(vibe_rt::net::SocketAddr::v4(addr, p), end)
+        maxos_rt::net::TcpStream::connect_deadline(maxos_rt::net::SocketAddr::v4(addr, p), end)
     };
     // One refused handshake: (local port, result).
     let once = || -> (u16, Result<(), String>) {
@@ -561,8 +561,8 @@ fn port_after_a_skip() {
         if z == u16::MAX {
             continue;
         }
-        let hold = match vibe_rt::net::TcpListener::bind(vibe_rt::net::SocketAddr::v4(
-            vibe_rt::net::Ipv4Addr::UNSPECIFIED,
+        let hold = match maxos_rt::net::TcpListener::bind(maxos_rt::net::SocketAddr::v4(
+            maxos_rt::net::Ipv4Addr::UNSPECIFIED,
             z + 1,
         )) {
             Ok(h) => h,
@@ -573,7 +573,7 @@ fn port_after_a_skip() {
                 // Z. A port refused with no socket on it would be a leak.
                 let owners = port_owners(z + 1);
                 check!(
-                    e == vibe_rt::Error::ADDR_IN_USE
+                    e == maxos_rt::Error::ADDR_IN_USE
                         && owners.as_ref().is_ok_and(|o| !o.is_empty())
                         && busy < 3,
                     "round {round}: holding {}: {e:?}, held by: {owners:?}",
@@ -591,7 +591,7 @@ fn port_after_a_skip() {
         let (a, r) = once();
         check!(r.is_ok() && a != z + 1, "round {round}: A on {a}: {:?}", r);
         // Time for A's last ACK: the guest frees A (and its port).
-        vibe_rt::time::sleep(Duration::from_millis(20));
+        maxos_rt::time::sleep(Duration::from_millis(20));
         let (b, r) = once();
         check!(
             r.is_ok() && b != a,
@@ -604,16 +604,16 @@ fn port_after_a_skip() {
 }
 
 /// The stack's TCP sockets on local port `port` (every process, orphans included).
-fn port_owners(port: u16) -> vibe_rt::Result<Vec<String>> {
+fn port_owners(port: u16) -> maxos_rt::Result<Vec<String>> {
     Ok(net::sockets()?
         .iter()
-        .filter(|s| s.kind == vibe_rt::abi::net::KIND_STREAM)
+        .filter(|s| s.kind == maxos_rt::abi::net::KIND_STREAM)
         .filter(|s| net::SocketAddr::from_abi(&s.local).is_some_and(|a| a.port == port))
         .map(|s| alloc::format!(" [{}]", socket_line(s)))
         .collect())
 }
 
-fn socket_line(s: &vibe_rt::abi::NetSocket) -> String {
+fn socket_line(s: &maxos_rt::abi::NetSocket) -> String {
     let addr =
         |a| net::SocketAddr::from_abi(a).map_or(String::from("-"), |x| alloc::format!("{x}"));
     alloc::format!(
@@ -649,7 +649,7 @@ fn fetch(url: &str) -> Result<(u16, Vec<u8>), HErr<HttpNetError>> {
         &mut k,
         req,
         &Options::default(),
-        "vibeos-tests",
+        "maxos-tests",
         &mut |_| {},
     )?;
     let body = r.read_to_end(16 << 20)?;
@@ -834,7 +834,7 @@ fn tools() {
         c.code,
         text(&c)
     );
-    let _ = vibe_rt::fs::remove_file("/data/tls-trunc.bin");
+    let _ = maxos_rt::fs::remove_file("/data/tls-trunc.bin");
     // wget saves the big file; cksum agrees with the host's (checked against the pattern).
     let c = run(&alloc::format!(
         "wget -q -O /data/tls-big.bin https://tls.test:{}/big.bin && wc -c /data/tls-big.bin",
@@ -846,7 +846,7 @@ fn tools() {
         c.code,
         text(&c)
     );
-    let _ = vibe_rt::fs::remove_file("/data/tls-big.bin");
+    let _ = maxos_rt::fs::remove_file("/data/tls-big.bin");
 }
 
 fn no_entropy() {

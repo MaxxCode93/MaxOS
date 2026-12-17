@@ -1,6 +1,6 @@
 //! A FIFO (ticket) sleeping mutex.
 //!
-//! A disk filesystem is one big lock held for one operation at a time (vibe-fs is not
+//! A disk filesystem is one big lock held for one operation at a time (maxos-fs is not
 //! internally synchronized and sleeps on device I/O under it). The plain [`crate::sync::Mutex`]
 //! lets the releasing thread barge back in, so a process streaming writes in a loop could
 //! starve everyone else. Tickets hand the lock over in arrival order: a waiter is delayed by

@@ -10,7 +10,7 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use vibe_abi::{limits, rights};
+use maxos_abi::{limits, rights};
 
 use super::channel::{Channel, Message};
 use super::{Error, HandleEntry, KResult};

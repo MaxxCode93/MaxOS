@@ -3,8 +3,8 @@
 mod common;
 
 use common::*;
-use vibe_net::wire::{arp, eth, icmp, ipv4, udp};
-use vibe_net::*;
+use maxos_net::wire::{arp, eth, icmp, ipv4, udp};
+use maxos_net::*;
 
 fn arp_requests(log: &[(u64, usize, Vec<u8>)], from: usize) -> Vec<u64> {
     log.iter()

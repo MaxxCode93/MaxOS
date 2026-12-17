@@ -10,18 +10,18 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use vibe_http::http::{self, Error as HErr, Options, Request};
-use vibe_http::url::Url;
-use vibe_rt::abi::{SockAddr, err, net as nabi, signals, sys as nr};
-use vibe_rt::channel::Channel;
-use vibe_rt::handle::{wait_item, wait_many};
-use vibe_rt::net::{
+use maxos_http::http::{self, Error as HErr, Options, Request};
+use maxos_http::url::Url;
+use maxos_rt::abi::{SockAddr, err, net as nabi, signals, sys as nr};
+use maxos_rt::channel::Channel;
+use maxos_rt::handle::{wait_item, wait_many};
+use maxos_rt::net::{
     self, HttpConnector, HttpNetError, Ipv4Addr, PingSocket, Resolver, Shutdown, SocketAddr,
     TcpListener, TcpStream, UdpSocket,
 };
-use vibe_rt::sysinfo::{self, Timer};
-use vibe_rt::time::{Duration, Instant};
-use vibe_rt::{AsHandle, Error, println, process, sys, thread};
+use maxos_rt::sysinfo::{self, Timer};
+use maxos_rt::time::{Duration, Instant};
+use maxos_rt::{AsHandle, Error, println, process, sys, thread};
 
 use crate::{Test, check, check_eq, raw};
 
@@ -213,7 +213,7 @@ fn settle_new(before: &[u32], ms: u64, time_wait_ok: bool, what: &str) {
     let t0 = Instant::now();
     loop {
         let all = net::sockets().unwrap();
-        let left: Vec<&vibe_rt::abi::NetSocket> = all
+        let left: Vec<&maxos_rt::abi::NetSocket> = all
             .iter()
             .filter(|s| !before.contains(&s.id))
             .filter(|s| !(time_wait_ok && s.state == nabi::TCP_TIME_WAIT && s.buffer_bytes == 0))
@@ -235,7 +235,7 @@ fn settle_new(before: &[u32], ms: u64, time_wait_ok: bool, what: &str) {
                 ),
             );
         }
-        vibe_rt::time::sleep(Duration::from_millis(20));
+        maxos_rt::time::sleep(Duration::from_millis(20));
     }
 }
 
@@ -263,7 +263,7 @@ fn loopback_tcp_threads() {
     let data = pattern(256 * 1024, 7);
     // Write and read concurrently (the echo would deadlock on full buffers otherwise).
     let mut w =
-        TcpStream::from_handle(c.as_handle().duplicate(vibe_rt::abi::rights::SAME).unwrap());
+        TcpStream::from_handle(c.as_handle().duplicate(maxos_rt::abi::rights::SAME).unwrap());
     let d2 = data.clone();
     let writer = thread::spawn(move || {
         w.write_all(&d2).unwrap();
@@ -353,7 +353,7 @@ fn loopback_udp() {
     let (n, from) = b.recv_from(&mut buf).unwrap();
     check!(n == 3 && &buf[..3] == b"one" && from == aa);
     // Truncation: the rest of the datagram is dropped, the full length is reported.
-    let mut info = vibe_rt::abi::DatagramInfo::default();
+    let mut info = maxos_rt::abi::DatagramInfo::default();
     let n = sys::socket_recvfrom(b.raw(), &mut buf[..10], &mut info, u64::MAX).unwrap();
     check!(n == 10 && info.len == 1000 && info.flags & nabi::DGRAM_TRUNCATED != 0);
     // Non-blocking empty read.
@@ -378,7 +378,7 @@ fn loopback_udp() {
     let gone = UdpSocket::bind(SocketAddr::v4(LO, 0)).unwrap();
     let gone_addr = gone.local_addr().unwrap();
     drop(gone);
-    vibe_rt::time::sleep(Duration::from_millis(20));
+    maxos_rt::time::sleep(Duration::from_millis(20));
     d.connect(gone_addr).unwrap();
     d.send(b"x").unwrap();
     let r = d.recv_deadline(&mut buf, Instant::after(Duration::from_secs(2)).as_nanos());
@@ -444,7 +444,7 @@ fn wait_many_mixed() {
     let u = UdpSocket::bind(SocketAddr::v4(LO, 0)).unwrap();
     let raw_h = u.raw();
     let t = thread::spawn(move || {
-        vibe_rt::time::sleep(Duration::from_millis(50));
+        maxos_rt::time::sleep(Duration::from_millis(50));
         let _ = sys::handle_close(raw_h);
     });
     let mut buf = [0u8; 4];
@@ -535,7 +535,7 @@ fn killed_process() {
     s.set_read_timeout(Some(Duration::from_secs(5)));
     check_eq!(s.read(&mut b).unwrap(), 1);
     k.kill().unwrap();
-    check_eq!(k.wait().unwrap(), vibe_rt::abi::EXIT_KILLED);
+    check_eq!(k.wait().unwrap(), maxos_rt::abi::EXIT_KILLED);
     // Its socket was closed: we see end of stream.
     check_eq!(s.read(&mut b).unwrap(), 0);
     drop(s);
@@ -753,7 +753,7 @@ fn interface_dhcp() {
     let t0 = Instant::now();
     let mut i = i;
     while i.addr.is_none() && t0.elapsed() < Duration::from_secs(5) {
-        vibe_rt::time::sleep(Duration::from_millis(20));
+        maxos_rt::time::sleep(Duration::from_millis(20));
         i = net::interface().unwrap();
     }
     check_eq!(i.addr, Some((Ipv4Addr::new(10, 0, 2, 15), 24)));
@@ -777,14 +777,14 @@ fn ping_gateway() {
     let mut rtts = Vec::new();
     for seq in 1..=5u16 {
         let t = Instant::now();
-        p.send_echo(HOST, seq, b"vibeos ping payload").unwrap();
+        p.send_echo(HOST, seq, b"maxos ping payload").unwrap();
         let r = p
             .recv_echo(Some(Instant::after(Duration::from_secs(2))))
             .unwrap();
         rtts.push(t.elapsed().as_micros());
         check_eq!(r.seq, seq);
         check_eq!(r.from, HOST);
-        check_eq!(r.payload, b"vibeos ping payload");
+        check_eq!(r.payload, b"maxos ping payload");
     }
     rtts.sort_unstable();
     println!(
@@ -810,7 +810,7 @@ fn host_echo() {
     s.set_read_timeout(Some(Duration::from_secs(10)));
     let data = pattern(300_000, 3);
     let mut w =
-        TcpStream::from_handle(s.as_handle().duplicate(vibe_rt::abi::rights::SAME).unwrap());
+        TcpStream::from_handle(s.as_handle().duplicate(maxos_rt::abi::rights::SAME).unwrap());
     let d2 = data.clone();
     let wt = thread::spawn(move || w.write_all(&d2).is_ok());
     let mut got = vec![0u8; data.len()];
@@ -842,7 +842,7 @@ fn fetch(url: &str, deadline: Option<Instant>) -> Result<(u16, Vec<u8>), HErr<Ht
         &mut k,
         Request::get(Url::parse(url).unwrap()),
         &Options::default(),
-        "vibeos-tests",
+        "maxos-tests",
         &mut |_| {},
     )?;
     let body = r.read_to_end(1 << 20)?;
@@ -1058,7 +1058,7 @@ fn fetch_churn() {
     );
     // Idle: the network takes no wakeups (no timers armed once TIME-WAITs expired).
     let s0 = sysinfo::system().unwrap();
-    vibe_rt::time::sleep(Duration::from_secs(1));
+    maxos_rt::time::sleep(Duration::from_secs(1));
     let s1 = sysinfo::system().unwrap();
     let irqs = s1.irqs - s0.irqs;
     println!(
@@ -1150,7 +1150,7 @@ fn soak() {
                 } else {
                     // Pace the loopback-only rounds: the point is churn over time, not
                     // exhausting the guest's own ephemeral ports within one TIME-WAIT.
-                    vibe_rt::time::sleep(Duration::from_millis(1));
+                    maxos_rt::time::sleep(Duration::from_millis(1));
                 }
                 let mut c = TcpStream::connect(addr).unwrap();
                 c.set_read_timeout(Some(Duration::from_secs(10)));
@@ -1183,7 +1183,7 @@ fn soak() {
     );
     crate::t_soak::settle(&base, "net soak");
     let s0 = sysinfo::system().unwrap();
-    vibe_rt::time::sleep(Duration::from_secs(2));
+    maxos_rt::time::sleep(Duration::from_secs(2));
     let s1 = sysinfo::system().unwrap();
     println!(
         "  idle after the soak: {} interrupts in 2 s",
@@ -1198,14 +1198,14 @@ fn soak() {
 /// `NET_CONFIGURE` (link up, already up) with the startup resource, or with every small
 /// handle number if it was given none. Exit code: 0 = allowed, else the error code.
 pub fn admin_child() -> i32 {
-    match process::take_startup_handle_of_type(vibe_rt::abi::obj::RESOURCE) {
+    match process::take_startup_handle_of_type(maxos_rt::abi::obj::RESOURCE) {
         Some(r) => match net::set_link(&r, true) {
             Ok(()) => 0,
             Err(e) => e.0 as i32,
         },
         None => {
             for h in 1..64u32 {
-                let c = vibe_rt::abi::NetConfig {
+                let c = maxos_rt::abi::NetConfig {
                     op: nabi::CONFIG_LINK_UP,
                     ..Default::default()
                 };
@@ -1221,13 +1221,13 @@ pub fn admin_child() -> i32 {
 /// `NET_CONFIGURE` needs `MANAGE` or `NET_ADMIN`; a `NET_ADMIN` handle does nothing else and
 /// cannot be widened.
 fn config_capability() {
-    use vibe_rt::abi::rights;
+    use maxos_rt::abi::rights;
     let Some(res) = crate::t_polish::resource() else {
         check!(false, "init did not lend the suite a resource");
         return;
     };
     let present = net::interface().unwrap().present;
-    let up = |h: &vibe_rt::Handle| net::set_link(h, true);
+    let up = |h: &maxos_rt::Handle| net::set_link(h, true);
     let admin = res.duplicate(rights::BASIC | rights::NET_ADMIN).unwrap();
     let weak = res.duplicate(rights::BASIC | rights::OPEN_PROCESS).unwrap();
     if present {
@@ -1243,8 +1243,8 @@ fn config_capability() {
         Err(Error::ACCESS)
     );
     // Other object types are not authority.
-    let v = vibe_rt::vmo::Vmo::create(4096).unwrap();
-    let c = vibe_rt::abi::NetConfig {
+    let v = maxos_rt::vmo::Vmo::create(4096).unwrap();
+    let c = maxos_rt::abi::NetConfig {
         op: nabi::CONFIG_LINK_UP,
         ..Default::default()
     };
@@ -1278,7 +1278,7 @@ fn config_capability() {
     );
     // Other processes: refused without the right (with a weak handle or with none, whatever
     // handle numbers it tries), allowed with it.
-    let run = |h: Option<vibe_rt::Handle>| {
+    let run = |h: Option<maxos_rt::Handle>| {
         crate::child("netadmin", &[], h.into_iter().collect(), None)
             .wait()
             .unwrap()
@@ -1320,8 +1320,8 @@ fn watch_and_configure() {
     let w = net::Watch::new().unwrap();
     let w2 = net::Watch::new().unwrap();
     // NET_INFO's watch argument: a watch with READ, nothing else.
-    let mut ni = vibe_rt::abi::NetInfo::default();
-    let v = vibe_rt::vmo::Vmo::create(4096).unwrap();
+    let mut ni = maxos_rt::abi::NetInfo::default();
+    let v = maxos_rt::vmo::Vmo::create(4096).unwrap();
     check_eq!(
         sys::net_info_watched(&mut ni, v.as_handle().raw()),
         Err(Error::WRONG_TYPE)
@@ -1332,12 +1332,12 @@ fn watch_and_configure() {
     );
     let ro = w
         .as_handle()
-        .duplicate(vibe_rt::abi::rights::BASIC)
+        .duplicate(maxos_rt::abi::rights::BASIC)
         .unwrap();
     check_eq!(sys::net_info_watched(&mut ni, ro.raw()), Err(Error::ACCESS));
     check_eq!(
         w.as_handle().info().unwrap().obj_type,
-        vibe_rt::abi::obj::NET_WATCH
+        maxos_rt::abi::obj::NET_WATCH
     );
     let i0 = w.interface().unwrap();
     let _ = w2.interface().unwrap();
@@ -1440,12 +1440,12 @@ fn watch_and_configure() {
 /// `net.conf` written by `save_conf` reads back; hostile contents are refused whole.
 fn conf_file() {
     use net::conf::{self, NetConf, Static};
-    if !vibe_rt::fs::exists("/data") {
+    if !maxos_rt::fs::exists("/data") {
         check_eq!(net::save_conf(&NetConf::Dhcp).err(), Some(Error::NOT_FOUND));
         println!("  no /data, skipped the rest");
         return;
     }
-    let _ = vibe_rt::fs::remove_file(conf::PATH);
+    let _ = maxos_rt::fs::remove_file(conf::PATH);
     check_eq!(net::load_conf(), Ok(None));
     let st = NetConf::Static(Static {
         addr: [192, 168, 7, 9],
@@ -1456,7 +1456,7 @@ fn conf_file() {
     for c in [NetConf::Dhcp, st] {
         net::save_conf(&c).unwrap();
         check_eq!(net::load_conf(), Ok(Some(c)));
-        check!(!vibe_rt::fs::exists("/data/etc/net.conf.tmp"));
+        check!(!maxos_rt::fs::exists("/data/etc/net.conf.tmp"));
     }
     let hostile: [&[u8]; 5] = [
         b"\x00\xff\xfe binary",
@@ -1466,7 +1466,7 @@ fn conf_file() {
         &[b'#'; 5000],
     ];
     for h in hostile {
-        vibe_rt::fs::write(conf::PATH, h).unwrap();
+        maxos_rt::fs::write(conf::PATH, h).unwrap();
         let r = net::load_conf();
         check!(
             r.is_err(),
@@ -1475,5 +1475,5 @@ fn conf_file() {
             r
         );
     }
-    vibe_rt::fs::remove_file(conf::PATH).unwrap();
+    maxos_rt::fs::remove_file(conf::PATH).unwrap();
 }

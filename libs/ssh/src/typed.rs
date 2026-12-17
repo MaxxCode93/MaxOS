@@ -1,9 +1,9 @@
 //! Keys typed in a remote terminal (a `pty-req` channel), on their way to the program.
 //!
-//! vibeOS has no tty layer: a program in a terminal reads its input stream and a separate
-//! control channel that carries INTERRUPT (`vibe_rt::tty`). Ctrl-C arrives from an SSH client
+//! MaxOS has no tty layer: a program in a terminal reads its input stream and a separate
+//! control channel that carries INTERRUPT (`maxos_rt::tty`). Ctrl-C arrives from an SSH client
 //! as the byte 0x03 inside the data, and becomes an interrupt (the Ctrl-C rule of
-//! `vibe_rt::session`: delivered to a program that catches it, otherwise the program is
+//! `maxos_rt::session`: delivered to a program that catches it, otherwise the program is
 //! terminated).
 //!
 //! **The rule (a Unix tty's INTR):** an interrupt is never held back. Bytes typed before a
@@ -14,7 +14,7 @@
 //! the discarded bytes give their window back to the client.
 //!
 //! What the program does with input it has not read yet when the interrupt arrives is up to
-//! it: the stream and the control channel are two queues. (The vibeOS shell discards it, as
+//! it: the stream and the control channel are two queues. (The MaxOS shell discards it, as
 //! under the GUI terminal and the serial console, which apply the same rule.)
 //!
 //! One limit no server can lift: a client whose whole channel window is used by type-ahead

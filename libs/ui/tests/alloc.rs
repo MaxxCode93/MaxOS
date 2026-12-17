@@ -4,8 +4,8 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use vibe_gfx::Surface;
-use vibe_ui::*;
+use maxos_gfx::Surface;
+use maxos_ui::*;
 
 #[path = "../examples/common/harness.rs"]
 mod harness;

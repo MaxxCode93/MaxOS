@@ -8,7 +8,7 @@
 mod common;
 use common::*;
 
-use vibe_fs::{Error, FormatOptions, Fs, Kind, MemDevice, MountOptions};
+use maxos_fs::{Error, FormatOptions, Fs, Kind, MemDevice, MountOptions};
 
 const NAMES: &[&str] = &["a", "b", "c", "d", "settings.conf"];
 
@@ -37,7 +37,7 @@ fn record(seed: u64, nops: usize, vol: u64) -> Trace {
     let mut rng = Rng::new(seed);
     // A committed starting state with some structure.
     let dev = MemDevice::new(vol);
-    vibe_fs::format(&dev, &FormatOptions::default()).unwrap();
+    maxos_fs::format(&dev, &FormatOptions::default()).unwrap();
     let mut fs = Fs::mount(dev, MountOptions::default()).unwrap();
     let mut model = Model::default();
     for _ in 0..rng.below(12) {
@@ -181,7 +181,7 @@ fn check_cut(t: &Trace, cut: usize, rng: &mut Rng, all_land: bool, continue_ops:
     if continue_ops {
         // The recovered filesystem is fully usable.
         fs.write_file("/after-crash", &vec![9u8; 10_000]).unwrap();
-        for e in fs.read_dir(vibe_fs::ROOT_INO).unwrap().into_iter().take(3) {
+        for e in fs.read_dir(maxos_fs::ROOT_INO).unwrap().into_iter().take(3) {
             let _ = fs.remove(&format!("/{}", e.name()));
         }
         fs.sync().unwrap();

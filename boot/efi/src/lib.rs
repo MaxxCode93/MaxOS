@@ -9,7 +9,7 @@
 //!   (runtime services, ACPI, reserved, ...), merged;
 //! * [`place_kernel`] — a 2 MiB aligned address for the kernel plus room for its early
 //!   allocator, inside one 1 GiB block (what the kernel's boot page tables can map);
-//! * [`cmdline`] — the ESP's `vibeos/cmdline.txt` → `bootargs`;
+//! * [`cmdline`] — the ESP's `maxos/cmdline.txt` → `bootargs`;
 //! * [`patch`] — the firmware's device tree + what the loader knows → the tree handed to the
 //!   kernel (`/chosen` bootargs and initrd, `simple-framebuffer` from GOP, `/memreserve/`).
 
@@ -22,8 +22,8 @@ extern crate std;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vibe_fdt::DtbError;
-use vibe_fdt::tree::{Tree, reg};
+use maxos_fdt::DtbError;
+use maxos_fdt::tree::{Tree, reg};
 
 #[cfg(test)]
 mod tests;
@@ -332,7 +332,7 @@ pub struct BootInfo {
     pub reserved: Vec<(u64, u64)>,
     /// RAM from the memory map, used only if the tree has no memory node.
     pub ram: Vec<(u64, u64)>,
-    /// TSC value when the loader started (`/chosen/vibeos,loader-ticks`).
+    /// TSC value when the loader started (`/chosen/maxos,loader-ticks`).
     pub loader_ticks: u64,
     /// Physical base of 4 pages below 640 KiB reserved for the AP trampoline
     /// (`/cpus/maxos,trampoline`); 0 = none.
@@ -376,7 +376,7 @@ pub fn patch(tree: &mut Tree, info: &BootInfo) {
             ch.remove_prop("linux,initrd-end");
         }
     }
-    ch.set_u64("vibeos,loader-ticks", info.loader_ticks);
+    ch.set_u64("maxos,loader-ticks", info.loader_ticks);
     if let Some(fb) = info.framebuffer {
         let mut name = String::from("framebuffer@");
         push_hex(&mut name, fb.base);

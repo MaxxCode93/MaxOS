@@ -1,8 +1,8 @@
 //! The window's widget tree (built once) and the handles the app keeps to it.
 
 use files_core::listing::Listing;
-use vibe_i18n::tr;
-use vibe_ui::*;
+use maxos_i18n::tr;
+use maxos_ui::*;
 
 use crate::app::{Cmd, Msg};
 use crate::places::Places;

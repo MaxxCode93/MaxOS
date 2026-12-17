@@ -1,13 +1,13 @@
 //! The desktop's look: colours and metrics of window frames, panel and overlays (derived
-//! from the vibe-ui "Lagoon" theme), the procedural wallpaper, and small geometry helpers.
+//! from the maxos-ui "Lagoon" theme), the procedural wallpaper, and small geometry helpers.
 
-use vibe_gfx::{Canvas, Color, GradientStop, LinearGradient, Path, Point, Rect, Size, Surface};
-use vibe_ui::{Fonts, Scale, Theme};
+use maxos_gfx::{Canvas, Color, GradientStop, LinearGradient, Path, Point, Rect, Size, Surface};
+use maxos_ui::{Fonts, Scale, Theme};
 
 /// Colours and metrics of everything the compositor draws itself.
 #[derive(Clone, Copy)]
 pub(crate) struct Look {
-    /// The vibe-ui theme at the desktop's scale.
+    /// The maxos-ui theme at the desktop's scale.
     pub ui: Theme,
     pub dark: bool,
     /// The UI scale every metric here is computed for.
@@ -235,7 +235,7 @@ fn glow(s: &mut Surface<'_>, cx: f32, cy: f32, rx: f32, ry: f32, color: Color) {
             let v = (1.0 - (dx2 + dy2)).max(0.0);
             // Smooth bell: v² · (3 − 2v) keeps the rim invisible.
             let a = v * v * (3.0 - 2.0 * v);
-            *d = vibe_gfx::blend_over(*d, color.fade((a * 255.0) as u8).0);
+            *d = maxos_gfx::blend_over(*d, color.fade((a * 255.0) as u8).0);
         }
     }
 }

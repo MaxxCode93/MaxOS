@@ -1,4 +1,4 @@
-//! vibeOS kernel.
+//! MaxOS kernel.
 //!
 //! Boot path (boot CPU): `arch::boot` (asm) -> [`kmain`]: clock, per-CPU, device tree, console,
 //! memory, interrupts, timer, PSCI, scheduler; then the `init` thread runs the ordered late-init
@@ -65,7 +65,7 @@ extern "C" fn kmain(dtb_pa: usize, kernel_pa: usize, entry_ticks: u64, _entry_el
     // The loader records the TSC when it started; the entry TSC is the loader's last reading.
     if let Some(t) = fdt
         .chosen()
-        .and_then(|c| c.prop_u64("vibeos,loader-ticks"))
+        .and_then(|c| c.prop_u64("maxos,loader-ticks"))
         .filter(|&t| t <= entry_ticks)
     {
         let ms = |ticks: u64| ticks * 1000 / time::frequency().max(1);

@@ -7,17 +7,17 @@ mod common;
 use std::mem::MaybeUninit;
 
 use common::{Rng, hex_n};
-use vibe_crypto::Error;
-use vibe_crypto::aead::ChaCha20Poly1305;
-use vibe_crypto::cipher::{ChaCha20, ChaCha20Legacy};
-use vibe_crypto::ct::{self, Choice, CtSelect};
-use vibe_crypto::ed25519::{Signature, SigningKey, VerifyingKey};
-use vibe_crypto::hash::{Hash, Sha256, Sha384, Sha512};
-use vibe_crypto::kdf::HkdfSha256;
-use vibe_crypto::mac::{HmacSha256, HmacSha512, Poly1305};
-use vibe_crypto::rand::Csprng;
-use vibe_crypto::x25519::{self, PublicKey, SecretKey};
-use vibe_crypto::zeroize::{Zeroize, Zeroizing};
+use maxos_crypto::Error;
+use maxos_crypto::aead::ChaCha20Poly1305;
+use maxos_crypto::cipher::{ChaCha20, ChaCha20Legacy};
+use maxos_crypto::ct::{self, Choice, CtSelect};
+use maxos_crypto::ed25519::{Signature, SigningKey, VerifyingKey};
+use maxos_crypto::hash::{Hash, Sha256, Sha384, Sha512};
+use maxos_crypto::kdf::HkdfSha256;
+use maxos_crypto::mac::{HmacSha256, HmacSha512, Poly1305};
+use maxos_crypto::rand::Csprng;
+use maxos_crypto::x25519::{self, PublicKey, SecretKey};
+use maxos_crypto::zeroize::{Zeroize, Zeroizing};
 
 // ---- AEAD tampering and lengths ---------------------------------------------------------------
 
@@ -398,7 +398,7 @@ fn ed25519_misuse() {
         // S + L (same residue, non-canonical) is rejected: no malleability.
         let mut s = sig.to_bytes();
         let mut carry = 0u16;
-        for (i, l) in vibe_crypto::curve25519::scalar::L_BYTES.iter().enumerate() {
+        for (i, l) in maxos_crypto::curve25519::scalar::L_BYTES.iter().enumerate() {
             let v = s[32 + i] as u16 + *l as u16 + carry;
             s[32 + i] = v as u8;
             carry = v >> 8;
@@ -497,7 +497,7 @@ fn secrets_are_erased_on_drop() {
     h.update(&secret[..20]); // stays in the block buffer
     assert!(!contains(&bytes_after_drop(h), &secret[..8]));
     // A MAC tag (often a key: HMAC outputs feed HKDF and TLS Finished).
-    let t = vibe_crypto::mac::HmacSha256::mac(&secret, b"m");
+    let t = maxos_crypto::mac::HmacSha256::mac(&secret, b"m");
     let tb: Vec<u8> = t.as_bytes().to_vec();
     assert!(!contains(&bytes_after_drop(t), &tb[..8]));
     let z = Zeroizing::new(secret);

@@ -2,9 +2,9 @@
 
 use alloc::string::String;
 
-use vibe_gfx::{draw_text_elided, Color, GlyphCache, Point, Radii, Rect, Size, Surface, TextStyle};
-use vibe_proto::{CursorShape, Edges, WindowKind, WindowStates};
-use vibe_ui::{Icon, IconCache};
+use maxos_gfx::{draw_text_elided, Color, GlyphCache, Point, Radii, Rect, Size, Surface, TextStyle};
+use maxos_proto::{CursorShape, Edges, WindowKind, WindowStates};
+use maxos_ui::{Icon, IconCache};
 
 use crate::look::Look;
 use crate::ClientId;

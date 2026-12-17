@@ -4,7 +4,7 @@
 mod common;
 
 use common::{hex, read};
-use vibe_crypto::hash::{Hash, Sha256, Sha384, Sha512};
+use maxos_crypto::hash::{Hash, Sha256, Sha384, Sha512};
 
 /// `(Len in bits, Msg, MD)` triples from a ShortMsg/LongMsg file.
 fn msg_cases(file: &str) -> Vec<(usize, Vec<u8>, Vec<u8>)> {

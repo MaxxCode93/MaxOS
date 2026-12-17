@@ -28,7 +28,7 @@ use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 
-use vibe_abi::{EXIT_FAULT, limits, obj, rights, signals, state};
+use maxos_abi::{EXIT_FAULT, limits, obj, rights, signals, state};
 
 use crate::arch::TrapFrame;
 use crate::arch::exceptions::{FaultInfo, TRAP_FRAME_SIZE, vector_name};
@@ -350,7 +350,7 @@ impl Process {
         self.signals.update(0, signals::TERMINATED);
     }
 
-    pub fn info(&self) -> vibe_abi::ProcInfo {
+    pub fn info(&self) -> maxos_abi::ProcInfo {
         let threads = self.threads();
         let mut cpu = self.dead_cpu_ns.load(Ordering::Relaxed);
         let mut st = state::BLOCKED;
@@ -374,7 +374,7 @@ impl Process {
         let mem = self.vm.mem_stats();
         let mut name = [0u8; 32];
         name[..self.name_len].copy_from_slice(&self.name[..self.name_len]);
-        vibe_abi::ProcInfo {
+        maxos_abi::ProcInfo {
             pid: self.pid,
             parent: self.parent,
             name,
@@ -452,7 +452,7 @@ impl UserThread {
         self.exit_requested.store(true, Ordering::Release);
     }
 
-    pub fn info(&self) -> vibe_abi::ThreadInfo {
+    pub fn info(&self) -> maxos_abi::ThreadInfo {
         let t = self.thread.lock().upgrade();
         let mut name = [0u8; 32];
         let (st, cpu, cpu_ns) = match &t {
@@ -474,7 +474,7 @@ impl UserThread {
             ),
         };
         let exited = self.has_exited();
-        vibe_abi::ThreadInfo {
+        maxos_abi::ThreadInfo {
             tid: self.koid,
             pid: self.process.pid,
             name,
@@ -776,7 +776,7 @@ impl From<Error> for i64 {
 /// Kills every process (used before power off so nothing runs during shutdown messages).
 pub fn kill_all() {
     for p in all_processes() {
-        p.kill(vibe_abi::EXIT_KILLED);
+        p.kill(maxos_abi::EXIT_KILLED);
     }
 }
 

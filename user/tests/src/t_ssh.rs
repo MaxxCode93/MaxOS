@@ -1,4 +1,4 @@
-//! `/bin/sshd` on loopback, driven by `vibe_ssh`'s test client (feature `client`, only in
+//! `/bin/sshd` on loopback, driven by `maxos_ssh`'s test client (feature `client`, only in
 //! this test binary): a real key exchange (the client checks the host key signature and
 //! that the key is the one on disk), a refused stranger, then an authorized key running a
 //! command (output, exit status), one whose messages come as extended data (stderr), and a
@@ -6,21 +6,21 @@
 //! refuse to start.
 //!
 //! `ssh::session_residue`: a whole session between the server and the test client in this
-//! process (`vibe_ssh::testing`), its dead stack checked after each phase on the target's own
+//! process (`maxos_ssh::testing`), its dead stack checked after each phase on the target's own
 //! code generation, and the erasure layers counted.
 
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vibe_rt::net::TcpStream;
-use vibe_rt::process::{Command, Process};
-use vibe_rt::random::OsRng;
-use vibe_rt::time::{Duration, Instant, sleep};
-use vibe_rt::{Error, fs, println, random};
-use vibe_ssh::HostKey;
-use vibe_ssh::client::{Client, ClientEvent};
-use vibe_ssh::keys::{openssh_line, parse_public_line};
+use maxos_rt::net::TcpStream;
+use maxos_rt::process::{Command, Process};
+use maxos_rt::random::OsRng;
+use maxos_rt::time::{Duration, Instant, sleep};
+use maxos_rt::{Error, fs, println, random};
+use maxos_ssh::HostKey;
+use maxos_ssh::client::{Client, ClientEvent};
+use maxos_ssh::keys::{openssh_line, parse_public_line};
 
 use crate::{Test, check, check_eq};
 
@@ -44,8 +44,8 @@ pub static TESTS: &[Test] = &[
 /// process-wide counters move only for this one.
 fn session_residue() {
     use core::sync::atomic::Ordering::Relaxed;
-    use vibe_crypto::testing::{copy_dead_stack, paint_stack};
-    use vibe_ssh::testing::{
+    use maxos_crypto::testing::{copy_dead_stack, paint_stack};
+    use maxos_ssh::testing::{
         ERASURES_CHECKED, ERASURES_MISSED, EXCHANGE_SCRUBS, PHASES, Session, exchange_counts,
         find_needles, session_needles,
     };
@@ -74,7 +74,7 @@ fn session_residue() {
     }
     check_eq!(exchanges, 4);
     check_eq!(ERASURES_MISSED.load(Relaxed) - missed, 0);
-    check!(vibe_ssh::testing::key_switch_erases_old_key());
+    check!(maxos_ssh::testing::key_switch_erases_old_key());
     let rec = s.record();
     let needles = session_needles(&rec);
     check!(needles.is_ok());
@@ -246,14 +246,14 @@ fn sshd_loopback() {
     let host = c.handshake();
     let pub_line = fs::read_to_string("/data/etc/ssh/host_ed25519_key.pub").unwrap();
     check_eq!(parse_public_line(pub_line.trim()), Ok(host));
-    c.c.userauth_request("vibe", &stranger(), true).unwrap();
+    c.c.userauth_request("max", &stranger(), true).unwrap();
     check!(c.drive(|e| e.contains(&ClientEvent::AuthFailure)));
     check!(!c.take().contains(&ClientEvent::AuthSuccess));
 
     // The authorized key: a command with output and an exit status.
     let mut c = Conn::open();
     check_eq!(c.handshake(), host);
-    c.c.userauth_request("vibe", &user_key(), true).unwrap();
+    c.c.userauth_request("max", &user_key(), true).unwrap();
     check!(c.drive(|e| e.contains(&ClientEvent::AuthSuccess)));
     let (l, r) = c.session();
     c.c.exec(r, "echo guest-$TERM; echo two | wc -l; exit 3")

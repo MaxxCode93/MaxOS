@@ -2,7 +2,7 @@
 //! listener on 127.0.0.1, with a small fake "program" per channel. Ignored by default:
 //!
 //! ```sh
-//! cargo test -p vibe-ssh --release -- --ignored --nocapture
+//! cargo test -p maxos-ssh --release -- --ignored --nocapture
 //! ```
 //!
 //! Hermetic: throw-away keys and known_hosts under `target/ssh-interop/`; every `ssh` runs
@@ -401,7 +401,7 @@ impl Fixture {
             .arg(d.join(key))
             .args(["-p", &self.port.to_string()])
             .args(extra)
-            .arg("vibe@127.0.0.1");
+            .arg("max@127.0.0.1");
         if let Some(cmd) = cmd {
             c.arg(cmd);
         }
@@ -725,7 +725,7 @@ fn fingerprints_match_ssh_keygen() {
     let pub_path = d.join("hostkey.pub");
     std::fs::write(
         &pub_path,
-        crate::keys::openssh_line(hk.public(), "vibeOS host key") + "\n",
+        crate::keys::openssh_line(hk.public(), "MaxOS host key") + "\n",
     )
     .unwrap();
     assert_eq!(hk.fingerprint(), keygen_fp(&pub_path));

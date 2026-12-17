@@ -1,8 +1,8 @@
 //! Input routing: pointer hit testing, grabs (move, resize, client, shell), enter/leave,
 //! cursor shapes, global shortcuts and keyboard delivery.
 
-use vibe_gfx::{Point, Rect};
-use vibe_proto::{Button, Edges, Event, Key, KeyState, Modifiers};
+use maxos_gfx::{Point, Rect};
+use maxos_proto::{Button, Edges, Event, Key, KeyState, Modifiers};
 
 use crate::cursor::CursorKind;
 use crate::engine::{Engine, Grab};
@@ -546,7 +546,7 @@ impl Engine {
             b += dy;
         }
         let d = self.wins[i].decor(&self.look);
-        let want = vibe_gfx::Size::new(r - l - 2 * d.border, b - t - d.title - d.border);
+        let want = maxos_gfx::Size::new(r - l - 2 * d.border, b - t - d.title - d.border);
         let mut c = self.wins[i].clamp_content(want);
         c.w = c.w.clamp(self.look.px(MIN_CONTENT.0), crate::MAX_WINDOW_DIM);
         c.h = c.h.clamp(self.look.px(MIN_CONTENT.1), crate::MAX_WINDOW_DIM);
@@ -602,7 +602,7 @@ impl Engine {
             }
             ShellTarget::Panel(PanelHit::Layout) => {
                 let l = self.kbd.layout().next();
-                self.change_setting(vibe_proto::Setting::Layout(l.code().into()));
+                self.change_setting(maxos_proto::Setting::Layout(l.code().into()));
             }
             ShellTarget::Panel(PanelHit::Clock | PanelHit::Status | PanelHit::Bar) => {}
             ShellTarget::Launcher(LauncherHit::App(k)) => self.launch(k),
@@ -633,20 +633,20 @@ impl Engine {
         match Menu::item(i) {
             Some(MenuItem::Dark) => {
                 let d = !self.look.dark;
-                self.change_setting(vibe_proto::Setting::Dark(d));
+                self.change_setting(maxos_proto::Setting::Dark(d));
             }
             Some(MenuItem::Layout) => {
                 let l = self.kbd.layout().next();
-                self.change_setting(vibe_proto::Setting::Layout(l.code().into()));
+                self.change_setting(maxos_proto::Setting::Layout(l.code().into()));
             }
             Some(MenuItem::Motion) => {
                 let m = !self.reduce_motion;
-                self.change_setting(vibe_proto::Setting::ReduceMotion(m));
+                self.change_setting(maxos_proto::Setting::ReduceMotion(m));
             }
             Some(MenuItem::Settings) => {
                 self.close_menu();
                 // The launcher's app with the settings icon (none: the item does nothing).
-                if let Some(a) = self.apps.iter().find(|a| a.icon == vibe_ui::Icon::Settings) {
+                if let Some(a) = self.apps.iter().find(|a| a.icon == maxos_ui::Icon::Settings) {
                     self.actions.push_back(HostAction::Launch { command: a.command.clone() });
                 }
             }

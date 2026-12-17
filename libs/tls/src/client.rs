@@ -1,6 +1,6 @@
 //! The TLS 1.3 client state machine (RFC 8446): bytes, the time (for certificate validity)
 //! and randomness in; bytes and application data out. No I/O: [`Client`] is driven by the
-//! glue (`vibe_rt::tls`) or by tests.
+//! glue (`maxos_rt::tls`) or by tests.
 //!
 //! ```text
 //!   start ──ClientHello──▶ WaitServerHello ──(HelloRetryRequest: ClientHello 2, once)──┐
@@ -22,10 +22,10 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use vibe_crypto::ct;
-use vibe_crypto::rand::CryptoRng;
-use vibe_crypto::x25519::{PublicKey, SecretKey};
-use vibe_crypto::zeroize::Zeroize;
+use maxos_crypto::ct;
+use maxos_crypto::rand::CryptoRng;
+use maxos_crypto::x25519::{PublicKey, SecretKey};
+use maxos_crypto::zeroize::Zeroize;
 
 use crate::codec::{Reader, begin, end, put_u16, put_u24};
 use crate::error::{Error, Result, alert};

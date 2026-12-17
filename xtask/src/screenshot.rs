@@ -136,12 +136,12 @@ impl Session {
         let o = &so.common;
         let kernel = crate::build(o)?;
         let mut cfg = crate::qemu_config(o, kernel, Display::Headless, &so.append);
-        let dir = crate::root().join("target").join("vibeos");
+        let dir = crate::root().join("target").join("maxos");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let mut sock = dir.join(format!("qmp-{}.sock", std::process::id()));
         if sock.as_os_str().len() > 100 {
             // sun_path is 104 bytes on macOS.
-            sock = std::env::temp_dir().join(format!("vibeos-qmp-{}.sock", std::process::id()));
+            sock = std::env::temp_dir().join(format!("maxos-qmp-{}.sock", std::process::id()));
         }
         let _ = std::fs::remove_file(&sock);
         cfg.extra.extend([

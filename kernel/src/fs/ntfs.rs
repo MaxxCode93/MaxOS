@@ -1,10 +1,10 @@
-//! Kernel VFS adapter for `vibe-ntfs` (NTFS, read-only).
+//! Kernel VFS adapter for `maxos-ntfs` (NTFS, read-only).
 
 use alloc::format;
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
-use vibe_abi::{Stat, StatFs, fs as vfs};
-use vibe_ntfs::{BlockDevice as NtfsBlock, DirEntry as NtfsEntry, Error as NtfsError, Ntfs};
+use maxos_abi::{Stat, StatFs, fs as vfs};
+use maxos_ntfs::{BlockDevice as NtfsBlock, DirEntry as NtfsEntry, Error as NtfsError, Ntfs};
 
 use super::fairlock::FairMutex;
 use super::{DirEntry, FileSystem, Node, put_name};

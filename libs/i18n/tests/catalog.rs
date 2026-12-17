@@ -1,4 +1,4 @@
-use vibe_i18n::{ES, Lang, current, format, set, tr, tr_fmt, tr_in};
+use maxos_i18n::{ES, Lang, current, format, set, tr, tr_fmt, tr_in};
 
 /// The `{N}` holes of a text, sorted.
 fn holes(s: &str) -> Vec<String> {

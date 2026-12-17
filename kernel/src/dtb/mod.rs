@@ -1,4 +1,4 @@
-//! The boot device tree. The parser itself is `vibe-fdt` (shared with the UEFI loader and host
+//! The boot device tree. The parser itself is `maxos-fdt` (shared with the UEFI loader and host
 //! tests): zero-allocation, bounds-checked; a malformed blob ends iteration instead of
 //! panicking. This module owns the global instance.
 //!
@@ -12,10 +12,10 @@
 
 use crate::sync::Once;
 
-pub use vibe_fdt::{DtbError, IrqSpec, Node, Trigger};
+pub use maxos_fdt::{DtbError, IrqSpec, Node, Trigger};
 
 /// The boot device tree (it lives as long as the kernel).
-pub type Fdt = vibe_fdt::Fdt<'static>;
+pub type Fdt = maxos_fdt::Fdt<'static>;
 
 static FDT: Once<Fdt> = Once::new();
 
@@ -41,9 +41,9 @@ pub unsafe fn init(virt: *const u8) -> Result<&'static Fdt, DtbError> {
 /// `totalsize` bytes) that stays valid and unmodified forever.
 pub unsafe fn from_ptr(ptr: *const u8) -> Result<Fdt, DtbError> {
     // SAFETY: the caller guarantees the header is readable.
-    let hdr = unsafe { core::slice::from_raw_parts(ptr, vibe_fdt::HEADER_SIZE) };
-    let total = vibe_fdt::total_size(hdr)?.max(vibe_fdt::HEADER_SIZE);
+    let hdr = unsafe { core::slice::from_raw_parts(ptr, maxos_fdt::HEADER_SIZE) };
+    let total = maxos_fdt::total_size(hdr)?.max(maxos_fdt::HEADER_SIZE);
     // SAFETY: the caller guarantees `totalsize` bytes are readable for the kernel's lifetime.
     let data = unsafe { core::slice::from_raw_parts(ptr, total) };
-    vibe_fdt::Fdt::new(data)
+    maxos_fdt::Fdt::new(data)
 }

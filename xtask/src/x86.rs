@@ -1,7 +1,7 @@
 //! MaxOS x86_64 build and run (phase 1.6b): `cargo xtask x86 [options]`.
 //!
-//! Builds `vibe-kernel` for `x86_64-unknown-none`, flattens it into `kernel.bin` (header
-//! `MAXOSKRN`), builds the UEFI loader (`vibe-efi` for `x86_64-unknown-uefi`) and lays out an
+//! Builds `maxos-kernel` for `x86_64-unknown-none`, flattens it into `kernel.bin` (header
+//! `MAXOSKRN`), builds the UEFI loader (`maxos-efi` for `x86_64-unknown-uefi`) and lays out an
 //! ESP directory:
 //!
 //! ```text
@@ -141,7 +141,7 @@ fn build(o: &Opts) -> Result<PathBuf, String> {
     let profile = if o.release { "release" } else { "debug" };
 
     // Kernel.
-    let mut k = vec!["build", "-p", "vibe-kernel", "--target", KERNEL_TARGET];
+    let mut k = vec!["build", "-p", "maxos-kernel", "--target", KERNEL_TARGET];
     if o.release {
         k.push("--release");
     }
@@ -153,7 +153,7 @@ fn build(o: &Opts) -> Result<PathBuf, String> {
         .join("target")
         .join(KERNEL_TARGET)
         .join(profile)
-        .join("vibe-kernel");
+        .join("maxos-kernel");
     let elf = std::fs::read(&elf_path).map_err(|e| format!("{}: {e}", elf_path.display()))?;
     let flat = image::elf_to_maxos_flat(&elf)?;
 
@@ -161,7 +161,7 @@ fn build(o: &Opts) -> Result<PathBuf, String> {
     cargo(
         &root,
         &[
-            "build", "-p", "vibe-efi", "--bin", "vibe-efi", "--target", LOADER_TARGET,
+            "build", "-p", "maxos-efi", "--bin", "maxos-efi", "--target", LOADER_TARGET,
             "--release",
         ],
         "UEFI loader",
@@ -170,7 +170,7 @@ fn build(o: &Opts) -> Result<PathBuf, String> {
         .join("target")
         .join(LOADER_TARGET)
         .join("release")
-        .join("vibe-efi.efi");
+        .join("maxos-efi.efi");
     let loader =
         std::fs::read(&loader_path).map_err(|e| format!("{}: {e}", loader_path.display()))?;
 

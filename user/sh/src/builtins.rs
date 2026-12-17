@@ -5,8 +5,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use sh::syntax::valid_name;
-use vibe_rt::sysinfo;
-use vibe_rt::time::DateTime;
+use maxos_rt::sysinfo;
+use maxos_rt::time::DateTime;
 
 use crate::Shell;
 
@@ -305,7 +305,7 @@ impl Shell {
                 o => return err!(self, "date: {}: not supported (only -u and +FORMAT)\n", o),
             }
         }
-        let Ok(ns) = vibe_rt::time::wall_clock_ns() else {
+        let Ok(ns) = maxos_rt::time::wall_clock_ns() else {
             return err!(self, "date: no real-time clock\n");
         };
         // The desktop's `tz=<minutes>` boot option, if any.

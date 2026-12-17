@@ -3,7 +3,7 @@
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 
-use vibe_abi::{CPU_ANY, ThreadInfo, info, signals, vm};
+use maxos_abi::{CPU_ANY, ThreadInfo, info, signals, vm};
 
 use crate::error::{Error, Result};
 use crate::handle::{AsHandle, Handle, object_info};

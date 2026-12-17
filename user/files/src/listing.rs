@@ -10,8 +10,8 @@ use alloc::vec::Vec;
 use core::cell::OnceCell;
 use core::cmp::Ordering;
 
-use vibe_i18n::tr;
-use vibe_ui::{Column, ListModel, Row, Tone};
+use maxos_i18n::tr;
+use maxos_ui::{Column, ListModel, Row, Tone};
 
 use crate::fmt::{self, Clock};
 use crate::kinds::{self, FOLDER, OTHER};

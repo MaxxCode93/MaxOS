@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 # Sampling arithmetic, history and the process table model are a `no_std` library tested on
-# the host with `cargo test -p monitor`; the window is the binary, built for vibeOS only.
+# the host with `cargo test -p monitor`; the window is the binary, built for MaxOS only.
 [lib]
 path = "src/lib.rs"
 bench = false
@@ -17,10 +17,10 @@ test = false
 bench = false
 
 [dependencies]
-vibe-i18n = { workspace = true }
-vibe-ui = { workspace = true }
-vibe-gfx = { workspace = true }
+maxos-i18n = { workspace = true }
+maxos-ui = { workspace = true }
+maxos-gfx = { workspace = true }
 
 [target.'cfg(target_os = "none")'.dependencies]
-vibe-rt = { workspace = true }
-vibe-app = { workspace = true }
+maxos-rt = { workspace = true }
+maxos-app = { workspace = true }

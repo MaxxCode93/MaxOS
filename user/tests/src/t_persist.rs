@@ -16,9 +16,9 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use vibe_rt::fs::{self, File};
-use vibe_rt::time::{Duration, Instant};
-use vibe_rt::{Error, println, thread};
+use maxos_rt::fs::{self, File};
+use maxos_rt::time::{Duration, Instant};
+use maxos_rt::{Error, println, thread};
 
 use crate::t_data::{fill, hash, pattern};
 use crate::{Test, check, check_eq};
@@ -138,7 +138,7 @@ fn parse_record(d: &[u8]) -> Option<u64> {
     (d == record(r)).then_some(r)
 }
 
-fn write_chunked(p: &str, data: &[u8]) -> vibe_rt::Result<()> {
+fn write_chunked(p: &str, data: &[u8]) -> maxos_rt::Result<()> {
     let f = File::create(p)?;
     for c in data.chunks(64 * 1024) {
         f.write_all(c)?;

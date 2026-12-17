@@ -1,6 +1,6 @@
 //! Scrollbars and the vertical scroll container.
 
-use vibe_gfx::{Point, Rect};
+use maxos_gfx::{Point, Rect};
 
 use super::{Panel, WCx, WEvent};
 use crate::event::MouseButton;

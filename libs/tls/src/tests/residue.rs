@@ -6,7 +6,7 @@ use alloc::vec;
 
 use crate::suite::CipherSuite;
 use crate::testing::{make_record_keys, record_key_needles, seal_and_open_record};
-use vibe_crypto::testing::{copy_dead_stack, paint_stack};
+use maxos_crypto::testing::{copy_dead_stack, paint_stack};
 
 const REGION: usize = 64 * 1024;
 

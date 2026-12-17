@@ -1,4 +1,4 @@
-//! # vibe-archive — tar and zip formats
+//! # maxos-archive — tar and zip formats
 //!
 //! A pure library (`no_std` + `alloc`, no syscalls): the formats only. The tools (`/bin/tar`,
 //! `/bin/unzip`) do the I/O and apply the extraction rules this crate states.

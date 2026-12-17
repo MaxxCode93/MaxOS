@@ -5,11 +5,11 @@
 mod common;
 
 use common::Rng;
-use vibe_crypto::Error;
-use vibe_crypto::aead::{ChaCha20Poly1305, ChaCha20Poly1305OpenSsh, OpeningKey, SealingKey};
-use vibe_crypto::cipher::ChaCha20Legacy;
-use vibe_crypto::hash::Sha256;
-use vibe_crypto::mac::{Hmac, Poly1305, Tag16};
+use maxos_crypto::Error;
+use maxos_crypto::aead::{ChaCha20Poly1305, ChaCha20Poly1305OpenSsh, OpeningKey, SealingKey};
+use maxos_crypto::cipher::ChaCha20Legacy;
+use maxos_crypto::hash::Sha256;
+use maxos_crypto::mac::{Hmac, Poly1305, Tag16};
 
 #[test]
 fn tags_compare_in_constant_time_and_by_value() {

@@ -4,8 +4,8 @@
 //!
 //! Files on the ESP: `\\maxos\\kernel.bin` (flat kernel, header `MAXOSKRN`, linked at
 //! `0xFFFFFFFF80000000`), `\\maxos\\system.img` (optional initrd), `\\maxos\\cmdline.txt`
-//! (optional kernel command line). The device tree is built from scratch (`vibe_efi::x86_tree`:
-//! UART, CPUs, APIC and IOAPIC from ACPI's MADT) and patched with `vibe_efi::patch` (memory,
+//! (optional kernel command line). The device tree is built from scratch (`maxos_efi::x86_tree`:
+//! UART, CPUs, APIC and IOAPIC from ACPI's MADT) and patched with `maxos_efi::patch` (memory,
 //! `bootargs`, initrd, GOP framebuffer, `/memreserve/`). The kernel is entered with the System V
 //! registers of decision 4: `rdi` = device tree, `rsi` = kernel physical address, `rdx` = TSC,
 //! `rcx` = 0; interrupts off, boot tables in `CR3`.
@@ -30,7 +30,7 @@ use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 use efi::{BootServices, Guid, Handle, Status, SystemTable};
-use vibe_efi::{BootInfo, Framebuffer, HEADER_LEN, KernelHeader, MemDesc, PAGE, acpi};
+use maxos_efi::{BootInfo, Framebuffer, HEADER_LEN, KernelHeader, MemDesc, PAGE, acpi};
 
 /// S5: the kernel's splash renderer (pure, no allocation), shared so the loader paints the same logo.
 #[path = "../../../kernel/src/console/splash_render.rs"]
@@ -38,7 +38,7 @@ use vibe_efi::{BootInfo, Framebuffer, HEADER_LEN, KernelHeader, MemDesc, PAGE, a
 mod splash_render;
 
 /// `EFI_MEMORY_TYPE` of everything the loader allocates.
-const LOADER_DATA: u32 = vibe_efi::mem::LOADER_DATA;
+const LOADER_DATA: u32 = maxos_efi::mem::LOADER_DATA;
 
 static ST: AtomicPtr<SystemTable> = AtomicPtr::new(ptr::null_mut());
 /// Boot services are gone: no console, no allocation.
@@ -379,7 +379,7 @@ fn framebuffer(bootargs: &str) -> Option<Framebuffer> {
             let mut info: *const efi::GopModeInfo = ptr::null();
             if ((*gop).query_mode)(gop, m, &mut size, &mut info) == efi::SUCCESS
                 && !info.is_null()
-                && matches!((*info).pixel_format, vibe_efi::gop::BGR_RESERVED_8)
+                && matches!((*info).pixel_format, maxos_efi::gop::BGR_RESERVED_8)
             {
                 modes.push((
                     m,
@@ -389,8 +389,8 @@ fn framebuffer(bootargs: &str) -> Option<Framebuffer> {
             }
         }
         let cur = (*(*gop).mode).mode;
-        let wanted = vibe_efi::wanted_res(bootargs);
-        match vibe_efi::pick_mode(&modes, cur, wanted) {
+        let wanted = maxos_efi::wanted_res(bootargs);
+        match maxos_efi::pick_mode(&modes, cur, wanted) {
             Some(m) if m != cur => {
                 let s = ((*gop).set_mode)(gop, m);
                 Msg::new("GOP mode ")
@@ -417,7 +417,7 @@ fn framebuffer(bootargs: &str) -> Option<Framebuffer> {
         }
         let mode = &*(*gop).mode;
         let i = &*mode.info;
-        let fmt = vibe_efi::gop_format(i.pixel_format, [i.red_mask, i.green_mask, i.blue_mask]);
+        let fmt = maxos_efi::gop_format(i.pixel_format, [i.red_mask, i.green_mask, i.blue_mask]);
         let Some(format) = fmt.filter(|_| mode.frame_buffer_base != 0) else {
             Msg::new("GOP has no linear framebuffer (pixel format ")
                 .d(i.pixel_format as u64)
@@ -839,12 +839,12 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
             let mut b = vec![0u8; n];
             f.read(b.as_mut_ptr(), n)
                 .map_err(|s| fail("cannot read \\maxos\\cmdline.txt", s))?;
-            vibe_efi::cmdline(&b)
+            maxos_efi::cmdline(&b)
         }
         Err(_) => String::new(),
     };
     // Dec. 150: decide before the first message, so no text shows ahead of the logo.
-    QUIET.store(vibe_efi::splash_wanted(&bootargs), Ordering::Relaxed);
+    QUIET.store(maxos_efi::splash_wanted(&bootargs), Ordering::Relaxed);
 
     let mut vendor = String::new();
     // SAFETY: a NUL-terminated UCS-2 string owned by the firmware.
@@ -882,7 +882,7 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
             .d(e.end_bus as u64)
             .line();
     }
-    let mut tree = vibe_efi::x86_tree_pci(madt.as_ref(), &ecam, prt.as_ref());
+    let mut tree = maxos_efi::x86_tree_pci(madt.as_ref(), &ecam, prt.as_ref());
 
     let fb = framebuffer(&bootargs);
 
@@ -890,7 +890,7 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
     // No logo (not wanted, or this framebuffer cannot show it): let the text through.
     if !fb
         .as_ref()
-        .is_some_and(|f| vibe_efi::splash_wanted(&bootargs) && show_splash(f))
+        .is_some_and(|f| maxos_efi::splash_wanted(&bootargs) && show_splash(f))
     {
         QUIET.store(false, Ordering::Relaxed);
     }
@@ -908,10 +908,10 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
     let h = KernelHeader::parse(&hdr, ksize)
         .map_err(|_| fail("\\maxos\\kernel.bin has no valid MAXOSKRN header", 0))?;
     let need = h.mem_size.next_multiple_of(MIB2);
-    let total = need + vibe_efi::EARLY_SLACK;
+    let total = need + maxos_efi::EARLY_SLACK;
     let mut mapbuf: Vec<u8> = Vec::new();
     let map = memory_map(&mut mapbuf).map_err(|s| fail("memory map", s))?;
-    let kpa = vibe_efi::place_kernel(&map, total).ok_or_else(|| fail("no room for the kernel", 0))?;
+    let kpa = maxos_efi::place_kernel(&map, total).ok_or_else(|| fail("no room for the kernel", 0))?;
     drop(map);
     alloc_pages(total, Some(kpa)).map_err(|s| fail("cannot allocate the kernel", s))?;
     // SAFETY: `total` bytes at `kpa` were just allocated for us (identity mapped).
@@ -997,7 +997,7 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
     let mut exits = 0;
     for round in 0.. {
         let (size, key, dsize) = raw_map(&mut mapbuf).map_err(|s| fail("memory map", s))?;
-        let n = vibe_efi::reserved_ranges_into(descs(&mapbuf, size, dsize), &mut scratch)
+        let n = maxos_efi::reserved_ranges_into(descs(&mapbuf, size, dsize), &mut scratch)
             .ok_or_else(|| fail("too many reserved memory ranges", 0))?;
         if round == 0 || scratch[..n] != patched[..] {
             // After a failed ExitBootServices only GetMemoryMap may be called: no re-patching.
@@ -1008,9 +1008,9 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
             patched = scratch[..n].to_vec();
             info.reserved = patched.clone();
             // Low 1 MiB (real-mode trampoline later) and the boot tables are not free either.
-            vibe_efi::add_reserved(&mut info.reserved, &extra);
-            info.ram = vibe_efi::ram_ranges(&map);
-            vibe_efi::patch(&mut tree, &info);
+            maxos_efi::add_reserved(&mut info.reserved, &extra);
+            info.ram = maxos_efi::ram_ranges(&map);
+            maxos_efi::patch(&mut tree, &info);
             let blob = tree.to_blob();
             if blob.len() as u64 > dtb_cap {
                 dtb_cap = (blob.len() as u64 + 2 * PAGE).next_multiple_of(PAGE);

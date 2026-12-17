@@ -1,8 +1,8 @@
-//! Error type of every fallible `vibe-rt` call: a `vibe_abi::err` code.
+//! Error type of every fallible `maxos-rt` call: a `maxos_abi::err` code.
 
 use core::fmt;
 
-use vibe_abi::err;
+use maxos_abi::err;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Error(pub i64);

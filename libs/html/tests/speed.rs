@@ -1,10 +1,10 @@
 //! Extraction throughput on a large, realistic page (ignored by default; numbers, not checks):
-//! `cargo test -p vibe-html --release --test speed -- --ignored --nocapture`. The guest
+//! `cargo test -p maxos-html --release --test speed -- --ignored --nocapture`. The guest
 //! measures the same page through `/bin/web` (`web::speed` in `user/tests/src/t_web.rs`).
 
 use std::time::Instant;
 
-use vibe_html::{Extractor, Kind, Options};
+use maxos_html::{Extractor, Kind, Options};
 
 /// One section of an ordinary article page: markup, attributes, links, entities, a list, a
 /// table, a script. `user/tests/src/t_web.rs` repeats the same section.
@@ -38,7 +38,7 @@ fn throughput() {
             Kind::Html,
             Options {
                 max: 100,
-                base: vibe_html::url::request("http://site.test/").ok(),
+                base: maxos_html::url::request("http://site.test/").ok(),
                 ..Options::default()
             },
             None,

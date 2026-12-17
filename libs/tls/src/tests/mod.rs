@@ -19,9 +19,9 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use vibe_crypto::ed25519::SigningKey;
-use vibe_crypto::rand::{CryptoRng, Csprng};
-use vibe_crypto::x25519::{self, PublicKey, SecretKey};
+use maxos_crypto::ed25519::SigningKey;
+use maxos_crypto::rand::{CryptoRng, Csprng};
+use maxos_crypto::x25519::{self, PublicKey, SecretKey};
 
 use crate::client::{Client, Config, HRR_RANDOM};
 use crate::codec::{Reader, begin, end, put_u16, put_u24};
@@ -768,7 +768,7 @@ impl CryptoRng for NoRng {
 
 #[test]
 fn hrr_random_is_sha256_of_its_name() {
-    use vibe_crypto::hash::{Hash, Sha256};
+    use maxos_crypto::hash::{Hash, Sha256};
     assert_eq!(Sha256::digest(b"HelloRetryRequest"), HRR_RANDOM);
 }
 

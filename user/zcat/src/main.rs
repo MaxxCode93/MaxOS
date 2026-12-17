@@ -4,7 +4,7 @@
 #![no_std]
 #![no_main]
 
-vibe_rt::entry!(main);
+maxos_rt::entry!(main);
 
 fn main() -> i32 {
     gzip::cli::main_decompress(gzip::args::Mode::Zcat)

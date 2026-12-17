@@ -1,4 +1,4 @@
-//! curl: transfer a URL (HTTP/1.1 over `vibe_http`; `https://` over TLS 1.3, `vibe_rt::tls`).
+//! curl: transfer a URL (HTTP/1.1 over `maxos_http`; `https://` over TLS 1.3, `maxos_rt::tls`).
 //!
 //! `curl [options] URL` writes the body to standard output. Options: `-o FILE` (write to
 //! FILE), `-O` (to the URL's file name), `-L` (follow redirects), `-I` (HEAD, show headers),
@@ -36,16 +36,16 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
-use vibe_http::http::{self, Error as HErr, Options, Request, Trace};
-use vibe_http::url::Url;
-use vibe_rt::cli::Io;
-use vibe_rt::fs::File;
-use vibe_rt::net::{self, HttpNetError};
-use vibe_rt::time::{Duration, Instant};
-use vibe_rt::tls::{self, HttpsConnector, Problem};
-use vibe_rt::{Error, process};
+use maxos_http::http::{self, Error as HErr, Options, Request, Trace};
+use maxos_http::url::Url;
+use maxos_rt::cli::Io;
+use maxos_rt::fs::File;
+use maxos_rt::net::{self, HttpNetError};
+use maxos_rt::time::{Duration, Instant};
+use maxos_rt::tls::{self, HttpsConnector, Problem};
+use maxos_rt::{Error, process};
 
-vibe_rt::entry!(main);
+maxos_rt::entry!(main);
 
 const USAGE: &str = "usage: curl [-o FILE | -O] [-L] [-I] [-i] [-s] [-v] [-f] [-X METHOD] \
 [-H 'Name: value'] [-d DATA] [-A AGENT] [--max-time SECS] [--connect-timeout SECS] URL\n";
@@ -70,7 +70,7 @@ struct Opts {
 
 /// `p` against the working directory (inherited from the shell; `/data` by default).
 fn home_path(p: &str) -> String {
-    vibe_rt::env::absolute(p).into_owned()
+    maxos_rt::env::absolute(p).into_owned()
 }
 
 fn parse(args: &[&str]) -> Result<Opts, String> {
@@ -89,7 +89,7 @@ fn parse(args: &[&str]) -> Result<Opts, String> {
         data: None,
         max_time: None,
         connect_timeout: None,
-        agent: String::from("curl/8.0 (vibeOS)"),
+        agent: String::from("curl/8.0 (MaxOS)"),
     };
     let mut i = 0;
     while i < args.len() {
@@ -221,7 +221,7 @@ fn main() -> i32 {
     }
     let url = match Url::parse(&url_s) {
         Ok(u) => u,
-        Err(vibe_http::url::UrlError::UnsupportedScheme) => {
+        Err(maxos_http::url::UrlError::UnsupportedScheme) => {
             fail!(1, "Protocol not supported: {url_s}")
         }
         Err(e) => fail!(3, "URL rejected: {e}"),

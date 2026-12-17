@@ -1,15 +1,15 @@
-//! The persistent filesystem: a [vibe-fs](vibe_fs) volume on a block device, behind the VFS
+//! The persistent filesystem: a [maxos-fs](maxos_fs) volume on a block device, behind the VFS
 //! [`FileSystem`] / [`Node`] traits.
 //!
 //! # Mount policy (boot, [`mount_data`])
 //! `data=<dev>` on the command line picks the device (`data=none`: no data disk); otherwise
-//! every block device is considered in discovery order. A device holding a vibe-fs volume is
+//! every block device is considered in discovery order. A device holding a maxos-fs volume is
 //! mounted (read-only if the device is); a **blank** writable device (both superblock slots
 //! all zeros) is formatted first; anything else (foreign or damaged data) is logged and left
 //! untouched. The first success is mounted at `/data`. No disk: no `/data`, boot goes on.
 //!
 //! # Locking
-//! One [`FairMutex`] per volume around the [`Fs`] (vibe-fs has no internal locking and sleeps
+//! One [`FairMutex`] per volume around the [`Fs`] (maxos-fs has no internal locking and sleeps
 //! on device I/O under it). Every VFS call is one short critical section: large reads and
 //! writes are split by the syscall layer, so a busy process delays others by at most one
 //! chunk. No spinlock is held across I/O and nothing runs in IRQ context. User memory is never
@@ -20,7 +20,7 @@
 //! change, by `FILE_SYNC` / `FS_SYNC`, and before power off / reboot.
 //!
 //! # Errors
-//! An I/O or corruption error in the middle of a modification makes vibe-fs abandon the open
+//! An I/O or corruption error in the middle of a modification makes maxos-fs abandon the open
 //! transaction ("poisoned"). The volume is then remounted **read-only** at its last commit
 //! (uncommitted changes are lost, open files stay readable by inode number), `StatFs::flags`
 //! reports `FLAG_ERRORS | FLAG_READ_ONLY`, and modifications fail with `READ_ONLY`. If even
@@ -35,8 +35,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use vibe_abi::{DirEntry, Stat, StatFs, fs as vfs, limits};
-use vibe_fs::{FormatOptions, Fs, Ino, Kind, MountOptions, Probe, ROOT_INO};
+use maxos_abi::{DirEntry, Stat, StatFs, fs as vfs, limits};
+use maxos_fs::{FormatOptions, Fs, Ino, Kind, MountOptions, Probe, ROOT_INO};
 
 use super::fairlock::{FairGuard, FairMutex};
 use super::{FileSystem, Node, dirent, put_name};
@@ -54,18 +54,18 @@ const CACHE_BYTES: usize = 8 << 20;
 /// Bytes read per lock acquisition when snapshotting a file into a VMO.
 const VMO_CHUNK: usize = 256 * 1024;
 
-/// A kernel block device as seen by vibe-fs.
+/// A kernel block device as seen by maxos-fs.
 pub struct KDev(pub Arc<dyn block::BlockDevice>);
 
-fn blk_err(e: BlockError) -> vibe_fs::Error {
+fn blk_err(e: BlockError) -> maxos_fs::Error {
     match e {
-        BlockError::ReadOnly => vibe_fs::Error::ReadOnly,
-        BlockError::Unsupported => vibe_fs::Error::Unsupported,
-        _ => vibe_fs::Error::Io,
+        BlockError::ReadOnly => maxos_fs::Error::ReadOnly,
+        BlockError::Unsupported => maxos_fs::Error::Unsupported,
+        _ => maxos_fs::Error::Io,
     }
 }
 
-impl vibe_fs::BlockDevice for KDev {
+impl maxos_fs::BlockDevice for KDev {
     fn block_size(&self) -> usize {
         self.0.block_size()
     }
@@ -75,20 +75,20 @@ impl vibe_fs::BlockDevice for KDev {
     fn read_only(&self) -> bool {
         self.0.read_only()
     }
-    fn read_blocks(&self, lba: u64, buf: &mut [u8]) -> vibe_fs::Result<()> {
+    fn read_blocks(&self, lba: u64, buf: &mut [u8]) -> maxos_fs::Result<()> {
         self.0.read_blocks(lba, buf).map_err(blk_err)
     }
-    fn write_blocks(&self, lba: u64, buf: &[u8]) -> vibe_fs::Result<()> {
+    fn write_blocks(&self, lba: u64, buf: &[u8]) -> maxos_fs::Result<()> {
         self.0.write_blocks(lba, buf).map_err(blk_err)
     }
-    fn flush(&self) -> vibe_fs::Result<()> {
+    fn flush(&self) -> maxos_fs::Result<()> {
         self.0.flush().map_err(blk_err)
     }
 }
 
-/// vibe-fs error -> syscall error.
-pub fn map_err(e: vibe_fs::Error) -> Error {
-    use vibe_fs::Error as E;
+/// maxos-fs error -> syscall error.
+pub fn map_err(e: maxos_fs::Error) -> Error {
+    use maxos_fs::Error as E;
     match e {
         E::NotFound => Error::NOT_FOUND,
         E::Exists => Error::ALREADY_EXISTS,
@@ -138,7 +138,7 @@ struct Inner {
     fs: Option<Fs<KDev>>,
 }
 
-/// A mounted vibe-fs volume.
+/// A mounted maxos-fs volume.
 pub struct DiskFs {
     me: Weak<DiskFs>,
     label: String,
@@ -154,14 +154,14 @@ pub struct DiskFs {
 }
 
 impl DiskFs {
-    /// Mounts the vibe-fs volume on `dev`. `background`: commit in the background and take
+    /// Mounts the maxos-fs volume on `dev`. `background`: commit in the background and take
     /// part in `sync_all` (the boot mount; self-tests pass `false`).
     pub fn mount(
         dev: Arc<dyn block::BlockDevice>,
         read_only: bool,
         background: bool,
-    ) -> Result<Arc<DiskFs>, vibe_fs::Error> {
-        let label = format!("vibefs {}", dev.name());
+    ) -> Result<Arc<DiskFs>, maxos_fs::Error> {
+        let label = format!("maxfs {}", dev.name());
         let fs = Fs::mount(KDev(dev), mount_options(read_only))?;
         let ro = fs.is_read_only();
         let d = Arc::new_cyclic(|me| DiskFs {
@@ -181,14 +181,14 @@ impl DiskFs {
     }
 
     /// Formats `dev` (destroying its contents).
-    pub fn format(dev: &Arc<dyn block::BlockDevice>) -> Result<(), vibe_fs::Error> {
+    pub fn format(dev: &Arc<dyn block::BlockDevice>) -> Result<(), maxos_fs::Error> {
         let mut uuid = [0u8; 8];
         // Not a secret, only unique: without an entropy source the clock alone is enough.
         if crate::random::fill(&mut uuid).is_err() {
             uuid = [0; 8];
         }
         let uuid = u64::from_le_bytes(uuid) ^ time::now_ns();
-        vibe_fs::format(
+        maxos_fs::format(
             &KDev(dev.clone()),
             &FormatOptions {
                 blocks: None,
@@ -228,7 +228,7 @@ impl DiskFs {
 
     /// Runs one filesystem operation under the lock; handles poisoning and schedules the
     /// background commit.
-    fn op<R>(&self, f: impl FnOnce(&mut Fs<KDev>) -> vibe_fs::Result<R>) -> KResult<R> {
+    fn op<R>(&self, f: impl FnOnce(&mut Fs<KDev>) -> maxos_fs::Result<R>) -> KResult<R> {
         let mut g = self.lock();
         let Some(fs) = g.fs.as_mut() else {
             return Err(Error::IO);
@@ -239,7 +239,7 @@ impl DiskFs {
     }
 
     /// Like [`op`](Self::op) for modifications: refused up front on a read-only volume.
-    fn op_mut<R>(&self, f: impl FnOnce(&mut Fs<KDev>) -> vibe_fs::Result<R>) -> KResult<R> {
+    fn op_mut<R>(&self, f: impl FnOnce(&mut Fs<KDev>) -> maxos_fs::Result<R>) -> KResult<R> {
         if self.ro.load(Ordering::Acquire) {
             return Err(if self.errors.load(Ordering::Acquire) && self.dead() {
                 Error::IO
@@ -395,10 +395,10 @@ impl FileSystem for DiskFs {
         let lookup_first = |fs: &mut Fs<KDev>| match fs.lookup(d, name) {
             Ok(i) if excl => {
                 let _ = i;
-                Err(vibe_fs::Error::Exists)
+                Err(maxos_fs::Error::Exists)
             }
             Ok(i) => Ok(Some((i, kind_of(fs.stat(i)?.kind)))),
-            Err(vibe_fs::Error::NotFound) => Ok(None),
+            Err(maxos_fs::Error::NotFound) => Ok(None),
             Err(e) => Err(e),
         };
         if self.read_only() {
@@ -471,7 +471,7 @@ impl FileSystem for DiskFs {
     }
 }
 
-fn lookup_path(fs: &mut Fs<KDev>, comps: &[&str]) -> vibe_fs::Result<Ino> {
+fn lookup_path(fs: &mut Fs<KDev>, comps: &[&str]) -> maxos_fs::Result<Ino> {
     let mut ino = ROOT_INO;
     for c in comps {
         ino = fs.lookup(ino, c)?;
@@ -493,12 +493,12 @@ impl DiskNode {
     }
 }
 
-fn to_stat(s: &vibe_fs::Stat) -> Stat {
+fn to_stat(s: &maxos_fs::Stat) -> Stat {
     let dir = s.kind == Kind::Dir;
     Stat {
         ino: s.ino,
         size: if dir { s.entries } else { s.size },
-        alloc_bytes: s.blocks * vibe_fs::BLOCK_SIZE as u64,
+        alloc_bytes: s.blocks * maxos_fs::BLOCK_SIZE as u64,
         crtime: s.crtime,
         mtime: s.mtime,
         kind: kind_of(s.kind),
@@ -662,9 +662,9 @@ pub fn mount_data() {
     for dev in devs {
         let t = Instant::now();
         let name = String::from(dev.name());
-        let probe = vibe_fs::probe(&KDev(dev.clone()));
+        let probe = maxos_fs::probe(&KDev(dev.clone()));
         let fresh = match probe {
-            Ok(Probe::VibeFs) => false,
+            Ok(Probe::MaxFs) => false,
             Ok(Probe::Blank) if !dev.read_only() => {
                 if let Err(e) = DiskFs::format(&dev) {
                     warn!("fs: {}: format failed: {}", name, e);
@@ -677,7 +677,7 @@ pub fn mount_data() {
                 continue;
             }
             Ok(Probe::Other) => {
-                info!("fs: {}: not a vibe-fs volume, left untouched", name);
+                info!("fs: {}: not a maxos-fs volume, left untouched", name);
                 continue;
             }
             Err(e) => {
@@ -688,7 +688,7 @@ pub fn mount_data() {
         let fs = match DiskFs::mount(dev.clone(), dev.read_only(), true) {
             Ok(f) => f,
             Err(e) => {
-                warn!("fs: {}: vibe-fs volume does not mount ({}), left untouched", name, e);
+                warn!("fs: {}: maxos-fs volume does not mount ({}), left untouched", name, e);
                 continue;
             }
         };

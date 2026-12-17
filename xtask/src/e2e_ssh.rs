@@ -54,7 +54,7 @@ fn keygen(path: &Path) -> Result<(), String> {
     let _ = std::fs::remove_file(path);
     let _ = std::fs::remove_file(path.with_extension("pub"));
     let st = Command::new("ssh-keygen")
-        .args(["-q", "-t", "ed25519", "-N", "", "-C", "vibeos-e2e", "-f"])
+        .args(["-q", "-t", "ed25519", "-N", "", "-C", "maxos-e2e", "-f"])
         .arg(path)
         .stdin(Stdio::null())
         .status()
@@ -171,7 +171,7 @@ impl Host {
             .arg(d.join(key))
             .args(["-p", &self.port.to_string()])
             .args(extra)
-            .arg("vibe@127.0.0.1");
+            .arg("max@127.0.0.1");
         if let Some(cmd) = cmd {
             c.arg(cmd);
         }
@@ -272,7 +272,7 @@ pub fn run(rest: &[String], quiet: bool, out: &Path) -> Result<(Report, usize), 
     keygen(&dir.join("id"))?;
     keygen(&dir.join("stranger"))?;
     let disk = out.join("ssh-disk.img");
-    let mut fs = vibe_fs::host::create_image(&disk, 64 << 20)?;
+    let mut fs = maxos_fs::host::create_image(&disk, 64 << 20)?;
     fs.sync().map_err(|e| e.to_string())?;
     drop(fs);
     crate::ssh::authorize_key(&disk, &dir.join("id.pub"))?;
@@ -294,7 +294,7 @@ pub fn run(rest: &[String], quiet: bool, out: &Path) -> Result<(Report, usize), 
     bad += crate::e2e::bad_log_lines(&log);
     res?;
     // The host key never reaches the log (no form of its private half).
-    let mut fs = vibe_fs::host::open_image(&disk, true)?;
+    let mut fs = maxos_fs::host::open_image(&disk, true)?;
     let key_file = crate::ssh::read_file_bytes(&mut fs, "/etc/ssh/host_ed25519_key")?;
     let host_pub = crate::ssh::read_file(&mut fs, "/etc/ssh/host_ed25519_key.pub")?;
     drop(fs);
@@ -468,7 +468,7 @@ fn remote_login_ui(
             "settings: remote login on: listening on port 22",
             Duration::from_secs(30),
         )?;
-        r.check(line.contains("ssh vibe@10.0.2.15"), || {
+        r.check(line.contains("ssh max@10.0.2.15"), || {
             format!("remote login: how-to-connect line {line:?}")
         });
         sleep(500);
@@ -509,14 +509,14 @@ fn remote_login_ui(
         });
         // A .pub forged while the server runs: the page keeps showing the served key (it
         // comes from the server's report), also after re-reading its files.
-        let forged = vibe_ssh::HostKey::from_seed(&[0x77; 32]);
-        let forged_fp = vibe_ssh::keys::fingerprint(forged.public());
+        let forged = maxos_ssh::HostKey::from_seed(&[0x77; 32]);
+        let forged_fp = maxos_ssh::keys::fingerprint(forged.public());
         ssh_says(
             &h,
             r,
             &format!(
                 "echo \"{}\" > /data/etc/ssh/host_ed25519_key.pub; echo ok",
-                vibe_ssh::keys::openssh_line(forged.public(), "forged")
+                maxos_ssh::keys::openssh_line(forged.public(), "forged")
             ),
             "ok",
             "forge the host key .pub from a shell",
@@ -600,7 +600,7 @@ fn remote_login_ui(
                 last_sessions_line(&s)
             )
         });
-        let logins = count(&s, "authenticated 'vibe'");
+        let logins = count(&s, "authenticated 'max'");
         let (tx, rx) = std::sync::mpsc::channel();
         let held = std::thread::scope(|sc| -> Result<bool, String> {
             let t = sc.spawn(|| {
@@ -617,7 +617,7 @@ fn remote_login_ui(
             });
             // The page itself: "None" becomes "1 remote session" (the snapshot path), then
             // the log converges to the current count within the limiter's window.
-            wait_count(&s, "authenticated 'vibe'", logins + 1)?;
+            wait_count(&s, "authenticated 'max'", logins + 1)?;
             let mut shown = false;
             for _ in 0..20 {
                 let img = crate::e2e::shot(&mut s, "ssh-ui-2a-session", out)?;
@@ -687,7 +687,7 @@ fn remote_login_ui(
         );
         r.check(
             line.as_ref()
-                .is_ok_and(|l| l.contains("ssh -p 2222 vibe@10.0.2.15")),
+                .is_ok_and(|l| l.contains("ssh -p 2222 max@10.0.2.15")),
             || format!("remote login: after the port change: {line:?}"),
         );
         sleep(300);
@@ -736,7 +736,7 @@ fn remote_login_ui(
         !all.contains(&body[..body.len().min(40)]) && !all.contains(&pub_line),
         || "key material in the serial log".into(),
     );
-    let mut fs = vibe_fs::host::open_image(&disk, true)?;
+    let mut fs = maxos_fs::host::open_image(&disk, true)?;
     let conf = crate::ssh::read_file(&mut fs, "/etc/sshd.conf")?.unwrap_or_default();
     let keys = crate::ssh::read_file(&mut fs, "/etc/ssh/authorized_keys")?.unwrap_or_default();
     r.check(conf == "enabled = no\n# kept\nport = 2222\n", || {
@@ -896,8 +896,8 @@ fn first_boot(
 ) -> Result<(), String> {
     let t = Instant::now();
     // exec, output, exit status.
-    let o = h.ssh("id", &[], Some("echo hello from vibeOS"), None)?;
-    r.check(o.status == 0 && o.text() == "hello from vibeOS\n", || {
+    let o = h.ssh("id", &[], Some("echo hello from MaxOS"), None)?;
+    r.check(o.status == 0 && o.text() == "hello from MaxOS\n", || {
         format!(
             "echo: status {}, out {:?}, err {}",
             o.status,
@@ -1064,7 +1064,7 @@ fn first_boot(
     // the guest sees them.)
     let data: Vec<u8> = vec![b'x'; 200_000];
     let (go, gate) = std::sync::mpsc::channel();
-    let logins = count(s, "authenticated 'vibe'");
+    let logins = count(s, "authenticated 'max'");
     let first = {
         let h = Host {
             dir: h.dir.clone(),
@@ -1081,7 +1081,7 @@ fn first_boot(
             )
         })
     };
-    wait_count(s, "authenticated 'vibe'", logins + 1)?;
+    wait_count(s, "authenticated 'max'", logins + 1)?;
     let o = h.ssh(
         "id",
         &[],
@@ -1111,7 +1111,7 @@ fn first_boot(
     let auths: Vec<usize> = log
         .iter()
         .enumerate()
-        .filter(|(_, l)| l.contains("authenticated 'vibe'"))
+        .filter(|(_, l)| l.contains("authenticated 'max'"))
         .map(|(i, _)| i)
         .collect();
     let ends: Vec<usize> = log
@@ -1130,7 +1130,7 @@ fn first_boot(
     );
 
     // The log: the key's fingerprint on success, refusals, no secrets.
-    let fp = vibe_ssh::keys::fingerprint(user_key);
+    let fp = maxos_ssh::keys::fingerprint(user_key);
     s.wait_serial(&format!("with key {fp}"), Duration::from_secs(5))?;
     r.check(s.find_serial("refused key").is_some(), || {
         "no refusal logged".into()

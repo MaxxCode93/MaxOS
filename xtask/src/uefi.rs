@@ -1,11 +1,11 @@
 //! UEFI boot: the bootable disk image and the firmware QEMU runs.
 //!
-//! `vibeos.img` is a GPT disk:
+//! `maxos.img` is a GPT disk:
 //!
 //! | partition | type | LBA range | contents |
 //! |---|---|---|---|
-//! | 1 `EFI System` | ESP (`C12A7328-…`) | 1 MiB .. 65 MiB | FAT32: `EFI/BOOT/BOOTAA64.EFI` (the loader), `vibeos/kernel`, `vibeos/system.img`, `vibeos/cmdline.txt` |
-//! | 2 `vibeOS data` | [`gpt::VIBE_DATA_TYPE`] | 65 MiB .. end | blank: the kernel formats it as vibe-fs and mounts it at `/data` when no other data disk is found |
+//! | 1 `EFI System` | ESP (`C12A7328-…`) | 1 MiB .. 65 MiB | FAT32: `EFI/BOOT/BOOTAA64.EFI` (the loader), `maxos/kernel`, `maxos/system.img`, `maxos/cmdline.txt` |
+//! | 2 `MaxOS data` | [`gpt::MAXOS_DATA_TYPE`] | 65 MiB .. end | blank: the kernel formats it as maxos-fs and mounts it at `/data` when no other data disk is found |
 //!
 //! The file is sparse: only the GPT, the FAT metadata and the files are written.
 
@@ -41,29 +41,29 @@ pub fn write_image(out: &Path, c: &Contents<'_>, data_mib: u64) -> Result<u64, S
     let parts = [
         Partition {
             type_guid: gpt::ESP_TYPE,
-            guid: Guid::derived("vibeos esp"),
+            guid: Guid::derived("maxos esp"),
             first_lba: esp_first,
             last_lba: esp_first + esp_sectors - 1,
             name: "EFI System".into(),
         },
         Partition {
-            type_guid: gpt::VIBE_DATA_TYPE,
-            guid: Guid::derived("vibeos data"),
+            type_guid: gpt::MAXOS_DATA_TYPE,
+            guid: Guid::derived("maxos data"),
             first_lba: data_first,
             last_lba: data_first + data_sectors - 1,
-            name: "vibeOS data".into(),
+            name: "MaxOS data".into(),
         },
     ];
-    let mut b = fat::Builder::new(esp_sectors * gpt::SECTOR, esp_first as u32, "VIBEOS-ESP");
+    let mut b = fat::Builder::new(esp_sectors * gpt::SECTOR, esp_first as u32, "MAXOS-ESP");
     b.add("/EFI/BOOT/BOOTAA64.EFI", c.loader.to_vec())?;
-    b.add("/vibeos/kernel", c.kernel.to_vec())?;
-    b.add("/vibeos/system.img", c.system.to_vec())?;
+    b.add("/maxos/kernel", c.kernel.to_vec())?;
+    b.add("/maxos/system.img", c.system.to_vec())?;
     let mut cmd = String::from(
-        "# vibeOS kernel command line (read by the UEFI loader; '#' starts a comment)\n",
+        "# MaxOS kernel command line (read by the UEFI loader; '#' starts a comment)\n",
     );
     cmd.push_str(c.cmdline);
     cmd.push('\n');
-    b.add("/vibeos/cmdline.txt", cmd.into_bytes())?;
+    b.add("/maxos/cmdline.txt", cmd.into_bytes())?;
     let (esp, used) = b.build()?;
 
     let _ = std::fs::remove_file(out);
@@ -80,7 +80,7 @@ pub fn write_image(out: &Path, c: &Contents<'_>, data_mib: u64) -> Result<u64, S
         }
         Ok(())
     };
-    for (lba, data) in gpt::build(total, Guid::derived("vibeos disk"), &parts) {
+    for (lba, data) in gpt::build(total, Guid::derived("maxos disk"), &parts) {
         put(lba * gpt::SECTOR, &data)?;
     }
     put(esp_first * gpt::SECTOR, &esp)?;
@@ -95,8 +95,8 @@ pub fn verify_image(path: &Path, c: &Contents<'_>) -> Result<(), String> {
         .iter()
         .find(|p| p.type_guid == gpt::ESP_TYPE)
         .ok_or("no ESP in the partition table")?;
-    if !parts.iter().any(|p| p.type_guid == gpt::VIBE_DATA_TYPE) {
-        return Err("no vibeOS data partition".into());
+    if !parts.iter().any(|p| p.type_guid == gpt::MAXOS_DATA_TYPE) {
+        return Err("no MaxOS data partition".into());
     }
     let vol =
         &disk[(esp.first_lba * gpt::SECTOR) as usize..((esp.last_lba + 1) * gpt::SECTOR) as usize];
@@ -104,23 +104,23 @@ pub fn verify_image(path: &Path, c: &Contents<'_>) -> Result<(), String> {
     let files = r.list()?;
     let want = [
         "/EFI/BOOT/BOOTAA64.EFI",
-        "/vibeos/cmdline.txt",
-        "/vibeos/kernel",
-        "/vibeos/system.img",
+        "/maxos/cmdline.txt",
+        "/maxos/kernel",
+        "/maxos/system.img",
     ];
     if files != want {
         return Err(format!("ESP holds {files:?}, want {want:?}"));
     }
     for (p, want) in [
         ("/EFI/BOOT/BOOTAA64.EFI", c.loader),
-        ("/vibeos/kernel", c.kernel),
-        ("/vibeos/system.img", c.system),
+        ("/maxos/kernel", c.kernel),
+        ("/maxos/system.img", c.system),
     ] {
         if r.read(p)? != want {
             return Err(format!("{p} differs from what was written"));
         }
     }
-    let cmd = String::from_utf8(r.read("/vibeos/cmdline.txt")?).map_err(|e| e.to_string())?;
+    let cmd = String::from_utf8(r.read("/maxos/cmdline.txt")?).map_err(|e| e.to_string())?;
     if !cmd.contains(c.cmdline) {
         return Err("cmdline.txt differs".into());
     }
@@ -141,7 +141,7 @@ pub fn host_check(path: &Path) -> Result<Vec<String>, String> {
         .output()
         .map_err(|e| format!("diskutil: {e}"))?;
     let text = String::from_utf8_lossy(&out.stdout);
-    for want in ["GUID_partition_scheme", "content-hint: EFI", "VIBEOS-ESP"] {
+    for want in ["GUID_partition_scheme", "content-hint: EFI", "MAXOS-ESP"] {
         if !out.status.success() || !text.contains(want) {
             return Err(format!(
                 "diskutil image info: no {want:?} in:\n{}{}",
@@ -151,7 +151,7 @@ pub fn host_check(path: &Path) -> Result<Vec<String>, String> {
         }
     }
     notes.push(format!(
-        "diskutil image info: GUID partition scheme, EFI partition with volume VIBEOS-ESP, {} partitions",
+        "diskutil image info: GUID partition scheme, EFI partition with volume MAXOS-ESP, {} partitions",
         text.matches("content-hint:").count() - 1
     ));
     let disk = std::fs::read(path).map_err(|e| e.to_string())?;
@@ -189,11 +189,11 @@ pub fn host_check(path: &Path) -> Result<Vec<String>, String> {
 }
 
 /// The aarch64 EDK2 firmware (`edk2-aarch64-code.fd`) and the variable-store template, from
-/// QEMU's share directory next to the `qemu-system-aarch64` on PATH (`VIBEOS_EDK2_CODE` /
-/// `VIBEOS_EDK2_VARS` override).
+/// QEMU's share directory next to the `qemu-system-aarch64` on PATH (`MAXOS_EDK2_CODE` /
+/// `MAXOS_EDK2_VARS` override).
 pub fn firmware() -> Result<(PathBuf, PathBuf), String> {
     let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
-    if let (Some(c), Some(v)) = (env("VIBEOS_EDK2_CODE"), env("VIBEOS_EDK2_VARS")) {
+    if let (Some(c), Some(v)) = (env("MAXOS_EDK2_CODE"), env("MAXOS_EDK2_VARS")) {
         return Ok((c, v));
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -220,7 +220,7 @@ pub fn firmware() -> Result<(PathBuf, PathBuf), String> {
         }
     }
     Err(format!(
-        "no edk2-aarch64-code.fd / edk2-arm-vars.fd next to qemu-system-aarch64 (looked in {dirs:?}); set VIBEOS_EDK2_CODE and VIBEOS_EDK2_VARS"
+        "no edk2-aarch64-code.fd / edk2-arm-vars.fd next to qemu-system-aarch64 (looked in {dirs:?}); set MAXOS_EDK2_CODE and MAXOS_EDK2_VARS"
     ))
 }
 

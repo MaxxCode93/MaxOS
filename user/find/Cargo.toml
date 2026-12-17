@@ -9,6 +9,6 @@ test = false
 bench = false
 
 [dependencies]
-vibe-rt = { workspace = true }
+maxos-rt = { workspace = true }
 # The shell's filename patterns (pure library).
 sh = { path = "../sh" }

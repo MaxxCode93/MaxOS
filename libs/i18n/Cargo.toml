@@ -1,5 +1,5 @@
 [package]
-name = "vibe-i18n"
+name = "maxos-i18n"
 version.workspace = true
 edition.workspace = true
 

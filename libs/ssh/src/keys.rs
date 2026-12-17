@@ -5,11 +5,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use vibe_crypto::ct;
-use vibe_crypto::ed25519::{Signature, SigningKey, VerifyingKey};
-use vibe_crypto::hash::{Hash, Sha256};
-use vibe_crypto::rand::CryptoRng;
-use vibe_crypto::zeroize::Zeroizing;
+use maxos_crypto::ct;
+use maxos_crypto::ed25519::{Signature, SigningKey, VerifyingKey};
+use maxos_crypto::hash::{Hash, Sha256};
+use maxos_crypto::rand::CryptoRng;
+use maxos_crypto::zeroize::Zeroizing;
 
 use crate::msg::HOST_KEY_ED25519;
 use crate::wire::{Reader, base64_decode, base64_encode, put_string};

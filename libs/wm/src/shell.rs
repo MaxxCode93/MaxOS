@@ -5,16 +5,16 @@
 //! Each element owns a small cached surface re-rendered only when its state changes; the
 //! compositor blits it every frame it is damaged.
 
-use vibe_i18n::tr;
+use maxos_i18n::tr;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
-use vibe_gfx::{
+use maxos_gfx::{
     draw_text, draw_text_elided, measure, BlitMode, Canvas, Color, Filter, GlyphCache, Point, Rect, Size, Surface,
     TextStyle,
 };
-use vibe_ui::{Icon, IconCache, Scale};
+use maxos_ui::{Icon, IconCache, Scale};
 
 use crate::keymap::Layout;
 use crate::look::{Look, PANEL_H, PANEL_MARGIN};
@@ -66,7 +66,7 @@ fn baseline(st: &TextStyle<'_>, y: i32, h: i32) -> i32 {
 }
 
 fn text_centered(c: &mut Canvas<'_>, g: &mut GlyphCache, st: &TextStyle<'_>, r: Rect, s: &str) {
-    let e = vibe_gfx::elide(st, s, r.w as f32);
+    let e = maxos_gfx::elide(st, s, r.w as f32);
     let x = r.x + ((r.w as f32 - e.width) / 2.0) as i32;
     draw_text_elided(c, g, st, Point::new(x, baseline(st, r.y, r.h)), s, r.w as f32);
 }
@@ -650,7 +650,7 @@ pub(crate) fn render_launcher(l: &mut Launcher, apps: &[AppEntry], look: &Look, 
     c.fill_circle(avatar.x as f32 + ar, avatar.y as f32 + ar, ar, colors.accent);
     icons.draw_centered(&mut c, Icon::User, avatar, px(18), colors.on_accent);
     let n1 = style(look, 14.0, colors.text);
-    draw_text(&mut c, g, &n1, Point::new(avatar.right() + px(10), fy + px(26)), "vibeOS");
+    draw_text(&mut c, g, &n1, Point::new(avatar.right() + px(10), fy + px(26)), "MaxOS");
     draw_text(&mut c, g, &style(look, 11.5, colors.text_dim), Point::new(avatar.right() + px(10), fy + px(43)), tr("Lagoon desktop"));
     if hover == Some(LauncherHit::Power) {
         c.fill_rounded_rect(power, pxf(10.0), look.btn_hover);
@@ -815,7 +815,7 @@ pub(crate) fn render_menu(m: &mut Menu, st: &MenuState, look: &Look, g: &mut Gly
             _ => None,
         };
         if let Some(on) = toggle {
-            // A miniature switch, matching vibe-ui's.
+            // A miniature switch, matching maxos-ui's.
             let (tw, th) = (px(32), px(18));
             let t = Rect::new(r.right() - px(10) - tw, r.y + (r.h - th) / 2, tw, th);
             let half = th / 2;

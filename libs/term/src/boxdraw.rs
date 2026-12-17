@@ -4,7 +4,7 @@
 //!
 //! Everything is drawn inside the cell rectangle given (the caller clips to it).
 
-use vibe_gfx::{Canvas, Color, Path, PointF, Rasterizer, Rect, Transform};
+use maxos_gfx::{Canvas, Color, Path, PointF, Rasterizer, Rect, Transform};
 
 /// Line weight per direction: 0 none, 1 light, 2 heavy, 3 double.
 const fn b(l: u8, r: u8, u: u8, d: u8) -> u8 {

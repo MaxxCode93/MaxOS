@@ -6,10 +6,10 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vibe_rt::abi::{fs as vfs, limits, obj, rights};
-use vibe_rt::process::Command;
-use vibe_rt::secret::{LAUNCH_RIGHTS, SecretKeeper};
-use vibe_rt::{Error, Handle, fs, sys};
+use maxos_rt::abi::{fs as vfs, limits, obj, rights};
+use maxos_rt::process::Command;
+use maxos_rt::secret::{LAUNCH_RIGHTS, SecretKeeper};
+use maxos_rt::{Error, Handle, fs, sys};
 
 use crate::{Test, check, check_eq};
 
@@ -46,7 +46,7 @@ fn have_data() -> bool {
     if fs::metadata("/data").is_ok_and(|m| m.is_dir()) {
         return true;
     }
-    vibe_rt::println!("  skipped: no /data");
+    maxos_rt::println!("  skipped: no /data");
     false
 }
 
@@ -120,7 +120,7 @@ fn paths_refused() {
         refused(p);
     }
     // Relative paths resolve against the working directory (`/data` here) first.
-    let cwd = vibe_rt::env::current_dir();
+    let cwd = maxos_rt::env::current_dir();
     if cwd == "/data" {
         for p in [
             ".secrets",
@@ -234,11 +234,11 @@ fn records_and_rights() {
     }
     // Bad pointers are faults, not crashes.
     check_eq!(
-        vibe_rt::sys::syscall(
-            vibe_rt::abi::sys::SECRET_READ,
+        maxos_rt::sys::syscall(
+            maxos_rt::abi::sys::SECRET_READ,
             [raw_keeper as u64, 16, 4, 0, 0, 0]
         ),
-        -vibe_rt::abi::err::FAULT
+        -maxos_rt::abi::err::FAULT
     );
     k.write(NAME, b"kept").unwrap();
 
@@ -253,10 +253,10 @@ fn records_and_rights() {
         sys::secret_read(0x7fff_fff0, NAME.as_bytes(), &mut buf),
         Err(Error::BAD_HANDLE)
     );
-    let (a, _b) = vibe_rt::channel::Channel::create().unwrap();
+    let (a, _b) = maxos_rt::channel::Channel::create().unwrap();
     check_eq!(
         sys::secret_read(
-            vibe_rt::AsHandle::as_handle(&a).raw(),
+            maxos_rt::AsHandle::as_handle(&a).raw(),
             NAME.as_bytes(),
             &mut buf
         ),
@@ -298,7 +298,7 @@ fn records_and_rights() {
 fn listing(path: &str, batch: usize) -> Vec<String> {
     let h = sys::fs_open(path, vfs::READ | vfs::DIRECTORY).unwrap();
     let mut out = Vec::new();
-    let mut ents = alloc::vec![vibe_rt::abi::DirEntry::empty(); batch];
+    let mut ents = alloc::vec![maxos_rt::abi::DirEntry::empty(); batch];
     loop {
         let n = sys::file_readdir(h, &mut ents).unwrap();
         if n == 0 {
@@ -354,9 +354,9 @@ pub fn probe_child() -> i32 {
     // Startup handle 1 is the output stream when there is one (taken first: it is not the
     // capability's place, and it is scanned below like everything else).
     let mut out =
-        vibe_rt::start::take_startup_handle(1).and_then(|h| vibe_rt::io::Stream::new(h).ok());
+        maxos_rt::start::take_startup_handle(1).and_then(|h| maxos_rt::io::Stream::new(h).ok());
     let mut say = |msg: &str| {
-        vibe_rt::println!("{}", msg);
+        maxos_rt::println!("{}", msg);
         if let Some(o) = &mut out {
             let _ = o.write(msg.as_bytes());
             let _ = o.write(b"\n");
@@ -369,9 +369,9 @@ pub fn probe_child() -> i32 {
             Ok(_) | Err(Error::NOT_FOUND) | Err(Error::BUFFER_TOO_SMALL)
         )
     };
-    let n = vibe_rt::start::startup_handle_count();
+    let n = maxos_rt::start::startup_handle_count();
     for i in 0..n {
-        if let Some(h) = vibe_rt::start::take_startup_handle(i) {
+        if let Some(h) = maxos_rt::start::take_startup_handle(i) {
             if reaches(h.raw(), &mut buf) {
                 say(&format!(
                     "secretprobe: startup handle {i} reaches the store"
@@ -436,11 +436,11 @@ fn children_get_nothing() {
 /// (the e2e test compares the Agent's terminal with a plain one: the capability was moved into
 /// the agent, not copied), then `termhandles: done`.
 pub fn termhandles_child() -> i32 {
-    for p in vibe_rt::sysinfo::processes().unwrap_or_default() {
-        if vibe_rt::sysinfo::name_str(&p.name) == "terminal" && p.state != 3 {
-            vibe_rt::println!("termhandles: pid {} handles {}", p.pid, p.handles);
+    for p in maxos_rt::sysinfo::processes().unwrap_or_default() {
+        if maxos_rt::sysinfo::name_str(&p.name) == "terminal" && p.state != 3 {
+            maxos_rt::println!("termhandles: pid {} handles {}", p.pid, p.handles);
         }
     }
-    vibe_rt::println!("termhandles: done");
+    maxos_rt::println!("termhandles: done");
     0
 }

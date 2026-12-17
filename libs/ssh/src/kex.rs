@@ -6,7 +6,7 @@
 //! Each name-list is validated (non-empty names of printable ASCII, no empty elements).
 //!
 //! **Secrets in memory.** [`agree`] derives everything from the shared secret `K` inside
-//! `x25519::SecretKey::agree`, whose dead stack vibe-crypto scrubs: `K`, its mpint encoding,
+//! `x25519::SecretKey::agree`, whose dead stack maxos-crypto scrubs: `K`, its mpint encoding,
 //! the hash states and both 64-byte direction keys exist only in that scope (erased when it
 //! ends), and the keys leave it only by being written into the transport's boxed cipher slots
 //! by the caller's `install`. Only the exchange hash (public) is returned. The caller runs the
@@ -14,16 +14,16 @@
 //! calls [`scrub_exchange`]: the ephemeral private key's moves and every other frame of the
 //! step are below it.
 //!
-//! What this does **not** cover (by design): the host key's Ed25519 signing (vibe-crypto
+//! What this does **not** cover (by design): the host key's Ed25519 signing (maxos-crypto
 //! scrubs it, `tests/stack_residue.rs` there checks it); the exchange hash and session id
 //! (public: the hash is signed and sent); the long-term key material of
 //! [`crate::HostKey`] in its own heap allocation; copies the OS makes (none today); the
-//! randomness generator's own state (`vibe_crypto::rand`).
+//! randomness generator's own state (`maxos_crypto::rand`).
 
 use alloc::vec::Vec;
 
-use vibe_crypto::hash::{Hash, Sha256};
-use vibe_crypto::zeroize::Zeroize;
+use maxos_crypto::hash::{Hash, Sha256};
+use maxos_crypto::zeroize::Zeroize;
 
 use crate::error::{Error, Result};
 use crate::msg::*;
@@ -248,13 +248,13 @@ pub fn derive(k_mpint: &[u8], h: &[u8; 32], letter: u8, session_id: &[u8; 32], o
 /// Returns the exchange hash. Fails on an all-zero shared secret (RFC 8731 section 3:
 /// abort), without calling `install`.
 pub fn agree(
-    ours: &vibe_crypto::x25519::SecretKey,
+    ours: &maxos_crypto::x25519::SecretKey,
     theirs: &[u8; 32],
     t: &Transcript<'_>,
     session_id: Option<&[u8; 32]>,
     install: impl FnOnce(&[u8; 64], &[u8; 64]),
 ) -> Result<[u8; 32]> {
-    ours.agree(&vibe_crypto::x25519::PublicKey(*theirs), |k| {
+    ours.agree(&maxos_crypto::x25519::PublicKey(*theirs), |k| {
         let mut buf = [0u8; 37];
         let km = crate::wire::mpint32(k, &mut buf);
         let h = t.hash(km);
@@ -273,12 +273,12 @@ pub fn agree(
     .map_err(|_| Error::kex("all-zero shared secret"))
 }
 
-/// Scrubs the dead stack of a key-exchange step (`vibe_crypto::zeroize::scrub_stack`): called
+/// Scrubs the dead stack of a key-exchange step (`maxos_crypto::zeroize::scrub_stack`): called
 /// by the server and the client right after the out-of-line function that generated the
 /// ephemeral key, agreed and installed the keys returns. Counted in testing builds
 /// ([`crate::testing::EXCHANGE_SCRUBS`]).
 pub fn scrub_exchange() {
-    vibe_crypto::zeroize::scrub_stack();
+    maxos_crypto::zeroize::scrub_stack();
     #[cfg(any(test, feature = "testing"))]
     crate::testing::EXCHANGE_SCRUBS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
 }
@@ -429,7 +429,7 @@ mod tests {
 
     #[test]
     fn small_order_peer_key_aborts() {
-        let ours = vibe_crypto::x25519::SecretKey::from_bytes(&[5; 32]);
+        let ours = maxos_crypto::x25519::SecretKey::from_bytes(&[5; 32]);
         let t = Transcript {
             v_c: b"a",
             v_s: b"b",
@@ -447,7 +447,7 @@ mod tests {
             assert!(agree(&ours, &bad, &t, None, |_, _| panic!("installed")).is_err());
         }
         let mut keys = None;
-        let h = agree(&ours, &vibe_crypto::x25519::BASEPOINT, &t, None, |c, s| {
+        let h = agree(&ours, &maxos_crypto::x25519::BASEPOINT, &t, None, |c, s| {
             keys = Some((*c, *s))
         })
         .unwrap();

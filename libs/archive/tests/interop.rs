@@ -1,5 +1,5 @@
 //! Interoperability with the host's archivers, both directions (`#[ignore]`: run with
-//! `cargo test -p vibe-archive --release -- --ignored`). Each test says `skipped` when its tool
+//! `cargo test -p maxos-archive --release -- --ignored`). Each test says `skipped` when its tool
 //! is missing. Files are generated under `target/archive-interop/`; nothing is downloaded.
 //!
 //! * `tar` (bsdtar or GNU tar): its ustar, pax and GNU archives (long names, long link
@@ -13,11 +13,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use vibe_archive::path::sanitize;
-use vibe_archive::tar::{self, BLOCK, Event, Kind, WriteKind};
-use vibe_archive::zip::{self, Entries};
-use vibe_flate::crc32::crc32;
-use vibe_flate::{gzip, inflate};
+use maxos_archive::path::sanitize;
+use maxos_archive::tar::{self, BLOCK, Event, Kind, WriteKind};
+use maxos_archive::zip::{self, Entries};
+use maxos_flate::crc32::crc32;
+use maxos_flate::{gzip, inflate};
 
 fn dir(name: &str) -> PathBuf {
     let d = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -336,7 +336,7 @@ fn ours_to_host_tar() {
     let z = d.join("ours.tgz");
     std::fs::write(
         &z,
-        gzip::compress(&write_tar(&t), vibe_flate::Level::DEFAULT),
+        gzip::compress(&write_tar(&t), maxos_flate::Level::DEFAULT),
     )
     .unwrap();
     let out2 = d.join("out2");

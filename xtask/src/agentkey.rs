@@ -2,18 +2,18 @@
 //! --agent-key anthropic|deepseek [--agent-origin https://host[:port]]`.
 //!
 //! The key is read from the host's environment (`ANTHROPIC_API_KEY` / `DEEPSEEK_API_KEY`)
-//! inside xtask, at that moment, and written through `vibe-fs` as a record of the protected
+//! inside xtask, at that moment, and written through `maxos-fs` as a record of the protected
 //! secret store (`/.secrets/<provider>` in the volume, `/data/.secrets` in the guest; format:
-//! `vibe_agent::keystore`), bound to the provider's own origin unless `--agent-origin` names
+//! `maxos_agent::keystore`), bound to the provider's own origin unless `--agent-origin` names
 //! another. It is never printed (only the first 8 hex digits of its SHA-256), never put in an
 //! argument or in a child's environment, and xtask's copies are erased. The disk image file on
 //! the host then holds the key **in clear**: whoever can read that file can read the key.
 
 use std::path::Path;
 
-use vibe_agent::ProviderId;
-use vibe_agent::keystore::{self, Origin};
-use vibe_crypto::zeroize::Zeroize;
+use maxos_agent::ProviderId;
+use maxos_agent::keystore::{self, Origin};
+use maxos_crypto::zeroize::Zeroize;
 
 /// The host variable a provider's key is read from.
 pub fn env_var(p: ProviderId) -> &'static str {
@@ -41,24 +41,24 @@ fn ensure_formatted(image: &Path, size: u64) -> Result<(), String> {
         let f = std::fs::File::create(image).map_err(|e| format!("{}: {e}", image.display()))?;
         f.set_len(size).map_err(|e| e.to_string())?;
     }
-    let dev = vibe_fs::host::FileDevice::open(image, false)
+    let dev = maxos_fs::host::FileDevice::open(image, false)
         .map_err(|e| format!("{}: {e}", image.display()))?;
-    match vibe_fs::probe(&dev) {
-        Ok(vibe_fs::Probe::Blank) => {
+    match maxos_fs::probe(&dev) {
+        Ok(maxos_fs::Probe::Blank) => {
             let t = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_nanos() as u64);
-            let opts = vibe_fs::FormatOptions {
+            let opts = maxos_fs::FormatOptions {
                 blocks: None,
                 uuid: t ^ (std::process::id() as u64).rotate_left(32),
                 time: t,
             };
-            vibe_fs::format(&dev, &opts).map_err(|e| format!("mkfs: {e}"))?;
+            maxos_fs::format(&dev, &opts).map_err(|e| format!("mkfs: {e}"))?;
             eprintln!("xtask: formatted blank disk {}", image.display());
             Ok(())
         }
-        Ok(vibe_fs::Probe::VibeFs) => Ok(()),
-        Ok(vibe_fs::Probe::Other) => Err(format!("{}: not a vibe-fs image", image.display())),
+        Ok(maxos_fs::Probe::MaxFs) => Ok(()),
+        Ok(maxos_fs::Probe::Other) => Err(format!("{}: not a maxos-fs image", image.display())),
         Err(e) => Err(format!("{}: {e}", image.display())),
     }
 }
@@ -77,8 +77,8 @@ pub fn store_record(
     ensure_formatted(image, size)?;
     let mut rec = Wiped(Vec::with_capacity(keystore::record_len(p, origin, key)));
     keystore::encode(p, origin, key, &mut rec.0).map_err(|e| format!("record: {e}"))?;
-    let mut fs = vibe_fs::host::open_image(image, false)?;
-    let dir = format!("/{}", vibe_abi::fs::SECRETS_DIR);
+    let mut fs = maxos_fs::host::open_image(image, false)?;
+    let dir = format!("/{}", maxos_abi::fs::SECRETS_DIR);
     let name = keystore::record_name(p);
     let tmp = format!("{dir}/.tmp-{name}");
     let dest = format!("{dir}/{name}");
@@ -139,7 +139,7 @@ pub fn store_from_env(
 
 /// Every regular file of the image with its contents (for the tests' leak scans).
 pub fn all_files(image: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
-    let mut fs = vibe_fs::host::open_image(image, true)?;
+    let mut fs = maxos_fs::host::open_image(image, true)?;
     let mut out = Vec::new();
     let mut dirs = vec![String::from("/")];
     while let Some(d) = dirs.pop() {
@@ -151,7 +151,7 @@ pub fn all_files(image: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
             } else {
                 format!("{d}/{name}")
             };
-            if e.kind == vibe_fs::Kind::Dir {
+            if e.kind == maxos_fs::Kind::Dir {
                 dirs.push(path);
             } else if let Some(b) = crate::ssh::read_file_bytes(&mut fs, &path)? {
                 out.push((path, b));
@@ -173,7 +173,7 @@ pub fn in_secret_store(path: &str) -> bool {
             c => comps.push(c),
         }
     }
-    comps.first() == Some(&vibe_abi::fs::SECRETS_DIR)
+    comps.first() == Some(&maxos_abi::fs::SECRETS_DIR)
 }
 
 #[cfg(test)]
@@ -182,12 +182,12 @@ mod tests {
 
     #[test]
     fn stores_from_a_fake_variable_and_never_prints_it() {
-        let dir = std::env::temp_dir().join(format!("vibe-agentkey-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("maxos-agentkey-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let img = dir.join("disk.img");
         let _ = std::fs::remove_file(&img);
         let fake = "sk-ant-fake-xtask-0123456789";
-        let var = "VIBE_TEST_FAKE_AGENT_KEY";
+        let var = "MAXOS_TEST_FAKE_AGENT_KEY";
         let lookup = |v: &str| (v == var).then(|| std::ffi::OsString::from(format!("  {fake}\n")));
         let line =
             store_from_env(&img, 16 << 20, ProviderId::Anthropic, None, var, &lookup).unwrap();

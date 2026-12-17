@@ -1,7 +1,7 @@
-//! `vibe-crypto` on the target (aarch64 code generation, under HVF and TCG): one known
+//! `maxos-crypto` on the target (aarch64 code generation, under HVF and TCG): one known
 //! answer per primitive, the `RANDOM` syscall, and throughput numbers.
 //!
-//! The exhaustive vector suites run on the host (`cargo test -p vibe-crypto`); these check
+//! The exhaustive vector suites run on the host (`cargo test -p maxos-crypto`); these check
 //! that the same code computes the same answers here.
 //!
 //! `cargo xtask test --no-rng` boots without virtio-rng and puts `norng` on the command
@@ -10,18 +10,18 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use vibe_crypto::aead::{Aes128Gcm, Aes256Gcm, ChaCha20Poly1305, OpeningKey, SealingKey};
-use vibe_crypto::cipher::{Aes128, Aes256, ChaCha20, ChaCha20Legacy};
-use vibe_crypto::ed25519::{Signature, SigningKey, VerifyingKey};
-use vibe_crypto::hash::{Hash, Sha256, Sha384, Sha512};
-use vibe_crypto::kdf::HkdfSha256;
-use vibe_crypto::mac::{HmacSha256, HmacSha512, Poly1305};
-use vibe_crypto::rand::{CryptoRng, Csprng};
-use vibe_crypto::x25519::{self, PublicKey, SecretKey};
-use vibe_rt::abi::{err, sys as nr, vm};
-use vibe_rt::time::{Duration, Instant};
-use vibe_rt::vmo::Vmo;
-use vibe_rt::{Error, println, random, sysinfo, thread};
+use maxos_crypto::aead::{Aes128Gcm, Aes256Gcm, ChaCha20Poly1305, OpeningKey, SealingKey};
+use maxos_crypto::cipher::{Aes128, Aes256, ChaCha20, ChaCha20Legacy};
+use maxos_crypto::ed25519::{Signature, SigningKey, VerifyingKey};
+use maxos_crypto::hash::{Hash, Sha256, Sha384, Sha512};
+use maxos_crypto::kdf::HkdfSha256;
+use maxos_crypto::mac::{HmacSha256, HmacSha512, Poly1305};
+use maxos_crypto::rand::{CryptoRng, Csprng};
+use maxos_crypto::x25519::{self, PublicKey, SecretKey};
+use maxos_rt::abi::{err, sys as nr, vm};
+use maxos_rt::time::{Duration, Instant};
+use maxos_rt::vmo::Vmo;
+use maxos_rt::{Error, println, random, sysinfo, thread};
 
 use crate::{Test, check, check_eq, raw};
 
@@ -383,8 +383,8 @@ fn csprng() {
 /// and PSS signature of the empty message, from `libs/crypto/tests/vectors/oracle/pk.txt`)
 /// verification on the target, plus one rejection each.
 fn ecdsa_rsa() {
-    use vibe_crypto::ecdsa::{p256, p384};
-    use vibe_crypto::rsa::{PublicKey, RsaHash};
+    use maxos_crypto::ecdsa::{p256, p384};
+    use maxos_crypto::rsa::{PublicKey, RsaHash};
 
     let mut pk = vec![4u8];
     pk.extend(hex(
@@ -532,7 +532,7 @@ fn random_syscall() {
 /// No secret survives in dead stack after signing, an X25519 agreement, or keying AES-GCM in
 /// place and sealing/opening with it, on the target's own code generation (the host test `tests/stack_residue.rs`, here on aarch64-unknown-none).
 fn stack_residue() {
-    use vibe_crypto::testing::{copy_dead_stack, paint_stack};
+    use maxos_crypto::testing::{copy_dead_stack, paint_stack};
     const REGION: usize = 64 * 1024;
     #[inline(never)]
     fn needles() -> Vec<Vec<u8>> {
@@ -541,12 +541,12 @@ fn stack_residue() {
         hh.update(&h[32..]);
         hh.update(b"probe");
         let rh = hh.finalize();
-        let r = vibe_crypto::curve25519::Scalar::from_bytes_mod_order_wide(&rh).to_bytes();
+        let r = maxos_crypto::curve25519::Scalar::from_bytes_mod_order_wide(&rh).to_bytes();
         let mut sb: [u8; 32] = h[..32].try_into().unwrap();
         sb[0] &= 248;
         sb[31] &= 127;
         sb[31] |= 64;
-        let s = vibe_crypto::curve25519::Scalar::from_bytes_mod_order(&sb).to_bytes();
+        let s = maxos_crypto::curve25519::Scalar::from_bytes_mod_order(&sb).to_bytes();
         let limb = |b: &[u8; 32]| {
             (u64::from_le_bytes(b[..8].try_into().unwrap()) & ((1 << 52) - 1))
                 .to_le_bytes()
@@ -599,14 +599,14 @@ fn stack_residue() {
     core::hint::black_box(h);
     check_eq!(found(&dead), 0);
 
-    // AES-GCM keyed in place (the way vibe-tls keys its records): no round key, no H.
+    // AES-GCM keyed in place (the way maxos-tls keys its records): no round key, no H.
     const K: [u8; 16] = [
         0x3c, 0xa1, 0x77, 0x05, 0x9e, 0x42, 0xd8, 0x6b, 0x11, 0xf0, 0x2e, 0x93, 0x5a, 0xc7, 0x88,
         0x14,
     ];
     #[inline(never)]
     fn aes_needles() -> Vec<Vec<u8>> {
-        use vibe_crypto::testing::{aes_round_key_words, gcm_h_words};
+        use maxos_crypto::testing::{aes_round_key_words, gcm_h_words};
         let w = |v: &[u64]| v.iter().flat_map(|x| x.to_ne_bytes()).collect::<Vec<u8>>();
         let mid = aes_round_key_words(&K, 5);
         let last = aes_round_key_words(&K, 10);
@@ -623,7 +623,7 @@ fn stack_residue() {
     }
     #[inline(never)]
     fn aes_in_place() -> u8 {
-        use vibe_crypto::aead::{Aes128Gcm, OpeningKey, SealingKey};
+        use maxos_crypto::aead::{Aes128Gcm, OpeningKey, SealingKey};
         let mut s = alloc::boxed::Box::new(SealingKey::new(Aes128Gcm::unkeyed(), &[7; 12]));
         s.set_key(&K).unwrap();
         let mut o = alloc::boxed::Box::new(OpeningKey::new(Aes128Gcm::unkeyed(), &[7; 12]));
@@ -636,7 +636,7 @@ fn stack_residue() {
     }
     #[inline(never)]
     fn aes_key_only() -> u8 {
-        use vibe_crypto::aead::{Aes128Gcm, SealingKey};
+        use maxos_crypto::aead::{Aes128Gcm, SealingKey};
         let mut s = alloc::boxed::Box::new(SealingKey::new(Aes128Gcm::unkeyed(), &[7; 12]));
         s.set_key(&K).unwrap();
         s.is_keyed() as u8
@@ -673,7 +673,7 @@ fn stack_residue() {
 /// time, so the process-wide counters move only for this one.
 fn erasure_layers() {
     use core::sync::atomic::Ordering::Relaxed;
-    use vibe_crypto::testing::{ERASURES_CHECKED, ERASURES_MISSED, STACK_SCRUBS};
+    use maxos_crypto::testing::{ERASURES_CHECKED, ERASURES_MISSED, STACK_SCRUBS};
     let (checked, scrubs, missed) = (
         ERASURES_CHECKED.load(Relaxed),
         STACK_SCRUBS.load(Relaxed),
@@ -710,7 +710,7 @@ fn erasure_layers() {
     check_eq!(counts(), (8, 6));
     // chacha20-poly1305@openssh.com, keyed in a box: seal, length and open each scrub; seal
     // and open erase the Poly1305 one-time key.
-    let mut k = alloc::boxed::Box::new(vibe_crypto::aead::ChaCha20Poly1305OpenSsh::unkeyed());
+    let mut k = alloc::boxed::Box::new(maxos_crypto::aead::ChaCha20Poly1305OpenSsh::unkeyed());
     k.set_key(&[0x3c; 64]);
     let mut p = [0u8; 4 + 32];
     p[..4].copy_from_slice(&32u32.to_be_bytes());
@@ -779,7 +779,7 @@ fn osrng() {
     }
     let code = crate::child("osrng", &[], Vec::new(), None).wait().unwrap();
     let want = if no_rng() {
-        vibe_rt::abi::EXIT_PANIC
+        maxos_rt::abi::EXIT_PANIC
     } else {
         0
     };
@@ -822,7 +822,7 @@ fn random_bad_pointers() {
     // A buffer whose second page is read-only: FAULT after (possibly) filling the first.
     let v = Vmo::create(8192).unwrap();
     let m = v.map(0, 8192, vm::READ | vm::WRITE).unwrap();
-    vibe_rt::sys::vm_protect(m.addr() + 4096, 4096, vm::READ).unwrap();
+    maxos_rt::sys::vm_protect(m.addr() + 4096, 4096, vm::READ).unwrap();
     let r = raw(nr::RANDOM, [m.addr() as u64, 8192, 0, 0, 0, 0]);
     check_eq!(r, -expect);
     // SAFETY: inside our mapping (second page readable).

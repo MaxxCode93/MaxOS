@@ -1,5 +1,5 @@
 [package]
-name = "vibe-fat"
+name = "maxos-fat"
 version.workspace = true
 edition.workspace = true
 

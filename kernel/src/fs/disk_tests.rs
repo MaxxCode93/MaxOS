@@ -8,7 +8,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use vibe_abi::{DirEntry, fs as vfs};
+use maxos_abi::{DirEntry, fs as vfs};
 
 use super::disk::DiskFs;
 use super::{File, FileSystem, Node, ops};
@@ -74,8 +74,8 @@ fn fresh(bytes: usize) -> (Arc<RamDisk>, Arc<DiskFs>) {
     let ram = RamDisk::new(bytes);
     let dev: Arc<dyn BlockDevice> = ram.clone();
     assert_eq!(
-        vibe_fs::probe(&super::disk::KDev(dev.clone())),
-        Ok(vibe_fs::Probe::Blank)
+        maxos_fs::probe(&super::disk::KDev(dev.clone())),
+        Ok(maxos_fs::Probe::Blank)
     );
     DiskFs::format(&dev).expect("format");
     let fs = DiskFs::mount(dev, false, false).expect("mount");
@@ -291,8 +291,8 @@ ktest!(
         }
         let dev: Arc<dyn BlockDevice> = junk;
         assert_eq!(
-            vibe_fs::probe(&super::disk::KDev(dev.clone())),
-            Ok(vibe_fs::Probe::Other)
+            maxos_fs::probe(&super::disk::KDev(dev.clone())),
+            Ok(maxos_fs::Probe::Other)
         );
         assert!(DiskFs::mount(dev, false, false).is_err());
         // A damaged superblock area of a real volume.
@@ -362,7 +362,7 @@ ktest!(
                 vfs::READ | vfs::WRITE | vfs::CREATE | vfs::EXCL,
             )
             .unwrap();
-            assert!(rights & vibe_abi::rights::WRITE != 0);
+            assert!(rights & maxos_abi::rights::WRITE != 0);
             assert_eq!(f.write(b"0123456789"), Ok(10));
             assert_eq!(
                 ops::open("/ktest-disk/a/f.txt", vfs::WRITE | vfs::CREATE | vfs::EXCL).err(),
@@ -655,10 +655,10 @@ ktest!(
         }
         assert!(secrets::write(fs, &"a".repeat(32), b"r").is_ok());
         assert_eq!(secrets::write(fs, "a", b"").err(), Some(Error::INVALID));
-        let max = vec![7u8; vibe_abi::limits::SECRET_MAX];
+        let max = vec![7u8; maxos_abi::limits::SECRET_MAX];
         secrets::write(fs, "big", &max).unwrap();
         assert_eq!(secrets::read(fs, "big").unwrap().as_slice(), &max[..]);
-        let over = vec![7u8; vibe_abi::limits::SECRET_MAX + 1];
+        let over = vec![7u8; maxos_abi::limits::SECRET_MAX + 1];
         assert_eq!(secrets::write(fs, "big", &over).err(), Some(Error::INVALID));
         // Replace (shorter, then longer), then remove; no temporary file stays behind.
         secrets::write(fs, "anthropic", b"first record, long").unwrap();

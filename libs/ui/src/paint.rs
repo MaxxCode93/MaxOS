@@ -1,6 +1,6 @@
 //! Painting helpers shared by all widgets: text roles, vertical centring, icons, focus rings.
 
-use vibe_gfx::{
+use maxos_gfx::{
     draw_text, draw_text_elided, measure, Canvas, Color, Font, GlyphCache, Point, Radii, Rect, ShadowCache, TextStyle,
 };
 

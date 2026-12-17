@@ -3,8 +3,8 @@
 
 mod common;
 
-use vibe_flate::inflate::inflate_to_vec;
-use vibe_flate::{Error, gzip, zlib};
+use maxos_flate::inflate::inflate_to_vec;
+use maxos_flate::{Error, gzip, zlib};
 
 /// LSB-first bit writer; Huffman codes are given MSB first, as RFC 1951 writes them.
 struct Bits {
@@ -75,7 +75,7 @@ fn inflate_all_ways(data: &[u8]) -> Result<Vec<u8>, Error> {
         (data.len().max(1), 1),
         (2, 65536),
     ] {
-        let mut d = vibe_flate::Inflater::new();
+        let mut d = maxos_flate::Inflater::new();
         let r = common::drive(data, ic, oc, true, |i, o| d.inflate(i, o)).and_then(|(v, _)| {
             d.finish()?;
             Ok(v)
@@ -343,12 +343,12 @@ fn invalid_streams() {
 
 #[test]
 fn truncated_streams_need_more_input() {
-    let full = vibe_flate::deflate::deflate_to_vec(
+    let full = maxos_flate::deflate::deflate_to_vec(
         &common::text(&mut common::Rng(5), 5000),
         Default::default(),
     );
     for cut in [0, 1, 2, full.len() / 2, full.len() - 1] {
-        let mut d = vibe_flate::Inflater::new();
+        let mut d = maxos_flate::Inflater::new();
         let (_, used) = common::drive(&full[..cut], 1, 100, true, |i, o| d.inflate(i, o)).unwrap();
         assert_eq!(used, cut);
         assert_eq!(d.finish(), Err(Error::Truncated), "cut {cut}");
@@ -358,11 +358,11 @@ fn truncated_streams_need_more_input() {
 
 #[test]
 fn consumed_stops_at_the_end_of_the_stream() {
-    let mut s = vibe_flate::deflate::deflate_to_vec(b"hello hello hello", Default::default());
+    let mut s = maxos_flate::deflate::deflate_to_vec(b"hello hello hello", Default::default());
     let n = s.len();
     s.extend_from_slice(b"TRAILER!");
     for ic in [1, 3, 8, 64] {
-        let mut d = vibe_flate::Inflater::new();
+        let mut d = maxos_flate::Inflater::new();
         let (out, used) = common::drive(&s, ic, 5, true, |i, o| d.inflate(i, o)).unwrap();
         assert_eq!(out, b"hello hello hello");
         assert_eq!(used, n, "in chunk {ic}");
@@ -381,7 +381,7 @@ fn errors_are_sticky_and_come_after_the_output_before_them() {
     }
     b.fixed_lit(286);
     let data = b.done();
-    let mut d = vibe_flate::Inflater::new();
+    let mut d = maxos_flate::Inflater::new();
     let mut out = [0u8; 1000];
     let p = d.inflate(&data, &mut out).unwrap();
     assert_eq!(p.produced, 100);
@@ -407,9 +407,9 @@ fn gunzip(data: &[u8]) -> Result<Vec<u8>, Error> {
 fn member(flags: u8, fields: &[u8], body: &[u8]) -> Vec<u8> {
     let mut m = vec![0x1f, 0x8b, 8, flags, 0x78, 0x56, 0x34, 0x12, 0, 3];
     m.extend_from_slice(fields);
-    let raw = vibe_flate::deflate::deflate_to_vec(body, Default::default());
+    let raw = maxos_flate::deflate::deflate_to_vec(body, Default::default());
     m.extend_from_slice(&raw);
-    m.extend_from_slice(&vibe_flate::crc32::crc32(body).to_le_bytes());
+    m.extend_from_slice(&maxos_flate::crc32::crc32(body).to_le_bytes());
     m.extend_from_slice(&(body.len() as u32).to_le_bytes());
     m
 }
@@ -422,7 +422,7 @@ fn gzip_empty_and_header_fields() {
     fields.extend_from_slice(b"file.txt\0a comment\0");
     let mut hdr = vec![0x1f, 0x8b, 8, 2 | 4 | 8 | 16, 0x78, 0x56, 0x34, 0x12, 0, 3];
     hdr.extend_from_slice(&fields);
-    let hcrc = vibe_flate::crc32::crc32(&hdr) as u16;
+    let hcrc = maxos_flate::crc32::crc32(&hdr) as u16;
     fields.extend_from_slice(&hcrc.to_le_bytes());
     let m = member(2 | 4 | 8 | 16, &fields, b"payload");
     let mut d = gzip::Decoder::new();
@@ -551,7 +551,7 @@ fn gzip_members_padding_and_trailing_garbage() {
 #[test]
 fn gzip_encoder_header() {
     let h = gzip::Header::with_name(b"notes.txt", 1_700_000_000);
-    let mut e = gzip::Encoder::new(vibe_flate::Level::BEST, &h);
+    let mut e = gzip::Encoder::new(maxos_flate::Level::BEST, &h);
     let out = common::drive_enc(b"abc", 1, 1, |i, o, f| e.encode(i, o, f));
     assert_eq!(&out[..4], &[0x1f, 0x8b, 8, 8]);
     assert_eq!(
@@ -574,9 +574,9 @@ fn zlib_vectors() {
     // zlib.compress(b"")
     let empty = [0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01];
     assert_eq!(zlib::decompress(&empty, 100).unwrap(), (vec![], 8));
-    assert_eq!(&zlib::compress(b"", vibe_flate::Level::DEFAULT), &empty);
+    assert_eq!(&zlib::compress(b"", maxos_flate::Level::DEFAULT), &empty);
     // Trailing bytes are not consumed.
-    let mut s = zlib::compress(b"png data", vibe_flate::Level::BEST);
+    let mut s = zlib::compress(b"png data", maxos_flate::Level::BEST);
     let n = s.len();
     assert_eq!(&s[..2], &[0x78, 0xda]);
     s.extend_from_slice(b"IEND");
@@ -585,7 +585,7 @@ fn zlib_vectors() {
         (b"png data".to_vec(), n)
     );
     assert_eq!(
-        &zlib::compress(b"x", vibe_flate::Level::FAST)[..2],
+        &zlib::compress(b"x", maxos_flate::Level::FAST)[..2],
         &[0x78, 0x01]
     );
     // Header checks.
@@ -608,7 +608,7 @@ fn zlib_vectors() {
         Err(Error::Unsupported(_))
     ));
     // Adler-32 mismatch and truncation.
-    let mut bad = zlib::compress(b"hello", vibe_flate::Level::DEFAULT);
+    let mut bad = zlib::compress(b"hello", maxos_flate::Level::DEFAULT);
     let k = bad.len() - 1;
     bad[k] ^= 1;
     assert!(matches!(
@@ -621,7 +621,7 @@ fn zlib_vectors() {
 #[test]
 fn limits_refuse_bombs() {
     let zeros = vec![0u8; 4 << 20];
-    let z = gzip::compress(&zeros, vibe_flate::Level::BEST);
+    let z = gzip::compress(&zeros, maxos_flate::Level::BEST);
     assert!(z.len() < 8 * 1024, "{}", z.len());
     assert_eq!(gzip::decompress(&z, 1 << 20), Err(Error::TooLarge));
     assert_eq!(gzip::decompress(&z, 4 << 20).unwrap().len(), 4 << 20);
@@ -639,8 +639,8 @@ fn read_ahead_across_calls_is_accounted() {
     for n in (64_800..66_200).step_by(13) {
         let mut data = vec![b'q'; n];
         data[r.below(n as u64) as usize] = b'!';
-        let g = gzip::compress(&data, vibe_flate::Level::DEFAULT);
-        let mut z = zlib::compress(&data, vibe_flate::Level::DEFAULT);
+        let g = gzip::compress(&data, maxos_flate::Level::DEFAULT);
+        let mut z = zlib::compress(&data, maxos_flate::Level::DEFAULT);
         let zlen = z.len();
         z.extend_from_slice(b"after the stream");
         for first in [0usize, 1, 100, 65_000] {
@@ -670,7 +670,7 @@ fn read_ahead_across_calls_is_accounted() {
             );
 
             let raw = &g[10..];
-            let mut d = vibe_flate::Inflater::new();
+            let mut d = maxos_flate::Inflater::new();
             let p = d.inflate(raw, &mut out).unwrap();
             let (_, used) = common::drive(&raw[p.consumed..], 1 << 20, 70_000, true, |i, o| {
                 d.inflate(i, o)

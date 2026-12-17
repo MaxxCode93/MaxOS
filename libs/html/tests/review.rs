@@ -2,7 +2,7 @@
 //! sent (a redirect's or a link's URL, printed and parsed again, is the same URL), and the
 //! extraction does not depend on how the bytes are split (soup, UTF-16, stray bytes).
 
-use vibe_html::{Extractor, Kind, Mode, Options, extract, url};
+use maxos_html::{Extractor, Kind, Mode, Options, extract, url};
 
 fn page_opts(max: usize) -> Options {
     Options {

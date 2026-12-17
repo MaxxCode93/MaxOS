@@ -8,7 +8,7 @@
 //! with a corrupted tag must make it drop the connection. Ignored by default (needs sshd):
 //!
 //! ```sh
-//! cargo test -p vibe-crypto --test ssh_interop -- --ignored --nocapture
+//! cargo test -p maxos-crypto --test ssh_interop -- --ignored --nocapture
 //! ```
 
 mod common;
@@ -19,13 +19,13 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use common::Rng;
-use vibe_crypto::aead::ChaCha20Poly1305OpenSsh;
-use vibe_crypto::ed25519::{Signature, VerifyingKey};
-use vibe_crypto::hash::{Hash, Sha256};
-use vibe_crypto::x25519::{PublicKey, SecretKey};
+use maxos_crypto::aead::ChaCha20Poly1305OpenSsh;
+use maxos_crypto::ed25519::{Signature, VerifyingKey};
+use maxos_crypto::hash::{Hash, Sha256};
+use maxos_crypto::x25519::{PublicKey, SecretKey};
 
 const SSHD: &str = "/usr/sbin/sshd";
-const V_C: &[u8] = b"SSH-2.0-vibeos_crypto_test";
+const V_C: &[u8] = b"SSH-2.0-maxos_crypto_test";
 
 fn put_u32(o: &mut Vec<u8>, v: u32) {
     o.extend(v.to_be_bytes());
@@ -360,7 +360,7 @@ fn chacha20_poly1305_openssh_against_sshd() {
         eprintln!("sshd or ssh-keygen not installed: skipped");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("vibe-crypto-sshd-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("maxos-crypto-sshd-{}", std::process::id()));
     let cfg = setup(&dir);
     let log = dir.join("sshd.log");
     let mut rng = Rng(0x55d);

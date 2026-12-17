@@ -8,7 +8,7 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use vibe_abi::{AbsAxis, InputDeviceInfo, InputQueueInfo, input as iabi, obj, rights, signals};
+use maxos_abi::{AbsAxis, InputDeviceInfo, InputQueueInfo, input as iabi, obj, rights, signals};
 
 use super::{Error, KResult, KernelObject, SignalState, new_koid};
 use crate::drivers::input::{self, AbsInfo, InputEvent, InputQueue};
@@ -130,8 +130,8 @@ pub fn device_infos() -> Vec<InputDeviceInfo> {
 }
 
 /// Kernel event -> ABI event (same layout, spelled out so neither side can drift silently).
-pub fn to_abi(e: &InputEvent) -> vibe_abi::InputEvent {
-    vibe_abi::InputEvent {
+pub fn to_abi(e: &InputEvent) -> maxos_abi::InputEvent {
+    maxos_abi::InputEvent {
         time_ns: e.time_ns,
         device: e.device,
         kind: e.kind,

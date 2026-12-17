@@ -1,11 +1,11 @@
 //! `cargo xtask fstest`: host-driven tests of the persistent filesystem, on scratch images
-//! under `target/vibeos/` (never the user's `disk.img`). The guest side is the `manual::*`
+//! under `target/maxos/` (never the user's `disk.img`). The guest side is the `manual::*`
 //! phases of `/bin/tests` (`user/tests/src/t_persist.rs`), started with `utest=<phase>`.
 //!
 //! * **persist**: boot 1 writes a known tree, syncs, writes one more file and powers off
 //!   cleanly (the power-off sync must commit it); host `fsck` + a host-side read of the
 //!   image; boot 2 (default disk selection, no `data=`) verifies everything.
-//! * **foreign**: a disk with foreign bytes, a vibe-fs volume with both superblocks damaged,
+//! * **foreign**: a disk with foreign bytes, a maxos-fs volume with both superblocks damaged,
 //!   and no disk at all: the system boots without `/data` and the images are untouched.
 //! * **powercut**: `--iterations` times: boot a write-heavy workload, `SIGKILL` QEMU after a
 //!   random delay, host `fsck` (must be clean), boot a verifier that checks the disk holds a
@@ -110,9 +110,9 @@ impl Ctx {
                     if self.verbose {
                         eprintln!("  | {line}");
                     }
-                    if line.contains("VIBEOS-TEST: PASS") {
+                    if line.contains("MAXOS-TEST: PASS") {
                         run.verdict.get_or_insert(true);
-                    } else if line.contains("VIBEOS-TEST: FAIL") || line.contains("VIBEOS-PANIC") {
+                    } else if line.contains("MAXOS-TEST: FAIL") || line.contains("MAXOS-PANIC") {
                         run.verdict = Some(false);
                     }
                     if let Act::KillIn(d) = on_line(&line) {
@@ -176,7 +176,7 @@ fn drive(path: &Path) -> Drive {
 
 /// Host-side full check of an image (read-only).
 fn fsck(path: &Path) -> Result<String, String> {
-    let mut fs = vibe_fs::host::open_image(path, true)?;
+    let mut fs = maxos_fs::host::open_image(path, true)?;
     let r = fs.fsck().map_err(|e| format!("fsck: {e}"))?;
     if !r.is_clean() {
         for e in &r.errors {
@@ -207,7 +207,7 @@ fn persist(c: &Ctx) -> Result<(), String> {
     eprintln!("  boot 1 wrote the tree and powered off; host fsck: {}", fsck(&img)?);
     // The host library reads what the guest wrote (including the file only the power-off
     // sync committed).
-    let mut fs = vibe_fs::host::open_image(&img, true)?;
+    let mut fs = maxos_fs::host::open_image(&img, true)?;
     let d = fs.read_file("/persist/at-poweroff").map_err(|e| format!("host read: {e}"))?;
     if d != b"committed by the power-off sync" {
         return Err("host read: wrong contents".into());
@@ -234,7 +234,7 @@ fn foreign(c: &Ctx) -> Result<(), String> {
     std::fs::write(&img, &data).map_err(|e| e.to_string())?;
     let before = file_hash(&img)?;
     let r = c.boot_pass("foreign disk", "utest=manual::nodata", vec![drive(&img)])?;
-    if !r.has("NODATA-OK") || !r.has("not a vibe-fs volume, left untouched") {
+    if !r.has("NODATA-OK") || !r.has("not a maxos-fs volume, left untouched") {
         r.dump();
         return Err("foreign disk: missing markers".into());
     }
@@ -242,9 +242,9 @@ fn foreign(c: &Ctx) -> Result<(), String> {
         return Err("foreign disk was modified".into());
     }
     eprintln!("  foreign disk: not mounted, untouched");
-    // A vibe-fs volume whose superblocks are both damaged (magic intact).
+    // A maxos-fs volume whose superblocks are both damaged (magic intact).
     let img = c.img("fstest-damaged.img");
-    let fs = vibe_fs::host::create_image(&img, 16 << 20)?;
+    let fs = maxos_fs::host::create_image(&img, 16 << 20)?;
     fs.unmount().map_err(|e| e.to_string())?;
     let mut d = std::fs::read(&img).map_err(|e| e.to_string())?;
     d[64] ^= 0x55;
@@ -391,7 +391,7 @@ pub fn main(args: &[String]) -> Result<ExitCode, String> {
     }
     let o = crate::parse(&common)?;
     let kernel = crate::build(&o)?;
-    let dir = crate::root().join("target").join("vibeos");
+    let dir = crate::root().join("target").join("maxos");
     let c = Ctx {
         o,
         kernel,

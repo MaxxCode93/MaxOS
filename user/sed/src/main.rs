@@ -1,4 +1,4 @@
-//! sed: the stream editor (the script language is documented in `vibe_text::sed`).
+//! sed: the stream editor (the script language is documented in `maxos_text::sed`).
 //!
 //! `sed [-n] [-E|-r] [-i[SUFFIX]] [-e SCRIPT]... [-f FILE]... [SCRIPT] [FILE...]`: `-n` no
 //! automatic printing, `-E`/`-r` extended regular expressions (default: basic, `\(..\)`),
@@ -20,14 +20,14 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
-use vibe_rt::cli::Io;
-use vibe_rt::fs::{self, File};
-use vibe_rt::io::{Read, Stream};
-use vibe_rt::process;
-use vibe_text::lines::LineReader;
-use vibe_text::sed::{Exec, Input, Script, Status};
+use maxos_rt::cli::Io;
+use maxos_rt::fs::{self, File};
+use maxos_rt::io::{Read, Stream};
+use maxos_rt::process;
+use maxos_text::lines::LineReader;
+use maxos_text::sed::{Exec, Input, Script, Status};
 
-vibe_rt::entry!(main);
+maxos_rt::entry!(main);
 
 const USAGE: &str =
     "usage: sed [-n] [-E] [-i[SUFFIX]] [-e SCRIPT]... [-f FILE]... [SCRIPT] [FILE...]\n";
@@ -38,7 +38,7 @@ enum Src {
 }
 
 impl Src {
-    fn read(&mut self, b: &mut [u8]) -> vibe_rt::Result<usize> {
+    fn read(&mut self, b: &mut [u8]) -> maxos_rt::Result<usize> {
         match self {
             Src::File(f) => f.read(b),
             Src::Stdin(s) => s.read(b),
@@ -115,7 +115,7 @@ impl Input for Lines {
 struct FileOut {
     f: File,
     buf: Vec<u8>,
-    err: Option<vibe_rt::Error>,
+    err: Option<maxos_rt::Error>,
 }
 
 impl FileOut {
@@ -324,7 +324,7 @@ fn edit_in_place(script: &Script, quiet: bool, suffix: &str, files: &[&str], io:
                 let _ = writeln!(
                     io.err(),
                     "sed: {f}: writing failed: {}",
-                    err.unwrap_or(vibe_rt::Error::IO)
+                    err.unwrap_or(maxos_rt::Error::IO)
                 );
             }
             status = if read_failed { 2 } else { 4 };
@@ -358,7 +358,7 @@ fn temp_beside(path: &str) -> Option<(String, File)> {
         let t = format!("{path}.sed{n}~");
         match File::create_new(&t) {
             Ok(f) => return Some((t, f)),
-            Err(vibe_rt::Error::ALREADY_EXISTS) => continue,
+            Err(maxos_rt::Error::ALREADY_EXISTS) => continue,
             Err(_) => return None,
         }
     }

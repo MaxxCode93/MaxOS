@@ -1,11 +1,11 @@
 [package]
-name = "vibe-crypto"
+name = "maxos-crypto"
 version.workspace = true
 edition.workspace = true
 
 [features]
 # Test support. Only test builds enable it: this crate's own tests (the dev-dependency below)
-# and the target suite `user/tests`. It exposes `vibe_crypto::testing` (reading and painting
+# and the target suite `user/tests`. It exposes `maxos_crypto::testing` (reading and painting
 # dead stack, the round-key words and GCM `H` of a given key as needles) and
 # `SealingKey::new_at`/`OpeningKey::new_at` (start a sequence at any number, for the exhaustion
 # tests), plus `bigint` as a public module. Cargo unifies features per build: because
@@ -18,4 +18,4 @@ testing = []
 [dependencies]
 
 [dev-dependencies]
-vibe-crypto = { path = ".", features = ["testing"] }
+maxos-crypto = { path = ".", features = ["testing"] }

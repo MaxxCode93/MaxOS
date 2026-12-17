@@ -282,7 +282,7 @@ impl Builder {
         // Boot sector + FSInfo, and their backups at sector 6.
         let mut bs = [0u8; SECTOR];
         bs[0..3].copy_from_slice(&[0xeb, 0x58, 0x90]);
-        bs[3..11].copy_from_slice(b"VIBEOS  ");
+        bs[3..11].copy_from_slice(b"MAXOS  ");
         bs[11..13].copy_from_slice(&(SECTOR as u16).to_le_bytes());
         bs[13] = g.spc as u8;
         bs[14..16].copy_from_slice(&(RESERVED_SECTORS as u16).to_le_bytes());
@@ -546,17 +546,17 @@ mod tests {
     fn build_then_read_back() {
         let files = [
             ("/EFI/BOOT/BOOTAA64.EFI", pattern(48_000, 1)),
-            ("/vibeos/kernel", pattern(640 * 1024 + 3, 2)),
-            ("/vibeos/system.img", pattern(3 << 20, 3)),
-            ("/vibeos/cmdline.txt", b"scale=150\n".to_vec()),
-            ("/vibeos/empty", Vec::new()),
+            ("/maxos/kernel", pattern(640 * 1024 + 3, 2)),
+            ("/maxos/system.img", pattern(3 << 20, 3)),
+            ("/maxos/cmdline.txt", b"scale=150\n".to_vec()),
+            ("/maxos/empty", Vec::new()),
         ];
-        let mut b = Builder::new(64 << 20, 2048, "VIBEOS-ESP");
+        let mut b = Builder::new(64 << 20, 2048, "MAXOS-ESP");
         for (p, d) in &files {
             b.add(p, d.clone()).unwrap();
         }
-        assert!(b.add("/vibeos/kernel", Vec::new()).is_err());
-        assert!(b.add("/vibeos/kernel/x", Vec::new()).is_err());
+        assert!(b.add("/maxos/kernel", Vec::new()).is_err());
+        assert!(b.add("/maxos/kernel/x", Vec::new()).is_err());
         let (img, used) = b.build().unwrap();
         assert_eq!(img.len(), 64 << 20);
         let r = Reader::new(&img).unwrap();
@@ -570,14 +570,14 @@ mod tests {
             r.list().unwrap(),
             [
                 "/EFI/BOOT/BOOTAA64.EFI",
-                "/vibeos/cmdline.txt",
-                "/vibeos/empty",
-                "/vibeos/kernel",
-                "/vibeos/system.img"
+                "/maxos/cmdline.txt",
+                "/maxos/empty",
+                "/maxos/kernel",
+                "/maxos/system.img"
             ]
         );
-        assert!(r.read("/vibeos/nothing").is_err());
-        assert!(r.read("/vibeos").is_err());
+        assert!(r.read("/maxos/nothing").is_err());
+        assert!(r.read("/maxos").is_err());
         // A broken chain or a FAT copy mismatch is caught.
         let mut bad = img.clone();
         bad[32 * 512 + 4 * 10] = 0x55;

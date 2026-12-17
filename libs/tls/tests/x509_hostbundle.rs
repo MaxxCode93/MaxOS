@@ -2,12 +2,12 @@
 //! from). Ignored: it reads a file outside the repository.
 //!
 //! ```sh
-//! cargo test -p vibe-tls --release --test x509_hostbundle -- --ignored --nocapture
+//! cargo test -p maxos-tls --release --test x509_hostbundle -- --ignored --nocapture
 //! ```
 
 use std::collections::BTreeMap;
 
-use vibe_tls::{pem, roots};
+use maxos_tls::{pem, roots};
 
 #[test]
 #[ignore]
