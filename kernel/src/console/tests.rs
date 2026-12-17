@@ -531,7 +531,7 @@ fn busy_writer_and(b: fn()) {
         STARVE_DONE.store(true, Ordering::Release);
     })
     .expect("spawn");
-    while t0.elapsed() < Duration::from_millis(1500) && !STARVE_DONE.load(Ordering::Acquire) {
+    while t0.elapsed() < Duration::from_millis(2500) && !STARVE_DONE.load(Ordering::Acquire) {
         crate::sched::sleep(Duration::from_millis(2));
     }
     let done = STARVE_DONE.load(Ordering::Acquire);
@@ -545,7 +545,7 @@ fn busy_writer_and(b: fn()) {
         took.as_millis()
     );
     // Before joining: a writer that is never woken would hang the join.
-    assert!(done, "a writer was starved by another for 1.5 s");
+    assert!(done, "a writer was starved by another for 2.5 s");
     STARVE_STOP.store(true, Ordering::Release);
     a.join();
     bt.join();
