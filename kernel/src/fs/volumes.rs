@@ -13,6 +13,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::disk::{DiskFs, map_err};
+use super::fat::{FatFs, map_err as fat_err};
 use super::mounted;
 use crate::drivers::block::{self, BlockDevice};
 use crate::drivers::partition::{Partition, crc32, le32, le64};
@@ -71,7 +72,7 @@ impl Fs {
 
     /// The kernel has a driver for it.
     pub fn supported(self) -> bool {
-        self == Fs::MaxFs
+        matches!(self, Fs::MaxFs | Fs::Fat32)
     }
 }
 
@@ -365,8 +366,9 @@ fn mbr_entries(disk: &dyn BlockDevice) -> Option<Vec<Entry>> {
 
 fn policy_for(fs: Fs, removable: bool, read_only: bool) -> Policy {
     match fs {
-        Fs::MaxFs if read_only => Policy::ReadOnly,
+        Fs::MaxFs | Fs::Fat32 if read_only => Policy::ReadOnly,
         Fs::MaxFs => Policy::ReadWrite,
+        Fs::Fat32 if removable => Policy::ReadWrite,
         _ if removable => Policy::ReadOnly,
         _ => Policy::Protected,
     }
@@ -454,7 +456,7 @@ pub fn mount_dev(dev: &str) -> KResult<String> {
     if v.policy == Policy::Protected {
         return Err(Error::PERMISSION_DENIED);
     }
-    if v.fs != Fs::MaxFs {
+    if !v.fs.supported() {
         return Err(Error::UNSUPPORTED);
     }
     let disk = block::find(&v.disk).ok_or(Error::NOT_FOUND)?;
@@ -464,10 +466,27 @@ pub fn mount_dev(dev: &str) -> KResult<String> {
         Partition::slice(disk, String::from(dev), v.start, v.blocks)
     };
     let ro = v.policy == Policy::ReadOnly;
-    let fs = DiskFs::mount(bdev, ro, true).map_err(map_err)?;
+    let fs: alloc::sync::Arc<dyn super::FileSystem> = match v.fs {
+        Fs::MaxFs => DiskFs::mount(bdev, ro, true).map_err(map_err)?,
+        Fs::Fat32 => FatFs::mount(bdev, ro).map_err(fat_err)?,
+        _ => return Err(Error::UNSUPPORTED),
+    };
     let path = format!("/{}", dev);
     super::mount(&path, fs)?;
     Ok(path)
+}
+
+/// Automatically mounts all non-hidden, non-protected supported volumes (MaxFS, FAT32)
+/// that are not mounted yet (never touches `sda` or protected internal disks).
+pub fn automount_all() {
+    for v in scan() {
+        if v.hidden || v.state != State::NotMounted || !v.fs.supported() || v.policy == Policy::Protected {
+            continue;
+        }
+        if let Err(e) = mount_dev(&v.dev) {
+            crate::warn!("volumes: automount {} failed: {:?}", v.dev, e);
+        }
+    }
 }
 
 /// Syncs, unmounts and flushes a mounted extra/removable volume (`dev`).

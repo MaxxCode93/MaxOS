@@ -705,7 +705,9 @@ pub fn mount_data() {
             (st.avail_blocks * 4096) >> 20,
             t.elapsed().as_micros()
         );
+        super::volumes::automount_all();
         return;
     }
     info!("fs: no usable data disk, no /data");
+    super::volumes::automount_all();
 }

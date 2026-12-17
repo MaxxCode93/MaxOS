@@ -14,6 +14,7 @@
 pub mod console;
 pub mod disk;
 pub mod fairlock;
+pub mod fat;
 pub mod initrd;
 pub mod ops;
 pub mod secrets;

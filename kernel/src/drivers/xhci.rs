@@ -503,6 +503,7 @@ fn usb_hotplug() {
             }
             USB_BUSY.store(false, Ordering::Release);
             drop(g);
+            crate::fs::volumes::automount_all();
         }
     }
 }
