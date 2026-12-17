@@ -2,6 +2,7 @@
 //! control transfer that reads the device descriptor. Polling only; no interrupts yet.
 //! The controller is halted again at the end.
 
+use crate::drivers::block::{self, BlockDevice, BlockError};
 use crate::drivers::usb_hid::{self, Field, HidDevice, MAX_FIELDS, ParsedReport};
 use crate::drivers::virtio::dma::DmaBuf;
 use crate::mm::mmio::MmioRegion;
@@ -637,6 +638,7 @@ struct MsInfo {
 /// An addressed mass-storage device: its slot (`dev`), bulk rings and a command/data buffer.
 struct Storage {
     dev: Dev,
+    port: usize,
     mem: DmaBuf,
     dci_in: usize,
     dci_out: usize,
@@ -647,8 +649,181 @@ struct Storage {
     tag: u32,
     block_size: u32,
     blocks: u64,
+    model: alloc::string::String,
     /// Verified log area (first LBA, sectors): the only place `write_sectors` may touch.
     log: Option<(u32, u32)>,
+    blk: Option<alloc::sync::Arc<UsbBlockDevice>>,
+}
+
+static USB_BLK_NEXT: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+struct UsbBlockDevice {
+    name: alloc::string::String,
+    model: alloc::string::String,
+    slot: u32,
+    block_size: usize,
+    blocks: u64,
+    xhci_ptr: core::sync::atomic::AtomicUsize,
+    disconnected: core::sync::atomic::AtomicBool,
+}
+
+impl UsbBlockDevice {
+    fn acquire_xhci(&self) -> Result<&'static mut Xhci, BlockError> {
+        if self.disconnected.load(Ordering::Acquire) {
+            return Err(BlockError::Io);
+        }
+        let ptr = self.xhci_ptr.load(Ordering::Acquire);
+        if ptr == 0 {
+            return Err(BlockError::Io);
+        }
+        for _ in 0..2000 {
+            if self.disconnected.load(Ordering::Acquire) {
+                return Err(BlockError::Io);
+            }
+            if USB_BUSY
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                // SAFETY: `ptr` is a leaked `Xhci` and `USB_BUSY` is held exclusively.
+                return Ok(unsafe { &mut *(ptr as *mut Xhci) });
+            }
+            crate::sched::sleep(Duration::from_millis(1));
+        }
+        Err(BlockError::Io)
+    }
+
+    fn release_xhci(x: &mut Xhci) {
+        let g = USB_IRQ_GUARD.lock();
+        while let Some(ev) = x.next_event() {
+            x.dispatch(ev);
+        }
+        USB_BUSY.store(false, Ordering::Release);
+        drop(g);
+    }
+}
+
+impl BlockDevice for UsbBlockDevice {
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn block_size(&self) -> usize {
+        self.block_size
+    }
+    fn num_blocks(&self) -> u64 {
+        self.blocks
+    }
+    fn read_only(&self) -> bool {
+        false
+    }
+    fn model(&self) -> &str {
+        &self.model
+    }
+    fn read_blocks(&self, lba: u64, buf: &mut [u8]) -> Result<(), BlockError> {
+        let total_blocks = block::check_range(self, lba, buf.len())?;
+        if total_blocks == 0 {
+            return Ok(());
+        }
+        let max_per_req = (ST_DATA_MAX / self.block_size) as u64;
+        let x = self.acquire_xhci()?;
+        let res = (|| -> Result<(), BlockError> {
+            let idx = x
+                .storage
+                .iter()
+                .position(|s| s.dev.slot == self.slot)
+                .ok_or(BlockError::Io)?;
+            let mut st = x.storage.swap_remove(idx);
+            let mut done = 0u64;
+            let mut err = Ok(());
+            while done < total_blocks {
+                let n = (total_blocks - done).min(max_per_req) as u32;
+                let off = done as usize * self.block_size;
+                let bytes = n as usize * self.block_size;
+                let cur_lba = u32::try_from(lba + done).map_err(|_| BlockError::OutOfRange);
+                match cur_lba {
+                    Ok(l) => {
+                        if x.read_sectors(&mut st, l, n, &mut buf[off..off + bytes]).is_err() {
+                            err = Err(BlockError::Io);
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        err = Err(e);
+                        break;
+                    }
+                }
+                done += n as u64;
+            }
+            x.storage.push(st);
+            err
+        })();
+        Self::release_xhci(x);
+        res
+    }
+    fn write_blocks(&self, lba: u64, buf: &[u8]) -> Result<(), BlockError> {
+        let total_blocks = block::check_range(self, lba, buf.len())?;
+        if total_blocks == 0 {
+            return Ok(());
+        }
+        let max_per_req = (ST_DATA_MAX / self.block_size) as u64;
+        let x = self.acquire_xhci()?;
+        let res = (|| -> Result<(), BlockError> {
+            let idx = x
+                .storage
+                .iter()
+                .position(|s| s.dev.slot == self.slot)
+                .ok_or(BlockError::Io)?;
+            let mut st = x.storage.swap_remove(idx);
+            if let Some((l0, n)) = st.log {
+                let end = lba + total_blocks;
+                let log_end = l0 as u64 + n as u64;
+                if lba < log_end && end > l0 as u64 {
+                    x.storage.push(st);
+                    return Err(BlockError::ReadOnly);
+                }
+            }
+            let mut done = 0u64;
+            let mut err = Ok(());
+            while done < total_blocks {
+                let n = (total_blocks - done).min(max_per_req) as u32;
+                let off = done as usize * self.block_size;
+                let bytes = n as usize * self.block_size;
+                let cur_lba = u32::try_from(lba + done).map_err(|_| BlockError::OutOfRange);
+                match cur_lba {
+                    Ok(l) => {
+                        if x.write_sectors_raw(&mut st, l, n, &buf[off..off + bytes]).is_err() {
+                            err = Err(BlockError::Io);
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        err = Err(e);
+                        break;
+                    }
+                }
+                done += n as u64;
+            }
+            x.storage.push(st);
+            err
+        })();
+        Self::release_xhci(x);
+        res
+    }
+    fn flush(&self) -> Result<(), BlockError> {
+        let x = self.acquire_xhci()?;
+        let res = (|| -> Result<(), BlockError> {
+            let idx = x
+                .storage
+                .iter()
+                .position(|s| s.dev.slot == self.slot)
+                .ok_or(BlockError::Io)?;
+            let mut st = x.storage.swap_remove(idx);
+            let _ = x.bot(&mut st, &[0x35, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0, false);
+            x.storage.push(st);
+            Ok(())
+        })();
+        Self::release_xhci(x);
+        res
+    }
 }
 
 /// Looks for a Bulk-Only (class 8, subclass 6, protocol 0x50) interface, alternate setting 0.
@@ -1042,13 +1217,14 @@ impl Xhci {
     }
 
     /// Takes over a mass-storage device: configures it and runs the read-only probe.
-    fn attach_storage(&mut self, d: Dev, speed: u32, vid: u32, pid: u32, ms: MsInfo) -> Result<(), &'static str> {
+    fn attach_storage(&mut self, d: Dev, port: usize, speed: u32, vid: u32, pid: u32, ms: MsInfo) -> Result<(), &'static str> {
         let Some(mem) = DmaBuf::new(ST_MEM_SIZE) else {
             core::mem::forget(d);
             return Err("out of DMA memory");
         };
         let mut st = Storage {
             dev: d,
+            port,
             mem,
             dci_in: (ms.ep_in & 0xf) as usize * 2 + 1,
             dci_out: (ms.ep_out & 0xf) as usize * 2,
@@ -1059,11 +1235,28 @@ impl Xhci {
             tag: 1,
             block_size: 0,
             blocks: 0,
+            model: alloc::string::String::new(),
             log: None,
+            blk: None,
         };
         let mut r = self.storage_setup(&mut st, speed, vid, pid, &ms);
         if r.is_ok() {
             r = self.storage_probe(&mut st);
+        }
+        if r.is_ok() && st.block_size == 512 && st.blocks > 0 {
+            let idx = USB_BLK_NEXT.fetch_add(1, Ordering::Relaxed);
+            let name = alloc::format!("usb{}", (b'a' + (idx % 26) as u8) as char);
+            let blk = alloc::sync::Arc::new(UsbBlockDevice {
+                name: name.clone(),
+                model: st.model.clone(),
+                slot: st.dev.slot,
+                block_size: st.block_size as usize,
+                blocks: st.blocks,
+                xhci_ptr: core::sync::atomic::AtomicUsize::new(0),
+                disconnected: core::sync::atomic::AtomicBool::new(false),
+            });
+            st.blk = Some(blk);
+            info!("usbms: registered block device {}", name);
         }
         // Keep the DMA memory alive in any case: the controller still knows this slot.
         self.storage.push(st);
@@ -1209,6 +1402,13 @@ impl Xhci {
         read_dma(&st.mem, ST_DATA, &mut inq);
         let vendor = core::str::from_utf8(&inq[8..16]).unwrap_or("?").trim();
         let product = core::str::from_utf8(&inq[16..32]).unwrap_or("?").trim();
+        st.model = if vendor.is_empty() {
+            alloc::string::String::from(product)
+        } else if product.is_empty() {
+            alloc::string::String::from(vendor)
+        } else {
+            alloc::format!("{} {}", vendor, product)
+        };
         info!("usbms: INQUIRY type {:#x}, vendor '{}', product '{}'", inq[0] & 0x1f, vendor, product);
         let mut cap: Option<[u8; 8]> = None;
         for _ in 0..3 {
@@ -1273,6 +1473,14 @@ impl Xhci {
             || lba as u64 + count as u64 > l0 as u64 + n as u64
         {
             return Err("write refused: outside the log area");
+        }
+        self.write_sectors_raw(st, lba, count, data)
+    }
+
+    fn write_sectors_raw(&mut self, st: &mut Storage, lba: u32, count: u32, data: &[u8]) -> Result<(), &'static str> {
+        let bytes = count as usize * 512;
+        if st.block_size != 512 || count == 0 || bytes > ST_DATA_MAX || data.len() != bytes {
+            return Err("bad write size");
         }
         for (w, ch) in data.chunks(4).enumerate() {
             let mut b = [0u8; 4];
@@ -1420,6 +1628,15 @@ impl Xhci {
         }
         if let Some(k) = self.devs.iter().position(|d| d.slot == slot) {
             self.devs.swap_remove(k);
+        }
+        if let Some(k) = self.storage.iter().position(|s| s.dev.slot == slot) {
+            let st = self.storage.swap_remove(k);
+            if let Some(ref blk) = st.blk {
+                blk.disconnected.store(true, Ordering::Release);
+                block::unregister(&blk.name);
+                info!("usbms: unregistered block device {}", blk.name);
+            }
+            removed = true;
         }
         if !removed {
             info!("xhci: slot {} disabled", slot);
@@ -1607,13 +1824,20 @@ impl Xhci {
             self.hub_gone(i, port); // A20-3b
         }
         let has_hid = self.hid.iter().any(|h| h.port == port);
+        let has_st = self.storage.iter().any(|s| s.port == port);
         if v & PORTSC_CCS == 0 {
-            if has_hid {
+            if has_hid || has_st {
                 let mut slots = [0u32; 8];
                 let mut ns = 0usize;
                 for h in &self.hid {
                     if h.port == port && ns < slots.len() && !slots[..ns].contains(&h.slot) {
                         slots[ns] = h.slot;
+                        ns += 1;
+                    }
+                }
+                for s in &self.storage {
+                    if s.port == port && ns < slots.len() && !slots[..ns].contains(&s.dev.slot) {
+                        slots[ns] = s.dev.slot;
                         ns += 1;
                     }
                 }
@@ -1625,12 +1849,20 @@ impl Xhci {
             }
             return;
         }
-        if has_hid || XH_KNOWN[i].load(Ordering::Acquire) & bit != 0 {
+        if has_hid || has_st || XH_KNOWN[i].load(Ordering::Acquire) & bit != 0 {
             return;
         }
         info!("xhci: port {} connected (hot-plug), portsc {:#010x}, speed id {}", port, v, (v >> 10) & 0xf);
         match self.enumerate(port) {
             Ok(()) => {
+                let ctx = self as *mut Xhci as usize;
+                for st in &self.storage {
+                    if let Some(ref blk) = st.blk {
+                        if blk.xhci_ptr.swap(ctx, Ordering::AcqRel) == 0 {
+                            block::register(blk.clone());
+                        }
+                    }
+                }
                 XH_KNOWN[i].fetch_or(bit, Ordering::AcqRel);
                 usb_hubwatch_start(); // A20-3b
             }
@@ -1778,7 +2010,7 @@ impl Xhci {
         }
         // A19 paso 2b: Bulk-Only mass storage (read-only probe); other devices go on to HID.
         if let Ok(Some(ms)) = self.read_storage_info(&mut d) {
-            return self.attach_storage(d, speed, vid, pid, ms);
+            return self.attach_storage(d, port, speed, vid, pid, ms);
         }
         let hids = self.configure(&mut d, speed)?;
         if hids.is_empty() {
@@ -2187,6 +2419,12 @@ pub fn init() {
         let (op, rt, n) = (x.op, x.rt, x.hid.len());
         let x: &'static mut Xhci = alloc::boxed::Box::leak(alloc::boxed::Box::new(x));
         let ctx = x as *mut Xhci as usize;
+        for st in &x.storage {
+            if let Some(ref blk) = st.blk {
+                blk.xhci_ptr.store(ctx, Ordering::Release);
+                block::register(blk.clone());
+            }
+        }
         if !x.storage.is_empty() {
             XHCI_ST.store(ctx, Ordering::Release); // A19 paso 2c-B
         }

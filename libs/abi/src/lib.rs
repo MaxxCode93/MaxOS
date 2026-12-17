@@ -1569,6 +1569,7 @@ impl VolumeInfo {
     pub const BUS_OTHER: u8 = 0;
     pub const BUS_SATA: u8 = 1;
     pub const BUS_VIRTIO: u8 = 2;
+    pub const BUS_USB: u8 = 3;
     pub const FS_UNKNOWN: u8 = 0;
     pub const FS_MAXFS: u8 = 1;
     pub const FS_FAT32: u8 = 2;
@@ -1626,6 +1627,7 @@ impl VolumeInfo {
         match self.bus {
             Self::BUS_SATA => "SATA",
             Self::BUS_VIRTIO => "virtio",
+            Self::BUS_USB => "USB",
             _ => "?",
         }
     }

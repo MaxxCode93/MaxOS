@@ -77,6 +77,7 @@ impl Fs {
 pub enum Bus {
     Sata,
     Virtio,
+    Usb,
     Other,
 }
 
@@ -85,6 +86,7 @@ impl Bus {
         match self {
             Bus::Sata => "sata",
             Bus::Virtio => "virtio",
+            Bus::Usb => "usb",
             Bus::Other => "other",
         }
     }
@@ -186,6 +188,8 @@ fn bus_of(name: &str) -> Bus {
         Bus::Sata
     } else if name.starts_with("vd") {
         Bus::Virtio
+    } else if name.starts_with("usb") {
+        Bus::Usb
     } else {
         Bus::Other
     }
@@ -390,7 +394,8 @@ pub fn scan() -> Vec<Volume> {
                 format!("{}{}", dname, e.index)
             };
             let fs = detect(d, e.start, e.blocks);
-            let removable = false; // USB mass storage is not a block device yet (V4)
+            let bus = bus_of(&dname);
+            let removable = bus == Bus::Usb;
             let suffix = format!(" {}", dev);
             let mount = mounts
                 .iter()
@@ -421,7 +426,7 @@ pub fn scan() -> Vec<Volume> {
                 start: e.start,
                 blocks: e.blocks,
                 block_size: disk.block_size(),
-                bus: bus_of(&dname),
+                bus,
                 removable,
                 fs,
                 policy: policy_for(fs, removable, disk.read_only()),

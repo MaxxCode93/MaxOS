@@ -48,6 +48,10 @@ pub fn register(dev: Arc<dyn BlockDevice>) {
     DEVICES.lock().push(dev);
 }
 
+pub fn unregister(name: &str) {
+    DEVICES.lock().retain(|d| d.name() != name);
+}
+
 /// All block devices, in discovery order.
 pub fn devices() -> Vec<Arc<dyn BlockDevice>> {
     DEVICES.lock().clone()

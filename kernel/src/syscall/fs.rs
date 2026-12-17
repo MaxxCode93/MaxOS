@@ -40,6 +40,7 @@ fn volume_info(v: &fs::volumes::Volume) -> VolumeInfo {
         bus: match v.bus {
             Bus::Sata => VolumeInfo::BUS_SATA,
             Bus::Virtio => VolumeInfo::BUS_VIRTIO,
+            Bus::Usb => VolumeInfo::BUS_USB,
             Bus::Other => VolumeInfo::BUS_OTHER,
         },
         fs: match v.fs {
