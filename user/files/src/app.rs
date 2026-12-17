@@ -121,11 +121,61 @@ struct Load {
     /// Reloading the folder on screen (swap when complete) rather than opening a new one
     /// (show rows as they come).
     refresh: bool,
+    stamp: (u64, u64),
     acc: Vec<Entry>,
     /// Names to select when done (empty: keep the current selection on refresh).
     select: Vec<String>,
     t0: u64,
     first_ms: Option<u64>,
+}
+
+struct CachedDir {
+    path: String,
+    stamp: (u64, u64),
+    entries: Vec<(alloc::boxed::Box<str>, u64, u64, u8)>,
+}
+
+#[derive(Default)]
+struct DirCache(Vec<CachedDir>);
+
+impl DirCache {
+    fn get(&mut self, path: &str, stamp: (u64, u64)) -> Option<Vec<Entry>> {
+        if stamp == (0, 0) {
+            return None;
+        }
+        let pos = self.0.iter().position(|c| c.path == path && c.stamp == stamp)?;
+        let item = self.0.remove(pos);
+        let out = item
+            .entries
+            .iter()
+            .map(|(n, sz, mt, ty)| Entry::new(n, *sz, *mt, *ty))
+            .collect();
+        self.0.push(item);
+        Some(out)
+    }
+
+    fn put(&mut self, path: String, stamp: (u64, u64), entries: &[Entry]) {
+        if stamp == (0, 0) || entries.len() > 5000 {
+            return;
+        }
+        self.0.retain(|c| c.path != path);
+        if self.0.len() >= 16 {
+            self.0.remove(0);
+        }
+        let snap = entries
+            .iter()
+            .map(|e| (e.name.clone(), e.size, e.mtime, e.ty))
+            .collect();
+        self.0.push(CachedDir {
+            path,
+            stamp,
+            entries: snap,
+        });
+    }
+
+    fn invalidate(&mut self, path: &str) {
+        self.0.retain(|c| c.path != path);
+    }
 }
 
 /// A file operation in progress.
@@ -210,6 +260,7 @@ pub struct Files {
     /// The «This PC» view (B3/V3b).
     pc: Pc,
     pending_format: Option<usize>,
+    dir_cache: DirCache,
     /// The sidebar folder tree (V3d).
     tree: Tree,
 }
@@ -288,6 +339,7 @@ impl Files {
             loaded_at: 0,
             pc: Pc::default(),
             pending_format: None,
+            dir_cache: DirCache::default(),
             tree: Tree::default(),
         };
         if cx
@@ -501,12 +553,25 @@ impl Files {
             l.show_hidden = old.show_hidden;
             ui.set_list_model(self.w.list, l);
         }
-        self.stamp = dir_stamp(&self.cwd);
+        let stamp = dir_stamp(&self.cwd);
+        self.stamp = stamp;
+        if refresh {
+            self.dir_cache.invalidate(&self.cwd);
+        } else if let Some(cached) = self.dir_cache.get(&self.cwd, stamp) {
+            self.model_mut(ui).set_entries(cached);
+            if !select.is_empty() {
+                self.select_names(ui, &select);
+            }
+            self.loaded_at = now_ms();
+            self.status(ui);
+            return;
+        }
         match jobs::load_dir(self.cwd.clone(), &self.waker) {
             Ok(job) => {
                 self.load = Some(Load {
                     job,
                     refresh,
+                    stamp,
                     acc: Vec::new(),
                     select,
                     t0: now_ms(),
@@ -587,6 +652,16 @@ impl Files {
             self.select_names(ui, &l.select);
         }
         let n = self.model(ui).total();
+        if self.load_error.is_none() {
+            let cwd = self.cwd.clone();
+            let snap: Vec<Entry> = self
+                .model(ui)
+                .all
+                .iter()
+                .map(|e| Entry::new(&e.name, e.size, e.mtime, e.ty))
+                .collect();
+            self.dir_cache.put(cwd, l.stamp, &snap);
+        }
         println!(
             "files: listed {} ({} entries): first rows {} ms, complete {} ms{}",
             self.cwd,
