@@ -156,6 +156,14 @@ pub fn outw(port: u16, v: u16) {
 }
 
 #[inline]
+pub fn inw(port: u16) -> u16 {
+    let v: u16;
+    // SAFETY: as in `outb`.
+    unsafe { asm!("in ax, dx", in("dx") port, out("ax") v, options(nomem, nostack, preserves_flags)) };
+    v
+}
+
+#[inline]
 pub fn outl(port: u16, v: u32) {
     // SAFETY: as in `outb`.
     unsafe { asm!("out dx, eax", in("dx") port, in("eax") v, options(nomem, nostack, preserves_flags)) };

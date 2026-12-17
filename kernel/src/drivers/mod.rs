@@ -19,6 +19,10 @@
 //! absent.
 
 pub mod ahci;
+pub mod ehci;
+#[cfg(target_arch = "x86_64")]
+pub mod uhci;
+pub mod usb_hid;
 pub mod xhci;
 pub mod block;
 pub mod display;

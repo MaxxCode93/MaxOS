@@ -37,6 +37,15 @@ pub static LATE_INIT: &[InitStage] = &[
         run: crate::drivers::xhci::init,
     },
     InitStage {
+        name: "ehci",
+        run: crate::drivers::ehci::init,
+    },
+    #[cfg(target_arch = "x86_64")]
+    InitStage {
+        name: "uhci",
+        run: crate::drivers::uhci::init,
+    },
+    InitStage {
         name: "ps2",
         run: crate::drivers::ps2::init,
     },
