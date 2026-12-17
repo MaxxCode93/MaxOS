@@ -12,10 +12,12 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use super::disk::{DiskFs, map_err};
 use super::mounted;
 use crate::drivers::block::{self, BlockDevice};
-use crate::drivers::partition::{crc32, le32, le64};
+use crate::drivers::partition::{Partition, crc32, le32, le64};
 use crate::info;
+use crate::object::{Error, KResult};
 
 /// Largest GPT entry array read (same bound as `drivers::partition`).
 const MAX_ARRAY: usize = 64 * 1024;
@@ -440,6 +442,49 @@ pub fn scan() -> Vec<Volume> {
         }
     }
     out
+}
+
+/// Mounts a supported, non-protected volume (`dev`, e.g. `usba1` or `sdb2`) at `/<dev>`.
+pub fn mount_dev(dev: &str) -> KResult<String> {
+    let list = scan();
+    let v = list.into_iter().find(|v| v.dev == dev).ok_or(Error::NOT_FOUND)?;
+    if let Some(p) = v.mount_path {
+        return Ok(p);
+    }
+    if v.policy == Policy::Protected {
+        return Err(Error::PERMISSION_DENIED);
+    }
+    if v.fs != Fs::MaxFs {
+        return Err(Error::UNSUPPORTED);
+    }
+    let disk = block::find(&v.disk).ok_or(Error::NOT_FOUND)?;
+    let bdev: alloc::sync::Arc<dyn BlockDevice> = if v.index == 0 {
+        disk
+    } else {
+        Partition::slice(disk, String::from(dev), v.start, v.blocks)
+    };
+    let ro = v.policy == Policy::ReadOnly;
+    let fs = DiskFs::mount(bdev, ro, true).map_err(map_err)?;
+    let path = format!("/{}", dev);
+    super::mount(&path, fs)?;
+    Ok(path)
+}
+
+/// Syncs, unmounts and flushes a mounted extra/removable volume (`dev`).
+pub fn eject_dev(dev: &str) -> KResult<()> {
+    let list = scan();
+    let v = list.into_iter().find(|v| v.dev == dev).ok_or(Error::NOT_FOUND)?;
+    let path = v.mount_path.ok_or(Error::NOT_FOUND)?;
+    if path == "/" || path == "/data" {
+        return Err(Error::BUSY);
+    }
+    let fs = super::unmount(&path)?;
+    let _ = fs.sync();
+    if let Some(disk) = block::find(&v.disk) {
+        let _ = disk.flush();
+    }
+    info!("volumes: ejected {} from {}", dev, path);
+    Ok(())
 }
 
 /// `1.5 GiB`, `64 MiB`, `300 KiB` (one decimal for GiB and TiB).

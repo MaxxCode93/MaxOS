@@ -93,6 +93,7 @@ pub enum Msg {
     Pc(CanvasEvent),
     PcOpen(usize),
     PcProps(usize),
+    PcEject(usize),
     /// The folder tree of the sidebar (V3d), and a place picked from the context menu.
     Tree(CanvasEvent),
     GoPath(String),
@@ -2102,15 +2103,51 @@ impl Files {
     }
 
     fn pc_open(&mut self, ui: &mut Ui<Msg>, k: usize) {
-        let Some((path, open)) = self.pc.cards.get(k).map(|c| (c.path.clone(), c.open)) else {
+        let Some((dev, mut path, open, state)) = self
+            .pc
+            .cards
+            .get(k)
+            .map(|c| (c.dev.clone(), c.path.clone(), c.open, c.state))
+        else {
             return;
         };
         if !open {
             self.info(ui, tr("MaxOS cannot open this disk yet."), true);
             return;
         }
+        if state == 1 {
+            if fs::mount_volume(&dev).is_err() {
+                self.info(ui, &tr_fmt("Could not mount {0}.", &[dev.as_str()]), true);
+                return;
+            }
+            self.pc.reload(self.data);
+            self.rebuild_sidebar(ui, true);
+            path = format!("/{}", dev);
+        }
         self.go(ui, path, true, Vec::new());
         ui.focus(self.w.list);
+    }
+
+    fn pc_eject(&mut self, ui: &mut Ui<Msg>, k: usize) {
+        let Some((dev, ejectable)) = self
+            .pc
+            .cards
+            .get(k)
+            .map(|c| (c.dev.clone(), c.state == 0 && !c.is_data))
+        else {
+            return;
+        };
+        if !ejectable {
+            return;
+        }
+        if fs::eject_volume(&dev).is_err() {
+            self.info(ui, &tr_fmt("Could not eject {0}.", &[dev.as_str()]), true);
+            return;
+        }
+        self.pc.reload(self.data);
+        self.rebuild_sidebar(ui, true);
+        ui.repaint(self.w.pc);
+        self.info(ui, tr("Safe to remove"), false);
     }
 
     fn pc_props(&mut self, ui: &mut Ui<Msg>, k: usize) {
@@ -2121,17 +2158,25 @@ impl Files {
     }
 
     fn pc_menu(&mut self, ui: &mut Ui<Msg>, k: usize) {
-        let Some(open) = self.pc.cards.get(k).map(|c| c.open) else {
+        let Some((open, ejectable)) = self
+            .pc
+            .cards
+            .get(k)
+            .map(|c| (c.open, c.state == 0 && !c.is_data))
+        else {
             return;
         };
         let at = ui.pointer().unwrap_or_default();
-        let items = vec![
+        let mut items = vec![
             MenuItem::new(tr("Open"), Msg::PcOpen(k))
                 .icon(Icon::Folder)
                 .enabled(open),
-            MenuItem::separator(),
-            MenuItem::new(tr("Properties"), Msg::PcProps(k)).icon(Icon::Info),
         ];
+        if ejectable {
+            items.push(MenuItem::new(tr("Eject"), Msg::PcEject(k)));
+        }
+        items.push(MenuItem::separator());
+        items.push(MenuItem::new(tr("Properties"), Msg::PcProps(k)).icon(Icon::Info));
         ui.popup_menu(at, items, None);
     }
 }
@@ -2186,6 +2231,7 @@ impl App for Files {
             Msg::Pc(e) => self.pc_event(ui, e),
             Msg::PcOpen(k) => self.pc_open(ui, k),
             Msg::PcProps(k) => self.pc_props(ui, k),
+            Msg::PcEject(k) => self.pc_eject(ui, k),
             Msg::Select => self.status(ui),
             Msg::Activate(r) => self.activate(ui, r),
             Msg::Context(r) => {

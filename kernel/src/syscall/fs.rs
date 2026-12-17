@@ -73,6 +73,9 @@ fn volume_info(v: &fs::volumes::Volume) -> VolumeInfo {
     if v.removable {
         out.flags |= VolumeInfo::FLAG_REMOVABLE;
     }
+    if v.mount_path.as_deref() == Some("/data") {
+        out.flags |= VolumeInfo::FLAG_DATA;
+    }
     copy_str(&mut out.dev, &v.dev);
     copy_str(&mut out.label, &v.label);
     copy_str(&mut out.model, &v.model);
@@ -108,6 +111,14 @@ pub fn call(nr: u64, a: &[u64; 6]) -> SysResult {
                 put(a[0].wrapping_add(i as u64 * size), size, &volume_info(v))?;
             }
             Ok(list.len() as _)
+        }
+        sys::FS_MOUNT => {
+            let dev = path(a[0], a[1])?;
+            fs::volumes::mount_dev(&dev).map(|_| 0)
+        }
+        sys::FS_EJECT => {
+            let dev = path(a[0], a[1])?;
+            fs::volumes::eject_dev(&dev).map(|_| 0)
         }
         sys::FS_SYNC => fs::sync_all().map(|_| 0),
         sys::FILE_STAT => {

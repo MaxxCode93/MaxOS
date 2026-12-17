@@ -220,6 +220,10 @@ pub mod sys {
     /// `fs_volumes(out: *mut VolumeInfo, cap) -> total`. Lists every volume of every disk,
     /// writing at most `cap` records. Only reads the disks.
     pub const FS_VOLUMES: u64 = 86;
+    /// `fs_mount(dev, dev_len) -> 0`. Mounts a supported non-protected volume at `/<dev>`.
+    pub const FS_MOUNT: u64 = 87;
+    /// `fs_eject(dev, dev_len) -> 0`. Syncs and unmounts a mounted extra/removable volume.
+    pub const FS_EJECT: u64 = 88;
     /// `fs_sync() -> 0`. **Blocks** until every filesystem has committed its changes.
     /// Errors: `IO`.
     pub const FS_SYNC: u64 = 76;
@@ -1588,6 +1592,7 @@ impl VolumeInfo {
     pub const STATE_UNFORMATTED: u8 = 3;
     pub const FLAG_HIDDEN: u8 = 1;
     pub const FLAG_REMOVABLE: u8 = 2;
+    pub const FLAG_DATA: u8 = 4;
 
     fn text(b: &[u8]) -> &str {
         let n = b.iter().position(|&c| c == 0).unwrap_or(b.len());

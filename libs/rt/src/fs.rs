@@ -112,6 +112,14 @@ pub mod raw {
         let n = call(vibe_abi::sys::FS_VOLUMES, [ptr, out.len() as u64, 0, 0, 0, 0])?;
         Ok(n as usize)
     }
+    pub fn mount_volume(dev: &str) -> Result<()> {
+        let (a, l) = p(dev);
+        call(vibe_abi::sys::FS_MOUNT, [a, l, 0, 0, 0, 0]).map(drop)
+    }
+    pub fn eject_volume(dev: &str) -> Result<()> {
+        let (a, l) = p(dev);
+        call(vibe_abi::sys::FS_EJECT, [a, l, 0, 0, 0, 0]).map(drop)
+    }
     pub fn sync() -> Result<()> {
         call(nr::FS_SYNC, [0; 6]).map(drop)
     }
@@ -658,6 +666,14 @@ pub fn volumes() -> Result<alloc::vec::Vec<vibe_abi::VolumeInfo>> {
     let n = raw::volumes(&mut v)?;
     v.truncate(n);
     Ok(v)
+}
+
+pub fn mount_volume(dev: &str) -> Result<()> {
+    raw::mount_volume(dev)
+}
+
+pub fn eject_volume(dev: &str) -> Result<()> {
+    raw::eject_volume(dev)
 }
 
 /// Usage of the filesystem holding `path`.

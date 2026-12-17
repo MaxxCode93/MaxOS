@@ -13,18 +13,19 @@ use vibe_ui::*;
 
 /// One drive card.
 pub struct Card {
-    name: String,
-    dev: String,
+    pub name: String,
+    pub dev: String,
     fs: &'static str,
     bus: &'static str,
     size: u64,
     free: u64,
     policy: u8,
-    state: u8,
-    removable: bool,
+    pub state: u8,
+    pub removable: bool,
+    pub is_data: bool,
     pill: String,
     detail: String,
-    /// Where it opens (`/data` for the mounted data disk), empty if it cannot be opened.
+    /// Where it opens (`/data` or `/<dev>`), empty if not mounted yet.
     pub path: String,
     pub open: bool,
 }
@@ -105,9 +106,13 @@ impl Pc {
                 self.hidden += 1;
                 continue;
             }
-            let open = data && v.state == 0;
+            let is_data = v.flags & vibe_abi::VolumeInfo::FLAG_DATA != 0;
+            let can_mount = v.state == 1
+                && v.fs == vibe_abi::VolumeInfo::FS_MAXFS
+                && v.policy != vibe_abi::VolumeInfo::POLICY_PROTECTED;
+            let open = (v.state == 0 && (!is_data || data)) || can_mount;
             let name = match (v.label_text(), v.model_text()) {
-                ("", "") if open => String::from(tr("Data disk")),
+                ("", "") if is_data => String::from(tr("Data disk")),
                 ("", "") => String::from(v.dev_name()),
                 ("", model) => String::from(model),
                 (label, _) => String::from(label),
@@ -147,9 +152,18 @@ impl Pc {
                 policy: v.policy,
                 state: v.state,
                 removable: v.flags & 2 != 0,
+                is_data,
                 pill: policy_text(v.policy),
                 detail: parts.join(" \u{b7} "),
-                path: String::from(if open { "/data" } else { "" }),
+                path: if v.state == 0 {
+                    if is_data {
+                        String::from("/data")
+                    } else {
+                        format!("/{}", v.dev_name())
+                    }
+                } else {
+                    String::new()
+                },
                 open,
             });
         }

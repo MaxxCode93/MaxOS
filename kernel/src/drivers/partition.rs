@@ -31,6 +31,22 @@ pub struct Partition {
     blocks: u64,
 }
 
+impl Partition {
+    pub fn slice(
+        disk: Arc<dyn BlockDevice>,
+        name: String,
+        start: u64,
+        blocks: u64,
+    ) -> Arc<dyn BlockDevice> {
+        Arc::new(Partition {
+            disk,
+            name,
+            start,
+            blocks,
+        })
+    }
+}
+
 impl BlockDevice for Partition {
     fn name(&self) -> &str {
         &self.name
