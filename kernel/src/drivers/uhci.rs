@@ -161,22 +161,24 @@ impl Uhci {
 
         let ls_bit = if ls { TD_LS } else { 0 };
         let mut n_tds = 0usize;
-        let mut push_td = |mem: &mut DmaBuf, ctrl: u32, tok: u32, buf: u32| {
-            let off = TD_POOL_OFF + n_tds * 32;
+        let write_td = |mem: &mut DmaBuf, idx: usize, ctrl: u32, tok: u32, buf: u32| {
+            let off = TD_POOL_OFF + idx * 32;
             mem.write(off, LINK_T);
             mem.write(off + 4, ctrl);
             mem.write(off + 8, tok);
             mem.write(off + 12, buf);
-            n_tds += 1;
         };
 
         // SETUP TD
-        push_td(
+        let setup_buf_pa = self.pa(SETUP_BUF_OFF);
+        write_td(
             &mut self.mem,
+            n_tds,
             TD_ACTIVE | TD_CERR3 | ls_bit,
             td_token(PID_SETUP, addr, 0, false, 8),
-            self.pa(SETUP_BUF_OFF),
+            setup_buf_pa,
         );
+        n_tds += 1;
 
         // DATA TDs
         let mut off = 0usize;
@@ -184,12 +186,15 @@ impl Uhci {
         let pid = if data_in { PID_IN } else { PID_OUT };
         while off < len && n_tds < 62 {
             let chunk = (len - off).min(mps);
-            push_td(
+            let data_buf_pa = self.pa(DATA_BUF_OFF + off);
+            write_td(
                 &mut self.mem,
+                n_tds,
                 TD_ACTIVE | TD_CERR3 | ls_bit | if data_in { TD_SPD } else { 0 },
                 td_token(pid, addr, 0, toggle, chunk),
-                self.pa(DATA_BUF_OFF + off),
+                data_buf_pa,
             );
+            n_tds += 1;
             off += chunk;
             toggle = !toggle;
         }
@@ -197,12 +202,14 @@ impl Uhci {
         // STATUS TD
         let stat_pid = if len > 0 && data_in { PID_OUT } else { PID_IN };
         let stat_idx = n_tds;
-        push_td(
+        write_td(
             &mut self.mem,
+            n_tds,
             TD_ACTIVE | TD_CERR3 | ls_bit,
             td_token(stat_pid, addr, 0, true, 0),
             0,
         );
+        n_tds += 1;
 
         // Chain TDs
         for i in 0..(n_tds - 1) {

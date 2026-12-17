@@ -83,7 +83,7 @@ pub fn list_dir(archive_path: &str, inner_dir: &str) -> vibe_rt::Result<Vec<Entr
         let f = File::open(archive_path)?;
         let tail_len = (file_len as usize).min(zip::TAIL);
         let tail_off = file_len - tail_len as u64;
-        f.seek(tail_off)?;
+        f.seek(vibe_rt::fs::SeekFrom::Start(tail_off))?;
         let mut tail = vec![0u8; tail_len];
         let n = read_exact_at_most(&f, &mut tail)?;
         tail.truncate(n);
@@ -91,7 +91,7 @@ pub fn list_dir(archive_path: &str, inner_dir: &str) -> vibe_rt::Result<Vec<Entr
         if dir.size > zip::MAX_CENTRAL_DIRECTORY {
             return Err(Error::INVALID);
         }
-        f.seek(dir.offset)?;
+        f.seek(vibe_rt::fs::SeekFrom::Start(dir.offset))?;
         let mut cd = vec![0u8; dir.size as usize];
         let n = read_exact_at_most(&f, &mut cd)?;
         cd.truncate(n);
@@ -110,7 +110,7 @@ pub fn list_dir(archive_path: &str, inner_dir: &str) -> vibe_rt::Result<Vec<Entr
                 &mut children,
                 rel,
                 e.is_dir(),
-                e.uncompressed_size,
+                e.size,
                 e.mtime().unwrap_or(0),
             );
         }
@@ -209,7 +209,7 @@ pub fn read_member_preview(archive_path: &str, member_path: &str, max: usize) ->
         let file_len = meta.size;
         let f = File::open(archive_path).ok()?;
         let tail_len = (file_len as usize).min(zip::TAIL);
-        f.seek(file_len - tail_len as u64).ok()?;
+        f.seek(vibe_rt::fs::SeekFrom::Start(file_len - tail_len as u64)).ok()?;
         let mut tail = vec![0u8; tail_len];
         let n = read_exact_at_most(&f, &mut tail).ok()?;
         tail.truncate(n);
@@ -217,7 +217,7 @@ pub fn read_member_preview(archive_path: &str, member_path: &str, max: usize) ->
         if dir.size > zip::MAX_CENTRAL_DIRECTORY {
             return None;
         }
-        f.seek(dir.offset).ok()?;
+        f.seek(vibe_rt::fs::SeekFrom::Start(dir.offset)).ok()?;
         let mut cd = vec![0u8; dir.size as usize];
         let n = read_exact_at_most(&f, &mut cd).ok()?;
         cd.truncate(n);
@@ -227,13 +227,13 @@ pub fn read_member_preview(archive_path: &str, member_path: &str, max: usize) ->
             let clean = raw.trim_start_matches("./").trim_end_matches('/');
             if clean == target && !e.is_dir() && e.method == zip::METHOD_STORED {
                 let mut hdr = [0u8; zip::LOCAL_HEADER];
-                f.seek(e.local_header_offset).ok()?;
+                f.seek(vibe_rt::fs::SeekFrom::Start(e.offset)).ok()?;
                 if !read_full(&f, &mut hdr).ok()? {
                     return None;
                 }
-                let start = zip::local_data_start(&hdr, e.local_header_offset).ok()?;
-                f.seek(start).ok()?;
-                let want = (e.uncompressed_size as usize).min(max);
+                let start = zip::local_data_start(&hdr, e.offset).ok()?;
+                f.seek(vibe_rt::fs::SeekFrom::Start(start)).ok()?;
+                let want = (e.size as usize).min(max);
                 let mut out = vec![0u8; want];
                 let n = read_exact_at_most(&f, &mut out).ok()?;
                 out.truncate(n);

@@ -3,7 +3,6 @@
 use alloc::format;
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
-use alloc::vec::Vec;
 use vibe_abi::{Stat, StatFs, fs as vfs};
 use vibe_fat::{BlockDevice as FatBlock, DirEntry as FatEntry, Error as FatError, Fat32};
 
@@ -213,13 +212,15 @@ impl Node for FatNode {
         }
         let mut n = 0;
         for e in list.iter().skip(start).take(out.len()) {
-            out[n] = DirEntry {
-                ino: (e.entry_sector << 12) | (e.entry_off as u64),
-                kind: if e.is_dir { vfs::KIND_DIR } else { vfs::KIND_FILE },
-                size: e.size as u64,
-                mtime: e.mtime,
-                name: e.name.clone(),
-            };
+            let mut ent = DirEntry::empty();
+            ent.kind = if e.is_dir { vfs::KIND_DIR } else { vfs::KIND_FILE };
+            ent.size = e.size as u64;
+            ent.mtime = e.mtime;
+            let bytes = e.name.as_bytes();
+            let len = bytes.len().min(ent.name.len() - 1);
+            ent.name[..len].copy_from_slice(&bytes[..len]);
+            ent.name_len = len as u32;
+            out[n] = ent;
             n += 1;
         }
         Ok((n, (start + n) as u64))
@@ -296,7 +297,7 @@ impl FileSystem for FatFs {
         let free = fat.free_clusters().unwrap_or(0) as u64;
         let mut s = StatFs {
             block_size: cb as u32,
-            blocks: fat.total_clusters as u64,
+            total_blocks: fat.total_clusters as u64,
             free_blocks: free,
             avail_blocks: free,
             flags: if self.ro { vfs::FLAG_READ_ONLY } else { 0 },

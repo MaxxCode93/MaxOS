@@ -13,6 +13,7 @@
 
 pub mod console;
 pub mod disk;
+pub mod exfat;
 pub mod fairlock;
 pub mod fat;
 pub mod initrd;

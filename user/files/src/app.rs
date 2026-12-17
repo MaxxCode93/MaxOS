@@ -1878,20 +1878,20 @@ impl Files {
         ui.open_modal(|b| {
             b.card().width(560).spacing(12).children(|b| {
                 b.row().spacing(12).align_items(Align::Center).children(|b| {
-                    b.icon(t.icon, 28).color(t.color);
+                    b.icon(t.icon, 28);
                     b.column().spacing(2).fill().children(|b| {
                         b.label(&name).role(TextRole::Title).max_lines(2);
                         b.label(&subtitle).role(TextRole::Small).dim().max_lines(2);
                     });
                 });
-                b.divider();
+                b.separator();
                 if !preview.is_empty() {
                     b.scroll().height(280).children(|b| {
                         let lbl = b.label(&preview).fill().max_lines(80);
                         if is_text {
-                            let _ = lbl.monospace();
+                            let _ = lbl.role(TextRole::Mono);
                         } else {
-                            let _ = lbl.dim().monospace();
+                            let _ = lbl.dim().role(TextRole::Mono);
                         }
                     });
                 } else if s.is_dir {
@@ -2359,7 +2359,8 @@ impl Files {
                 self.info(ui, &tr_fmt("Could not mount {0}.", &[dev.as_str()]), true);
                 return;
             }
-            self.pc.reload(self.data);
+            let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+            self.pc.reload(data);
             self.rebuild_sidebar(ui, true);
             path = format!("/{}", dev);
         }
@@ -2383,9 +2384,10 @@ impl Files {
             self.info(ui, &tr_fmt("Could not eject {0}.", &[dev.as_str()]), true);
             return;
         }
-        self.pc.reload(self.data);
+        let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+        self.pc.reload(data);
         self.rebuild_sidebar(ui, true);
-        ui.repaint(self.w.pc);
+        self.draw_pc(ui);
         self.info(ui, tr("Safe to remove"), false);
     }
 
@@ -2426,9 +2428,10 @@ impl Files {
             self.info(ui, &tr_fmt("Could not format {0}.", &[dev.as_str()]), true);
             return;
         }
-        self.pc.reload(self.data);
+        let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+        self.pc.reload(data);
         self.rebuild_sidebar(ui, true);
-        ui.repaint(self.w.pc);
+        self.draw_pc(ui);
         self.info(ui, tr("Formatted as MaxFS"), false);
     }
 

@@ -104,6 +104,7 @@ dependencies = [
 name = "files"
 version = "0.1.0"
 dependencies = [
+ "vibe-abi",
  "vibe-app",
  "vibe-archive",
  "vibe-i18n",
@@ -383,6 +384,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "vibe-exfat"
+version = "0.1.0"
+
+[[package]]
 name = "vibe-fat"
 version = "0.1.0"
 
@@ -427,6 +432,7 @@ version = "0.1.0"
 dependencies = [
  "vibe-abi",
  "vibe-crypto",
+ "vibe-exfat",
  "vibe-fat",
  "vibe-fdt",
  "vibe-fs",

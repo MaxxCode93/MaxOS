@@ -198,6 +198,8 @@ impl Ehci {
         let setup_pa = self.pa(QTD_SETUP_OFF);
         let data_pa = self.pa(QTD_DATA_OFF);
         let stat_pa = self.pa(QTD_STAT_OFF);
+        let setup_buf_pa = self.pa(SETUP_BUF_OFF);
+        let data_buf_pa = self.pa(DATA_BUF_OFF);
 
         let setup_next = if len > 0 { data_pa } else { stat_pa };
         write_qtd(
@@ -205,7 +207,7 @@ impl Ehci {
             QTD_SETUP_OFF,
             setup_next,
             (8 << 16) | QTD_CERR3 | QTD_PID_SETUP | QTD_ACTIVE,
-            self.pa(SETUP_BUF_OFF),
+            setup_buf_pa,
         );
 
         if len > 0 {
@@ -215,7 +217,7 @@ impl Ehci {
                 QTD_DATA_OFF,
                 stat_pa,
                 QTD_TOGGLE | ((len as u32) << 16) | QTD_CERR3 | pid | QTD_ACTIVE,
-                self.pa(DATA_BUF_OFF),
+                data_buf_pa,
             );
         }
 
@@ -375,7 +377,7 @@ impl Ehci {
                 continue;
             };
 
-            let Some(mut mem) = DmaBuf::new(HID_MEM_SIZE) else {
+            let Some(mem) = DmaBuf::new(HID_MEM_SIZE) else {
                 continue;
             };
             let ep_num = (rif.ep_addr & 0x0f) as u32;

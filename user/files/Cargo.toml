@@ -18,6 +18,7 @@ test = false
 bench = false
 
 [dependencies]
+vibe-abi = { workspace = true }
 vibe-i18n = { workspace = true }
 vibe-rt = { workspace = true }
 vibe-ui = { workspace = true }

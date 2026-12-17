@@ -13,6 +13,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::disk::{DiskFs, map_err};
+use super::exfat::{ExFatFs, map_err as exfat_err};
 use super::fat::{FatFs, map_err as fat_err};
 use super::mounted;
 use crate::drivers::block::{self, BlockDevice};
@@ -72,7 +73,7 @@ impl Fs {
 
     /// The kernel has a driver for it.
     pub fn supported(self) -> bool {
-        matches!(self, Fs::MaxFs | Fs::Fat32)
+        matches!(self, Fs::MaxFs | Fs::Fat32 | Fs::ExFat)
     }
 }
 
@@ -454,7 +455,7 @@ pub fn mount_dev(dev: &str) -> KResult<String> {
         return Ok(p);
     }
     if v.policy == Policy::Protected {
-        return Err(Error::PERMISSION_DENIED);
+        return Err(Error::ACCESS);
     }
     if !v.fs.supported() {
         return Err(Error::UNSUPPORTED);
@@ -469,6 +470,7 @@ pub fn mount_dev(dev: &str) -> KResult<String> {
     let fs: alloc::sync::Arc<dyn super::FileSystem> = match v.fs {
         Fs::MaxFs => DiskFs::mount(bdev, ro, true).map_err(map_err)?,
         Fs::Fat32 => FatFs::mount(bdev, ro).map_err(fat_err)?,
+        Fs::ExFat => ExFatFs::mount(bdev, ro).map_err(exfat_err)?,
         _ => return Err(Error::UNSUPPORTED),
     };
     let path = format!("/{}", dev);
@@ -511,7 +513,7 @@ pub fn format_dev(dev: &str) -> KResult<()> {
     let list = scan();
     let v = list.into_iter().find(|v| v.dev == dev).ok_or(Error::NOT_FOUND)?;
     if v.hidden || v.policy == Policy::Protected || v.disk == "sda" {
-        return Err(Error::PERMISSION_DENIED);
+        return Err(Error::ACCESS);
     }
     if let Some(ref p) = v.mount_path {
         if p == "/" || p == "/data" {

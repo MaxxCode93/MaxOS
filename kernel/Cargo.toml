@@ -18,6 +18,7 @@ selftest = []
 vibe-abi = { workspace = true }
 vibe-fs = { workspace = true }
 vibe-fat = { workspace = true }
+vibe-exfat = { workspace = true }
 vibe-fdt = { workspace = true }
 vibe-net = { workspace = true }
 vibe-crypto = { workspace = true }
