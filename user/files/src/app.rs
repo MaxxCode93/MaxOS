@@ -51,6 +51,7 @@ pub enum Cmd {
     Duplicate,
     SelectAll,
     CopyPath,
+    QuickLook,
     Properties,
     FolderProperties,
     ToggleHidden,
@@ -221,6 +222,7 @@ enum Dialog {
         contains: WidgetId,
         job: Option<Arc<Job<SizeState>>>,
     },
+    QuickLook,
 }
 
 /// What is selected, by value.
@@ -935,6 +937,10 @@ impl Files {
                 .icon(Icon::Edit)
                 .shortcut("F2")
                 .enabled(rw && one),
+            MenuItem::new(tr("Quick Look"), Msg::Cmd(Cmd::QuickLook))
+                .icon(Icon::Info)
+                .shortcut("Space")
+                .enabled(one),
             MenuItem::separator(),
             MenuItem::new(tr("Copy Path"), Msg::Cmd(Cmd::CopyPath)),
             MenuItem::new(tr("Properties"), Msg::Cmd(Cmd::Properties))
@@ -1192,6 +1198,7 @@ impl Files {
                 };
                 ui.request(Request::SetClipboard(text));
             }
+            Cmd::QuickLook => self.quick_look(ui),
             Cmd::Properties => {
                 let sel = self.selection(ui);
                 if sel.is_empty() {
@@ -1759,6 +1766,109 @@ impl Files {
         }
     }
 
+    fn quick_look(&mut self, ui: &mut Ui<Msg>) {
+        let sel = self.selection(ui);
+        let Some(s) = sel.first() else {
+            return;
+        };
+        let path = join(&self.cwd, &s.name);
+        let t = kinds::get(s.ty);
+        let meta = fs::metadata(&path);
+        let size_text = meta.as_ref().map_or_else(
+            |_| String::new(),
+            |m| if s.is_dir { fmt::items(m.size) } else { fmt::size(m.size) },
+        );
+        let mtime_text = meta
+            .as_ref()
+            .map_or_else(|_| String::new(), |m| self.clock.long(m.mtime));
+        let subtitle = if mtime_text.is_empty() {
+            format!("{} \u{b7} {}", kinds::label(s.ty), size_text)
+        } else {
+            format!("{} \u{b7} {} \u{b7} {}", kinds::label(s.ty), size_text, mtime_text)
+        };
+
+        let mut preview = String::new();
+        let mut is_text = false;
+        if !s.is_dir {
+            if let Ok(f) = File::open(&path) {
+                let mut buf = [0u8; 4096];
+                if let Ok(n) = f.read(&mut buf) {
+                    let slice = &buf[..n];
+                    let valid_len = match core::str::from_utf8(slice) {
+                        Ok(txt) => txt.len(),
+                        Err(e) => e.valid_up_to(),
+                    };
+                    let txt = core::str::from_utf8(&slice[..valid_len]).unwrap_or("");
+                    if !txt.is_empty() && !txt.bytes().any(|b| b < 0x09 || (b > 0x0d && b < 0x20)) {
+                        is_text = true;
+                        let mut lines = 0usize;
+                        for line in txt.lines() {
+                            if lines >= 60 {
+                                preview.push_str("\n\u{2026}");
+                                break;
+                            }
+                            if lines > 0 {
+                                preview.push('\n');
+                            }
+                            preview.push_str(line);
+                            lines += 1;
+                        }
+                        if n == buf.len() && lines < 60 {
+                            preview.push_str("\n\u{2026}");
+                        }
+                    } else if n > 0 {
+                        use core::fmt::Write;
+                        let _ = write!(preview, "{}: ", tr("Header"));
+                        for (i, b) in slice.iter().take(16).enumerate() {
+                            if i > 0 {
+                                preview.push(' ');
+                            }
+                            let _ = write!(preview, "{:02x}", b);
+                        }
+                    }
+                }
+            }
+        }
+
+        let name = s.name.clone();
+        ui.open_modal(|b| {
+            b.card().width(560).spacing(12).children(|b| {
+                b.row().spacing(12).align_items(Align::Center).children(|b| {
+                    b.icon(t.icon, 28).color(t.color);
+                    b.column().spacing(2).fill().children(|b| {
+                        b.label(&name).role(TextRole::Title).max_lines(2);
+                        b.label(&subtitle).role(TextRole::Small).dim().max_lines(2);
+                    });
+                });
+                b.divider();
+                if !preview.is_empty() {
+                    b.scroll().height(280).children(|b| {
+                        let lbl = b.label(&preview).fill().max_lines(80);
+                        if is_text {
+                            let _ = lbl.monospace();
+                        } else {
+                            let _ = lbl.dim().monospace();
+                        }
+                    });
+                } else if s.is_dir {
+                    b.label(tr("Folder")).dim();
+                } else {
+                    b.label(tr("Empty file")).dim();
+                }
+                b.row().spacing(8).children(|b| {
+                    b.spacer();
+                    b.button(tr("Close"))
+                        .primary()
+                        .default_button()
+                        .cancel_button()
+                        .on_click(Msg::DialogCancel);
+                });
+            });
+        });
+        self.show_dialog(ui, Dialog::QuickLook);
+        ui.focus(WidgetId::NONE);
+    }
+
     fn props_dialog(&mut self, ui: &mut Ui<Msg>, sel: Vec<Sel>) {
         // Rows: (label, value); the size and contents values of folders fill in later.
         let mut rows: Vec<(&str, String)> = Vec::new();
@@ -1941,6 +2051,12 @@ impl Files {
                 _ => {}
             },
             Key::Delete if plain => self.command(ui, Cmd::Delete),
+            Key::Char(' ') if plain && in_list && matches!(self.dialog, Dialog::None) => {
+                self.quick_look(ui);
+            }
+            Key::Char(' ') if plain && matches!(self.dialog, Dialog::QuickLook) => {
+                self.close_dialog(ui);
+            }
             Key::F(2) => self.command(ui, Cmd::Rename),
             Key::F(5) => self.update(ui, Msg::Refresh),
             Key::Backspace if plain && in_list => self.update(ui, Msg::Up),
