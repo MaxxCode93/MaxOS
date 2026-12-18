@@ -38,19 +38,6 @@ impl Card {
     pub fn summary(&self) -> String {
         format!("{} \u{b7} {} \u{b7} {}", self.name, fmt::size(self.size), self.fs)
     }
-
-    /// One line with everything known, for the «Properties» note.
-    pub fn properties(&self) -> String {
-        format!(
-            "{} \u{b7} {} \u{b7} {} \u{b7} {} \u{b7} {} \u{b7} {}",
-            self.name,
-            self.dev,
-            self.fs,
-            self.bus,
-            fmt::size(self.size),
-            self.pill
-        )
-    }
 }
 
 /// What the app must do after an event.
