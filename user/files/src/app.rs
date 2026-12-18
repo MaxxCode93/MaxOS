@@ -2526,7 +2526,7 @@ impl Files {
                     .cancel_button()
                     .on_click(Msg::DialogCancel);
                 b.button(tr("Format"))
-                    .tone(Tone::Danger)
+                    .destructive()
                     .default_button()
                     .on_click(Msg::DialogOk);
             });
