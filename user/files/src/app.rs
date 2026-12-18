@@ -94,9 +94,12 @@ pub enum Msg {
     /// Input of the «This PC» canvas (B3/V3b).
     Pc(CanvasEvent),
     PcOpen(usize),
+    PcMount(usize),
     PcProps(usize),
     PcEject(usize),
+    PcRename(usize),
     PcFormat(usize),
+    PcFormatFs(usize),
     PcFormatAnswer(Option<usize>),
     /// The folder tree of the sidebar (V3d), and a place picked from the context menu.
     Tree(CanvasEvent),
@@ -224,6 +227,16 @@ enum Dialog {
         job: Option<Arc<Job<SizeState>>>,
     },
     QuickLook,
+    RenameDrive {
+        dev: String,
+        field: WidgetId,
+    },
+    FormatDrive {
+        dev: String,
+        name: String,
+        fs_idx: usize,
+        label: WidgetId,
+    },
 }
 
 /// What is selected, by value.
@@ -262,7 +275,7 @@ pub struct Files {
     loaded_at: u64,
     /// The «This PC» view (B3/V3b).
     pc: Pc,
-    pending_format: Option<usize>,
+    pending_format: Option<(String, u8, String)>,
     dir_cache: DirCache,
     /// The sidebar folder tree (V3d).
     tree: Tree,
@@ -2274,6 +2287,16 @@ impl Files {
                 self.draw_tree(ui);
                 self.go_place(ui, path, ok);
             }
+            TAct::Menu(dev) => {
+                self.draw_tree(ui);
+                if self.pc.cards.is_empty() {
+                    let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+                    self.pc.reload(data);
+                }
+                if let Some(k) = self.pc.cards.iter().position(|c| c.dev == dev) {
+                    self.pc_menu(ui, k);
+                }
+            }
         }
     }
 
@@ -2338,6 +2361,10 @@ impl Files {
                 self.pc_status(ui);
                 self.pc_menu(ui, k);
             }
+            Act::Rename(k) => {
+                self.draw_pc(ui);
+                self.pc_rename(ui, k);
+            }
         }
     }
 
@@ -2368,6 +2395,27 @@ impl Files {
         ui.focus(self.w.list);
     }
 
+    fn pc_mount(&mut self, ui: &mut Ui<Msg>, k: usize) {
+        let Some((dev, open, state)) = self.pc.cards.get(k).map(|c| (c.dev.clone(), c.open, c.state))
+        else {
+            return;
+        };
+        if !open || state != 1 {
+            return;
+        }
+        if fs::mount_volume(&dev).is_err() {
+            self.info(ui, &tr_fmt("Could not mount {0}.", &[dev.as_str()]), true);
+            return;
+        }
+        let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+        self.pc.reload(data);
+        self.rebuild_sidebar(ui, true);
+        if self.cwd == THIS_PC {
+            self.draw_pc(ui);
+            self.pc_status(ui);
+        }
+    }
+
     fn pc_eject(&mut self, ui: &mut Ui<Msg>, k: usize) {
         let Some((dev, ejectable)) = self
             .pc
@@ -2387,8 +2435,59 @@ impl Files {
         let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
         self.pc.reload(data);
         self.rebuild_sidebar(ui, true);
-        self.draw_pc(ui);
+        if self.cwd == THIS_PC {
+            self.draw_pc(ui);
+            self.pc_status(ui);
+        }
         self.info(ui, tr("Safe to remove"), false);
+    }
+
+    fn pc_rename(&mut self, ui: &mut Ui<Msg>, k: usize) {
+        let Some((dev, name)) = self.pc.cards.get(k).map(|c| (c.dev.clone(), c.name.clone()))
+        else {
+            return;
+        };
+        let mut field = WidgetId::NONE;
+        modal_card(ui, |b| {
+            b.label(tr("Rename drive")).role(TextRole::Title);
+            field = b
+                .text_field(&name)
+                .placeholder(tr("Drive name"))
+                .select_all()
+                .id();
+            b.row().spacing(8).children(|b| {
+                b.spacer();
+                b.button(tr("Cancel"))
+                    .cancel_button()
+                    .on_click(Msg::DialogCancel);
+                b.button(tr("Save"))
+                    .primary()
+                    .default_button()
+                    .on_click(Msg::DialogOk);
+            });
+        });
+        self.show_dialog(ui, Dialog::RenameDrive { dev, field });
+        ui.focus(field);
+    }
+
+    fn rename_drive_ok(&mut self, ui: &mut Ui<Msg>) {
+        let Dialog::RenameDrive { dev, field } = &self.dialog else {
+            return;
+        };
+        let dev = dev.clone();
+        let new_name = String::from(ui.text(*field).trim());
+        let _ = places::save_drive_name(&dev, &new_name);
+        if !new_name.is_empty() {
+            let _ = fs::set_volume_label(&dev, &new_name);
+        }
+        self.close_dialog(ui);
+        let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+        self.pc.reload(data);
+        self.rebuild_sidebar(ui, true);
+        if self.cwd == THIS_PC {
+            self.draw_pc(ui);
+            self.pc_status(ui);
+        }
     }
 
     fn pc_format(&mut self, ui: &mut Ui<Msg>, k: usize) {
@@ -2403,8 +2502,68 @@ impl Files {
         if !ok {
             return;
         }
-        self.pending_format = Some(k);
-        let title = tr_fmt("Format {0} as MaxFS?", &[name.as_str()]);
+        let mut label = WidgetId::NONE;
+        let formats = ["MaxFS", "FAT32", "exFAT", "NTFS"];
+        modal_card(ui, |b| {
+            b.label(tr("Format drive")).role(TextRole::Title);
+            b.label(&tr_fmt("Drive: {0} ({1})", &[name.as_str(), dev.as_str()]))
+                .role(TextRole::Small)
+                .dim();
+            b.label(tr("File system")).role(TextRole::Small).dim();
+            b.dropdown(&formats, 0).on_change(Msg::PcFormatFs);
+            b.label(tr("Volume label")).role(TextRole::Small).dim();
+            label = b
+                .text_field("")
+                .placeholder(tr("Optional label"))
+                .id();
+            b.label(tr_fmt("All data on {0} will be erased.", &[dev.as_str()]))
+                .role(TextRole::Small)
+                .dim();
+            b.row().spacing(8).children(|b| {
+                b.spacer();
+                b.button(tr("Cancel"))
+                    .cancel_button()
+                    .on_click(Msg::DialogCancel);
+                b.button(tr("Format"))
+                    .danger()
+                    .default_button()
+                    .on_click(Msg::DialogOk);
+            });
+        });
+        self.show_dialog(
+            ui,
+            Dialog::FormatDrive {
+                dev,
+                name,
+                fs_idx: 0,
+                label,
+            },
+        );
+        ui.focus(label);
+    }
+
+    fn format_drive_ok(&mut self, ui: &mut Ui<Msg>) {
+        let Dialog::FormatDrive {
+            dev,
+            name,
+            fs_idx,
+            label,
+        } = &self.dialog
+        else {
+            return;
+        };
+        let (fs_kind, fs_name) = match *fs_idx {
+            1 => (maxos_abi::VolumeInfo::FS_FAT32, "FAT32"),
+            2 => (maxos_abi::VolumeInfo::FS_EXFAT, "exFAT"),
+            3 => (maxos_abi::VolumeInfo::FS_NTFS, "NTFS"),
+            _ => (maxos_abi::VolumeInfo::FS_MAXFS, "MaxFS"),
+        };
+        let dev = dev.clone();
+        let name = name.clone();
+        let lbl = String::from(ui.text(*label).trim());
+        self.close_dialog(ui);
+        self.pending_format = Some((dev.clone(), fs_kind, lbl));
+        let title = tr_fmt("Format {0} as {1}?", &[name.as_str(), fs_name]);
         let body = tr_fmt("All data on {0} will be erased.", &[dev.as_str()]);
         self.dialogs.message(
             ui,
@@ -2417,37 +2576,114 @@ impl Files {
     }
 
     fn pc_format_answer(&mut self, ui: &mut Ui<Msg>, choice: Option<usize>) {
-        let k = self.pending_format.take();
+        let pending = self.pending_format.take();
         if choice != Some(0) {
             return;
         }
-        let Some(dev) = k.and_then(|idx| self.pc.cards.get(idx).map(|c| c.dev.clone())) else {
+        let Some((dev, fs_kind, label)) = pending else {
             return;
         };
-        if fs::format_volume(&dev).is_err() {
-            self.info(ui, &tr_fmt("Could not format {0}.", &[dev.as_str()]), true);
-            return;
+        match fs::format_volume_with(&dev, fs_kind, &label) {
+            Ok(()) => {}
+            Err(maxos_rt::Error::UNSUPPORTED) => {
+                self.info(ui, tr("Formatting to this file system is not implemented yet."), true);
+                return;
+            }
+            Err(_) => {
+                self.info(ui, &tr_fmt("Could not format {0}.", &[dev.as_str()]), true);
+                return;
+            }
         }
+        let _ = places::save_drive_name(&dev, &label);
         let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
         self.pc.reload(data);
         self.rebuild_sidebar(ui, true);
-        self.draw_pc(ui);
-        self.info(ui, tr("Formatted as MaxFS"), false);
+        if self.cwd == THIS_PC {
+            self.draw_pc(ui);
+            self.pc_status(ui);
+        }
+        let fs_name = match fs_kind {
+            maxos_abi::VolumeInfo::FS_FAT32 => "FAT32",
+            maxos_abi::VolumeInfo::FS_EXFAT => "exFAT",
+            maxos_abi::VolumeInfo::FS_NTFS => "NTFS",
+            _ => "MaxFS",
+        };
+        self.info(ui, &tr_fmt("Formatted as {0}", &[fs_name]), false);
     }
 
     fn pc_props(&mut self, ui: &mut Ui<Msg>, k: usize) {
-        let text = self.pc.cards.get(k).map(|c| c.properties());
-        if let Some(text) = text {
-            self.info(ui, &text, false);
-        }
+        let Some(c) = self.pc.cards.get(k) else {
+            return;
+        };
+        let name = c.name.clone();
+        let dev = c.dev.clone();
+        let fs_name = String::from(c.fs);
+        let bus = String::from(c.bus);
+        let pill = c.pill.clone();
+        let size = fmt::size(c.size);
+        let (used_text, free_text) = if c.state == 0 && c.free != u64::MAX && c.size > 0 {
+            let used = c.size.saturating_sub(c.free.min(c.size));
+            (fmt::size(used), fmt::size(c.free))
+        } else {
+            (String::from("\u{2014}"), String::from("\u{2014}"))
+        };
+        let status = match c.state {
+            0 => String::from(tr("Mounted")),
+            1 => String::from(tr("Not mounted")),
+            2 => String::from(tr("Unsupported format")),
+            3 => String::from(tr("No format")),
+            _ => String::from("?"),
+        };
+        let is_data = c.is_data;
+        let locked = c.policy == 2;
+        let rows: [(&str, String); 8] = [
+            (tr("Device"), dev),
+            (tr("Bus"), bus),
+            (tr("File system"), fs_name),
+            (tr("Policy"), pill),
+            (tr("Status"), status),
+            (tr("Capacity"), size),
+            (tr("Used"), used_text),
+            (tr("Free"), free_text),
+        ];
+        modal_card(ui, |b| {
+            b.row().spacing(12).align_items(Align::Center).children(|b| {
+                b.icon(if locked { Icon::Lock } else { Icon::Memory }, 28);
+                b.column().spacing(2).fill().children(|b| {
+                    b.label(&name).role(TextRole::Title).max_lines(2);
+                    if is_data {
+                        b.label(tr("System drive"))
+                            .role(TextRole::Small)
+                            .dim();
+                    }
+                });
+            });
+            b.separator();
+            for (k, v) in &rows {
+                b.row().spacing(12).children(|b| {
+                    b.label(k).role(TextRole::Small).dim().width(104);
+                    b.label(v).role(TextRole::Small).fill().max_lines(2);
+                });
+            }
+            b.row().spacing(8).children(|b| {
+                b.spacer();
+                b.button(tr("Close"))
+                    .primary()
+                    .default_button()
+                    .cancel_button()
+                    .on_click(Msg::DialogCancel);
+            });
+        });
+        self.show_dialog(ui, Dialog::QuickLook);
+        ui.focus(WidgetId::NONE);
     }
 
     fn pc_menu(&mut self, ui: &mut Ui<Msg>, k: usize) {
-        let Some((open, ejectable, formattable)) = self
+        let Some((open, state, is_data, formattable)) = self
             .pc
             .cards
             .get(k)
-            .map(|c| (c.open, c.state == 0 && !c.is_data, c.formattable))
+            .map(|c| (c.open, c.state, c.is_data, c.formattable))
         else {
             return;
         };
@@ -2457,12 +2693,20 @@ impl Files {
                 .icon(Icon::Folder)
                 .enabled(open),
         ];
-        if ejectable {
+        if state == 1 && open {
+            items.push(MenuItem::new(tr("Mount"), Msg::PcMount(k)));
+        }
+        if state == 0 && !is_data {
             items.push(MenuItem::new(tr("Eject"), Msg::PcEject(k)));
         }
+        items.push(MenuItem::separator());
         if formattable {
-            items.push(MenuItem::new(tr("Format as MaxFS\u{2026}"), Msg::PcFormat(k)));
+            items.push(MenuItem::new(tr("Format\u{2026}"), Msg::PcFormat(k)));
         }
+        items.push(
+            MenuItem::new(tr("Rename\u{2026}"), Msg::PcRename(k))
+                .shortcut("F2"),
+        );
         items.push(MenuItem::separator());
         items.push(MenuItem::new(tr("Properties"), Msg::PcProps(k)).icon(Icon::Info));
         ui.popup_menu(at, items, None);
@@ -2520,9 +2764,16 @@ impl App for Files {
             Msg::GoPath(p) => self.go_place(ui, p, true),
             Msg::Pc(e) => self.pc_event(ui, e),
             Msg::PcOpen(k) => self.pc_open(ui, k),
+            Msg::PcMount(k) => self.pc_mount(ui, k),
             Msg::PcProps(k) => self.pc_props(ui, k),
             Msg::PcEject(k) => self.pc_eject(ui, k),
+            Msg::PcRename(k) => self.pc_rename(ui, k),
             Msg::PcFormat(k) => self.pc_format(ui, k),
+            Msg::PcFormatFs(idx) => {
+                if let Dialog::FormatDrive { fs_idx, .. } = &mut self.dialog {
+                    *fs_idx = idx;
+                }
+            }
             Msg::PcFormatAnswer(c) => self.pc_format_answer(ui, c),
             Msg::Select => self.status(ui),
             Msg::Activate(r) => self.activate(ui, r),
@@ -2564,6 +2815,8 @@ impl App for Files {
             }
             Msg::DialogOk => match &self.dialog {
                 Dialog::Name { .. } => self.name_ok(ui),
+                Dialog::RenameDrive { .. } => self.rename_drive_ok(ui),
+                Dialog::FormatDrive { .. } => self.format_drive_ok(ui),
                 _ => self.close_dialog(ui),
             },
             Msg::Dialog(m) => self.dialogs.update(ui, m),

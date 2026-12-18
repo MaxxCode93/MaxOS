@@ -906,6 +906,178 @@ fn short_checksum(short: &[u8; 11]) -> u8 {
     sum
 }
 
+fn format_vol_label11(label: &str) -> [u8; 11] {
+    let mut out = *b"NO NAME    ";
+    let trimmed = label.trim();
+    if trimmed.is_empty() {
+        return out;
+    }
+    out = [b' '; 11];
+    let mut i = 0;
+    for ch in trimmed.chars() {
+        if i >= 11 {
+            break;
+        }
+        let b = if ch.is_ascii() { ch.to_ascii_uppercase() as u8 } else { b'_' };
+        out[i] = b;
+        i += 1;
+    }
+    out
+}
+
+/// Formats `dev` as FAT32 with an optional volume `label`.
+/// Requires `block_size() == 512` and at least ~33 MiB (`66_000` sectors) for FAT32.
+pub fn format_fat32<D: BlockDevice>(dev: &D, label: &str) -> Result<(), Error> {
+    if dev.block_size() != 512 {
+        return Err(Error::Invalid);
+    }
+    let total_sectors = dev.num_blocks();
+    if total_sectors < 66_000 || total_sectors > u32::MAX as u64 {
+        return Err(Error::Invalid);
+    }
+    let spc: u64 = if total_sectors < 524_288 {
+        1
+    } else if total_sectors < 16_777_216 {
+        8
+    } else if total_sectors < 33_554_432 {
+        16
+    } else if total_sectors < 67_108_864 {
+        32
+    } else {
+        64
+    };
+    let reserved = 32u64;
+    let num_fats = 2u64;
+    let mut fat_size = 1u64;
+    for _ in 0..4 {
+        let data_secs = total_sectors.saturating_sub(reserved + num_fats * fat_size);
+        let clusters = data_secs / spc;
+        fat_size = ((clusters + 2) * 4).div_ceil(512);
+    }
+    let data_secs = total_sectors.saturating_sub(reserved + num_fats * fat_size);
+    let total_clusters = data_secs / spc;
+    if total_clusters < 65_525 {
+        return Err(Error::Invalid);
+    }
+
+    let lab11 = format_vol_label11(label);
+    let mut boot = [0u8; 512];
+    boot[0..3].copy_from_slice(&[0xEB, 0x58, 0x90]);
+    boot[3..11].copy_from_slice(b"MAXOS   ");
+    put_le16(&mut boot, 11, 512);
+    boot[13] = spc as u8;
+    put_le16(&mut boot, 14, reserved as u16);
+    boot[16] = num_fats as u8;
+    put_le16(&mut boot, 17, 0);
+    put_le16(&mut boot, 19, 0);
+    boot[21] = 0xF8;
+    put_le16(&mut boot, 22, 0);
+    put_le16(&mut boot, 24, 63);
+    put_le16(&mut boot, 26, 255);
+    put_le32(&mut boot, 28, 0);
+    put_le32(&mut boot, 32, total_sectors as u32);
+    put_le32(&mut boot, 36, fat_size as u32);
+    put_le16(&mut boot, 40, 0);
+    put_le16(&mut boot, 42, 0);
+    put_le32(&mut boot, 44, 2); // root cluster = 2
+    put_le16(&mut boot, 48, 1); // FSInfo = 1
+    put_le16(&mut boot, 50, 6); // backup boot = 6
+    boot[64] = 0x80;
+    boot[66] = 0x29;
+    put_le32(&mut boot, 67, 0x4D41_5833);
+    boot[71..82].copy_from_slice(&lab11);
+    boot[82..90].copy_from_slice(b"FAT32   ");
+    boot[510] = 0x55;
+    boot[511] = 0xAA;
+
+    let mut fsi = [0u8; 512];
+    put_le32(&mut fsi, 0, 0x4161_5252);
+    put_le32(&mut fsi, 484, 0x6141_7272);
+    put_le32(&mut fsi, 488, (total_clusters - 1) as u32);
+    put_le32(&mut fsi, 492, 3);
+    put_le32(&mut fsi, 508, 0xAA55_0000);
+
+    let zero = [0u8; 512];
+    for s in 0..reserved {
+        dev.write_block(s, &zero)?;
+    }
+    dev.write_block(0, &boot)?;
+    dev.write_block(1, &fsi)?;
+    dev.write_block(6, &boot)?;
+    dev.write_block(7, &fsi)?;
+
+    let mut fat0 = [0u8; 512];
+    put_le32(&mut fat0, 0, 0x0FFF_FFF8);
+    put_le32(&mut fat0, 4, 0x0FFF_FFFF);
+    put_le32(&mut fat0, 8, EOC32);
+    for f in 0..num_fats {
+        let base = reserved + f * fat_size;
+        dev.write_block(base, &fat0)?;
+        for s in 1..fat_size {
+            dev.write_block(base + s, &zero)?;
+        }
+    }
+
+    let data_start = reserved + num_fats * fat_size;
+    let mut root0 = [0u8; 512];
+    if !label.trim().is_empty() {
+        root0[0..11].copy_from_slice(&lab11);
+        root0[11] = ATTR_VOL_ID;
+    }
+    dev.write_block(data_start, &root0)?;
+    for s in 1..spc {
+        dev.write_block(data_start + s, &zero)?;
+    }
+    dev.flush()
+}
+
+impl<D: BlockDevice> Fat32<D> {
+    /// Updates the volume label in the BPB and root directory.
+    pub fn set_label(&self, label: &str) -> Result<(), Error> {
+        if self.read_only {
+            return Err(Error::ReadOnly);
+        }
+        let lab11 = format_vol_label11(label);
+        let mut boot = vec![0u8; self.bytes_per_sector];
+        self.dev.read_block(0, &mut boot)?;
+        let off = if self.kind == FatKind::Fat32 { 71 } else { 43 };
+        boot[off..off + 11].copy_from_slice(&lab11);
+        self.dev.write_block(0, &boot)?;
+        if self.kind == FatKind::Fat32 {
+            let mut root = vec![0u8; self.bytes_per_sector];
+            let lba = self.cluster_lba(self.root_cluster);
+            self.dev.read_block(lba, &mut root)?;
+            let mut found = false;
+            let mut free_off = None;
+            for eo in (0..self.bytes_per_sector).step_by(32) {
+                let b0 = root[eo];
+                let attr = root[eo + 11];
+                if b0 == 0x00 || b0 == 0xE5 {
+                    if free_off.is_none() {
+                        free_off = Some(eo);
+                    }
+                    if b0 == 0x00 {
+                        break;
+                    }
+                    continue;
+                }
+                if attr != ATTR_LFN && (attr & ATTR_VOL_ID) != 0 {
+                    root[eo..eo + 11].copy_from_slice(&lab11);
+                    found = true;
+                    break;
+                }
+            }
+            if !found && let Some(eo) = free_off {
+                root[eo..eo + 32].fill(0);
+                root[eo..eo + 11].copy_from_slice(&lab11);
+                root[eo + 11] = ATTR_VOL_ID;
+            }
+            self.dev.write_block(lba, &root)?;
+        }
+        self.dev.flush()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1064,5 +1236,26 @@ mod tests {
             fs.remove(root, "Mis Archivos", true).unwrap();
             assert!(fs.read_dir(root).unwrap().is_empty());
         }
+    }
+
+    #[test]
+    fn fat32_format_mount_and_set_label() {
+        let disk = MemDisk {
+            data: RefCell::new(vec![0u8; 70_000 * 512]),
+        };
+        format_fat32(&disk, "MiUSB").unwrap();
+        let mut fs = Fat32::mount(MemDisk { data: RefCell::new(disk.data.borrow().clone()) }, false).unwrap();
+        assert_eq!(fs.kind, FatKind::Fat32);
+        let root = fs.root_cluster;
+        let mut c = fs.create(root, "hello.txt", false).unwrap();
+        fs.write_file(&mut c, 0, b"hi fat32").unwrap();
+        let got = fs.lookup(root, "hello.txt").unwrap();
+        let mut out = [0u8; 8];
+        let n = fs.read_file(got.first_cluster, got.size, 0, &mut out).unwrap();
+        assert_eq!(&out[..n], b"hi fat32");
+        fs.set_label("MaxUSB").unwrap();
+        let mut boot = [0u8; 512];
+        fs.dev.read_block(0, &mut boot).unwrap();
+        assert_eq!(&boot[71..82], b"MAXUSB     ");
     }
 }

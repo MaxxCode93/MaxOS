@@ -224,8 +224,12 @@ pub mod sys {
     pub const FS_MOUNT: u64 = 87;
     /// `fs_eject(dev, dev_len) -> 0`. Syncs and unmounts a mounted extra/removable volume.
     pub const FS_EJECT: u64 = 88;
-    /// `fs_format(dev, dev_len) -> 0`. Formats a non-protected, non-system volume as MaxFS.
+    /// `fs_format(dev, dev_len, fs_kind, label, label_len) -> 0`. Formats a non-protected,
+    /// non-system volume (`fs_kind` 0 or `FS_MAXFS` = MaxFS, `FS_FAT32`, `FS_EXFAT`, `FS_NTFS`).
     pub const FS_FORMAT: u64 = 89;
+    /// `fs_set_label(dev, dev_len, label, label_len) -> 0`. Writes a new volume label on disk
+    /// for supported writable filesystems.
+    pub const FS_SET_LABEL: u64 = 90;
     /// `fs_sync() -> 0`. **Blocks** until every filesystem has committed its changes.
     /// Errors: `IO`.
     pub const FS_SYNC: u64 = 76;
@@ -1585,6 +1589,9 @@ impl VolumeInfo {
     pub const FS_NTFS: u8 = 6;
     pub const FS_EXT: u8 = 7;
     pub const FS_BLANK: u8 = 8;
+    pub const FS_LINUX_SWAP: u8 = 9;
+    pub const FS_BTRFS: u8 = 10;
+    pub const FS_XFS: u8 = 11;
     pub const POLICY_RW: u8 = 0;
     pub const POLICY_RO: u8 = 1;
     pub const POLICY_PROTECTED: u8 = 2;
@@ -1626,6 +1633,9 @@ impl VolumeInfo {
             Self::FS_EXFAT => "exFAT",
             Self::FS_NTFS => "NTFS",
             Self::FS_EXT => "ext",
+            Self::FS_LINUX_SWAP => "Linux Swap",
+            Self::FS_BTRFS => "Btrfs",
+            Self::FS_XFS => "XFS",
             _ => "?",
         }
     }

@@ -29,6 +29,8 @@ struct TRow {
     name: String,
     /// Where it goes when clicked (`THIS_PC`, a folder, or empty if it cannot be opened).
     path: String,
+    /// Block device name when this row is a drive (`pc>...` depth 1).
+    dev: String,
     icon: Icon,
     depth: i32,
     avail: bool,
@@ -42,6 +44,7 @@ fn sep() -> TRow {
         key: String::new(),
         name: String::new(),
         path: String::new(),
+        dev: String::new(),
         icon: Icon::Folder,
         depth: 0,
         avail: true,
@@ -57,12 +60,14 @@ pub enum TAct {
     Redraw,
     /// Open this place (`path`, whether it can be opened).
     Go(String, bool),
+    /// Right-click context menu on a drive (`dev`).
+    Menu(String),
 }
 
 #[derive(Default)]
 pub struct Tree {
-    /// The drives: (name, icon, path, available).
-    disks: Vec<(String, Icon, String, bool)>,
+    /// The drives: (name, icon, path, dev, available).
+    disks: Vec<(String, Icon, String, String, bool)>,
     expanded: BTreeSet<String>,
     cache: BTreeMap<String, Vec<String>>,
     rows: Vec<TRow>,
@@ -96,7 +101,7 @@ impl Tree {
         self.disks = p
             .0
             .into_iter()
-            .map(|p| (p.name, p.icon, p.path, p.available))
+            .map(|p| (p.name, p.icon, p.path, p.dev, p.available))
             .collect();
         if !self.init {
             self.init = true;
@@ -119,7 +124,7 @@ impl Tree {
         }
         // The deepest root that contains `cwd`: a drive, «/» or «/bin».
         let mut cand: Vec<(String, String, bool)> = Vec::new();
-        for (name, _, path, avail) in &self.disks {
+        for (name, _, path, _, avail) in &self.disks {
             if *avail && !path.is_empty() {
                 cand.push((format!("pc>{name}"), path.clone(), true));
             }
@@ -188,6 +193,7 @@ impl Tree {
                 key: k.clone(),
                 name: name.clone(),
                 path: p.clone(),
+                dev: String::new(),
                 icon: Icon::Folder,
                 depth,
                 avail: true,
@@ -211,6 +217,7 @@ impl Tree {
             key: String::from("pc"),
             name: String::from(tr("This PC")),
             path: String::from(THIS_PC),
+            dev: String::new(),
             icon: Icon::Grid,
             depth: 0,
             avail: true,
@@ -219,7 +226,7 @@ impl Tree {
             kind: ITEM,
         });
         if pc_open {
-            for (name, icon, path, avail) in self.disks.clone() {
+            for (name, icon, path, dev, avail) in self.disks.clone() {
                 let key = format!("pc>{name}");
                 let open = avail && self.expanded.contains(&key);
                 let idx = rows.len();
@@ -228,6 +235,7 @@ impl Tree {
                     key: key.clone(),
                     name,
                     path: path.clone(),
+                    dev,
                     icon,
                     depth: 1,
                     avail,
@@ -245,6 +253,7 @@ impl Tree {
             key: String::new(),
             name: String::from(tr("SYSTEM")),
             path: String::new(),
+            dev: String::new(),
             icon: Icon::Folder,
             depth: 0,
             avail: true,
@@ -263,6 +272,7 @@ impl Tree {
                 key: key.clone(),
                 name: String::from(name),
                 path: String::from(path),
+                dev: String::new(),
                 icon,
                 depth: 0,
                 avail: true,
@@ -320,12 +330,20 @@ impl Tree {
                 }
             }
             CanvasEvent::PointerDown { pos, button, .. } => {
-                if !matches!(button, MouseButton::Left) {
-                    return TAct::None;
-                }
                 let Some((i, arrow_end)) = self.hit(*pos) else {
                     return TAct::None;
                 };
+                if matches!(button, MouseButton::Right) {
+                    let dev = self.rows[i].dev.clone();
+                    if !dev.is_empty() {
+                        self.cur = Some(i);
+                        return TAct::Menu(dev);
+                    }
+                    return TAct::None;
+                }
+                if !matches!(button, MouseButton::Left) {
+                    return TAct::None;
+                }
                 self.cur = Some(i);
                 let (expandable, key, path, avail) = {
                     let r = &self.rows[i];

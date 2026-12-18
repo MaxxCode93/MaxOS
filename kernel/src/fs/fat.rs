@@ -55,6 +55,15 @@ pub struct FatFs {
 }
 
 impl FatFs {
+    pub fn format(dev: Arc<dyn block::BlockDevice>, label: &str) -> KResult<()> {
+        maxos_fat::format_fat32(&FatDev(dev), label).map_err(map_err)
+    }
+
+    pub fn set_label(dev: Arc<dyn block::BlockDevice>, label: &str) -> KResult<()> {
+        let fat = Fat32::mount(FatDev(dev), false).map_err(map_err)?;
+        fat.set_label(label).map_err(map_err)
+    }
+
     pub fn mount(dev: Arc<dyn block::BlockDevice>, read_only: bool) -> Result<Arc<FatFs>, FatError> {
         let dev_name = String::from(dev.name());
         let ro = read_only || dev.read_only();

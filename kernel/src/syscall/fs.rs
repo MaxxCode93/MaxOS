@@ -51,6 +51,9 @@ fn volume_info(v: &fs::volumes::Volume) -> VolumeInfo {
             Fs::ExFat => VolumeInfo::FS_EXFAT,
             Fs::Ntfs => VolumeInfo::FS_NTFS,
             Fs::Ext => VolumeInfo::FS_EXT,
+            Fs::LinuxSwap => VolumeInfo::FS_LINUX_SWAP,
+            Fs::Btrfs => VolumeInfo::FS_BTRFS,
+            Fs::Xfs => VolumeInfo::FS_XFS,
             Fs::Blank => VolumeInfo::FS_BLANK,
             Fs::Unknown => VolumeInfo::FS_UNKNOWN,
         },
@@ -122,7 +125,22 @@ pub fn call(nr: u64, a: &[u64; 6]) -> SysResult {
         }
         sys::FS_FORMAT => {
             let dev = path(a[0], a[1])?;
-            fs::volumes::format_dev(&dev).map(|_| 0)
+            let fs_kind = a[2] as u8;
+            let label = if a[4] > 0 {
+                path(a[3], a[4])?
+            } else {
+                alloc::string::String::new()
+            };
+            fs::volumes::format_dev_with(&dev, fs_kind, &label).map(|_| 0)
+        }
+        sys::FS_SET_LABEL => {
+            let dev = path(a[0], a[1])?;
+            let label = if a[3] > 0 {
+                path(a[2], a[3])?
+            } else {
+                alloc::string::String::new()
+            };
+            fs::volumes::set_label_dev(&dev, &label).map(|_| 0)
         }
         sys::FS_SYNC => fs::sync_all().map(|_| 0),
         sys::FILE_STAT => {

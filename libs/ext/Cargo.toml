@@ -1,0 +1,6 @@
+[package]
+name = "maxos-ext"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

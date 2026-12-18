@@ -960,6 +960,221 @@ impl<D: BlockDevice> ExFat<D> {
     pub fn sync(&self) -> Result<(), Error> {
         self.dev.flush()
     }
+
+    /// Updates (or creates) the volume label entry (`0x83`) in the root directory.
+    pub fn set_label(&mut self, label: &str) -> Result<(), Error> {
+        if self.read_only {
+            return Err(Error::ReadOnly);
+        }
+        let units: Vec<u16> = label.trim().encode_utf16().take(11).collect();
+        let lba = self.cluster_lba(self.root_cluster);
+        let mut buf = vec![0u8; self.bytes_per_sector];
+        self.dev.read_block(lba, &mut buf)?;
+        let mut found = false;
+        let mut free_off = None;
+        for eo in (0..self.bytes_per_sector).step_by(32) {
+            let ty = buf[eo];
+            if ty == 0x00 || (ty & 0x80) == 0 {
+                if free_off.is_none() {
+                    free_off = Some(eo);
+                }
+                if ty == 0x00 {
+                    break;
+                }
+                continue;
+            }
+            if ty == 0x83 {
+                buf[eo..eo + 32].fill(0);
+                buf[eo] = 0x83;
+                buf[eo + 1] = units.len() as u8;
+                for (i, &u) in units.iter().enumerate() {
+                    put_le16(&mut buf, eo + 2 + i * 2, u);
+                }
+                found = true;
+                break;
+            }
+        }
+        if !found && let Some(eo) = free_off {
+            buf[eo..eo + 32].fill(0);
+            buf[eo] = 0x83;
+            buf[eo + 1] = units.len() as u8;
+            for (i, &u) in units.iter().enumerate() {
+                put_le16(&mut buf, eo + 2 + i * 2, u);
+            }
+        }
+        self.dev.write_block(lba, &buf)?;
+        self.volume_label = String::from_utf16_lossy(&units);
+        self.dev.flush()
+    }
+}
+
+fn exfat_vbr_checksum(sectors: &[[u8; 512]; 11]) -> u32 {
+    let mut sum = 0u32;
+    for (s_idx, sec) in sectors.iter().enumerate() {
+        for (i, &b) in sec.iter().enumerate() {
+            if s_idx == 0 && (i == 0x6A || i == 0x6B || i == 0x70) {
+                continue;
+            }
+            sum = sum.rotate_right(1).wrapping_add(b as u32);
+        }
+    }
+    sum
+}
+
+/// Formats `dev` as exFAT with an optional volume `label`.
+pub fn format_exfat<D: BlockDevice>(dev: &D, label: &str) -> Result<(), Error> {
+    if dev.block_size() != 512 {
+        return Err(Error::Invalid);
+    }
+    let total_sectors = dev.num_blocks();
+    if total_sectors < 64 {
+        return Err(Error::Invalid);
+    }
+    let spc_shift: u8 = if total_sectors < 524_288 {
+        0
+    } else if total_sectors < 67_108_864 {
+        3
+    } else {
+        5
+    };
+    let spc = 1u64 << spc_shift;
+    let fat_offset = 24u64;
+    let mut fat_len = 1u64;
+    for _ in 0..4 {
+        let heap = fat_offset + fat_len;
+        let clusters = total_sectors.saturating_sub(heap) / spc;
+        fat_len = ((clusters + 2) * 4).div_ceil(512).max(1);
+    }
+    let heap_offset = fat_offset + fat_len;
+    if total_sectors <= heap_offset + spc * 4 {
+        return Err(Error::Invalid);
+    }
+    let cluster_count = (total_sectors - heap_offset) / spc;
+    let bitmap_bytes = cluster_count.div_ceil(8);
+    let cluster_bytes = 512 * spc;
+    let bitmap_clusters = bitmap_bytes.div_ceil(cluster_bytes).max(1);
+    let upcase_cluster = 2 + bitmap_clusters;
+    let root_cluster = upcase_cluster + 1;
+
+    let mut vbr_secs = [[0u8; 512]; 11];
+    {
+        let vbr = &mut vbr_secs[0];
+        vbr[0..3].copy_from_slice(&[0xEB, 0x76, 0x90]);
+        vbr[3..11].copy_from_slice(b"EXFAT   ");
+        put_le64(vbr, 0x40, 0);
+        put_le64(vbr, 0x48, total_sectors);
+        put_le32(vbr, 0x50, fat_offset as u32);
+        put_le32(vbr, 0x54, fat_len as u32);
+        put_le32(vbr, 0x58, heap_offset as u32);
+        put_le32(vbr, 0x5C, cluster_count as u32);
+        put_le32(vbr, 0x60, root_cluster as u32);
+        put_le32(vbr, 0x64, 0x4D41_5845);
+        put_le16(vbr, 0x68, 0x0100);
+        vbr[0x6C] = 9;
+        vbr[0x6D] = spc_shift;
+        vbr[0x6E] = 1;
+        vbr[0x6F] = 0x80;
+        vbr[0x70] = 0xFF;
+        vbr[510] = 0x55;
+        vbr[511] = 0xAA;
+    }
+    for s in 1..=8 {
+        put_le32(&mut vbr_secs[s], 508, 0xAA55_0000);
+    }
+    let csum = exfat_vbr_checksum(&vbr_secs);
+    let mut csum_sec = [0u8; 512];
+    for i in (0..512).step_by(4) {
+        put_le32(&mut csum_sec, i, csum);
+    }
+    for s in 0..11 {
+        dev.write_block(s as u64, &vbr_secs[s])?;
+        dev.write_block(12 + s as u64, &vbr_secs[s])?;
+    }
+    dev.write_block(11, &csum_sec)?;
+    dev.write_block(23, &csum_sec)?;
+
+    // Zero FAT & write chains for bitmap, upcase, root
+    let zero = [0u8; 512];
+    for s in 0..fat_len {
+        dev.write_block(fat_offset + s, &zero)?;
+    }
+    let mut fat0 = [0u8; 512];
+    put_le32(&mut fat0, 0, 0xFFFF_FFF8);
+    put_le32(&mut fat0, 4, 0xFFFF_FFFF);
+    for c in 2..upcase_cluster {
+        let next = if c + 1 < upcase_cluster { c + 1 } else { EOC as u64 };
+        let off = (c as usize) * 4;
+        if off + 4 <= 512 {
+            put_le32(&mut fat0, off, next as u32);
+        }
+    }
+    let up_off = (upcase_cluster as usize) * 4;
+    if up_off + 4 <= 512 {
+        put_le32(&mut fat0, up_off, EOC);
+    }
+    let rt_off = (root_cluster as usize) * 4;
+    if rt_off + 4 <= 512 {
+        put_le32(&mut fat0, rt_off, EOC);
+    }
+    dev.write_block(fat_offset, &fat0)?;
+
+    // Allocation Bitmap at cluster 2
+    let used_clusters = (bitmap_clusters + 2) as usize;
+    let mut bm0 = [0u8; 512];
+    for bit in 0..used_clusters {
+        bm0[bit / 8] |= 1 << (bit % 8);
+    }
+    let bm_lba = heap_offset;
+    dev.write_block(bm_lba, &bm0)?;
+    for s in 1..(bitmap_clusters * spc) {
+        dev.write_block(bm_lba + s, &zero)?;
+    }
+
+    // Minimal Up-case table (ASCII 128 entries = 256 bytes) at upcase_cluster
+    let mut up_sec = [0u8; 512];
+    for i in 0u16..128 {
+        let u = if (b'a' as u16..=b'z' as u16).contains(&i) {
+            i - 32
+        } else {
+            i
+        };
+        put_le16(&mut up_sec, (i as usize) * 2, u);
+    }
+    let mut up_sum = 0u32;
+    for &b in &up_sec[..256] {
+        up_sum = up_sum.rotate_right(1).wrapping_add(b as u32);
+    }
+    let up_lba = heap_offset + (upcase_cluster - 2) * spc;
+    dev.write_block(up_lba, &up_sec)?;
+    for s in 1..spc {
+        dev.write_block(up_lba + s, &zero)?;
+    }
+
+    // Root Directory at root_cluster: 0x81 Bitmap + 0x82 Upcase + optional 0x83 Label
+    let mut root0 = [0u8; 512];
+    root0[0] = 0x81;
+    put_le32(&mut root0, 20, 2);
+    put_le64(&mut root0, 24, bitmap_bytes);
+
+    root0[32] = 0x82;
+    put_le32(&mut root0, 32 + 4, up_sum);
+    put_le32(&mut root0, 32 + 20, upcase_cluster as u32);
+    put_le64(&mut root0, 32 + 24, 256);
+
+    let units: Vec<u16> = label.trim().encode_utf16().take(11).collect();
+    if !units.is_empty() {
+        root0[64] = 0x83;
+        root0[65] = units.len() as u8;
+        for (i, &u) in units.iter().enumerate() {
+            put_le16(&mut root0, 66 + i * 2, u);
+        }
+    }
+    let root_lba = heap_offset + (root_cluster - 2) * spc;
+    dev.write_block(root_lba, &root0)?;
+    for s in 1..spc {
+        dev.write_block(root_lba + s, &zero)?;
+    }
+    dev.flush()
 }
 
 #[cfg(test)]
@@ -1068,5 +1283,23 @@ mod tests {
         fs.remove(dir.first_cluster, false, "Nota de prueba larga.txt", false).unwrap();
         fs.remove(fs.root_cluster, false, "Documentos", true).unwrap();
         assert_eq!(fs.free_clusters().unwrap(), free0);
+    }
+
+    #[test]
+    fn exfat_format_mount_and_set_label() {
+        let dev = MemDev {
+            blocks: RefCell::new(vec![[0u8; 512]; 512]),
+        };
+        format_exfat(&dev, "USB-Ex").unwrap();
+        let mut fs = ExFat::mount(dev, false).unwrap();
+        assert_eq!(fs.volume_label, "USB-Ex");
+        let mut f = fs.create(fs.root_cluster, false, "readme.txt", false).unwrap();
+        fs.write_file(fs.root_cluster, false, &mut f, 0, b"exfat ok").unwrap();
+        let got = fs.lookup(fs.root_cluster, false, "readme.txt").unwrap();
+        let mut out = [0u8; 8];
+        assert_eq!(fs.read_file(&got, 0, &mut out).unwrap(), 8);
+        assert_eq!(&out, b"exfat ok");
+        fs.set_label("MaxExFAT").unwrap();
+        assert_eq!(fs.volume_label, "MaxExFAT");
     }
 }

@@ -14,6 +14,7 @@ use alloc::vec::Vec;
 
 use super::disk::{DiskFs, map_err};
 use super::exfat::{ExFatFs, map_err as exfat_err};
+use super::ext::{ExtFs, map_err as ext_err};
 use super::fat::{FatFs, map_err as fat_err};
 use super::ntfs::{NtfsFs, map_err as ntfs_err};
 use super::mounted;
@@ -52,6 +53,9 @@ pub enum Fs {
     ExFat,
     Ntfs,
     Ext,
+    LinuxSwap,
+    Btrfs,
+    Xfs,
     /// First sector all zeroes.
     Blank,
     Unknown,
@@ -67,6 +71,9 @@ impl Fs {
             Fs::ExFat => "exFAT",
             Fs::Ntfs => "NTFS",
             Fs::Ext => "ext",
+            Fs::LinuxSwap => "Linux Swap",
+            Fs::Btrfs => "Btrfs",
+            Fs::Xfs => "XFS",
             Fs::Blank => "blank",
             Fs::Unknown => "unknown",
         }
@@ -76,7 +83,7 @@ impl Fs {
     pub fn supported(self) -> bool {
         matches!(
             self,
-            Fs::MaxFs | Fs::Fat32 | Fs::Fat16 | Fs::Fat12 | Fs::ExFat | Fs::Ntfs
+            Fs::MaxFs | Fs::Fat32 | Fs::Fat16 | Fs::Fat12 | Fs::ExFat | Fs::Ntfs | Fs::Ext
         )
     }
 }
@@ -237,6 +244,10 @@ pub fn classify(b: &[u8]) -> Fs {
         Fs::Fat12
     } else if b.len() >= 1082 && b[1080] == 0x53 && b[1081] == 0xef {
         Fs::Ext
+    } else if &b[0..4] == b"XFSB" {
+        Fs::Xfs
+    } else if b.len() >= 4096 && &b[4086..4096] == b"SWAPSPACE2" {
+        Fs::LinuxSwap
     } else if b[..512].iter().all(|&x| x == 0) {
         Fs::Blank
     } else {
@@ -246,10 +257,18 @@ pub fn classify(b: &[u8]) -> Fs {
 
 fn detect(disk: &dyn BlockDevice, start: u64, blocks: u64) -> Fs {
     let n = (PROBE_BYTES.div_ceil(disk.block_size()) as u64).min(blocks);
-    match read(disk, start, n) {
+    let fs = match read(disk, start, n) {
         Some(b) => classify(&b),
         None => Fs::Unknown,
+    };
+    if fs == Fs::Unknown && blocks > 128 && disk.block_size() == 512 {
+        if let Some(sec) = read(disk, start + 128, 1)
+            && &sec[0x40..0x48] == b"_BHRfS_M"
+        {
+            return Fs::Btrfs;
+        }
     }
+    fs
 }
 
 /// The GPT partitions of `disk` (primary header and array, both CRCs checked, like
@@ -384,6 +403,7 @@ fn policy_for(fs: Fs, removable: bool, read_only: bool, is_sda: bool) -> Policy 
         }
         Fs::MaxFs | Fs::Blank => Policy::ReadWrite,
         Fs::Fat32 | Fs::Fat16 | Fs::Fat12 | Fs::ExFat | Fs::Ntfs if removable => Policy::ReadWrite,
+        Fs::Ext => Policy::ReadOnly,
         _ if removable => Policy::ReadOnly,
         _ => Policy::Protected,
     }
@@ -486,6 +506,7 @@ pub fn mount_dev(dev: &str) -> KResult<String> {
         Fs::Fat32 | Fs::Fat16 | Fs::Fat12 => FatFs::mount(bdev, ro).map_err(fat_err)?,
         Fs::ExFat => ExFatFs::mount(bdev, ro).map_err(exfat_err)?,
         Fs::Ntfs => NtfsFs::mount(bdev, ro).map_err(ntfs_err)?,
+        Fs::Ext => ExtFs::mount(bdev).map_err(ext_err)?,
         _ => return Err(Error::UNSUPPORTED),
     };
     let path = format!("/{}", dev);
@@ -525,10 +546,30 @@ pub fn eject_dev(dev: &str) -> KResult<()> {
 
 /// Formats a non-protected, non-system volume (`dev`, e.g. `usba1` or `sdb2`) as MaxFS.
 pub fn format_dev(dev: &str) -> KResult<()> {
+    format_dev_with(dev, maxos_abi::VolumeInfo::FS_MAXFS, "")
+}
+
+/// Formats a non-protected, non-system volume (`dev`) with the requested filesystem (`fs_kind`)
+/// and optional volume `label`.
+pub fn format_dev_with(dev: &str, fs_kind: u8, label: &str) -> KResult<()> {
     let list = scan();
     let v = list.into_iter().find(|v| v.dev == dev).ok_or(Error::NOT_FOUND)?;
     if v.hidden || v.policy == Policy::Protected || v.disk == "sda" {
         return Err(Error::ACCESS);
+    }
+    let kind = if fs_kind == 0 {
+        maxos_abi::VolumeInfo::FS_MAXFS
+    } else {
+        fs_kind
+    };
+    if !matches!(
+        kind,
+        maxos_abi::VolumeInfo::FS_MAXFS
+            | maxos_abi::VolumeInfo::FS_FAT32
+            | maxos_abi::VolumeInfo::FS_EXFAT
+            | maxos_abi::VolumeInfo::FS_NTFS
+    ) {
+        return Err(Error::UNSUPPORTED);
     }
     if let Some(ref p) = v.mount_path {
         if p == "/" || p == "/data" {
@@ -543,10 +584,50 @@ pub fn format_dev(dev: &str) -> KResult<()> {
     } else {
         Partition::slice(disk, String::from(dev), v.start, v.blocks)
     };
-    DiskFs::format(&bdev).map_err(map_err)?;
+    match kind {
+        maxos_abi::VolumeInfo::FS_MAXFS => DiskFs::format(&bdev).map_err(map_err)?,
+        maxos_abi::VolumeInfo::FS_FAT32 => FatFs::format(bdev.clone(), label)?,
+        maxos_abi::VolumeInfo::FS_EXFAT => ExFatFs::format(bdev.clone(), label)?,
+        maxos_abi::VolumeInfo::FS_NTFS => NtfsFs::format(bdev.clone(), label)?,
+        _ => return Err(Error::UNSUPPORTED),
+    }
     let _ = bdev.flush();
-    info!("volumes: formatted {} as MaxFS", dev);
+    info!("volumes: formatted {} (fs={})", dev, kind);
     Ok(())
+}
+
+/// Writes a new on-disk volume label for supported writable filesystems.
+pub fn set_label_dev(dev: &str, label: &str) -> KResult<()> {
+    let list = scan();
+    let v = list.into_iter().find(|v| v.dev == dev).ok_or(Error::NOT_FOUND)?;
+    if v.hidden || v.policy != Policy::ReadWrite || v.disk == "sda" {
+        return Err(Error::ACCESS);
+    }
+    let was_mounted = v.mount_path.is_some();
+    if let Some(ref p) = v.mount_path {
+        if p == "/" || p == "/data" {
+            return Err(Error::BUSY);
+        }
+        let fs = super::unmount(p)?;
+        let _ = fs.sync();
+    }
+    let disk = block::find(&v.disk).ok_or(Error::NOT_FOUND)?;
+    let bdev: alloc::sync::Arc<dyn BlockDevice> = if v.index == 0 {
+        disk
+    } else {
+        Partition::slice(disk, String::from(dev), v.start, v.blocks)
+    };
+    let res = match v.fs {
+        Fs::Fat32 | Fs::Fat16 | Fs::Fat12 => FatFs::set_label(bdev.clone(), label),
+        Fs::ExFat => ExFatFs::set_label(bdev.clone(), label),
+        Fs::Ntfs => NtfsFs::set_label(bdev.clone(), label),
+        _ => Err(Error::UNSUPPORTED),
+    };
+    let _ = bdev.flush();
+    if was_mounted {
+        let _ = mount_dev(dev);
+    }
+    res
 }
 
 /// `1.5 GiB`, `64 MiB`, `300 KiB` (one decimal for GiB and TiB).

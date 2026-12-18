@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["kernel", "boot/efi", "xtask", "libs/abi", "libs/gfx", "libs/ui", "libs/proto", "libs/wm", "libs/term", "libs/fs", "libs/fat", "libs/exfat", "libs/ntfs", "libs/fdt", "libs/http", "libs/html", "libs/json", "libs/agent", "libs/net", "libs/crypto", "libs/ssh", "libs/tls", "libs/flate", "libs/archive", "libs/text", "libs/rt", "libs/app", "libs/i18n", "user/*"]
+members = ["kernel", "boot/efi", "xtask", "libs/abi", "libs/gfx", "libs/ui", "libs/proto", "libs/wm", "libs/term", "libs/fs", "libs/fat", "libs/exfat", "libs/ntfs", "libs/ext", "libs/fdt", "libs/http", "libs/html", "libs/json", "libs/agent", "libs/net", "libs/crypto", "libs/ssh", "libs/tls", "libs/flate", "libs/archive", "libs/text", "libs/rt", "libs/app", "libs/i18n", "user/*"]
 default-members = ["xtask"]
 
 [workspace.package]
@@ -18,6 +18,7 @@ maxos-fs = { path = "libs/fs" }
 maxos-fat = { path = "libs/fat" }
 maxos-exfat = { path = "libs/exfat" }
 maxos-ntfs = { path = "libs/ntfs" }
+maxos-ext = { path = "libs/ext" }
 maxos-fdt = { path = "libs/fdt" }
 maxos-http = { path = "libs/http" }
 maxos-html = { path = "libs/html" }

@@ -55,6 +55,15 @@ pub struct ExFatFs {
 }
 
 impl ExFatFs {
+    pub fn format(dev: Arc<dyn block::BlockDevice>, label: &str) -> KResult<()> {
+        maxos_exfat::format_exfat(&ExFatDev(dev), label).map_err(map_err)
+    }
+
+    pub fn set_label(dev: Arc<dyn block::BlockDevice>, label: &str) -> KResult<()> {
+        let mut exfat = ExFat::mount(ExFatDev(dev), false).map_err(map_err)?;
+        exfat.set_label(label).map_err(map_err)
+    }
+
     pub fn mount(dev: Arc<dyn block::BlockDevice>, read_only: bool) -> Result<Arc<ExFatFs>, ExFatError> {
         let label = format!("exfat {}", dev.name());
         let ro_req = read_only || dev.read_only();

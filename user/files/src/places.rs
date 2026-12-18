@@ -1,6 +1,7 @@
 //! The sidebar: favourite folders in the home folder and the locations (volumes) of the
 //! system, plus the home folder layout created on first use.
 
+use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -43,10 +44,58 @@ pub fn ensure_home() -> bool {
     true
 }
 
+const DRIVE_NAMES_PATH: &str = "/data/etc/drive_names.conf";
+
+/// Reads custom user-assigned drive names (`dev=name`) from `/data/etc/drive_names.conf`.
+pub fn load_drive_names() -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    let Ok(bytes) = fs::read(DRIVE_NAMES_PATH) else {
+        return map;
+    };
+    let Ok(text) = core::str::from_utf8(&bytes) else {
+        return map;
+    };
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            let k = k.trim();
+            let v = v.trim();
+            if !k.is_empty() && !v.is_empty() {
+                map.insert(String::from(k), String::from(v));
+            }
+        }
+    }
+    map
+}
+
+/// Saves (or clears, when `name` is empty) a custom drive name in `/data/etc/drive_names.conf`.
+pub fn save_drive_name(dev: &str, name: &str) -> bool {
+    let mut map = load_drive_names();
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        map.remove(dev);
+    } else {
+        map.insert(String::from(dev), String::from(trimmed));
+    }
+    let _ = fs::create_dir_all("/data/etc");
+    let mut out = String::new();
+    for (k, v) in &map {
+        out.push_str(k);
+        out.push('=');
+        out.push_str(v);
+        out.push('\n');
+    }
+    fs::write(DRIVE_NAMES_PATH, out.as_bytes()).is_ok()
+}
+
 pub struct Place {
     pub name: String,
     pub icon: Icon,
     pub path: String,
+    pub dev: String,
     pub available: bool,
 }
 
@@ -60,6 +109,7 @@ impl Places {
             name: String::from(tr("Home")),
             icon: Icon::Home,
             path: String::from(HOME),
+            dev: String::new(),
             available: home,
         });
         for (name, icon) in STANDARD {
@@ -67,6 +117,7 @@ impl Places {
                 name: String::from(name),
                 icon,
                 path: join(HOME, name),
+                dev: String::new(),
                 available: home && fs::exists(&join(HOME, name)),
             });
         }
@@ -81,6 +132,7 @@ impl Places {
             name: String::from(tr("This PC")),
             icon: Icon::Grid,
             path: String::from(THIS_PC),
+            dev: String::new(),
             available: true,
         });
         Places(v)
@@ -91,23 +143,38 @@ impl Places {
     pub fn disks(data: bool) -> Places {
         let mut v: Vec<Place> = Vec::new();
         let mut devs: Vec<String> = Vec::new();
+        let aliases = load_drive_names();
         for d in fs::volumes().unwrap_or_default() {
             if d.hidden() {
                 continue;
             }
-            // `state` 0 is mounted; today the only mounted disk is `/data`.
-            let open = data && d.state == 0;
-            let name = match (d.label_text(), d.model_text()) {
-                ("", "") if open => String::from(tr("Data disk")),
-                ("", "") => String::from(d.dev_name()),
-                ("", model) => String::from(model),
-                (label, _) => String::from(label),
+            let is_data = d.flags & maxos_abi::VolumeInfo::FLAG_DATA != 0;
+            let open = d.state == 0 && (!is_data || data);
+            let name = if let Some(alias) = aliases.get(d.dev_name()) {
+                alias.clone()
+            } else {
+                match (d.label_text(), d.model_text()) {
+                    ("", "") if is_data => String::from(tr("Data disk")),
+                    ("", "") => String::from(d.dev_name()),
+                    ("", model) => String::from(model),
+                    (label, _) => String::from(label),
+                }
+            };
+            let path = if open {
+                if is_data {
+                    String::from("/data")
+                } else {
+                    format!("/{}", d.dev_name())
+                }
+            } else {
+                String::new()
             };
             v.push(Place {
                 name,
                 // `policy` 2 is protected.
                 icon: if d.policy == 2 { Icon::Lock } else { Icon::Memory },
-                path: String::from(if open { "/data" } else { "" }),
+                path,
+                dev: String::from(d.dev_name()),
                 available: open,
             });
             devs.push(String::from(d.dev_name()));
@@ -125,6 +192,7 @@ impl Places {
                 name: String::from(tr("Data disk")),
                 icon: Icon::Memory,
                 path: String::from("/data"),
+                dev: String::new(),
                 available: data,
             });
         }
@@ -138,12 +206,14 @@ impl Places {
             name: String::from(tr("System")),
             icon: Icon::Cpu,
             path: String::from("/"),
+            dev: String::new(),
             available: true,
         });
         v.push(Place {
             name: String::from(tr("Programs")),
             icon: Icon::Terminal,
             path: String::from("/bin"),
+            dev: String::new(),
             available: true,
         });
         Places(v)

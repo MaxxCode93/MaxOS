@@ -121,8 +121,17 @@ pub mod raw {
         call(maxos_abi::sys::FS_EJECT, [a, l, 0, 0, 0, 0]).map(drop)
     }
     pub fn format_volume(dev: &str) -> Result<()> {
+        format_volume_with(dev, 0, "")
+    }
+    pub fn format_volume_with(dev: &str, fs_kind: u8, label: &str) -> Result<()> {
         let (a, l) = p(dev);
-        call(maxos_abi::sys::FS_FORMAT, [a, l, 0, 0, 0, 0]).map(drop)
+        let (la, ll) = p(label);
+        call(maxos_abi::sys::FS_FORMAT, [a, l, fs_kind as u64, la, ll, 0]).map(drop)
+    }
+    pub fn set_volume_label(dev: &str, label: &str) -> Result<()> {
+        let (a, l) = p(dev);
+        let (la, ll) = p(label);
+        call(maxos_abi::sys::FS_SET_LABEL, [a, l, la, ll, 0, 0]).map(drop)
     }
     pub fn sync() -> Result<()> {
         call(nr::FS_SYNC, [0; 6]).map(drop)

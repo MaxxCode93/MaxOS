@@ -230,6 +230,10 @@ name = "maxos-exfat"
 version = "0.1.0"
 
 [[package]]
+name = "maxos-ext"
+version = "0.1.0"
+
+[[package]]
 name = "maxos-fat"
 version = "0.1.0"
 
@@ -275,6 +279,7 @@ dependencies = [
  "maxos-abi",
  "maxos-crypto",
  "maxos-exfat",
+ "maxos-ext",
  "maxos-fat",
  "maxos-fdt",
  "maxos-fs",

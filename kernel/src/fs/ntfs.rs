@@ -55,6 +55,15 @@ pub struct NtfsFs {
 }
 
 impl NtfsFs {
+    pub fn format(dev: Arc<dyn block::BlockDevice>, label: &str) -> KResult<()> {
+        maxos_ntfs::format_ntfs(&NtfsDev(dev), label).map_err(map_err)
+    }
+
+    pub fn set_label(dev: Arc<dyn block::BlockDevice>, label: &str) -> KResult<()> {
+        let mut ntfs = Ntfs::mount(NtfsDev(dev), false).map_err(map_err)?;
+        ntfs.set_label(label).map_err(map_err)
+    }
+
     pub fn mount(dev: Arc<dyn block::BlockDevice>, read_only: bool) -> Result<Arc<NtfsFs>, NtfsError> {
         let label = format!("ntfs {}", dev.name());
         let ro = read_only || dev.read_only();

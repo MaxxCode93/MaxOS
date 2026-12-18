@@ -1549,6 +1549,202 @@ impl<D: BlockDevice> Ntfs<D> {
     }
 }
 
+fn write_mft_header_raw(rec: &mut [u8], flags: u16, first_attr: usize) {
+    rec[0..4].copy_from_slice(b"FILE");
+    put_le16(rec, 0x04, 48); // USA offset
+    put_le16(rec, 0x06, 3); // 1 USN + 2 sectors (1024 bytes)
+    put_le16(rec, 0x14, first_attr as u16);
+    put_le16(rec, 0x16, flags);
+}
+
+fn write_resident_attr_raw(rec: &mut [u8], off: usize, ty: u32, body: &[u8]) -> usize {
+    let hdr_len = 24;
+    let total = (hdr_len + body.len() + 7) & !7;
+    put_le32(rec, off, ty);
+    put_le32(rec, off + 4, total as u32);
+    rec[off + 8] = 0; // resident
+    put_le32(rec, off + 0x10, body.len() as u32);
+    put_le16(rec, off + 0x14, hdr_len as u16);
+    rec[off + hdr_len..off + hdr_len + body.len()].copy_from_slice(body);
+    off + total
+}
+
+fn write_nonresident_attr_raw(rec: &mut [u8], off: usize, lcn: u64, clusters: u64, data_size: u64) -> usize {
+    let mut run = [0u8; 16];
+    let mut rlen = 0usize;
+    let cl_bytes = clusters.to_le_bytes();
+    let cl_n = (8 - clusters.leading_zeros() as usize / 8).max(1);
+    let lcn_bytes = (lcn as i64).to_le_bytes();
+    let mut lcn_n = 1usize;
+    for k in (1..=8).rev() {
+        let sign = if lcn_bytes[k - 1] & 0x80 != 0 { 0xFF } else { 0x00 };
+        if k == 1 || lcn_bytes[k - 1] != sign || (lcn_bytes[k - 2] & 0x80 != 0) != (sign != 0) {
+            lcn_n = k;
+            break;
+        }
+    }
+    run[0] = ((lcn_n as u8) << 4) | (cl_n as u8);
+    rlen += 1;
+    run[rlen..rlen + cl_n].copy_from_slice(&cl_bytes[..cl_n]);
+    rlen += cl_n;
+    run[rlen..rlen + lcn_n].copy_from_slice(&lcn_bytes[..lcn_n]);
+    rlen += lcn_n;
+    run[rlen] = 0;
+    rlen += 1;
+    let total = (64 + rlen + 7) & !7;
+    put_le32(rec, off, ATTR_DATA);
+    put_le32(rec, off + 4, total as u32);
+    rec[off + 8] = 1;
+    put_le16(rec, off + 0x20, 64);
+    put_le64(rec, off + 0x28, clusters * 1024); // allocated
+    put_le64(rec, off + 0x30, data_size);
+    rec[off + 64..off + 64 + rlen].copy_from_slice(&run[..rlen]);
+    off + total
+}
+
+/// Formats `dev` as NTFS with an optional volume `label`.
+pub fn format_ntfs<D: BlockDevice>(dev: &D, label: &str) -> Result<(), Error> {
+    if dev.block_size() != 512 {
+        return Err(Error::Invalid);
+    }
+    let total_sectors = dev.num_blocks();
+    if total_sectors < 128 {
+        return Err(Error::Invalid);
+    }
+    let spc: u64 = if total_sectors >= 4096 { 8 } else { 2 }; // 4 KiB or 1 KiB clusters
+    let cluster_bytes = spc * 512;
+    let total_clusters = total_sectors / spc;
+    let mft_lcn = 4u64;
+    let mft_records = 64u64.min((total_clusters / 4).max(16));
+    let mft_bytes = mft_records * 1024;
+    let mft_clusters = mft_bytes.div_ceil(cluster_bytes);
+    let vol_bm_bytes = total_clusters.div_ceil(8);
+    let vol_bm_clusters = vol_bm_bytes.div_ceil(cluster_bytes);
+    let vol_bm_lcn = mft_lcn + mft_clusters;
+    let used_end_lcn = vol_bm_lcn + vol_bm_clusters;
+    if used_end_lcn >= total_clusters {
+        return Err(Error::Invalid);
+    }
+
+    let mut bpb = [0u8; 512];
+    bpb[0..3].copy_from_slice(&[0xEB, 0x52, 0x90]);
+    bpb[3..11].copy_from_slice(b"NTFS    ");
+    put_le16(&mut bpb, 0x0B, 512);
+    bpb[0x0D] = spc as u8;
+    bpb[0x15] = 0xF8;
+    put_le16(&mut bpb, 0x18, 63);
+    put_le16(&mut bpb, 0x1A, 255);
+    put_le64(&mut bpb, 0x28, total_sectors);
+    put_le64(&mut bpb, 0x30, mft_lcn);
+    put_le64(&mut bpb, 0x38, vol_bm_lcn);
+    bpb[0x40] = (-10i8) as u8; // 1024 bytes per MFT record
+    bpb[0x44] = 1;
+    put_le64(&mut bpb, 0x48, 0x4D41_584E_5446_5331);
+    bpb[510] = 0x55;
+    bpb[511] = 0xAA;
+    dev.write_block(0, &bpb)?;
+
+    let zero = [0u8; 512];
+    for s in 0..(mft_clusters * spc) {
+        dev.write_block(mft_lcn * spc + s, &zero)?;
+    }
+
+    let write_mft = |idx: u64, rec: &mut [u8; 1024]| -> Result<(), Error> {
+        make_usa_fixup(rec, 48, 3)?;
+        let s = mft_lcn * spc + idx * 2;
+        dev.write_block(s, &rec[..512])?;
+        dev.write_block(s + 1, &rec[512..1024])
+    };
+
+    // MFT #0: $MFT
+    let mut mft0 = [0u8; 1024];
+    write_mft_header_raw(&mut mft0, MFT_FLAG_IN_USE, 56);
+    let mut off0 = write_nonresident_attr_raw(&mut mft0, 56, mft_lcn, mft_clusters, mft_bytes);
+    put_le64(&mut mft0, 56 + 0x28, mft_clusters * cluster_bytes);
+    let mft_bm_len = (mft_records.div_ceil(8) as usize).max(8);
+    let mut mft_bm = vec![0u8; mft_bm_len];
+    mft_bm[0] = 0xFF;
+    mft_bm[1] = 0xFF; // 0..15 reserved
+    off0 = write_resident_attr_raw(&mut mft0, off0, ATTR_BITMAP, &mft_bm);
+    put_le32(&mut mft0, off0, ATTR_END);
+    write_mft(0, &mut mft0)?;
+
+    // MFT #3: $Volume
+    let mut mft3 = [0u8; 1024];
+    write_mft_header_raw(&mut mft3, MFT_FLAG_IN_USE, 56);
+    let label_utf16: Vec<u8> = label
+        .trim()
+        .encode_utf16()
+        .take(64)
+        .flat_map(|u| u.to_le_bytes())
+        .collect();
+    let off3 = if !label_utf16.is_empty() {
+        write_resident_attr_raw(&mut mft3, 56, ATTR_VOLUME_NAME, &label_utf16)
+    } else {
+        56
+    };
+    put_le32(&mut mft3, off3, ATTR_END);
+    write_mft(3, &mut mft3)?;
+
+    // MFT #5: Root directory `.`
+    let mut mft5 = [0u8; 1024];
+    write_mft_header_raw(&mut mft5, MFT_FLAG_IN_USE | MFT_FLAG_DIR, 56);
+    let ir = Ntfs::<D>::make_empty_index_root(1024, cluster_bytes as usize);
+    let off5 = write_resident_attr_raw(&mut mft5, 56, ATTR_INDEX_ROOT, &ir);
+    put_le32(&mut mft5, off5, ATTR_END);
+    write_mft(5, &mut mft5)?;
+
+    // MFT #6: $Bitmap (non-resident at vol_bm_lcn)
+    let mut mft6 = [0u8; 1024];
+    write_mft_header_raw(&mut mft6, MFT_FLAG_IN_USE, 56);
+    let off6 = write_nonresident_attr_raw(&mut mft6, 56, vol_bm_lcn, vol_bm_clusters, vol_bm_bytes);
+    put_le64(&mut mft6, 56 + 0x28, vol_bm_clusters * cluster_bytes);
+    put_le32(&mut mft6, off6, ATTR_END);
+    write_mft(6, &mut mft6)?;
+
+    // Write volume bitmap sectors
+    let mut remaining_used = used_end_lcn as usize;
+    for s in 0..(vol_bm_clusters * spc) {
+        let mut sec = [0u8; 512];
+        if remaining_used > 0 {
+            let bits_here = remaining_used.min(512 * 8);
+            for b in 0..bits_here {
+                sec[b / 8] |= 1 << (b % 8);
+            }
+            remaining_used -= bits_here;
+        }
+        dev.write_block(vol_bm_lcn * spc + s, &sec)?;
+    }
+
+    dev.flush()
+}
+
+impl<D: BlockDevice> Ntfs<D> {
+    /// Updates the `$VOLUME_NAME` attribute in MFT record #3 (`$Volume`).
+    pub fn set_label(&mut self, label: &str) -> Result<(), Error> {
+        if self.read_only {
+            return Err(Error::ReadOnly);
+        }
+        let mut rec = vec![0u8; self.mft_record_size];
+        write_mft_header_raw(&mut rec, MFT_FLAG_IN_USE, 56);
+        let label_utf16: Vec<u8> = label
+            .trim()
+            .encode_utf16()
+            .take(64)
+            .flat_map(|u| u.to_le_bytes())
+            .collect();
+        let off = if !label_utf16.is_empty() {
+            write_resident_attr_raw(&mut rec, 56, ATTR_VOLUME_NAME, &label_utf16)
+        } else {
+            56
+        };
+        put_le32(&mut rec, off, ATTR_END);
+        self.write_mft_record(3, &mut rec)?;
+        self.volume_label = String::from(label.trim());
+        self.dev.flush()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1876,5 +2072,24 @@ mod tests {
         fs.remove(fs.root_mft(), "Notas", true).unwrap();
         assert!(fs.read_dir(fs.root_mft()).unwrap().is_empty());
         assert_eq!(fs.free_clusters().unwrap(), 76);
+    }
+
+    #[test]
+    fn ntfs_format_mount_and_set_label() {
+        let dev = MemDev {
+            blocks: RefCell::new(vec![[0u8; 512]; 512]),
+        };
+        format_ntfs(&dev, "USB-NTFS").unwrap();
+        let mut fs = Ntfs::mount(dev, false).unwrap();
+        assert_eq!(fs.volume_label, "USB-NTFS");
+        assert!(!fs.read_only);
+        let f = fs.create(fs.root_mft(), "nota.txt", false).unwrap();
+        fs.write_file(f.mft_ref, 0, b"ntfs format ok").unwrap();
+        let got = fs.lookup(fs.root_mft(), "nota.txt").unwrap();
+        let mut out = [0u8; 14];
+        assert_eq!(fs.read_file(got.mft_ref, 0, &mut out).unwrap(), 14);
+        assert_eq!(&out, b"ntfs format ok");
+        fs.set_label("MaxNTFS2").unwrap();
+        assert_eq!(fs.volume_label, "MaxNTFS2");
     }
 }

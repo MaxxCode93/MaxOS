@@ -6,6 +6,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::places;
 use files_core::fmt;
 use maxos_i18n::{tr, tr_fmt};
 use maxos_rt::fs;
@@ -15,17 +16,18 @@ use maxos_ui::*;
 pub struct Card {
     pub name: String,
     pub dev: String,
-    fs: &'static str,
-    bus: &'static str,
-    size: u64,
-    free: u64,
-    policy: u8,
+    pub fs: &'static str,
+    pub bus: &'static str,
+    pub size: u64,
+    pub free: u64,
+    pub policy: u8,
     pub state: u8,
     pub removable: bool,
     pub is_data: bool,
     pub formattable: bool,
-    pill: String,
-    detail: String,
+    pub system_badge: Option<String>,
+    pub pill: String,
+    pub detail: String,
     /// Where it opens (`/data` or `/<dev>`), empty if not mounted yet.
     pub path: String,
     pub open: bool,
@@ -58,6 +60,7 @@ pub enum Act {
     Redraw,
     Open(usize),
     Menu(usize),
+    Rename(usize),
 }
 
 #[derive(Default)]
@@ -100,6 +103,7 @@ impl Pc {
     /// Reads the volumes again (`data`: the data disk is attached).
     pub fn reload(&mut self, data: bool) {
         let list = fs::volumes().unwrap_or_default();
+        let aliases = places::load_drive_names();
         let mut cards: Vec<Card> = Vec::new();
         self.hidden = 0;
         for v in &list {
@@ -117,14 +121,19 @@ impl Pc {
                     || v.fs == maxos_abi::VolumeInfo::FS_FAT16
                     || v.fs == maxos_abi::VolumeInfo::FS_FAT12
                     || v.fs == maxos_abi::VolumeInfo::FS_EXFAT
-                    || v.fs == maxos_abi::VolumeInfo::FS_NTFS)
+                    || v.fs == maxos_abi::VolumeInfo::FS_NTFS
+                    || v.fs == maxos_abi::VolumeInfo::FS_EXT)
                 && v.policy != maxos_abi::VolumeInfo::POLICY_PROTECTED;
             let open = (v.state == 0 && (!is_data || data)) || can_mount;
-            let name = match (v.label_text(), v.model_text()) {
-                ("", "") if is_data => String::from(tr("Data disk")),
-                ("", "") => String::from(v.dev_name()),
-                ("", model) => String::from(model),
-                (label, _) => String::from(label),
+            let name = if let Some(alias) = aliases.get(v.dev_name()) {
+                alias.clone()
+            } else {
+                match (v.label_text(), v.model_text()) {
+                    ("", "") if is_data => String::from(tr("Data disk")),
+                    ("", "") => String::from(v.dev_name()),
+                    ("", model) => String::from(model),
+                    (label, _) => String::from(label),
+                }
             };
             let (size, free) = (v.size_bytes, v.free_bytes);
             let (bus, fsn) = (v.bus_name(), v.fs_name());
@@ -163,6 +172,11 @@ impl Pc {
                 removable: v.flags & 2 != 0,
                 is_data,
                 formattable,
+                system_badge: if is_data {
+                    Some(String::from(tr("System")))
+                } else {
+                    None
+                },
                 pill: policy_text(v.policy),
                 detail: parts.join(" \u{b7} "),
                 path: if v.state == 0 {
@@ -262,6 +276,10 @@ impl Pc {
                 match key {
                     Key::Enter => match self.sel {
                         Some(k) => Act::Open(k),
+                        None => Act::None,
+                    },
+                    Key::F2 => match self.sel {
+                        Some(k) => Act::Rename(k),
                         None => Act::None,
                     },
                     Key::Left if n > 0 => {
@@ -377,7 +395,7 @@ impl Pc {
         let x0 = tile.x + ts + t.px(12);
         let x1 = r.x + r.w - pad;
 
-        // Row 1: name and policy pill.
+        // Row 1: name, optional «System» badge, and policy pill.
         let ph = t.px(18);
         let pw = TextRole::Small.measure(t, &c.pill) as i32 + 2 * t.px(8);
         let row1_y = r.y + t.px(9);
@@ -392,7 +410,19 @@ impl Pc {
         d.canvas.fill_rounded_rect(pill, (ph / 2) as f32, ptc.fade(48));
         let pb = TextRole::Small.baseline_in(t, pill.y, pill.h);
         d.text(TextRole::Small, Point::new(pill.x + t.px(8), pb), &c.pill, ptc);
-        let name = fit(TextRole::Heading, t, &c.name, (x1 - x0 - pw - t.px(8)).max(0));
+
+        let mut right_edge = pill.x;
+        if let Some(ref badge) = c.system_badge {
+            let bw = TextRole::Small.measure(t, badge) as i32 + 2 * t.px(8);
+            let gap = t.px(6);
+            let bpill = Rect::new(right_edge - gap - bw, pill.y, bw, ph);
+            let btc = Tone::Accent.color(t);
+            d.canvas.fill_rounded_rect(bpill, (ph / 2) as f32, btc.fade(48));
+            let bb = TextRole::Small.baseline_in(t, bpill.y, bpill.h);
+            d.text(TextRole::Small, Point::new(bpill.x + t.px(8), bb), badge, btc);
+            right_edge = bpill.x;
+        }
+        let name = fit(TextRole::Heading, t, &c.name, (right_edge - x0 - t.px(8)).max(0));
         let nb = TextRole::Heading.baseline_in(t, row1_y, row1_h);
         d.text(TextRole::Heading, Point::new(x0, nb), &name, t.colors.text);
 

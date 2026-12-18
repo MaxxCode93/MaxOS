@@ -20,6 +20,7 @@ maxos-fs = { workspace = true }
 maxos-fat = { workspace = true }
 maxos-exfat = { workspace = true }
 maxos-ntfs = { workspace = true }
+maxos-ext = { workspace = true }
 maxos-fdt = { workspace = true }
 maxos-net = { workspace = true }
 maxos-crypto = { workspace = true }
