@@ -278,7 +278,7 @@ impl Pc {
                         Some(k) => Act::Open(k),
                         None => Act::None,
                     },
-                    Key::F2 => match self.sel {
+                    Key::F(2) => match self.sel {
                         Some(k) => Act::Rename(k),
                         None => Act::None,
                     },

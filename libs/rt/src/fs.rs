@@ -693,6 +693,14 @@ pub fn format_volume(dev: &str) -> Result<()> {
     raw::format_volume(dev)
 }
 
+pub fn format_volume_with(dev: &str, fs_kind: u8, label: &str) -> Result<()> {
+    raw::format_volume_with(dev, fs_kind, label)
+}
+
+pub fn set_volume_label(dev: &str, label: &str) -> Result<()> {
+    raw::set_volume_label(dev, label)
+}
+
 /// Usage of the filesystem holding `path`.
 pub fn statfs(path: &str) -> Result<FsStats> {
     let s = raw::statfs(path)?;
