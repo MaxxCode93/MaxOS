@@ -103,7 +103,7 @@ impl Node for ExtNode {
             kind: self.kind(),
             mode: if self.is_dir { 0o555 } else { 0o444 },
             nlink: 1,
-            mtime_ns: self.mtime.saturating_mul(1_000_000_000),
+            mtime: self.mtime.saturating_mul(1_000_000_000),
             ..Stat::default()
         })
     }
@@ -137,29 +137,30 @@ impl Node for ExtNode {
         Err(Error::READ_ONLY)
     }
 
-    fn readdir(&self, offset: usize, out: &mut [DirEntry]) -> KResult<usize> {
+    fn readdir(&self, cookie: u64, out: &mut [DirEntry]) -> KResult<(usize, u64)> {
         if !self.is_dir {
             return Err(Error::NOT_DIR);
         }
         let ext = self.fs.inner.lock();
         let entries = ext.read_dir(self.ino).map_err(map_err)?;
+        let start = cookie as usize;
+        if start >= entries.len() {
+            return Ok((0, cookie));
+        }
         let mut count = 0;
-        for e in entries.into_iter().skip(offset) {
-            if count >= out.len() {
-                break;
-            }
-            out[count] = DirEntry {
-                ino: e.ino as u64,
-                kind: if e.is_dir { vfs::KIND_DIR } else { vfs::KIND_FILE },
-                name: e.name,
-            };
+        for e in entries.iter().skip(start).take(out.len()) {
+            let mut ent = DirEntry::empty();
+            ent.kind = if e.is_dir { vfs::KIND_DIR } else { vfs::KIND_FILE };
+            ent.size = e.size;
+            ent.mtime = e.mtime;
+            let bytes = e.name.as_bytes();
+            let len = bytes.len().min(ent.name.len() - 1);
+            ent.name[..len].copy_from_slice(&bytes[..len]);
+            ent.name_len = len as u32;
+            out[count] = ent;
             count += 1;
         }
-        Ok(count)
-    }
-
-    fn sync(&self) -> KResult<()> {
-        Ok(())
+        Ok((count, (start + count) as u64))
     }
 }
 

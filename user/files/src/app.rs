@@ -2450,11 +2450,10 @@ impl Files {
         let mut field = WidgetId::NONE;
         modal_card(ui, |b| {
             b.label(tr("Rename drive")).role(TextRole::Title);
-            field = b
-                .text_field(&name)
+            b.text_field(&name)
                 .placeholder(tr("Drive name"))
-                .select_all()
-                .id();
+                .on_submit(Msg::DialogOk)
+                .bind(&mut field);
             b.row().spacing(8).children(|b| {
                 b.spacer();
                 b.button(tr("Cancel"))
@@ -2466,8 +2465,10 @@ impl Files {
                     .on_click(Msg::DialogOk);
             });
         });
+        let len = name.len();
         self.show_dialog(ui, Dialog::RenameDrive { dev, field });
         ui.focus(field);
+        ui.select_text(field, 0..len);
     }
 
     fn rename_drive_ok(&mut self, ui: &mut Ui<Msg>) {
@@ -2510,13 +2511,13 @@ impl Files {
                 .role(TextRole::Small)
                 .dim();
             b.label(tr("File system")).role(TextRole::Small).dim();
-            b.dropdown(&formats, 0).on_change(Msg::PcFormatFs);
+            b.dropdown(&formats, 0).on_select(Msg::PcFormatFs);
             b.label(tr("Volume label")).role(TextRole::Small).dim();
-            label = b
-                .text_field("")
+            b.text_field("")
                 .placeholder(tr("Optional label"))
-                .id();
-            b.label(tr_fmt("All data on {0} will be erased.", &[dev.as_str()]))
+                .on_submit(Msg::DialogOk)
+                .bind(&mut label);
+            b.label(&tr_fmt("All data on {0} will be erased.", &[dev.as_str()]))
                 .role(TextRole::Small)
                 .dim();
             b.row().spacing(8).children(|b| {
