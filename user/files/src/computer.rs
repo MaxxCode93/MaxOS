@@ -12,6 +12,10 @@ use maxos_i18n::{tr, tr_fmt};
 use maxos_rt::fs;
 use maxos_ui::*;
 
+/// High bit of the file system kind sent to `fs::format_volume_with`: the user confirmed erasing a
+/// protected drive (same value as `FORMAT_ERASE_PROTECTED` in `kernel/src/fs/volumes.rs`).
+pub const FORMAT_ERASE_PROTECTED: u8 = 0x80;
+
 /// One drive card.
 pub struct Card {
     pub name: String,
@@ -25,6 +29,8 @@ pub struct Card {
     pub removable: bool,
     pub is_data: bool,
     pub formattable: bool,
+    /// The drive's policy is «Protected» (`sda`, any disk MaxOS did not create).
+    pub protected: bool,
     pub system_badge: Option<String>,
     pub pill: String,
     pub detail: String,
@@ -99,9 +105,9 @@ impl Pc {
                 continue;
             }
             let is_data = v.flags & maxos_abi::VolumeInfo::FLAG_DATA != 0;
-            let formattable = !is_data
-                && v.policy != maxos_abi::VolumeInfo::POLICY_PROTECTED
-                && !v.dev_name().starts_with("sda");
+            // Protected drives (`sda`, any disk MaxOS did not create) can be mounted (always
+            // read-only) and formatted too: Files asks twice before it erases one.
+            let formattable = !is_data;
             let can_mount = v.state == 1
                 && (v.fs == maxos_abi::VolumeInfo::FS_MAXFS
                     || v.fs == maxos_abi::VolumeInfo::FS_FAT32
@@ -109,8 +115,7 @@ impl Pc {
                     || v.fs == maxos_abi::VolumeInfo::FS_FAT12
                     || v.fs == maxos_abi::VolumeInfo::FS_EXFAT
                     || v.fs == maxos_abi::VolumeInfo::FS_NTFS
-                    || v.fs == maxos_abi::VolumeInfo::FS_EXT)
-                && v.policy != maxos_abi::VolumeInfo::POLICY_PROTECTED;
+                    || v.fs == maxos_abi::VolumeInfo::FS_EXT);
             let open = (v.state == 0 && (!is_data || data)) || can_mount;
             let name = if let Some(alias) = aliases.get(v.dev_name()) {
                 alias.clone()
@@ -159,6 +164,7 @@ impl Pc {
                 removable: v.flags & 2 != 0,
                 is_data,
                 formattable,
+                protected: v.policy == maxos_abi::VolumeInfo::POLICY_PROTECTED,
                 system_badge: if is_data {
                     Some(String::from(tr("System")))
                 } else {
@@ -185,7 +191,8 @@ impl Pc {
                 c.name = format!("{} ({})", c.name, c.dev);
             }
         }
-        cards.sort_by_key(|c| c.removable);
+        // Internal drives first, removable ones after; the system drive leads its group.
+        cards.sort_by_key(|c| (c.removable, !c.is_data));
         self.cards = cards;
         self.hover = None;
         self.rects.clear();

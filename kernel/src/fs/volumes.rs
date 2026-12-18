@@ -28,6 +28,11 @@ const MAX_ARRAY: usize = 64 * 1024;
 /// Bytes read from the start of a volume to recognise its filesystem.
 const PROBE_BYTES: usize = 8192;
 
+/// High bit of the `fs_kind` byte of `FS_FORMAT` (`format_dev_with`): the user confirmed erasing
+/// a **protected** volume. Without it a protected volume is never formatted. Files sets it only
+/// after two confirmations (same value as `FORMAT_ERASE_PROTECTED` in `user/files/src/computer.rs`).
+pub const FORMAT_ERASE_PROTECTED: u8 = 0x80;
+
 /// GPT type GUIDs (on-disk byte order) of partitions hidden by default.
 /// EFI System `C12A7328-F81F-11D2-BA4B-00A0C93EC93B`.
 const ESP_TYPE: [u8; 16] = [
@@ -478,18 +483,20 @@ pub fn scan() -> Vec<Volume> {
             });
         }
     }
+    // The system volume (`/data`) always comes first; the rest keeps the disks' order (the
+    // sort is stable), so every list built from this one starts with it.
+    out.sort_by_key(|v| v.mount_path.as_deref() != Some("/data"));
     out
 }
 
-/// Mounts a supported, non-protected volume (`dev`, e.g. `usba1` or `sdb2`) at `/<dev>`.
+/// Mounts a supported volume (`dev`, e.g. `usba1` or `sdb2`) at `/<dev>`. A protected volume
+/// (any disk MaxOS did not create, `sda` always) is mounted **read-only**: mounting it never
+/// writes to it; only an explicit, confirmed format does (see `FORMAT_ERASE_PROTECTED`).
 pub fn mount_dev(dev: &str) -> KResult<String> {
     let list = scan();
     let v = list.into_iter().find(|v| v.dev == dev).ok_or(Error::NOT_FOUND)?;
     if let Some(p) = v.mount_path {
         return Ok(p);
-    }
-    if v.policy == Policy::Protected {
-        return Err(Error::ACCESS);
     }
     if !v.fs.supported() {
         return Err(Error::UNSUPPORTED);
@@ -500,7 +507,8 @@ pub fn mount_dev(dev: &str) -> KResult<String> {
     } else {
         Partition::slice(disk, String::from(dev), v.start, v.blocks)
     };
-    let ro = v.policy == Policy::ReadOnly;
+    // Read-only unless the policy says read/write: protected volumes are never written.
+    let ro = v.policy != Policy::ReadWrite;
     let fs: alloc::sync::Arc<dyn super::FileSystem> = match v.fs {
         Fs::MaxFs => DiskFs::mount(bdev, ro, true).map_err(map_err)?,
         Fs::Fat32 | Fs::Fat16 | Fs::Fat12 => FatFs::mount(bdev, ro).map_err(fat_err)?,
@@ -549,12 +557,19 @@ pub fn format_dev(dev: &str) -> KResult<()> {
     format_dev_with(dev, maxos_abi::VolumeInfo::FS_MAXFS, "")
 }
 
-/// Formats a non-protected, non-system volume (`dev`) with the requested filesystem (`fs_kind`)
-/// and optional volume `label`.
+/// Formats a non-system volume (`dev`) with the requested filesystem (`fs_kind`) and optional
+/// volume `label`. Hidden partitions (EFI, recovery, reserved) and the `/data` volume are never
+/// formatted. A protected volume is formatted only if `fs_kind` carries `FORMAT_ERASE_PROTECTED`
+/// (the caller says the user confirmed it); the bit is not part of the filesystem kind.
 pub fn format_dev_with(dev: &str, fs_kind: u8, label: &str) -> KResult<()> {
     let list = scan();
     let v = list.into_iter().find(|v| v.dev == dev).ok_or(Error::NOT_FOUND)?;
-    if v.hidden || v.policy == Policy::Protected || v.disk == "sda" {
+    if v.hidden || v.mount_path.as_deref() == Some("/data") {
+        return Err(Error::ACCESS);
+    }
+    let confirmed = fs_kind & FORMAT_ERASE_PROTECTED != 0;
+    let fs_kind = fs_kind & !FORMAT_ERASE_PROTECTED;
+    if (v.policy == Policy::Protected || v.disk == "sda") && !confirmed {
         return Err(Error::ACCESS);
     }
     let kind = if fs_kind == 0 {

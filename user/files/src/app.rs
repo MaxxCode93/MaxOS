@@ -26,7 +26,7 @@ use maxos_rt::time::Instant;
 use maxos_ui::*;
 
 use crate::archive;
-use crate::computer::{Act, Pc};
+use crate::computer::{Act, FORMAT_ERASE_PROTECTED, Pc};
 use crate::tree::{TAct, Tree};
 use crate::errors;
 use crate::jobs::{self, Job, LoadState, SizeState, Waker};
@@ -101,6 +101,8 @@ pub enum Msg {
     PcFormat(usize),
     PcFormatFs(usize),
     PcFormatAnswer(Option<usize>),
+    /// The last confirmation before erasing a protected drive.
+    PcFormatErase(Option<usize>),
     /// The folder tree of the sidebar (V3d), and a place picked from the context menu.
     Tree(CanvasEvent),
     GoPath(String),
@@ -2287,6 +2289,10 @@ impl Files {
                 self.draw_tree(ui);
                 self.go_place(ui, path, ok);
             }
+            TAct::Mount(dev) => {
+                self.draw_tree(ui);
+                self.open_drive(ui, dev);
+            }
             TAct::Menu(dev) => {
                 self.draw_tree(ui);
                 if self.pc.cards.is_empty() {
@@ -2365,6 +2371,17 @@ impl Files {
                 self.draw_pc(ui);
                 self.pc_rename(ui, k);
             }
+        }
+    }
+
+    /// A drive of the sidebar that is not mounted was picked: mount it (read-only if it is
+    /// protected) and open it, or say why it cannot be opened (`pc_open` does both).
+    fn open_drive(&mut self, ui: &mut Ui<Msg>, dev: String) {
+        let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+        self.pc.reload(data);
+        match self.pc.cards.iter().position(|c| c.dev == dev) {
+            Some(k) => self.pc_open(ui, k),
+            None => self.info(ui, tr("MaxOS cannot open this disk yet."), true),
         }
     }
 
@@ -2492,11 +2509,11 @@ impl Files {
     }
 
     fn pc_format(&mut self, ui: &mut Ui<Msg>, k: usize) {
-        let Some((name, dev, ok)) = self
+        let Some((name, dev, ok, protected)) = self
             .pc
             .cards
             .get(k)
-            .map(|c| (c.name.clone(), c.dev.clone(), c.formattable))
+            .map(|c| (c.name.clone(), c.dev.clone(), c.formattable, c.protected))
         else {
             return;
         };
@@ -2520,6 +2537,12 @@ impl Files {
             b.label(&tr_fmt("All data on {0} will be erased.", &[dev.as_str()]))
                 .role(TextRole::Small)
                 .dim();
+            if protected {
+                b.label(tr("This drive is protected: it may hold your own files or another system."))
+                    .small()
+                    .tone(Tone::Danger)
+                    .max_lines(4);
+            }
             b.row().spacing(8).children(|b| {
                 b.spacer();
                 b.button(tr("Cancel"))
@@ -2562,6 +2585,13 @@ impl Files {
         let dev = dev.clone();
         let name = name.clone();
         let lbl = String::from(ui.text(*label).trim());
+        // A protected drive carries the confirmation bit; the kernel refuses it without it.
+        let protected = self.pc.cards.iter().any(|c| c.dev == dev && c.protected);
+        let fs_kind = if protected {
+            fs_kind | FORMAT_ERASE_PROTECTED
+        } else {
+            fs_kind
+        };
         self.close_dialog(ui);
         self.pending_format = Some((dev.clone(), fs_kind, lbl));
         let title = tr_fmt("Format {0} as {1}?", &[name.as_str(), fs_name]);
@@ -2584,7 +2614,40 @@ impl Files {
         let Some((dev, fs_kind, label)) = pending else {
             return;
         };
-        match fs::format_volume_with(&dev, fs_kind, &label) {
+        if fs_kind & FORMAT_ERASE_PROTECTED != 0 {
+            // A protected drive: one more, last confirmation before it is erased.
+            let title = tr_fmt("Erase protected drive {0}?", &[dev.as_str()]);
+            let body = tr("Last warning: its files, or the system installed on it, will be lost for good.");
+            self.pending_format = Some((dev, fs_kind, label));
+            self.dialogs.message(
+                ui,
+                MessageBox::new(&title, body)
+                    .icon(Icon::Lock)
+                    .destructive(tr("Erase"))
+                    .cancel(tr("Cancel")),
+                Msg::PcFormatErase,
+            );
+            return;
+        }
+        self.pc_format_run(ui, dev, fs_kind, label);
+    }
+
+    /// The last confirmation to erase a protected drive was answered (`Some(0)`: Erase).
+    fn pc_format_erase(&mut self, ui: &mut Ui<Msg>, choice: Option<usize>) {
+        let pending = self.pending_format.take();
+        if choice != Some(0) {
+            return;
+        }
+        if let Some((dev, fs_kind, label)) = pending {
+            self.pc_format_run(ui, dev, fs_kind, label);
+        }
+    }
+
+    /// Formats `dev` now (`fs_kind` may carry `FORMAT_ERASE_PROTECTED`) and refreshes the views.
+    fn pc_format_run(&mut self, ui: &mut Ui<Msg>, dev: String, fs_kind: u8, label: String) {
+        let result = fs::format_volume_with(&dev, fs_kind, &label);
+        let fs_kind = fs_kind & !FORMAT_ERASE_PROTECTED;
+        match result {
             Ok(()) => {}
             Err(maxos_rt::Error::UNSUPPORTED) => {
                 self.info(ui, tr("Formatting to this file system is not implemented yet."), true);
@@ -2776,6 +2839,7 @@ impl App for Files {
                 }
             }
             Msg::PcFormatAnswer(c) => self.pc_format_answer(ui, c),
+            Msg::PcFormatErase(c) => self.pc_format_erase(ui, c),
             Msg::Select => self.status(ui),
             Msg::Activate(r) => self.activate(ui, r),
             Msg::Context(r) => {

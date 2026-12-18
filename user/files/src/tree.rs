@@ -62,6 +62,8 @@ pub enum TAct {
     Go(String, bool),
     /// Right-click context menu on a drive (`dev`).
     Menu(String),
+    /// A drive that is not mounted was clicked (`dev`): mount it and open it.
+    Mount(String),
 }
 
 #[derive(Default)]
@@ -345,13 +347,15 @@ impl Tree {
                     return TAct::None;
                 }
                 self.cur = Some(i);
-                let (expandable, key, path, avail) = {
+                let (expandable, key, path, avail, dev) = {
                     let r = &self.rows[i];
-                    (r.expandable, r.key.clone(), r.path.clone(), r.avail)
+                    (r.expandable, r.key.clone(), r.path.clone(), r.avail, r.dev.clone())
                 };
                 if expandable && pos.x < arrow_end {
                     self.toggle(&key);
                     TAct::Redraw
+                } else if !avail && !dev.is_empty() {
+                    TAct::Mount(dev)
                 } else {
                     TAct::Go(path, avail)
                 }
@@ -389,6 +393,9 @@ impl Tree {
                 TAct::Redraw
             }
             Key::Enter => match start {
+                Some(i) if !self.rows[i].avail && !self.rows[i].dev.is_empty() => {
+                    TAct::Mount(self.rows[i].dev.clone())
+                }
                 Some(i) => TAct::Go(self.rows[i].path.clone(), self.rows[i].avail),
                 None => TAct::None,
             },

@@ -144,7 +144,10 @@ impl Places {
         let mut v: Vec<Place> = Vec::new();
         let mut devs: Vec<String> = Vec::new();
         let aliases = load_drive_names();
-        for d in fs::volumes().unwrap_or_default() {
+        // The system drive (`/data`) always comes first, then the rest in the kernel's order.
+        let mut list = fs::volumes().unwrap_or_default();
+        list.sort_by_key(|d| (d.flags & maxos_abi::VolumeInfo::FLAG_DATA) == 0);
+        for d in list {
             if d.hidden() {
                 continue;
             }
