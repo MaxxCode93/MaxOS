@@ -1,10 +1,10 @@
-//! Kernel VFS adapter for `maxos-fat` (FAT32).
+//! Kernel VFS adapter for `maxos-fat` (FAT12/FAT16/FAT32).
 
 use alloc::format;
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use maxos_abi::{Stat, StatFs, fs as vfs};
-use maxos_fat::{BlockDevice as FatBlock, DirEntry as FatEntry, Error as FatError, Fat32};
+use maxos_fat::{BlockDevice as FatBlock, DirEntry as FatEntry, Error as FatError, Fat32, FatKind};
 
 use super::fairlock::FairMutex;
 use super::{DirEntry, FileSystem, Node, put_name};
@@ -56,9 +56,15 @@ pub struct FatFs {
 
 impl FatFs {
     pub fn mount(dev: Arc<dyn block::BlockDevice>, read_only: bool) -> Result<Arc<FatFs>, FatError> {
-        let label = format!("fat32 {}", dev.name());
+        let dev_name = String::from(dev.name());
         let ro = read_only || dev.read_only();
         let fat = Fat32::mount(FatDev(dev), ro)?;
+        let kind_str = match fat.kind {
+            FatKind::Fat12 => "fat12",
+            FatKind::Fat16 => "fat16",
+            FatKind::Fat32 => "fat32",
+        };
+        let label = format!("{} {}", kind_str, dev_name);
         let root_cluster = fat.root_cluster;
         Ok(Arc::new_cyclic(|me| FatFs {
             me: me.clone(),

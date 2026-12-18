@@ -1,4 +1,4 @@
-//! Pure `no_std` FAT32 filesystem (read/write, LFN/VFAT long names + 8.3).
+//! Pure `no_std` FAT12/FAT16/FAT32 filesystem (read/write, LFN/VFAT long names + 8.3).
 
 #![cfg_attr(not(test), no_std)]
 
@@ -29,8 +29,14 @@ pub trait BlockDevice {
     fn flush(&self) -> Result<(), Error>;
 }
 
-const EOC: u32 = 0x0FFF_FFFF;
-const EOC_MIN: u32 = 0x0FFF_FFF8;
+const EOC32: u32 = 0x0FFF_FFFF;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FatKind {
+    Fat12,
+    Fat16,
+    Fat32,
+}
 
 const ATTR_RO: u8 = 0x01;
 const ATTR_HIDDEN: u8 = 0x02;
@@ -54,11 +60,15 @@ pub struct DirEntry {
 
 pub struct Fat32<D: BlockDevice> {
     dev: D,
+    pub kind: FatKind,
     pub bytes_per_sector: usize,
     pub sectors_per_cluster: usize,
     pub reserved_sectors: u64,
     pub num_fats: u64,
     pub fat_size: u64,
+    pub root_entry_count: u64,
+    pub root_dir_start: u64,
+    pub root_dir_sectors: u64,
     pub root_cluster: u32,
     pub data_start: u64,
     pub total_clusters: u32,
@@ -96,24 +106,26 @@ impl<D: BlockDevice> Fat32<D> {
         let sectors_per_cluster = bpb[13] as usize;
         let reserved_sectors = le16(&bpb, 14) as u64;
         let num_fats = bpb[16] as u64;
+        let root_entry_count = le16(&bpb, 17) as u64;
         let tot16 = le16(&bpb, 19) as u64;
         let tot32 = le32(&bpb, 32) as u64;
         let total_sectors = if tot16 != 0 { tot16 } else { tot32 };
         let fat16 = le16(&bpb, 22) as u64;
         let fat32 = le32(&bpb, 36) as u64;
         let fat_size = if fat16 != 0 { fat16 } else { fat32 };
-        let root_cluster = le32(&bpb, 44);
+        let root_cluster_raw = le32(&bpb, 44);
 
         if bytes_per_sector != bs
             || sectors_per_cluster == 0
             || !sectors_per_cluster.is_power_of_two()
             || num_fats == 0
             || fat_size == 0
-            || root_cluster < 2
         {
             return Err(Error::Invalid);
         }
-        let data_start = reserved_sectors + num_fats * fat_size;
+        let root_dir_sectors = (root_entry_count * 32 + bs as u64 - 1) / bs as u64;
+        let root_dir_start = reserved_sectors + num_fats * fat_size;
+        let data_start = root_dir_start + root_dir_sectors;
         if total_sectors <= data_start {
             return Err(Error::Invalid);
         }
@@ -123,18 +135,55 @@ impl<D: BlockDevice> Fat32<D> {
             return Err(Error::Invalid);
         }
 
+        let kind = if fat16 == 0 && root_entry_count == 0 {
+            if root_cluster_raw < 2 {
+                return Err(Error::Invalid);
+            }
+            FatKind::Fat32
+        } else if total_clusters < 4085 {
+            FatKind::Fat12
+        } else if total_clusters < 65525 {
+            FatKind::Fat16
+        } else {
+            if root_cluster_raw < 2 {
+                return Err(Error::Invalid);
+            }
+            FatKind::Fat32
+        };
+        let root_cluster = if kind == FatKind::Fat32 { root_cluster_raw } else { 0 };
+
         Ok(Self {
             dev,
+            kind,
             bytes_per_sector,
             sectors_per_cluster,
             reserved_sectors,
             num_fats,
             fat_size,
+            root_entry_count,
+            root_dir_start,
+            root_dir_sectors,
             root_cluster,
             data_start,
             total_clusters,
             read_only,
         })
+    }
+
+    fn is_eoc(&self, val: u32) -> bool {
+        match self.kind {
+            FatKind::Fat12 => val >= 0x0FF8,
+            FatKind::Fat16 => val >= 0xFFF8,
+            FatKind::Fat32 => val >= 0x0FFF_FFF8,
+        }
+    }
+
+    fn eoc_val(&self) -> u32 {
+        match self.kind {
+            FatKind::Fat12 => 0x0FFF,
+            FatKind::Fat16 => 0xFFFF,
+            FatKind::Fat32 => EOC32,
+        }
     }
 
     pub fn cluster_bytes(&self) -> usize {
@@ -149,12 +198,40 @@ impl<D: BlockDevice> Fat32<D> {
         if cluster < 2 || cluster >= self.total_clusters + 2 {
             return Err(Error::Invalid);
         }
-        let byte_off = cluster as u64 * 4;
-        let sec = self.reserved_sectors + byte_off / self.bytes_per_sector as u64;
-        let off = (byte_off % self.bytes_per_sector as u64) as usize;
+        let bs = self.bytes_per_sector as u64;
         let mut buf = vec![0u8; self.bytes_per_sector];
-        self.dev.read_block(sec, &mut buf)?;
-        Ok(le32(&buf, off) & 0x0FFF_FFFF)
+        match self.kind {
+            FatKind::Fat32 => {
+                let byte_off = cluster as u64 * 4;
+                let sec = self.reserved_sectors + byte_off / bs;
+                let off = (byte_off % bs) as usize;
+                self.dev.read_block(sec, &mut buf)?;
+                Ok(le32(&buf, off) & 0x0FFF_FFFF)
+            }
+            FatKind::Fat16 => {
+                let byte_off = cluster as u64 * 2;
+                let sec = self.reserved_sectors + byte_off / bs;
+                let off = (byte_off % bs) as usize;
+                self.dev.read_block(sec, &mut buf)?;
+                Ok(le16(&buf, off) as u32)
+            }
+            FatKind::Fat12 => {
+                let byte_off = cluster as u64 + cluster as u64 / 2;
+                let sec = self.reserved_sectors + byte_off / bs;
+                let off = (byte_off % bs) as usize;
+                self.dev.read_block(sec, &mut buf)?;
+                let b0 = buf[off] as u16;
+                let b1 = if off + 1 < self.bytes_per_sector {
+                    buf[off + 1] as u16
+                } else {
+                    self.dev.read_block(sec + 1, &mut buf)?;
+                    buf[0] as u16
+                };
+                let raw = b0 | (b1 << 8);
+                let val = if cluster & 1 == 0 { raw & 0x0FFF } else { raw >> 4 };
+                Ok(val as u32)
+            }
+        }
     }
 
     pub fn write_fat(&mut self, cluster: u32, val: u32) -> Result<(), Error> {
@@ -164,16 +241,58 @@ impl<D: BlockDevice> Fat32<D> {
         if cluster < 2 || cluster >= self.total_clusters + 2 {
             return Err(Error::Invalid);
         }
-        let byte_off = cluster as u64 * 4;
-        let sec_rel = byte_off / self.bytes_per_sector as u64;
-        let off = (byte_off % self.bytes_per_sector as u64) as usize;
+        let bs = self.bytes_per_sector as u64;
         let mut buf = vec![0u8; self.bytes_per_sector];
         for f in 0..self.num_fats {
-            let sec = self.reserved_sectors + f * self.fat_size + sec_rel;
-            self.dev.read_block(sec, &mut buf)?;
-            let old = le32(&buf, off);
-            put_le32(&mut buf, off, (old & 0xF000_0000) | (val & 0x0FFF_FFFF));
-            self.dev.write_block(sec, &buf)?;
+            let fat_base = self.reserved_sectors + f * self.fat_size;
+            match self.kind {
+                FatKind::Fat32 => {
+                    let byte_off = cluster as u64 * 4;
+                    let sec = fat_base + byte_off / bs;
+                    let off = (byte_off % bs) as usize;
+                    self.dev.read_block(sec, &mut buf)?;
+                    let old = le32(&buf, off);
+                    put_le32(&mut buf, off, (old & 0xF000_0000) | (val & 0x0FFF_FFFF));
+                    self.dev.write_block(sec, &buf)?;
+                }
+                FatKind::Fat16 => {
+                    let byte_off = cluster as u64 * 2;
+                    let sec = fat_base + byte_off / bs;
+                    let off = (byte_off % bs) as usize;
+                    self.dev.read_block(sec, &mut buf)?;
+                    put_le16(&mut buf, off, val as u16);
+                    self.dev.write_block(sec, &buf)?;
+                }
+                FatKind::Fat12 => {
+                    let byte_off = cluster as u64 + cluster as u64 / 2;
+                    let sec = fat_base + byte_off / bs;
+                    let off = (byte_off % bs) as usize;
+                    self.dev.read_block(sec, &mut buf)?;
+                    let mut buf2 = vec![0u8; self.bytes_per_sector];
+                    let spans = off + 1 >= self.bytes_per_sector;
+                    if spans {
+                        self.dev.read_block(sec + 1, &mut buf2)?;
+                    }
+                    let b0 = buf[off];
+                    let b1 = if spans { buf2[0] } else { buf[off + 1] };
+                    let mut raw = (b0 as u16) | ((b1 as u16) << 8);
+                    let v12 = (val as u16) & 0x0FFF;
+                    if cluster & 1 == 0 {
+                        raw = (raw & 0xF000) | v12;
+                    } else {
+                        raw = (raw & 0x000F) | (v12 << 4);
+                    }
+                    buf[off] = (raw & 0xFF) as u8;
+                    self.dev.write_block(sec, &buf)?;
+                    if spans {
+                        buf2[0] = (raw >> 8) as u8;
+                        self.dev.write_block(sec + 1, &buf2)?;
+                    } else {
+                        buf[off + 1] = (raw >> 8) as u8;
+                        self.dev.write_block(sec, &buf)?;
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -182,32 +301,20 @@ impl<D: BlockDevice> Fat32<D> {
         if self.read_only {
             return Err(Error::ReadOnly);
         }
-        let mut buf = vec![0u8; self.bytes_per_sector];
-        let entries_per_sec = self.bytes_per_sector / 4;
         let max_c = self.total_clusters + 2;
-        for sec_idx in 0..self.fat_size {
-            self.dev.read_block(self.reserved_sectors + sec_idx, &mut buf)?;
-            for i in 0..entries_per_sec {
-                let c = (sec_idx as usize * entries_per_sec + i) as u32;
-                if c < 2 {
-                    continue;
+        let eoc = self.eoc_val();
+        for c in 2..max_c {
+            if self.read_fat(c)? == 0 {
+                self.write_fat(c, eoc)?;
+                if let Some(p) = prev {
+                    self.write_fat(p, c)?;
                 }
-                if c >= max_c {
-                    return Err(Error::NoSpace);
+                let zero = vec![0u8; self.bytes_per_sector];
+                let base = self.cluster_lba(c);
+                for s in 0..self.sectors_per_cluster as u64 {
+                    self.dev.write_block(base + s, &zero)?;
                 }
-                if le32(&buf, i * 4) & 0x0FFF_FFFF == 0 {
-                    self.write_fat(c, EOC)?;
-                    if let Some(p) = prev {
-                        self.write_fat(p, c)?;
-                    }
-                    // Zero-fill newly allocated cluster
-                    let zero = vec![0u8; self.bytes_per_sector];
-                    let base = self.cluster_lba(c);
-                    for s in 0..self.sectors_per_cluster as u64 {
-                        self.dev.write_block(base + s, &zero)?;
-                    }
-                    return Ok(c);
-                }
+                return Ok(c);
             }
         }
         Err(Error::NoSpace)
@@ -221,7 +328,7 @@ impl<D: BlockDevice> Fat32<D> {
         while cur >= 2 && cur < self.total_clusters + 2 {
             let next = self.read_fat(cur)?;
             self.write_fat(cur, 0)?;
-            if next >= EOC_MIN || next < 2 {
+            if self.is_eoc(next) || next < 2 {
                 break;
             }
             cur = next;
@@ -230,10 +337,19 @@ impl<D: BlockDevice> Fat32<D> {
     }
 
     pub fn free_clusters(&self) -> Result<u32, Error> {
-        let mut buf = vec![0u8; self.bytes_per_sector];
-        let entries_per_sec = self.bytes_per_sector / 4;
         let max_c = self.total_clusters + 2;
         let mut free = 0u32;
+        if self.kind == FatKind::Fat12 {
+            for c in 2..max_c {
+                if self.read_fat(c)? == 0 {
+                    free += 1;
+                }
+            }
+            return Ok(free);
+        }
+        let mut buf = vec![0u8; self.bytes_per_sector];
+        let step = if self.kind == FatKind::Fat16 { 2 } else { 4 };
+        let entries_per_sec = self.bytes_per_sector / step;
         for sec_idx in 0..self.fat_size {
             self.dev.read_block(self.reserved_sectors + sec_idx, &mut buf)?;
             for i in 0..entries_per_sec {
@@ -244,7 +360,12 @@ impl<D: BlockDevice> Fat32<D> {
                 if c >= max_c {
                     return Ok(free);
                 }
-                if le32(&buf, i * 4) & 0x0FFF_FFFF == 0 {
+                let val = if step == 2 {
+                    le16(&buf, i * 2) as u32
+                } else {
+                    le32(&buf, i * 4) & 0x0FFF_FFFF
+                };
+                if val == 0 {
                     free += 1;
                 }
             }
@@ -252,88 +373,105 @@ impl<D: BlockDevice> Fat32<D> {
         Ok(free)
     }
 
+    fn dir_sectors(&self, dir_cluster: u32) -> Result<Vec<u64>, Error> {
+        let mut out = Vec::new();
+        if dir_cluster == 0 {
+            if self.kind == FatKind::Fat32 {
+                return Err(Error::Invalid);
+            }
+            for s in 0..self.root_dir_sectors {
+                out.push(self.root_dir_start + s);
+            }
+            return Ok(out);
+        }
+        let mut cur = dir_cluster;
+        while cur >= 2 && cur < self.total_clusters + 2 {
+            let base = self.cluster_lba(cur);
+            for s in 0..self.sectors_per_cluster as u64 {
+                out.push(base + s);
+            }
+            let next = self.read_fat(cur)?;
+            if self.is_eoc(next) {
+                break;
+            }
+            cur = next;
+        }
+        Ok(out)
+    }
+
     pub fn read_dir(&self, start_cluster: u32) -> Result<Vec<DirEntry>, Error> {
         let mut out = Vec::new();
         let mut lfn_parts: Vec<(u8, [u16; 13])> = Vec::new();
         let mut sec_buf = vec![0u8; self.bytes_per_sector];
-        let mut cur = start_cluster;
+        let sectors = self.dir_sectors(start_cluster)?;
 
-        while cur >= 2 && cur < self.total_clusters + 2 {
-            let base = self.cluster_lba(cur);
-            for s in 0..self.sectors_per_cluster as u64 {
-                let lba = base + s;
-                self.dev.read_block(lba, &mut sec_buf)?;
-                for off in (0..self.bytes_per_sector).step_by(32) {
-                    let e = &sec_buf[off..off + 32];
-                    let first = e[0];
-                    if first == 0x00 {
-                        return Ok(out);
-                    }
-                    if first == 0xE5 {
-                        lfn_parts.clear();
-                        continue;
-                    }
-                    let attr = e[11];
-                    if attr == ATTR_LFN {
-                        let ord = first & 0x1F;
-                        let mut chars = [0u16; 13];
-                        for k in 0..5 {
-                            chars[k] = le16(e, 1 + k * 2);
-                        }
-                        for k in 0..6 {
-                            chars[5 + k] = le16(e, 14 + k * 2);
-                        }
-                        for k in 0..2 {
-                            chars[11 + k] = le16(e, 28 + k * 2);
-                        }
-                        lfn_parts.push((ord, chars));
-                        continue;
-                    }
-                    if attr & ATTR_VOL_ID != 0 {
-                        lfn_parts.clear();
-                        continue;
-                    }
-                    let lfn_count = lfn_parts.len();
-                    let name = if !lfn_parts.is_empty() {
-                        lfn_parts.sort_by_key(|p| p.0);
-                        let mut utf16 = Vec::new();
-                        for (_, ch) in &lfn_parts {
-                            for &u in ch {
-                                if u == 0x0000 || u == 0xFFFF {
-                                    break;
-                                }
-                                utf16.push(u);
-                            }
-                        }
-                        lfn_parts.clear();
-                        String::from_utf16_lossy(&utf16)
-                    } else {
-                        short_name(e)
-                    };
-                    if name == "." || name == ".." {
-                        continue;
-                    }
-                    let hi = le16(e, 20) as u32;
-                    let lo = le16(e, 26) as u32;
-                    let first_cluster = (hi << 16) | lo;
-                    let size = le32(e, 28);
-                    out.push(DirEntry {
-                        name,
-                        is_dir: attr & ATTR_DIR != 0,
-                        first_cluster,
-                        size,
-                        mtime: 0,
-                        entry_sector: lba,
-                        entry_off: off,
-                        lfn_count,
-                    });
+        for lba in sectors {
+            self.dev.read_block(lba, &mut sec_buf)?;
+            for off in (0..self.bytes_per_sector).step_by(32) {
+                let e = &sec_buf[off..off + 32];
+                let first = e[0];
+                if first == 0x00 {
+                    return Ok(out);
                 }
+                if first == 0xE5 {
+                    lfn_parts.clear();
+                    continue;
+                }
+                let attr = e[11];
+                if attr == ATTR_LFN {
+                    let ord = first & 0x1F;
+                    let mut chars = [0u16; 13];
+                    for k in 0..5 {
+                        chars[k] = le16(e, 1 + k * 2);
+                    }
+                    for k in 0..6 {
+                        chars[5 + k] = le16(e, 14 + k * 2);
+                    }
+                    for k in 0..2 {
+                        chars[11 + k] = le16(e, 28 + k * 2);
+                    }
+                    lfn_parts.push((ord, chars));
+                    continue;
+                }
+                if attr & ATTR_VOL_ID != 0 {
+                    lfn_parts.clear();
+                    continue;
+                }
+                let lfn_count = lfn_parts.len();
+                let name = if !lfn_parts.is_empty() {
+                    lfn_parts.sort_by_key(|p| p.0);
+                    let mut utf16 = Vec::new();
+                    for (_, ch) in &lfn_parts {
+                        for &u in ch {
+                            if u == 0x0000 || u == 0xFFFF {
+                                break;
+                            }
+                            utf16.push(u);
+                        }
+                    }
+                    lfn_parts.clear();
+                    String::from_utf16_lossy(&utf16)
+                } else {
+                    short_name(e)
+                };
+                if name == "." || name == ".." {
+                    continue;
+                }
+                let hi = if self.kind == FatKind::Fat32 { le16(e, 20) as u32 } else { 0 };
+                let lo = le16(e, 26) as u32;
+                let first_cluster = (hi << 16) | lo;
+                let size = le32(e, 28);
+                out.push(DirEntry {
+                    name,
+                    is_dir: attr & ATTR_DIR != 0,
+                    first_cluster,
+                    size,
+                    mtime: 0,
+                    entry_sector: lba,
+                    entry_off: off,
+                    lfn_count,
+                });
             }
-            let next = self.read_fat(cur)?;
-            if next >= EOC_MIN {
-                break;
-            }
-            cur = next;
         }
         Ok(out)
     }
@@ -379,7 +517,7 @@ impl<D: BlockDevice> Fat32<D> {
             }
             pos = c_end;
             let next = self.read_fat(cur)?;
-            if next >= EOC_MIN {
+            if self.is_eoc(next) {
                 break;
             }
             cur = next;
@@ -413,7 +551,7 @@ impl<D: BlockDevice> Fat32<D> {
             while cur >= 2 && cur < self.total_clusters + 2 {
                 chain.push(cur);
                 let next = self.read_fat(cur)?;
-                if next >= EOC_MIN {
+                if self.is_eoc(next) {
                     break;
                 }
                 cur = next;
@@ -480,7 +618,7 @@ impl<D: BlockDevice> Fat32<D> {
             while cur >= 2 && cur < self.total_clusters + 2 {
                 chain.push(cur);
                 let next = self.read_fat(cur)?;
-                if next >= EOC_MIN {
+                if self.is_eoc(next) {
                     break;
                 }
                 cur = next;
@@ -493,7 +631,8 @@ impl<D: BlockDevice> Fat32<D> {
             } else {
                 let last = chain[need_clusters - 1];
                 let drop_head = chain[need_clusters];
-                self.write_fat(last, EOC)?;
+                let eoc = self.eoc_val();
+                self.write_fat(last, eoc)?;
                 self.free_chain(drop_head)?;
             }
         } else {
@@ -514,7 +653,12 @@ impl<D: BlockDevice> Fat32<D> {
         let mut buf = vec![0u8; self.bytes_per_sector];
         self.dev.read_block(entry.entry_sector, &mut buf)?;
         let o = entry.entry_off;
-        put_le16(&mut buf, o + 20, (entry.first_cluster >> 16) as u16);
+        let hi = if self.kind == FatKind::Fat32 {
+            (entry.first_cluster >> 16) as u16
+        } else {
+            0
+        };
+        put_le16(&mut buf, o + 20, hi);
         put_le16(&mut buf, o + 26, (entry.first_cluster & 0xFFFF) as u16);
         put_le32(&mut buf, o + 28, entry.size);
         self.dev.write_block(entry.entry_sector, &buf)
@@ -600,7 +744,12 @@ impl<D: BlockDevice> Fat32<D> {
         e.fill(0);
         e[0..11].copy_from_slice(&short);
         e[11] = if is_dir { ATTR_DIR } else { ATTR_ARCHIVE };
-        put_le16(e, 20, (first_cluster >> 16) as u16);
+        let hi = if self.kind == FatKind::Fat32 {
+            (first_cluster >> 16) as u16
+        } else {
+            0
+        };
+        put_le16(e, 20, hi);
         put_le16(e, 26, (first_cluster & 0xFFFF) as u16);
         put_le32(e, 28, 0);
         self.dev.write_block(lba, &sec_buf)?;
@@ -620,32 +769,31 @@ impl<D: BlockDevice> Fat32<D> {
     fn alloc_dir_slots(&mut self, dir_cluster: u32, count: usize) -> Result<(Vec<(u64, usize)>, u32), Error> {
         let mut sec_buf = vec![0u8; self.bytes_per_sector];
         let mut run: Vec<(u64, usize)> = Vec::new();
-        let mut cur = dir_cluster;
-        let mut last = dir_cluster;
-
-        while cur >= 2 && cur < self.total_clusters + 2 {
-            last = cur;
-            let base = self.cluster_lba(cur);
-            for s in 0..self.sectors_per_cluster as u64 {
-                let lba = base + s;
-                self.dev.read_block(lba, &mut sec_buf)?;
-                for off in (0..self.bytes_per_sector).step_by(32) {
-                    let b0 = sec_buf[off];
-                    if b0 == 0x00 || b0 == 0xE5 {
-                        run.push((lba, off));
-                        if run.len() == count {
-                            return Ok((run, cur));
-                        }
-                    } else {
-                        run.clear();
+        let sectors = self.dir_sectors(dir_cluster)?;
+        for lba in sectors {
+            self.dev.read_block(lba, &mut sec_buf)?;
+            for off in (0..self.bytes_per_sector).step_by(32) {
+                let b0 = sec_buf[off];
+                if b0 == 0x00 || b0 == 0xE5 {
+                    run.push((lba, off));
+                    if run.len() == count {
+                        return Ok((run, dir_cluster));
                     }
+                } else {
+                    run.clear();
                 }
             }
-            let next = self.read_fat(cur)?;
-            if next >= EOC_MIN {
+        }
+        if dir_cluster == 0 {
+            return Err(Error::NoSpace);
+        }
+        let mut last = dir_cluster;
+        loop {
+            let next = self.read_fat(last)?;
+            if self.is_eoc(next) || next < 2 {
                 break;
             }
-            cur = next;
+            last = next;
         }
         // Extend directory by one cluster
         let new_c = self.alloc_cluster(Some(last))?;
@@ -676,28 +824,19 @@ impl<D: BlockDevice> Fat32<D> {
         // Mark 8.3 entry and preceding LFN entries as deleted (0xE5)
         let mut sec_buf = vec![0u8; self.bytes_per_sector];
         let mut to_mark = Vec::new();
-        let mut cur = dir_cluster;
         let mut recent: Vec<(u64, usize)> = Vec::new();
-        'outer: while cur >= 2 && cur < self.total_clusters + 2 {
-            let base = self.cluster_lba(cur);
-            for s in 0..self.sectors_per_cluster as u64 {
-                let lba = base + s;
-                self.dev.read_block(lba, &mut sec_buf)?;
-                for off in (0..self.bytes_per_sector).step_by(32) {
-                    if lba == target.entry_sector && off == target.entry_off {
-                        let start = recent.len().saturating_sub(target.lfn_count);
-                        to_mark.extend_from_slice(&recent[start..]);
-                        to_mark.push((lba, off));
-                        break 'outer;
-                    }
-                    recent.push((lba, off));
+        let sectors = self.dir_sectors(dir_cluster)?;
+        'outer: for lba in sectors {
+            self.dev.read_block(lba, &mut sec_buf)?;
+            for off in (0..self.bytes_per_sector).step_by(32) {
+                if lba == target.entry_sector && off == target.entry_off {
+                    let start = recent.len().saturating_sub(target.lfn_count);
+                    to_mark.extend_from_slice(&recent[start..]);
+                    to_mark.push((lba, off));
+                    break 'outer;
                 }
+                recent.push((lba, off));
             }
-            let next = self.read_fat(cur)?;
-            if next >= EOC_MIN {
-                break;
-            }
-            cur = next;
         }
         for (lba, off) in to_mark {
             self.dev.read_block(lba, &mut sec_buf)?;
@@ -793,8 +932,59 @@ mod tests {
             for f in 0..2 {
                 let base = (32 + f * 16) * 512;
                 put_le32(&mut data, base, 0x0FFF_FFF8);
-                put_le32(&mut data, base + 4, EOC);
-                put_le32(&mut data, base + 8, EOC);
+                put_le32(&mut data, base + 4, EOC32);
+                put_le32(&mut data, base + 8, EOC32);
+            }
+            Self {
+                data: RefCell::new(data),
+            }
+        }
+
+        fn new_fat16(clusters: usize) -> Self {
+            // clusters must be >= 4085 and < 65525
+            let fat_sectors = (clusters * 2 + 511) / 512;
+            let root_sectors = 32; // 512 root entries
+            let sectors = 1 + 2 * fat_sectors + root_sectors + clusters;
+            let mut data = vec![0u8; sectors * 512];
+            put_le16(&mut data, 11, 512);
+            data[13] = 1;
+            put_le16(&mut data, 14, 1); // reserved
+            data[16] = 2; // num FATs
+            put_le16(&mut data, 17, 512); // root entry count
+            put_le32(&mut data, 32, sectors as u32);
+            put_le16(&mut data, 22, fat_sectors as u16);
+            data[510] = 0x55;
+            data[511] = 0xAA;
+            for f in 0..2 {
+                let base = (1 + f * fat_sectors) * 512;
+                put_le16(&mut data, base, 0xFFF8);
+                put_le16(&mut data, base + 2, 0xFFFF);
+            }
+            Self {
+                data: RefCell::new(data),
+            }
+        }
+
+        fn new_fat12(clusters: usize) -> Self {
+            // clusters < 4085
+            let fat_sectors = ((clusters * 3 + 1) / 2 + 511) / 512;
+            let root_sectors = 14; // 224 root entries
+            let sectors = 1 + 2 * fat_sectors + root_sectors + clusters;
+            let mut data = vec![0u8; sectors * 512];
+            put_le16(&mut data, 11, 512);
+            data[13] = 1;
+            put_le16(&mut data, 14, 1);
+            data[16] = 2;
+            put_le16(&mut data, 17, 224);
+            put_le16(&mut data, 19, sectors as u16);
+            put_le16(&mut data, 22, fat_sectors as u16);
+            data[510] = 0x55;
+            data[511] = 0xAA;
+            for f in 0..2 {
+                let base = (1 + f * fat_sectors) * 512;
+                data[base] = 0xF8;
+                data[base + 1] = 0xFF;
+                data[base + 2] = 0xFF;
             }
             Self {
                 data: RefCell::new(data),
@@ -847,5 +1037,32 @@ mod tests {
         assert!(fs.read_dir(dir.first_cluster).unwrap().is_empty());
         fs.remove(root, "Documentos", true).unwrap();
         assert!(fs.read_dir(root).unwrap().is_empty());
+    }
+
+    #[test]
+    fn fat16_and_fat12_crud_and_lfn() {
+        for (kind, dev) in [
+            (FatKind::Fat16, MemDisk::new_fat16(4200)),
+            (FatKind::Fat12, MemDisk::new_fat12(500)),
+        ] {
+            let mut fs = Fat32::mount(dev, false).unwrap();
+            assert_eq!(fs.kind, kind);
+            let root = fs.root_cluster;
+            assert_eq!(root, 0);
+
+            let dir = fs.create(root, "Mis Archivos", true).unwrap();
+            let mut f = fs.create(dir.first_cluster, "Prueba Larga.txt", false).unwrap();
+            let payload = b"FAT16 y FAT12 en MaxOS funcionan perfecto!";
+            assert_eq!(fs.write_file(&mut f, 0, payload).unwrap(), payload.len());
+
+            let got = fs.lookup(dir.first_cluster, "prueba larga.txt").unwrap();
+            let mut buf = vec![0u8; payload.len()];
+            assert_eq!(fs.read_file(got.first_cluster, got.size, 0, &mut buf).unwrap(), payload.len());
+            assert_eq!(&buf, payload);
+
+            fs.remove(dir.first_cluster, "Prueba Larga.txt", false).unwrap();
+            fs.remove(root, "Mis Archivos", true).unwrap();
+            assert!(fs.read_dir(root).unwrap().is_empty());
+        }
     }
 }

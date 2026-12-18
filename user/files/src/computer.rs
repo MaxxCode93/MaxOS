@@ -114,6 +114,8 @@ impl Pc {
             let can_mount = v.state == 1
                 && (v.fs == maxos_abi::VolumeInfo::FS_MAXFS
                     || v.fs == maxos_abi::VolumeInfo::FS_FAT32
+                    || v.fs == maxos_abi::VolumeInfo::FS_FAT16
+                    || v.fs == maxos_abi::VolumeInfo::FS_FAT12
                     || v.fs == maxos_abi::VolumeInfo::FS_EXFAT
                     || v.fs == maxos_abi::VolumeInfo::FS_NTFS)
                 && v.policy != maxos_abi::VolumeInfo::POLICY_PROTECTED;

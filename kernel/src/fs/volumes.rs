@@ -74,7 +74,10 @@ impl Fs {
 
     /// The kernel has a driver for it.
     pub fn supported(self) -> bool {
-        matches!(self, Fs::MaxFs | Fs::Fat32 | Fs::ExFat | Fs::Ntfs)
+        matches!(
+            self,
+            Fs::MaxFs | Fs::Fat32 | Fs::Fat16 | Fs::Fat12 | Fs::ExFat | Fs::Ntfs
+        )
     }
 }
 
@@ -369,11 +372,18 @@ fn mbr_entries(disk: &dyn BlockDevice) -> Option<Vec<Entry>> {
     Some(out)
 }
 
-fn policy_for(fs: Fs, removable: bool, read_only: bool) -> Policy {
+fn policy_for(fs: Fs, removable: bool, read_only: bool, is_sda: bool) -> Policy {
+    if is_sda {
+        return Policy::Protected;
+    }
     match fs {
-        Fs::MaxFs | Fs::Fat32 | Fs::ExFat if read_only => Policy::ReadOnly,
-        Fs::MaxFs => Policy::ReadWrite,
-        Fs::Fat32 | Fs::ExFat if removable => Policy::ReadWrite,
+        Fs::MaxFs | Fs::Fat32 | Fs::Fat16 | Fs::Fat12 | Fs::ExFat | Fs::Ntfs | Fs::Blank
+            if read_only =>
+        {
+            Policy::ReadOnly
+        }
+        Fs::MaxFs | Fs::Blank => Policy::ReadWrite,
+        Fs::Fat32 | Fs::Fat16 | Fs::Fat12 | Fs::ExFat | Fs::Ntfs if removable => Policy::ReadWrite,
         _ if removable => Policy::ReadOnly,
         _ => Policy::Protected,
     }
@@ -438,7 +448,7 @@ pub fn scan() -> Vec<Volume> {
                 bus,
                 removable,
                 fs,
-                policy: policy_for(fs, removable, disk.read_only()),
+                policy: policy_for(fs, removable, disk.read_only(), dname == "sda"),
                 state,
                 hidden: e.hidden,
                 model: String::from(disk.model()),
@@ -473,9 +483,9 @@ pub fn mount_dev(dev: &str) -> KResult<String> {
     let ro = v.policy == Policy::ReadOnly;
     let fs: alloc::sync::Arc<dyn super::FileSystem> = match v.fs {
         Fs::MaxFs => DiskFs::mount(bdev, ro, true).map_err(map_err)?,
-        Fs::Fat32 => FatFs::mount(bdev, ro).map_err(fat_err)?,
+        Fs::Fat32 | Fs::Fat16 | Fs::Fat12 => FatFs::mount(bdev, ro).map_err(fat_err)?,
         Fs::ExFat => ExFatFs::mount(bdev, ro).map_err(exfat_err)?,
-        Fs::Ntfs => NtfsFs::mount(bdev).map_err(ntfs_err)?,
+        Fs::Ntfs => NtfsFs::mount(bdev, ro).map_err(ntfs_err)?,
         _ => return Err(Error::UNSUPPORTED),
     };
     let path = format!("/{}", dev);
