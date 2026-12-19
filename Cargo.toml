@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["kernel", "boot/efi", "xtask", "libs/abi", "libs/gfx", "libs/ui", "libs/proto", "libs/wm", "libs/term", "libs/fs", "libs/fat", "libs/exfat", "libs/ntfs", "libs/ext", "libs/fdt", "libs/http", "libs/html", "libs/json", "libs/agent", "libs/net", "libs/crypto", "libs/ssh", "libs/tls", "libs/flate", "libs/archive", "libs/text", "libs/rt", "libs/app", "libs/i18n", "user/*"]
+members = ["kernel", "boot/efi", "xtask", "libs/abi", "libs/gfx", "libs/ui", "libs/proto", "libs/wm", "libs/term", "libs/fs", "libs/fat", "libs/exfat", "libs/ntfs", "libs/ext", "libs/fdt", "libs/http", "libs/html", "libs/json", "libs/agent", "libs/net", "libs/crypto", "libs/ssh", "libs/tls", "libs/flate", "libs/archive", "libs/text", "libs/rt", "libs/app", "libs/i18n", "libs/iwm-fw", "user/*"]
 default-members = ["xtask"]
 
 [workspace.package]
@@ -34,6 +34,7 @@ maxos-text = { path = "libs/text" }
 maxos-rt = { path = "libs/rt" }
 maxos-app = { path = "libs/app" }
 maxos-i18n = { path = "libs/i18n" }
+maxos-iwm-fw = { path = "libs/iwm-fw" }
 
 [profile.dev]
 opt-level = 1

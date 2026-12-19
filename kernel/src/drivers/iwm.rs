@@ -5,7 +5,8 @@
 //!
 //! * W0 (this): read-only probe. Claim, map BAR0, log identity and the CSR block.
 //!   No reset, no register writes, no network device.
-//! * W1: firmware container (TLV) parser + how the `.ucode` reaches the kernel.
+//! * W1: firmware container (TLV) parser (`maxos-iwm-fw`) with the 7265D
+//!   `.ucode` embedded in the kernel image (author's choice, Dec. 195).
 //! * W2: PCIe transport (command/RX rings, MSI), INIT firmware alive, MAC from NVM.
 //! * W3: runtime firmware + scan. W4: open-network data path. W5: WPA2-PSK.
 //!
@@ -35,6 +36,11 @@ const GP_CNTRL_HW_RF_KILL_SW: u32 = 1 << 27;
 /// `CSR_HW_REV` type field (bits 15..4) of the 7265D silicon. The 7265 and
 /// 7265D share PCI IDs; this type, not the step bits, selects the firmware.
 const HW_REV_TYPE_7265D: u32 = 0x210;
+
+/// Intel firmware for the 7265D, embedded by the author's decision (Dec. 195).
+/// Redistributable binary, unmodified; see `firmware/LICENCE.iwlwifi-firmware`.
+/// Version 29.9ef079ed.0, from linux-firmware `intel/iwlwifi/`.
+static FW_7265D: &[u8] = include_bytes!("../firmware/iwlwifi-7265D-29.ucode");
 
 /// W0: look, do not touch. Identifies the silicon type (which decides the
 /// firmware file: type 0x210 is the 7265D and takes `iwlwifi-7265D-*.ucode`,
@@ -80,6 +86,27 @@ fn probe(d: &'static PciDevice) -> Result<(), &'static str> {
             "iwlwifi-7265-17.ucode"
         }
     );
+    if hw_rev & 0xfff0 == HW_REV_TYPE_7265D {
+        match maxos_iwm_fw::Firmware::parse(FW_7265D) {
+            Ok(fw) => {
+                let (init_n, init_bytes) = fw.image_size(maxos_iwm_fw::tlv::SEC_INIT);
+                let (rt_n, rt_bytes) = fw.image_size(maxos_iwm_fw::tlv::SEC_RT);
+                info!(
+                    "iwm: firmware {} ver {} embedded {} KiB, init {} sections {} KiB, rt {} sections {} KiB",
+                    fw.human,
+                    fw.ver,
+                    FW_7265D.len() / 1024,
+                    init_n,
+                    init_bytes / 1024,
+                    rt_n,
+                    rt_bytes / 1024
+                );
+            }
+            Err(e) => warn!("iwm: embedded firmware does not parse: {:?}", e),
+        }
+    } else {
+        warn!("iwm: no embedded firmware for this silicon type");
+    }
     info!(
         "iwm: hw_if_config {:08x} nic_ready {} gp_cntrl {:08x} rf_kill_sw_bit {}",
         hw_if_config,

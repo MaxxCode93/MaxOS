@@ -1,0 +1,6 @@
+[package]
+name = "maxos-iwm-fw"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
