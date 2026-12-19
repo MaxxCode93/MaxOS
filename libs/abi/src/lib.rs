@@ -22,6 +22,8 @@
 
 #![no_std]
 
+pub mod paths;
+
 /// Never a valid handle.
 pub const INVALID_HANDLE: u32 = 0;
 /// Deadline that never expires.

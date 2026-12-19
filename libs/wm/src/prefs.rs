@@ -32,7 +32,7 @@ use maxos_proto::{Resolution, Setting, Settings, MAX_MODE_SIDE, SCALES, TZ_MAX_M
 use crate::keymap::Layout;
 
 /// Where the desktop preferences live.
-pub const PATH: &str = "/data/etc/desktop.conf";
+pub const PATH: &str = maxos_abi::paths::DESKTOP_CONF;
 /// Larger files are ignored (with a warning): the real file is a few hundred bytes.
 pub const MAX_FILE: usize = 16 * 1024;
 /// Longer lines are unreadable.

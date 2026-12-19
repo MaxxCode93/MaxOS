@@ -192,9 +192,9 @@ fn main() -> i32 {
     opts.sw_cursor |= info.flags & maxos_rt::abi::display::FLAG_NO_HW_CURSOR != 0;
     let fixed = info.flags & maxos_rt::abi::display::FLAG_FIXED_MODE != 0;
     let fonts = match (
-        load_font("/fonts/Lato-Regular.ttf"),
-        load_font("/fonts/Lato-Light.ttf"),
-        load_font("/fonts/SourceCodePro-Regular.ttf"),
+        load_font(maxos_rt::abi::paths::FONT_UI),
+        load_font(maxos_rt::abi::paths::FONT_UI_LIGHT),
+        load_font(maxos_rt::abi::paths::FONT_MONO),
     ) {
         (Some(ui), Some(light), Some(mono)) => maxos_ui::Fonts { ui, light, mono },
         _ => {
