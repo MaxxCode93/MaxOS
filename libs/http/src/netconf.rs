@@ -24,7 +24,7 @@ use alloc::vec::Vec;
 use crate::dns::parse_ipv4;
 
 /// Where the configuration lives.
-pub const PATH: &str = "/data/etc/net.conf";
+pub const PATH: &str = maxos_abi::paths::NET_CONF;
 /// Larger files are rejected (the real one is about 150 bytes).
 pub const MAX_FILE: usize = 4096;
 /// DNS servers kept (the kernel's `net::DNS_MAX`).

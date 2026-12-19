@@ -15,6 +15,7 @@ client = []
 testing = ["client", "maxos-crypto/testing"]
 
 [dependencies]
+maxos-abi = { workspace = true }
 maxos-crypto = { workspace = true }
 
 [dev-dependencies]

@@ -111,8 +111,8 @@ fn inherited() -> Option<&'static [u8]> {
 }
 
 fn default_dir() -> String {
-    let home = if fs::metadata("/data").is_ok_and(|m| m.is_dir()) {
-        "/data"
+    let home = if fs::metadata(crate::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir()) {
+        crate::abi::paths::DATA_DIR
     } else {
         "/"
     };

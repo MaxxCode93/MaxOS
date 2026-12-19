@@ -59,6 +59,9 @@ pub const SSL_ROOTS: &str = "/etc/ssl/roots.bin";
 pub const DESKTOP_CONF: &str = "/data/etc/desktop.conf";
 pub const NET_CONF: &str = "/data/etc/net.conf";
 pub const SSHD_CONF: &str = "/data/etc/sshd.conf";
+pub const AGENT_CONF: &str = "/data/etc/agent.conf";
+pub const USER_SSL_CERTS_DIR: &str = "/data/etc/ssl/certs";
+pub const AGENT_SESSIONS_DIR: &str = "/data/agent/sessions";
 
 // ---- Fonts -----------------------------------------------------------------------------------
 

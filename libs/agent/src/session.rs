@@ -24,7 +24,7 @@ use crate::message::{Conversation, Message, ProviderId};
 use crate::provider::Usage;
 
 pub const VERSION: u64 = 1;
-pub const DIR: &str = "/data/agent/sessions";
+pub const DIR: &str = maxos_abi::paths::AGENT_SESSIONS_DIR;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {

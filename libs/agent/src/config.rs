@@ -30,7 +30,7 @@ use crate::message::ProviderId;
 
 pub const DEFAULT_ENDPOINT: &str = "http://10.0.2.2:8787";
 pub const DEFAULT_MAX_TOKENS: u32 = 64000;
-pub const CONF_PATH: &str = "/data/etc/agent.conf";
+pub const CONF_PATH: &str = maxos_abi::paths::AGENT_CONF;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Config {
