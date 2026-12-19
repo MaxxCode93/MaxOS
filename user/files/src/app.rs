@@ -498,16 +498,86 @@ impl Files {
         self.chrome(ui);
     }
 
+    /// Windows-style friendly path for the address bar (`Este equipo › Unidad › carpeta`).
+    fn display_path(&self, cwd: &str) -> String {
+        if cwd == THIS_PC {
+            return String::from(tr("This PC"));
+        }
+        let mut best: Option<(&str, &str)> = None;
+        for c in &self.pc.cards {
+            if !c.path.is_empty()
+                && is_within(cwd, &c.path)
+                && best.is_none_or(|(p, _)| c.path.len() > p.len())
+            {
+                best = Some((c.path.as_str(), c.name.as_str()));
+            }
+        }
+        if let Some((mount, name)) = best {
+            let rest = cwd[mount.len()..].trim_start_matches('/');
+            if rest.is_empty() {
+                return format!("{} \u{203A} {name}", tr("This PC"));
+            }
+            let tail = rest.replace('/', " \u{203A} ");
+            return format!("{} \u{203A} {name} \u{203A} {tail}", tr("This PC"));
+        }
+        if is_within(cwd, maxos_rt::abi::paths::SYSTEM_DIR) {
+            let rest = cwd[maxos_rt::abi::paths::SYSTEM_DIR.len()..].trim_start_matches('/');
+            if rest.is_empty() {
+                return format!("{} \u{203A} {}", tr("This PC"), tr("System"));
+            }
+            return format!(
+                "{} \u{203A} {} \u{203A} {}",
+                tr("This PC"),
+                tr("System"),
+                rest.replace('/', " \u{203A} ")
+            );
+        }
+        if is_within(cwd, maxos_rt::abi::paths::APPS_DIR) {
+            let rest = cwd[maxos_rt::abi::paths::APPS_DIR.len()..].trim_start_matches('/');
+            if rest.is_empty() {
+                return format!("{} \u{203A} {}", tr("This PC"), tr("Programs"));
+            }
+            return format!(
+                "{} \u{203A} {} \u{203A} {}",
+                tr("This PC"),
+                tr("Programs"),
+                rest.replace('/', " \u{203A} ")
+            );
+        }
+        String::from(cwd)
+    }
+
+    /// Parent folder, or `This PC` when already at the root of a drive/system folder.
+    fn parent_or_pc(&self, cwd: &str) -> Option<String> {
+        if cwd == THIS_PC {
+            return None;
+        }
+        if cwd == "/"
+            || cwd == maxos_rt::abi::paths::DATA_DIR
+            || cwd == maxos_rt::abi::paths::SYSTEM_DIR
+            || cwd == maxos_rt::abi::paths::APPS_DIR
+            || self.pc.cards.iter().any(|c| c.path == cwd)
+        {
+            return Some(String::from(THIS_PC));
+        }
+        let storage = maxos_rt::abi::paths::STORAGE_DIR;
+        if storage != "/" && is_within(cwd, storage) {
+            let rest = cwd[storage.len()..].trim_start_matches('/');
+            if !rest.contains('/') {
+                return Some(String::from(THIS_PC));
+            }
+        }
+        parent(cwd).map(String::from)
+    }
+
     /// Path field, title, buttons, sidebar highlight, volume info.
     fn chrome(&mut self, ui: &mut Ui<Msg>) {
-        ui.set_text(
-            self.w.path,
-            if self.cwd == THIS_PC { tr("This PC") } else { self.cwd.as_str() },
-        );
+        let shown = self.display_path(&self.cwd);
+        ui.set_text(self.w.path, &shown);
         ui.set_title(&tr_fmt("Files \u{2014} {0}", &[display_name(&self.cwd)]));
         ui.set_enabled(self.w.back, self.history.can_back());
         ui.set_enabled(self.w.forward, self.history.can_forward());
-        ui.set_enabled(self.w.up, self.cwd != THIS_PC && parent(&self.cwd).is_some());
+        ui.set_enabled(self.w.up, self.cwd != THIS_PC);
         self.sidebar_select(ui);
         self.volume(ui);
     }
@@ -2173,6 +2243,9 @@ impl Files {
 
     fn path_submit(&mut self, ui: &mut Ui<Msg>) {
         let input = String::from(ui.text(self.w.path));
+        if input.trim() == self.display_path(&self.cwd) {
+            return;
+        }
         if input.trim() == tr("This PC") || input.trim() == THIS_PC {
             self.go(ui, String::from(THIS_PC), true, Vec::new());
             ui.focus(self.w.pc);
@@ -2811,11 +2884,13 @@ impl App for Files {
             Msg::Up => {
                 if let Some(p) = archive::parent_path(&self.cwd) {
                     self.go(ui, p, true, Vec::new());
-                } else if self.cwd != THIS_PC
-                    && let Some(p) = parent(&self.cwd).map(String::from)
-                {
-                    let from = String::from(file_name(&self.cwd));
-                    self.go(ui, p, true, vec![from]);
+                } else if let Some(p) = self.parent_or_pc(&self.cwd) {
+                    let from = if p == THIS_PC {
+                        Vec::new()
+                    } else {
+                        vec![String::from(file_name(&self.cwd))]
+                    };
+                    self.go(ui, p, true, from);
                 }
             }
             Msg::Refresh => {
