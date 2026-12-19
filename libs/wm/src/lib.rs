@@ -203,6 +203,15 @@ impl AppEntry {
     }
 }
 
+/// Battery state shown in the panel, when the machine has one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Battery {
+    /// Charge in percent (0..=100).
+    pub percent: u8,
+    /// Charging (AC connected and charge rising).
+    pub charging: bool,
+}
+
 /// System status shown in the panel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Status {
@@ -212,6 +221,8 @@ pub struct Status {
     pub mem_used: u64,
     /// Total memory.
     pub mem_total: u64,
+    /// Battery, `None` on machines without one (the panel shows no item then).
+    pub battery: Option<Battery>,
 }
 
 /// Engine configuration.

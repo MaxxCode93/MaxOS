@@ -75,6 +75,7 @@ pub enum Icon {
     Calculator,
     Note,
     Network,
+    Battery,
 }
 
 impl Icon {
@@ -131,6 +132,7 @@ impl Icon {
         Icon::Calculator,
         Icon::Note,
         Icon::Network,
+        Icon::Battery,
     ];
 
     /// Stable lower-case names (kebab-case of the variant), parallel to [`Icon::ALL`]: used
@@ -187,6 +189,7 @@ impl Icon {
         "calculator",
         "note",
         "network",
+        "battery",
     ];
 
     /// The icon's stable name, e.g. `"file-text"` for [`Icon::FileText`].
@@ -679,6 +682,17 @@ pub fn icon_ops(icon: Icon, ops: &mut Vec<IconOp>) {
             n.move_to(12.0, 9.0).line_to(12.0, 12.0);
             n.move_to(6.5, 15.0).line_to(6.5, 12.0).line_to(17.5, 12.0).line_to(17.5, 15.0);
             stroke(ops, n);
+        }
+        Battery => {
+            // Rounded body, terminal nub and a half charge. The panel draws its
+            // own proportional fill; this fixed glyph is for menus and lists.
+            let mut b = p();
+            b.rounded_rect(2.5, 7.5, 17.0, 9.0, 2.5);
+            b.move_to(21.5, 10.5).line_to(21.5, 13.5);
+            stroke(ops, b);
+            let mut f = p();
+            f.rounded_rect(4.5, 9.5, 7.0, 5.0, 1.2);
+            ops.push(IconOp::Fill(f));
         }
     }
 }

@@ -604,7 +604,7 @@ impl Engine {
                 let l = self.kbd.layout().next();
                 self.change_setting(maxos_proto::Setting::Layout(l.code().into()));
             }
-            ShellTarget::Panel(PanelHit::Clock | PanelHit::Status | PanelHit::Bar) => {}
+            ShellTarget::Panel(PanelHit::Clock | PanelHit::Battery | PanelHit::Status | PanelHit::Bar) => {}
             ShellTarget::Launcher(LauncherHit::App(k)) => self.launch(k),
             ShellTarget::Launcher(LauncherHit::Power) => {
                 let l = self.launcher.rect;

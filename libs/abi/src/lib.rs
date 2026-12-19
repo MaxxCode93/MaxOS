@@ -1216,6 +1216,8 @@ pub mod info {
     pub const CMDLINE: u32 = 19;
     /// `SYS_INFO`: `MemInfo` (physical memory and the kernel heap in detail).
     pub const MEMORY: u32 = 20;
+    /// `SYS_INFO`: `BatteryInfo` (charge state; `present == 0` without a battery).
+    pub const BATTERY: u32 = 21;
 }
 
 /// Exit codes the kernel assigns.
@@ -1460,6 +1462,21 @@ pub struct MemInfo {
     pub arenas_taken: u64,
     pub arenas_returned: u64,
     pub fallback_taken: u64,
+}
+
+/// `info::BATTERY`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BatteryInfo {
+    /// 1 when the machine has a battery, else 0 (the rest is then meaningless).
+    pub present: u32,
+    /// Charge in percent (0..=100).
+    pub percent: u32,
+    /// 1 while charging.
+    pub charging: u32,
+    /// 1 while AC power is connected.
+    pub ac_connected: u32,
+    pub _reserved: [u32; 4],
 }
 
 /// `info::VMO`.

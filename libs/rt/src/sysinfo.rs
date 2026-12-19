@@ -4,7 +4,7 @@
 use alloc::vec::Vec;
 use core::mem::{MaybeUninit, size_of};
 
-use maxos_abi::{ProcInfo, SysInfo, ThreadInfo, info};
+use maxos_abi::{BatteryInfo, ProcInfo, SysInfo, ThreadInfo, info};
 
 use crate::error::Result;
 use crate::handle::{AsHandle, Handle};
@@ -17,6 +17,18 @@ pub fn system() -> Result<SysInfo> {
         info::SYSTEM,
         v.as_mut_ptr() as *mut u8,
         size_of::<SysInfo>(),
+    )?;
+    // SAFETY: the kernel filled the whole struct (plain integers).
+    Ok(unsafe { v.assume_init() })
+}
+
+/// Battery charge state (`present == 0` on machines without a battery).
+pub fn battery() -> Result<BatteryInfo> {
+    let mut v = MaybeUninit::<BatteryInfo>::uninit();
+    sys::sys_info(
+        info::BATTERY,
+        v.as_mut_ptr() as *mut u8,
+        size_of::<BatteryInfo>(),
     )?;
     // SAFETY: the kernel filled the whole struct (plain integers).
     Ok(unsafe { v.assume_init() })

@@ -842,6 +842,10 @@ fn sys_info(topic: u64, buf: u64, len: u64) -> SysResult {
             copy_to_user(buf, slice_bytes(&infos))?;
             Ok(threads.len() as u64)
         }
+        info::BATTERY => {
+            // No battery driver yet (EC/ACPI is a later phase): report absent.
+            put_info(buf as u64, len as u64, &maxos_abi::BatteryInfo::default())
+        }
         info::CMDLINE => {
             let s = crate::bootargs::get().as_bytes();
             copy_to_user(buf, &s[..s.len().min(len)])?;

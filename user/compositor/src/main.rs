@@ -48,7 +48,7 @@ use maxos_rt::service::{self, Listener};
 use maxos_rt::sysinfo::{self, Timer};
 use maxos_rt::time::Instant;
 use maxos_rt::{Error, Handle, println};
-use maxos_wm::{Config, Engine, HostAction, Status};
+use maxos_wm::{Battery, Config, Engine, HostAction, Status};
 
 use clients::{Buffer, Client, Memory};
 use options::Options;
@@ -97,6 +97,7 @@ impl Sampler {
             cpu,
             mem_used: s.total_ram.saturating_sub(s.free_ram) / 1024,
             mem_total: s.total_ram / 1024,
+            battery: None,
         })
     }
 }
@@ -396,6 +397,17 @@ impl Compositor {
                         s.cpu = (s.cpu + 37) % 100;
                     }
                 }
+                // Battery: the fake override wins; else the kernel's info
+                // (absent until the EC driver lands, so no item in QEMU).
+                s.battery = match self.opts.fake_battery {
+                    Some((percent, charging)) => Some(Battery { percent, charging }),
+                    None => sysinfo::battery().ok().and_then(|b| {
+                        (b.present != 0).then_some(Battery {
+                            percent: b.percent.min(100) as u8,
+                            charging: b.charging != 0,
+                        })
+                    }),
+                };
                 self.eng.set_status(s);
             }
             self.next_status = now + STATUS_PERIOD_MS;

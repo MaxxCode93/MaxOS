@@ -218,6 +218,8 @@ unsafe impl Pod for maxos_abi::ThreadInfo {}
 unsafe impl Pod for maxos_abi::SysInfo {}
 // SAFETY: plain `repr(C)` integers and arrays of them, no padding.
 unsafe impl Pod for maxos_abi::MemInfo {}
+// SAFETY: plain integers.
+unsafe impl Pod for maxos_abi::BatteryInfo {}
 // SAFETY: as above.
 unsafe impl Pod for maxos_abi::VmoInfo {}
 // SAFETY: as above.

@@ -672,6 +672,13 @@ impl Engine {
         if old.cpu != s.cpu || pct(old.mem_used, old.mem_total) != pct(s.mem_used, s.mem_total) {
             self.dirty_panel_item(crate::shell::PanelHit::Status);
         }
+        if old.battery.is_some() != s.battery.is_some() {
+            // The item appears/vanishes: panel geometry shifts, relayout tasks.
+            self.panel.battery = s.battery.is_some();
+            self.relayout_panel();
+        } else if old.battery != s.battery {
+            self.dirty_panel_item(crate::shell::PanelHit::Battery);
+        }
     }
 
     /// Sets the wall clock: `unix_ms` is the Unix time (ms, already shifted to the local time

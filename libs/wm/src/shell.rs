@@ -159,6 +159,7 @@ pub(crate) enum PanelHit {
     Task(u32),
     Layout,
     Status,
+    Battery,
     Clock,
     Power,
 }
@@ -172,6 +173,8 @@ pub(crate) struct Panel {
     /// look changed (a clock tick, a status gauge, a hover), so a tick repaints its item only.
     pub part: Rect,
     pub tasks: Vec<(u32, Rect)>,
+    /// A battery item sits between the status meters and the clock (geometry shifts).
+    pub battery: bool,
     pub hover: Option<PanelHit>,
     pub pressed: Option<PanelHit>,
     /// The UI scale its geometry is computed for.
@@ -182,7 +185,7 @@ const P_BTN: i32 = 38;
 
 impl Panel {
     pub fn new(screen: Size, s: Scale) -> Panel {
-        let mut p = Panel { rect: Rect::EMPTY, cache: Surface::new(0, 0), dirty: true, part: Rect::EMPTY, tasks: Vec::new(), hover: None, pressed: None, s };
+        let mut p = Panel { rect: Rect::EMPTY, cache: Surface::new(0, 0), dirty: true, part: Rect::EMPTY, tasks: Vec::new(), battery: false, hover: None, pressed: None, s };
         p.place(screen, s);
         p
     }
@@ -213,13 +216,26 @@ impl Panel {
         let p = self.power_btn();
         Rect::new(p.x - self.px(4 + 84), self.y0(), self.px(84), self.px(P_BTN))
     }
-    pub fn layout_rect(&self) -> Rect {
+    /// Battery item, between the status meters and the clock; only when present.
+    pub fn battery_rect(&self) -> Option<Rect> {
+        if !self.battery {
+            return None;
+        }
         let c = self.clock_rect();
-        Rect::new(c.x - self.px(4 + 40), self.y0(), self.px(40), self.px(P_BTN))
+        Some(Rect::new(c.x - self.px(4 + 68), self.y0(), self.px(68), self.px(P_BTN)))
+    }
+    pub fn layout_rect(&self) -> Rect {
+        // Without a battery: layout chip left of the clock, meters left of it.
+        // With one: battery left of the clock, meters left of it, chip left of them.
+        let anchor = if self.battery { self.status_rect().x } else { self.clock_rect().x };
+        Rect::new(anchor - self.px(4 + 40), self.y0(), self.px(40), self.px(P_BTN))
     }
     pub fn status_rect(&self) -> Rect {
-        let l = self.layout_rect();
-        Rect::new(l.x - self.px(4 + 64), self.y0(), self.px(64), self.px(P_BTN))
+        let anchor = match self.battery_rect() {
+            Some(b) => b.x,
+            None => self.layout_rect().x,
+        };
+        Rect::new(anchor - self.px(4 + 64), self.y0(), self.px(64), self.px(P_BTN))
     }
 
     /// What an item draws into (panel-local): its rect, `None` for the bare bar.
@@ -230,6 +246,7 @@ impl Panel {
             PanelHit::Task(id) => self.tasks.iter().find(|(i, _)| *i == id).map(|(_, r)| *r),
             PanelHit::Layout => Some(self.layout_rect()),
             PanelHit::Status => Some(self.status_rect()),
+            PanelHit::Battery => self.battery_rect(),
             PanelHit::Clock => Some(self.clock_rect()),
             PanelHit::Power => Some(self.power_btn()),
         }
@@ -249,7 +266,7 @@ impl Panel {
     pub fn layout_tasks(&mut self, items: &[(u32, i32)]) {
         self.tasks.clear();
         let x0 = self.launcher_btn().right() + self.px(10);
-        let x1 = self.status_rect().x - self.px(12);
+        let x1 = self.layout_rect().x.min(self.status_rect().x) - self.px(12);
         let n = items.len() as i32;
         if n == 0 {
             return;
@@ -293,6 +310,9 @@ impl Panel {
         }
         if self.clock_rect().contains(l) {
             return Some(PanelHit::Clock);
+        }
+        if self.battery_rect().is_some_and(|r| r.contains(l)) {
+            return Some(PanelHit::Battery);
         }
         if self.layout_rect().contains(l) {
             return Some(PanelHit::Layout);
@@ -403,6 +423,44 @@ pub(crate) fn render_panel(p: &mut Panel, st: &PanelState<'_>, look: &Look, g: &
     let chip = Rect::new(lr.x + cx5, lr.y + cy9, lr.w - 2 * cx5, lr.h - 2 * cy9);
     c.stroke_rounded_rect(chip, pxf(5.0), l as f32, colors.border_strong);
     text_centered(&mut c, g, &style(look, 11.5, colors.text_dim), chip, st.layout.short_name());
+    // Battery, between the status meters and the clock: proportional fill + percent.
+    if let (Some(br), Some(bat)) = (p.battery_rect(), st.status.battery) {
+        if let Some(bg) = bg_for(PanelHit::Battery, false) {
+            c.fill_rounded_rect(br, pxf(10.0), bg);
+        }
+        let pct = bat.percent.min(100);
+        let col = if bat.charging {
+            colors.accent
+        } else if pct <= 20 {
+            colors.danger
+        } else {
+            colors.text_dim
+        };
+        // Body + terminal nub, vertically centred; fill width is the charge.
+        let (bw, bh) = (px(24), px(12));
+        let body = Rect::new(br.x + px(6), br.y + (br.h - bh) / 2, bw, bh);
+        c.stroke_rounded_rect(body, pxf(3.5), pxf(1.5), col);
+        c.fill_rounded_rect(
+            Rect::new(body.right() + px(1), body.y + px(3), px(2), bh - px(6)),
+            pxf(1.0),
+            col,
+        );
+        let inner = Rect::new(body.x + px(2), body.y + px(2), bw - px(4), bh - px(4));
+        let fw = inner.w * pct as i32 / 100;
+        if fw > 0 {
+            c.fill_rounded_rect(Rect::new(inner.x, inner.y, fw, inner.h), pxf(1.5), col);
+        }
+        if bat.charging {
+            // A small bolt over the body: two slanted bars.
+            let (bx, by) = (body.x + bw / 2, body.y + px(1));
+            c.fill_rect(Rect::new(bx, by, px(2), px(5)), colors.text);
+            c.fill_rect(Rect::new(bx - px(2), by + px(5), px(2), px(5)), colors.text);
+        }
+        let mut txt = Buf::<8>::new();
+        let _ = write!(txt, "{}%", pct);
+        let tr = Rect::new(body.right() + px(6), br.y, br.right() - body.right() - px(8), br.h);
+        text_centered(&mut c, g, &style(look, 12.5, colors.text), tr, txt.as_str());
+    }
     // Clock.
     if let Some(bg) = bg_for(PanelHit::Clock, false) {
         c.fill_rounded_rect(cr, pxf(10.0), bg);
@@ -994,6 +1052,23 @@ mod tests {
         assert_eq!(civil(0), (1970, 1, 1));
         assert_eq!(civil(-1), (1969, 12, 31));
         assert_eq!(civil(11_016), (2000, 2, 29));
+    }
+
+    #[test]
+    fn battery_sits_between_status_and_clock() {
+        let mut p = Panel::new(Size::new(1280, 800), Scale::ONE);
+        // No battery: today's geometry, no item.
+        assert_eq!(p.battery_rect(), None);
+        let (clock, layout, status) = (p.clock_rect(), p.layout_rect(), p.status_rect());
+        assert!(status.right() <= layout.x && layout.right() <= clock.x);
+        // With one: power, clock, battery, status meters, layout chip.
+        p.battery = true;
+        let b = p.battery_rect().unwrap();
+        assert_eq!((p.clock_rect().x, p.clock_rect().w), (clock.x, clock.w));
+        assert!(b.right() <= clock.x);
+        assert!(p.status_rect().right() <= b.x);
+        assert!(p.layout_rect().right() <= p.status_rect().x);
+        assert_eq!(p.hit(Point::new(p.rect.x + b.x + 4, p.rect.y + b.y + 4)), Some(PanelHit::Battery));
     }
 
     #[test]

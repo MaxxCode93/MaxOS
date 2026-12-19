@@ -21,6 +21,7 @@ pub const APPS_CONF: &str = "/etc/apps.conf";
 /// | `perfpanel` | (measurement) offset every other CPU sample so each status period repaints the panel's gauges: with `perf`, one panel-tick frame per 2 s window |
 /// | `wmlog` | log the window list (geometry, state) whenever it changes (tests) |
 /// | `debugkeys` | Ctrl+Alt+Shift+F12 crashes the compositor on purpose (restart tests) |
+/// | `fakebattery=NN[+]` | (measurement) show a fake battery at NN % in the panel (`+`: charging), overriding the kernel's battery info |
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
     pub sw_cursor: bool,
@@ -28,6 +29,8 @@ pub struct Options {
     pub perf_panel: bool,
     pub wmlog: bool,
     pub debug_keys: bool,
+    /// `fakebattery=NN[+]`: (percent, charging) shown instead of the real battery.
+    pub fake_battery: Option<(u8, bool)>,
 }
 
 impl Options {
@@ -36,6 +39,15 @@ impl Options {
         for a in args {
             match a.split_once('=') {
                 Some(("cursor", "sw")) => o.sw_cursor = true,
+                Some(("fakebattery", v)) => {
+                    let (num, charging) = match v.strip_suffix('+') {
+                        Some(n) => (n, true),
+                        None => (v, false),
+                    };
+                    if let Ok(pct) = num.parse::<u8>() {
+                        o.fake_battery = Some((pct.min(100), charging));
+                    }
+                }
                 _ => match a {
                     "swcursor" => o.sw_cursor = true,
                     "perf" => o.perf = true,
