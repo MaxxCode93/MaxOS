@@ -183,13 +183,14 @@ impl Engine {
             Hit::Toast(id, _) => Some(id),
             _ => None,
         };
+        let reach = self.overlay_reach();
         for t in &mut self.toasts.visible {
             let want = th == Some(t.id);
             if t.hover != want {
                 t.hover = want;
                 t.dirty = true;
                 let r = t.rect;
-                self.damage.add(r.outset(self.overlay_reach()));
+                self.damage.add(r.outset(reach));
             }
         }
         let sh = match hit {

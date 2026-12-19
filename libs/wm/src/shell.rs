@@ -1202,6 +1202,7 @@ pub(crate) fn render_toast(t: &mut Toast, look: &Look, g: &mut GlyphCache, icons
     }
     let colors = look.ui.colors;
     let (hover, critical) = (t.hover, t.critical);
+    let xr = t.close_rect(look.s);
     let mut c = t.cache.canvas();
     c.clear(Color::TRANSPARENT);
     let (px, pxf) = (|v: i32| look.px(v), |v: f32| look.pxf(v));
@@ -1217,7 +1218,6 @@ pub(crate) fn render_toast(t: &mut Toast, look: &Look, g: &mut GlyphCache, icons
     let s = style(look, 12.0, colors.text_dim);
     draw_text_elided(&mut c, g, &s, Point::new(px(40), baseline(&s, px(10), px(18))), &t.app, px(TOAST_W - 90) as f32);
     if hover {
-        let xr = t.close_rect(look.s);
         let (cx, cy, r) = (xr.x + xr.w / 2, xr.y + xr.h / 2, px(5));
         for d in -r..=r {
             c.fill_rect(Rect::new(cx + d, cy + d, px(2).max(1), px(2).max(1)), colors.text_dim);
