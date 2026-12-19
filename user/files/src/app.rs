@@ -433,6 +433,11 @@ impl Files {
         ui.set_list_sort(f.w.list, arrow);
         let mut note = None;
         let target = match start {
+            Some(p) if p == THIS_PC => String::from(THIS_PC),
+            Some(p) if p == TRASH_DIR => {
+                let _ = fs::create_dir_all(TRASH_DIR);
+                String::from(TRASH_DIR)
+            }
             Some(p) => {
                 // A relative path is taken from the working directory, like every
                 // command-line program does (`files home` typed in `/data`).
