@@ -8,7 +8,7 @@ use crate::cursor::CursorKind;
 use crate::engine::{Engine, Grab};
 use crate::keymap::KeyEvent;
 use crate::look::dist2;
-use crate::shell::{LauncherHit, Menu, MenuItem, PanelHit};
+use crate::shell::{CenterHit, LauncherHit, Menu, MenuItem, PanelHit};
 use crate::window::{Ctl, Mode, Zone};
 use crate::HostAction;
 
@@ -21,6 +21,7 @@ pub(crate) enum ShellTarget {
     Switcher(usize),
     /// A notification toast: (id, on its close X).
     Toast(u64, bool),
+    Center(CenterHit),
 }
 
 /// What is under the pointer.
@@ -28,6 +29,7 @@ pub(crate) enum ShellTarget {
 pub(crate) enum Hit {
     Switcher(Option<usize>),
     Menu(Option<usize>),
+    Center(CenterHit),
     Toast(u64, bool),
     Launcher(LauncherHit),
     Panel(PanelHit),
@@ -77,6 +79,9 @@ impl Engine {
         }
         if let Some(h) = self.menu.hit(p) {
             return Hit::Menu(h);
+        }
+        if let Some(h) = self.center.hit(p, &self.history) {
+            return Hit::Center(h);
         }
         // Toasts capture only their own rect; everything else falls through.
         if let Some((id, close)) = self.toasts.hit(p, self.look.s, self.panel_hidden()) {
@@ -178,6 +183,15 @@ impl Engine {
             }
             self.menu.dirty = true;
             self.damage.add(self.menu.rect);
+        }
+        let ch = match hit {
+            Hit::Center(h) => Some(h),
+            _ => None,
+        };
+        if self.center.hover != ch {
+            self.center.hover = ch;
+            self.center.dirty = true;
+            self.damage.add(self.center.rect);
         }
         let th = match hit {
             Hit::Toast(id, _) => Some(id),
@@ -310,6 +324,16 @@ impl Engine {
     /// notch is typically 48 px), delivered to the window under the pointer.
     pub fn pointer_scroll(&mut self, now: u64, dx: i32, dy: i32) {
         self.now = self.now.max(now);
+        if self.center.open && self.center.rect.contains(self.pointer) {
+            let old = self.center.scroll;
+            self.center.scroll += dy;
+            self.center.clamp_scroll(self.history.len());
+            if self.center.scroll != old {
+                self.center.dirty = true;
+                self.damage.add(self.center.rect);
+            }
+            return;
+        }
         let target = match self.grab {
             Grab::Client { win } => Some(win),
             Grab::None => match self.hit(self.pointer) {
@@ -338,20 +362,34 @@ impl Engine {
             }
             return;
         }
-        if self.menu.open && !matches!(hit, Hit::Menu(_)) {
-            self.close_menu();
+        if self.center.open && !matches!(hit, Hit::Center(_)) {
+            self.close_center();
+            // Clicking the bell toggles it shut; other clicks are consumed
+            // like the menu's, except toasts/launcher which still work.
             if !matches!(hit, Hit::Launcher(_) | Hit::Toast(..)) {
                 self.refresh_pointer();
                 return;
             }
         }
-        if self.launcher_active() && !matches!(hit, Hit::Launcher(_) | Hit::Menu(_) | Hit::Toast(..)) {
+        if self.menu.open && !matches!(hit, Hit::Menu(_)) {
+            self.close_menu();
+            if !matches!(hit, Hit::Launcher(_) | Hit::Toast(..) | Hit::Center(_)) {
+                self.refresh_pointer();
+                return;
+            }
+        }
+        if self.launcher_active() && !matches!(hit, Hit::Launcher(_) | Hit::Menu(_) | Hit::Toast(..) | Hit::Center(_)) {
             self.close_launcher();
             return;
         }
         match hit {
-            Hit::Switcher(_) | Hit::Menu(None) | Hit::Launcher(LauncherHit::Inside) | Hit::Desktop => {}
+            Hit::Switcher(_) | Hit::Menu(None) | Hit::Center(CenterHit::Inside) | Hit::Launcher(LauncherHit::Inside) | Hit::Desktop => {}
             Hit::Menu(Some(i)) => self.grab = Grab::Shell(ShellTarget::Menu(i)),
+            Hit::Center(h) => {
+                if left {
+                    self.grab = Grab::Shell(ShellTarget::Center(h));
+                }
+            }
             Hit::Toast(id, close) => {
                 if left {
                     self.grab = Grab::Shell(ShellTarget::Toast(id, close));
@@ -480,6 +518,7 @@ impl Engine {
                     Hit::Menu(Some(i)) => Some(ShellTarget::Menu(i)),
                     Hit::Switcher(Some(k)) => Some(ShellTarget::Switcher(k)),
                     Hit::Toast(id, close) => Some(ShellTarget::Toast(id, close)),
+                    Hit::Center(h) => Some(ShellTarget::Center(h)),
                     _ => None,
                 };
                 if now_t == Some(t) {
@@ -631,6 +670,13 @@ impl Engine {
                 let l = self.kbd.layout().next();
                 self.change_setting(maxos_proto::Setting::Layout(l.code().into()));
             }
+            ShellTarget::Panel(PanelHit::Bell) => {
+                if self.center.open {
+                    self.close_center();
+                } else {
+                    self.open_center();
+                }
+            }
             ShellTarget::Panel(PanelHit::Clock | PanelHit::Battery | PanelHit::Status | PanelHit::Bar) => {}
             ShellTarget::Launcher(LauncherHit::App(k)) => self.launch(k),
             ShellTarget::Launcher(LauncherHit::Power) => {
@@ -647,6 +693,10 @@ impl Engine {
             }
             ShellTarget::Toast(id, true) => self.close_toast(id, Some(maxos_proto::NOTIF_DISMISSED)),
             ShellTarget::Toast(id, false) => self.activate_toast(id),
+            ShellTarget::Center(CenterHit::Entry(id)) => self.activate_history(id),
+            ShellTarget::Center(CenterHit::ClearAll) => self.clear_history(),
+            ShellTarget::Center(CenterHit::Dnd) => self.toggle_dnd(),
+            ShellTarget::Center(CenterHit::Inside) => {}
         }
     }
 
@@ -846,8 +896,10 @@ impl Engine {
                 }
                 true
             }
-            Key::Escape if self.launcher_active() || self.menu.open => {
-                if self.menu.open {
+            Key::Escape if self.launcher_active() || self.menu.open || self.center.open => {
+                if self.center.open {
+                    self.close_center();
+                } else if self.menu.open {
                     self.close_menu();
                 } else {
                     self.close_launcher();

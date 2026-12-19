@@ -76,6 +76,7 @@ pub enum Icon {
     Note,
     Network,
     Battery,
+    Bell,
 }
 
 impl Icon {
@@ -133,6 +134,7 @@ impl Icon {
         Icon::Note,
         Icon::Network,
         Icon::Battery,
+        Icon::Bell,
     ];
 
     /// Stable lower-case names (kebab-case of the variant), parallel to [`Icon::ALL`]: used
@@ -190,6 +192,7 @@ impl Icon {
         "note",
         "network",
         "battery",
+        "bell",
     ];
 
     /// The icon's stable name, e.g. `"file-text"` for [`Icon::FileText`].
@@ -682,6 +685,23 @@ pub fn icon_ops(icon: Icon, ops: &mut Vec<IconOp>) {
             n.move_to(12.0, 9.0).line_to(12.0, 12.0);
             n.move_to(6.5, 15.0).line_to(6.5, 12.0).line_to(17.5, 12.0).line_to(17.5, 15.0);
             stroke(ops, n);
+        }
+        Bell => {
+            // Dome, rim and clapper.
+            let mut b = p();
+            b.move_to(6.0, 16.5)
+                .line_to(7.5, 14.0)
+                .line_to(7.5, 10.0)
+                .quad_to(7.5, 5.5, 12.0, 5.5)
+                .quad_to(16.5, 5.5, 16.5, 10.0)
+                .line_to(16.5, 14.0)
+                .line_to(18.0, 16.5)
+                .close();
+            stroke(ops, b);
+            stroke(ops, polyline(&[(12.0, 5.5), (12.0, 3.5)]));
+            let mut d = p();
+            dot(&mut d, 12.0, 19.5, 1.6);
+            ops.push(IconOp::Fill(d));
         }
         Battery => {
             // Rounded body, terminal nub and a half charge. The panel draws its

@@ -11,7 +11,7 @@ use maxos_ui::{Fonts, IconCache, Scale};
 use crate::cursor::{CursorImage, CursorKind, CursorSet};
 use crate::keymap::{Keyboard, Layout};
 use crate::look::{wallpaper, Look};
-use crate::shell::{wrap_body, ClockFace, Launcher, Menu, Panel, Switcher, Toast, Toasts};
+use crate::shell::{wrap_body, Center, ClockFace, Launcher, Menu, NotifEntry, Panel, Switcher, Toast, Toasts, HISTORY_MAX};
 use crate::window::{Ctl, Window};
 use crate::{AppEntry, ClientId, ClientMemory, Config, HostAction, Notification, Status, Urgency};
 
@@ -120,6 +120,11 @@ pub struct Engine {
     pub(crate) menu: Menu,
     pub(crate) switcher: Switcher,
     pub(crate) toasts: Toasts,
+    /// Notification history, newest first (N3; memory only).
+    pub(crate) history: Vec<NotifEntry>,
+    pub(crate) center: Center,
+    /// Do-not-disturb: normal toasts go straight to history, critical still show.
+    pub(crate) dnd: bool,
     pub(crate) clipboard: String,
 
     pub(crate) now: u64,
@@ -255,6 +260,9 @@ impl Engine {
             menu: Menu::new(),
             switcher: Switcher::new(),
             toasts: Toasts::new(),
+            history: Vec::new(),
+            center: Center::new(),
+            dnd: false,
             clipboard: String::new(),
             now: 0,
             panel_was_hidden: false,
@@ -313,6 +321,8 @@ impl Engine {
         self.launcher.dirty = true;
         self.menu.open = false;
         self.menu.dirty = true;
+        self.center.open = false;
+        self.center.dirty = true;
         self.switcher.open = false;
         self.toasts.layout(self.panel.rect, scale);
         for t in &mut self.toasts.visible {
@@ -406,6 +416,7 @@ impl Engine {
         self.launcher.place(self.panel.rect, self.look.s);
         self.launcher.dirty = true;
         self.menu.open = false;
+        self.center.open = false;
         self.switcher.open = false;
         self.toasts.layout(self.panel.rect, self.look.s);
         for i in 0..self.wins.len() {
@@ -447,6 +458,7 @@ impl Engine {
         self.panel.dirty = true;
         self.launcher.dirty = true;
         self.menu.dirty = true;
+        self.center.dirty = true;
         self.switcher.dirty = true;
         let ids: Vec<ClientId> = self.clients.iter().filter(|c| c.greeted).map(|c| c.id).collect();
         for c in ids {
@@ -544,6 +556,7 @@ impl Engine {
         self.panel.dirty = true;
         self.launcher.dirty = true;
         self.menu.dirty = true;
+        self.center.dirty = true;
         self.switcher.dirty = true;
         self.damage_all();
         self.broadcast_settings();
@@ -704,13 +717,20 @@ impl Engine {
     /// `Request::Notify` (see `notify_client`).
     pub fn push_notification(&mut self, n: Notification) -> u64 {
         let lines = wrap_body(&self.look, &n.body);
+        let critical = n.urgency == Urgency::Critical;
+        if self.dnd && !critical {
+            // Suppressed toast: history only, badge counts it.
+            let id = self.alloc_notif_id();
+            self.record_history(id, n.icon, &n.app, &n.title, lines, critical, None);
+            return id;
+        }
         let t = Toast {
             id: 0,
             icon: n.icon,
-            app: n.app,
-            title: n.title,
-            lines,
-            critical: n.urgency == Urgency::Critical,
+            app: n.app.clone(),
+            title: n.title.clone(),
+            lines: lines.clone(),
+            critical,
             rect: Rect::EMPTY,
             cache: Surface::new(0, 0),
             dirty: true,
@@ -723,8 +743,145 @@ impl Engine {
         };
         let now = self.now;
         let id = self.toasts.push(t, now);
+        self.record_history(id, n.icon, &n.app, &n.title, lines, critical, None);
         self.layout_toasts();
         id
+    }
+
+    fn alloc_notif_id(&mut self) -> u64 {
+        let id = self.toasts.next_id;
+        self.toasts.next_id += 1;
+        id
+    }
+
+    /// Records (or refreshes, for a repeated owner id) a history entry and
+    /// updates the bell badge / open center.
+    fn record_history(&mut self, id: u64, icon: maxos_ui::Icon, app: &str, title: &str, lines: Vec<String>, critical: bool, owner: Option<(ClientId, u32)>) {
+        let wall_min = self.wall_offset.map(|off| (self.now as i64 + off).div_euclid(60_000));
+        if let Some(e) = self.history.iter_mut().find(|e| e.id == id) {
+            e.icon = icon;
+            e.app = String::from(app);
+            e.title = String::from(title);
+            e.lines = lines;
+            e.critical = critical;
+            e.read = self.center.open;
+            e.at_ms = self.now;
+            e.wall_min = wall_min;
+        } else {
+            self.history.insert(
+                0,
+                NotifEntry {
+                    id,
+                    at_ms: self.now,
+                    wall_min,
+                    icon,
+                    app: String::from(app),
+                    title: String::from(title),
+                    lines,
+                    critical,
+                    read: self.center.open,
+                    owner,
+                },
+            );
+            self.history.truncate(HISTORY_MAX);
+        }
+        self.dirty_panel_item(crate::shell::PanelHit::Bell);
+        if self.center.open {
+            let old = self.center.rect;
+            self.center.place(self.panel.rect, self.screen, self.look.s, self.history.len());
+            self.damage.add(old.outset(self.overlay_reach()));
+            self.damage.add(self.center.rect.outset(self.overlay_reach()));
+        }
+    }
+
+    /// Unread notifications (the bell badge).
+    pub fn unread_notifications(&self) -> usize {
+        self.history.iter().filter(|e| !e.read).count()
+    }
+
+    /// History size (tests/host).
+    pub fn notification_history_len(&self) -> usize {
+        self.history.len()
+    }
+
+    /// Do-not-disturb state.
+    pub fn do_not_disturb(&self) -> bool {
+        self.dnd
+    }
+
+    /// Sets do-not-disturb (the center's toggle does the same).
+    pub fn set_do_not_disturb(&mut self, on: bool) {
+        if on != self.dnd {
+            self.toggle_dnd();
+        }
+    }
+
+    /// Is the notification center open?
+    pub fn center_open(&self) -> bool {
+        self.center.open
+    }
+
+    pub(crate) fn open_center(&mut self) {
+        self.close_menu();
+        self.close_launcher();
+        self.center.open = true;
+        self.center.hover = None;
+        self.center.scroll = 0;
+        // Opening the center marks everything read (badge clears at once).
+        for e in &mut self.history {
+            e.read = true;
+        }
+        self.center.place(self.panel.rect, self.screen, self.look.s, self.history.len());
+        self.damage.add(self.center.rect.outset(self.overlay_reach()));
+        self.dirty_panel();
+        self.refresh_pointer();
+    }
+
+    pub(crate) fn close_center(&mut self) {
+        if self.center.open {
+            self.center.open = false;
+            self.damage.add(self.center.rect.outset(self.overlay_reach()));
+            self.dirty_panel();
+        }
+    }
+
+    pub(crate) fn clear_history(&mut self) {
+        self.history.clear();
+        self.center.scroll = 0;
+        let old = self.center.rect;
+        self.center.place(self.panel.rect, self.screen, self.look.s, 0);
+        self.damage.add(old.outset(self.overlay_reach()));
+        self.damage.add(self.center.rect.outset(self.overlay_reach()));
+        self.dirty_panel_item(crate::shell::PanelHit::Bell);
+    }
+
+    pub(crate) fn toggle_dnd(&mut self) {
+        self.dnd = !self.dnd;
+        self.center.dirty = true;
+        if self.center.open {
+            self.damage.add(self.center.rect.outset(self.overlay_reach()));
+        }
+        self.dirty_panel_item(crate::shell::PanelHit::Bell);
+    }
+
+    /// Center entry clicked: mark read, focus the owner's window if it is
+    /// still alive, and close the center so the app is visible.
+    pub(crate) fn activate_history(&mut self, id: u64) {
+        let owner = self.history.iter_mut().find(|e| e.id == id).map(|e| {
+            e.read = true;
+            e.owner
+        });
+        self.close_center();
+        if let Some(Some((client, _))) = owner
+            && let Some(wid) = self
+                .wins
+                .iter()
+                .rev()
+                .find(|w| w.client == client && !w.dying && w.mapped)
+                .map(|w| w.id)
+        {
+            self.activate(wid);
+        }
     }
 
     /// Closes a toast by id (exit animation, then removal; a queued one just drops).
@@ -773,12 +930,14 @@ impl Engine {
         // Update in place when the id repeats.
         if nid != 0 {
             let now = self.now;
+            let mut updated = None;
             for t in self.toasts.visible.iter_mut().chain(self.toasts.queue.iter_mut()) {
                 if t.owner == Some((client, nid)) {
+                    let tid = t.id;
                     t.icon = n.icon;
-                    t.app = n.app;
-                    t.title = n.title;
-                    t.lines = lines;
+                    t.app = n.app.clone();
+                    t.title = n.title.clone();
+                    t.lines = lines.clone();
                     t.critical = n.urgency == Urgency::Critical;
                     t.timeout_ms = n.timeout_ms as u64;
                     t.dirty = true;
@@ -792,10 +951,37 @@ impl Engine {
                     } else {
                         t.expires = Some(now + if t.timeout_ms == 0 { crate::shell::TOAST_MS } else { t.timeout_ms });
                     }
-                    self.layout_toasts();
-                    return;
+                    updated = Some((tid, t.critical));
+                    break;
                 }
             }
+            if let Some((tid, critical)) = updated {
+                self.record_history(tid, n.icon, &n.app, &n.title, lines, critical, Some((client, nid)));
+                self.layout_toasts();
+                return;
+            }
+            // No live toast (expired, or suppressed by do-not-disturb): refresh
+            // the history entry in place instead of duplicating it.
+            if let Some(eid) = self.history.iter().find(|e| e.owner == Some((client, nid))).map(|e| e.id) {
+                let critical = n.urgency == Urgency::Critical;
+                if self.dnd && !critical {
+                    self.record_history(eid, n.icon, &n.app, &n.title, lines, critical, Some((client, nid)));
+                    return;
+                }
+                // DND off / critical: fall through and show a fresh toast,
+                // reusing the history entry id below via `reuse`.
+                return self.notify_client_fresh(client, nid, n, lines, Some(eid));
+            }
+        }
+        self.notify_client_fresh(client, nid, n, lines, None);
+    }
+
+    fn notify_client_fresh(&mut self, client: ClientId, nid: u32, n: Notification, lines: Vec<String>, reuse: Option<u64>) {
+        let critical = n.urgency == Urgency::Critical;
+        if self.dnd && !critical {
+            let id = reuse.unwrap_or_else(|| self.alloc_notif_id());
+            self.record_history(id, n.icon, &n.app, &n.title, lines, critical, Some((client, nid)));
+            return;
         }
         let owned = self
             .toasts
@@ -810,10 +996,10 @@ impl Engine {
         let t = Toast {
             id: 0,
             icon: n.icon,
-            app: n.app,
-            title: n.title,
-            lines,
-            critical: n.urgency == Urgency::Critical,
+            app: n.app.clone(),
+            title: n.title.clone(),
+            lines: lines.clone(),
+            critical,
             rect: Rect::EMPTY,
             cache: Surface::new(0, 0),
             dirty: true,
@@ -825,7 +1011,15 @@ impl Engine {
             owner: Some((client, nid)),
         };
         let now = self.now;
-        self.toasts.push(t, now);
+        let id = self.toasts.push(t, now);
+        // A reused history entry keeps its place; point it at the new toast id
+        // by recording under the toast id and dropping the stale entry.
+        if let Some(old) = reuse
+            && old != id
+        {
+            self.history.retain(|e| e.id != old);
+        }
+        self.record_history(id, n.icon, &n.app, &n.title, lines, critical, Some((client, nid)));
         self.layout_toasts();
     }
 

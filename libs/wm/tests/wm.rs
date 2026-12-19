@@ -529,3 +529,28 @@ fn frames_keep_their_grid_when_the_host_wakes_late() {
     }
     assert!((60..=63).contains(&frames), "{frames} frames in 1 s");
 }
+
+#[test]
+fn notification_history_badge_and_dnd() {
+    let mut r = Raw::new();
+    // History records every notification, capped at 50, newest counted unread.
+    for i in 0..55 {
+        r.eng.push_notification(Notification::new(Icon::Info, "Test", &format!("n{i}")));
+    }
+    assert_eq!(r.eng.notification_history_len(), 50);
+    assert_eq!(r.eng.unread_notifications(), 50);
+    // Do-not-disturb: normal toasts are suppressed (history + badge only),
+    // critical ones still show.
+    let shown = r.eng.notification_count();
+    r.eng.set_do_not_disturb(true);
+    assert!(r.eng.do_not_disturb());
+    r.eng.push_notification(Notification::new(Icon::Info, "Test", "quiet"));
+    assert_eq!(r.eng.notification_count(), shown);
+    assert_eq!(r.eng.unread_notifications(), 50);
+    assert_eq!(r.eng.notification_history_len(), 50);
+    r.eng.push_notification(Notification::new(Icon::Warning, "Test", "loud").urgency(Urgency::Critical));
+    assert_eq!(r.eng.notification_count(), shown + 1);
+    r.eng.set_do_not_disturb(false);
+    r.eng.push_notification(Notification::new(Icon::Info, "Test", "normal again"));
+    assert_eq!(r.eng.notification_count(), shown + 2);
+}

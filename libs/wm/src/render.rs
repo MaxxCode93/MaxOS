@@ -10,8 +10,8 @@ use crate::look::{
     ease_out, progress, subtract, Look, PANEL_RADIUS, SHADOW_BLUR_FOCUS, SHADOW_BLUR_IDLE, SHADOW_OFF_FOCUS, SHADOW_OFF_IDLE,
 };
 use crate::shell::{
-    blit_overlay, render_launcher, render_menu, render_panel, render_switcher, render_toast, Launcher, Menu, MenuState, Panel,
-    PanelState, Switcher, Toasts, L_ANIM_MS, T_ANIM_MS,
+    blit_overlay, render_center, render_launcher, render_menu, render_panel, render_switcher, render_toast, Center, CenterState,
+    Launcher, Menu, MenuState, Panel, PanelState, Switcher, Toasts, L_ANIM_MS, T_ANIM_MS,
 };
 use crate::window::{content_of, Window};
 
@@ -35,6 +35,7 @@ struct Scene<'a> {
     launcher: &'a Launcher,
     menu: &'a Menu,
     toasts: &'a Toasts,
+    center: &'a Center,
     switcher: &'a Switcher,
     snap: Option<Rect>,
     cursor: Option<(&'a CursorImage, Point)>,
@@ -214,6 +215,10 @@ fn paint(c: &mut Canvas<'_>, ctx: &mut Ctx<'_>, s: &Scene<'_>, r: Rect, start: O
         c.draw_shadow(ctx.shadows.get(pxf(14.0), px(24)), rr.translate(0, px(6)), look.popup_shadow.fade(op));
         blit_overlay(c, &t.cache, at, op);
     }
+    if s.center.open && s.center.rect.outset(reach).intersects(&r) {
+        c.draw_shadow(ctx.shadows.get(pxf(14.0), px(24)), s.center.rect.translate(0, px(6)), look.popup_shadow);
+        blit_overlay(c, &s.center.cache, s.center.rect.origin(), 255);
+    }
     if s.switcher.open && s.switcher.rect.outset(reach).intersects(&r) {
         c.draw_shadow(ctx.shadows.get(pxf(20.0), px(30)), s.switcher.rect.translate(0, px(10)), look.popup_shadow);
         blit_overlay(c, &s.switcher.cache, s.switcher.rect.origin(), 255);
@@ -297,6 +302,9 @@ impl Engine {
                 status: self.status,
                 clock: self.clock_face,
                 layout: self.kbd.layout(),
+                unread: self.unread_notifications(),
+                dnd: self.dnd,
+                center_open: self.center.open,
             };
             render_panel(&mut self.panel, &st, &look, &mut self.glyphs, &mut self.icons);
         }
@@ -309,6 +317,13 @@ impl Engine {
         }
         if self.switcher.open && (self.switcher.dirty || self.switcher.thumbs_dirty || !self.switcher.part.is_empty()) {
             render_switcher(&mut self.switcher, &self.wins, &look, &mut self.glyphs, &mut self.icons);
+        }
+        if self.center.open && self.center.dirty {
+            let (dnd, clock_24h) = (self.dnd, self.clock_24h);
+            // Split borrows: center mutably, history/glyphs/icons separately.
+            let (center, history, glyphs, icons) = (&mut self.center, &self.history, &mut self.glyphs, &mut self.icons);
+            let st = CenterState { entries: history, dnd, clock_24h };
+            render_center(center, &st, &look, glyphs, icons);
         }
         for i in 0..self.toasts.visible.len() {
             if self.toasts.visible[i].dirty {
@@ -333,6 +348,7 @@ impl Engine {
             launcher: &self.launcher,
             menu: &self.menu,
             toasts: &self.toasts,
+            center: &self.center,
             switcher: &self.switcher,
             snap: self.snap.map(|(_, r)| r),
             cursor,

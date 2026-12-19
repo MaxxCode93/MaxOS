@@ -161,6 +161,7 @@ pub(crate) enum PanelHit {
     Status,
     Battery,
     Clock,
+    Bell,
     Power,
 }
 
@@ -212,9 +213,15 @@ impl Panel {
         let b = self.px(P_BTN);
         Rect::new(self.rect.w - self.px(6) - b, self.y0(), b, b)
     }
-    pub fn clock_rect(&self) -> Rect {
+    /// Notification bell, between the clock and power (the approved order
+    /// meters, battery, clock, power is preserved; the clock shifts left).
+    pub fn bell_rect(&self) -> Rect {
         let p = self.power_btn();
-        Rect::new(p.x - self.px(4 + 84), self.y0(), self.px(84), self.px(P_BTN))
+        Rect::new(p.x - self.px(4 + P_BTN), self.y0(), self.px(P_BTN), self.px(P_BTN))
+    }
+    pub fn clock_rect(&self) -> Rect {
+        let b = self.bell_rect();
+        Rect::new(b.x - self.px(4 + 84), self.y0(), self.px(84), self.px(P_BTN))
     }
     /// Battery item, between the status meters and the clock; only when present.
     pub fn battery_rect(&self) -> Option<Rect> {
@@ -248,6 +255,7 @@ impl Panel {
             PanelHit::Status => Some(self.status_rect()),
             PanelHit::Battery => self.battery_rect(),
             PanelHit::Clock => Some(self.clock_rect()),
+            PanelHit::Bell => Some(self.bell_rect()),
             PanelHit::Power => Some(self.power_btn()),
         }
     }
@@ -311,6 +319,9 @@ impl Panel {
         if self.clock_rect().contains(l) {
             return Some(PanelHit::Clock);
         }
+        if self.bell_rect().contains(l) {
+            return Some(PanelHit::Bell);
+        }
         if self.battery_rect().is_some_and(|r| r.contains(l)) {
             return Some(PanelHit::Battery);
         }
@@ -333,6 +344,11 @@ pub(crate) struct PanelState<'a> {
     pub status: Status,
     pub clock: ClockFace,
     pub layout: Layout,
+    /// Unread notifications (bell badge; hidden when zero).
+    pub unread: usize,
+    /// Do-not-disturb on (bell dimmed and slashed).
+    pub dnd: bool,
+    pub center_open: bool,
 }
 
 /// Re-renders the panel cache: all of it when `p.dirty` (or resized), else only `p.part`
@@ -351,7 +367,7 @@ pub(crate) fn render_panel(p: &mut Panel, st: &PanelState<'_>, look: &Look, g: &
     }
     let (hover, pressed) = (p.hover, p.pressed);
     let lb = p.launcher_btn();
-    let (pw, cr, lr, sr, br) = (p.power_btn(), p.clock_rect(), p.layout_rect(), p.status_rect(), p.battery_rect());
+    let (pw, cr, lr, sr, br, bell) = (p.power_btn(), p.clock_rect(), p.layout_rect(), p.status_rect(), p.battery_rect(), p.bell_rect());
     let tasks = p.tasks.clone();
     let colors = look.ui.colors;
     let mut c = p.cache.canvas();
@@ -472,6 +488,31 @@ pub(crate) fn render_panel(p: &mut Panel, st: &PanelState<'_>, look: &Look, g: &
     let bot = Rect::new(cr.x, cr.y + px(19), cr.w, px(16));
     text_centered(&mut c, g, &s1, top, l1.as_str());
     text_centered(&mut c, g, &s2, bot, l2.as_str());
+    // Notification bell + unread badge (between clock and power).
+    if let Some(bg) = bg_for(PanelHit::Bell, st.center_open) {
+        c.fill_rounded_rect(bell, pxf(11.0), bg);
+    }
+    let bell_col = if st.dnd { colors.text_disabled } else if st.unread > 0 { colors.text } else { colors.text_dim };
+    icons.draw_centered(&mut c, Icon::Bell, bell, px(18), bell_col);
+    if st.dnd {
+        // Slash across the bell.
+        let (x0, y0) = (bell.x + px(9), bell.y + px(9));
+        for d in 0..px(20) {
+            c.fill_rect(Rect::new(x0 + d, y0 + d, px(2).max(1), px(2).max(1)), colors.danger);
+        }
+    }
+    if st.unread > 0 {
+        let mut txt = Buf::<8>::new();
+        if st.unread > 99 {
+            let _ = write!(txt, "99+");
+        } else {
+            let _ = write!(txt, "{}", st.unread);
+        }
+        let bw = (px(16)).max(measure(&style(look, 10.5, colors.text), txt.as_str()) as i32 + px(8));
+        let badge = Rect::new(bell.right() - bw + px(2), bell.y + px(1), bw, px(15));
+        c.fill_rounded_rect(badge, pxf(7.5), colors.danger);
+        text_centered(&mut c, g, &style(look, 10.5, Color::WHITE), badge, txt.as_str());
+    }
     // Power / quick settings.
     if let Some(bg) = bg_for(PanelHit::Power, st.menu_open) {
         c.fill_rounded_rect(pw, pxf(11.0), bg);
@@ -1244,6 +1285,250 @@ pub(crate) fn blit_overlay(c: &mut Canvas<'_>, s: &Surface<'_>, at: Point, opaci
     c.blit(&s.view(), s.bounds(), at, mode);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Notification center (N3): history list above the panel's right edge.
+
+pub(crate) const HISTORY_MAX: usize = 50;
+const C_W: i32 = 380;
+const C_HEAD: i32 = 46;
+const C_DND: i32 = 42;
+const C_ENTRY: i32 = 78;
+const C_EMPTY: i32 = 64;
+const C_MAX_LIST: i32 = 5 * C_ENTRY;
+
+/// One notification kept in the history (newest first in the engine's list).
+/// Memory only: nothing persists across sessions.
+#[derive(Clone)]
+pub(crate) struct NotifEntry {
+    pub id: u64,
+    /// Monotonic arrival (ms).
+    pub at_ms: u64,
+    /// Wall-clock arrival (minutes since the epoch, local), when known.
+    pub wall_min: Option<i64>,
+    pub icon: Icon,
+    pub app: String,
+    pub title: String,
+    pub lines: Vec<String>,
+    pub critical: bool,
+    pub read: bool,
+    pub owner: Option<(ClientId, u32)>,
+}
+
+impl NotifEntry {
+    /// Arrival time as shown in the center ("14:32" / "2:32 PM" / uptime "2:05").
+    pub fn time_text(&self, clock_24h: bool) -> Buf<16> {
+        let mut b = Buf::new();
+        match self.wall_min {
+            Some(min) => {
+                let m = min.rem_euclid(1440);
+                if clock_24h {
+                    let _ = write!(b, "{:02}:{:02}", m / 60, m % 60);
+                } else {
+                    let _ = write!(b, "{}:{:02} {}", (m / 60 + 11) % 12 + 1, m % 60, if m < 720 { "AM" } else { "PM" });
+                }
+            }
+            None => {
+                let min = (self.at_ms / 60_000) as i64;
+                let _ = write!(b, "{}:{:02}", min / 60, min % 60);
+            }
+        }
+        b
+    }
+}
+
+/// Something clickable in the notification center.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CenterHit {
+    Entry(u64),
+    ClearAll,
+    Dnd,
+    Inside,
+}
+
+pub(crate) struct Center {
+    pub open: bool,
+    pub rect: Rect,
+    pub cache: Surface<'static>,
+    pub dirty: bool,
+    pub hover: Option<CenterHit>,
+    /// List scroll offset (physical px, >= 0).
+    pub scroll: i32,
+    pub s: Scale,
+}
+
+/// Values shown in the center.
+pub(crate) struct CenterState<'a> {
+    pub entries: &'a [NotifEntry],
+    pub dnd: bool,
+    pub clock_24h: bool,
+}
+
+impl Center {
+    pub fn new() -> Center {
+        Center { open: false, rect: Rect::EMPTY, cache: Surface::new(0, 0), dirty: true, hover: None, scroll: 0, s: Scale::ONE }
+    }
+
+    fn list_h(&self, count: usize) -> i32 {
+        if count == 0 {
+            self.s.px(C_EMPTY)
+        } else {
+            (count as i32 * self.s.px(C_ENTRY)).min(self.s.px(C_MAX_LIST))
+        }
+    }
+
+    /// Opens above the panel, right-aligned with it (like the toasts).
+    pub fn place(&mut self, panel: Rect, screen: Size, scale: Scale, count: usize) {
+        self.s = scale;
+        let w = scale.px(C_W).min(screen.w - scale.px(8)).max(scale.px(200));
+        let mut h = scale.px(C_HEAD + C_DND) + self.list_h(count);
+        let max_h = (panel.y - scale.px(14)).max(scale.px(160));
+        h = h.min(max_h);
+        let x = (panel.right() - w).clamp(scale.px(4), (screen.w - w - scale.px(4)).max(scale.px(4)));
+        self.rect = Rect::new(x, panel.y - scale.px(10) - h, w, h);
+        self.clamp_scroll(count);
+        self.dirty = true;
+    }
+
+    fn list_rect(&self) -> Rect {
+        let top = self.s.px(C_HEAD + C_DND);
+        Rect::new(0, top, self.rect.w, (self.rect.h - top).max(0))
+    }
+
+    fn clear_rect(&self) -> Rect {
+        Rect::new(self.rect.w - self.s.px(8 + 92), self.s.px(8), self.s.px(92), self.s.px(30))
+    }
+
+    fn dnd_rect(&self) -> Rect {
+        Rect::new(self.s.px(6), self.s.px(C_HEAD), self.rect.w - self.s.px(12), self.s.px(C_DND))
+    }
+
+    fn entry_rect(&self, i: usize) -> Rect {
+        let l = self.list_rect();
+        Rect::new(self.s.px(6), l.y + i as i32 * self.s.px(C_ENTRY) - self.scroll, self.rect.w - self.s.px(12), self.s.px(C_ENTRY))
+    }
+
+    pub fn max_scroll(&self, count: usize) -> i32 {
+        (count as i32 * self.s.px(C_ENTRY) - self.list_rect().h).max(0)
+    }
+
+    pub fn clamp_scroll(&mut self, count: usize) {
+        self.scroll = self.scroll.clamp(0, self.max_scroll(count));
+    }
+
+    pub fn hit(&self, p: Point, entries: &[NotifEntry]) -> Option<CenterHit> {
+        if !self.open || !self.rect.contains(p) {
+            return None;
+        }
+        let l = Point::new(p.x - self.rect.x, p.y - self.rect.y);
+        if !entries.is_empty() && self.clear_rect().contains(l) {
+            return Some(CenterHit::ClearAll);
+        }
+        if self.dnd_rect().contains(l) {
+            return Some(CenterHit::Dnd);
+        }
+        if self.list_rect().contains(l) {
+            for (i, e) in entries.iter().enumerate() {
+                if self.entry_rect(i).contains(l) {
+                    return Some(CenterHit::Entry(e.id));
+                }
+            }
+        }
+        Some(CenterHit::Inside)
+    }
+}
+
+pub(crate) fn render_center(ct: &mut Center, st: &CenterState<'_>, look: &Look, g: &mut GlyphCache, icons: &mut IconCache) {
+    ct.dirty = false;
+    let size = ct.rect.size();
+    if ct.cache.size() != size {
+        ct.cache = Surface::new(size.w, size.h);
+    }
+    let colors = look.ui.colors;
+    let (hover, scroll, scale) = (ct.hover, ct.scroll, ct.s);
+    let clear_r = ct.clear_rect();
+    let dnd_r = ct.dnd_rect();
+    let list_r = ct.list_rect();
+    let mut c = ct.cache.canvas();
+    c.clear(Color::TRANSPARENT);
+    let (px, pxf) = (|v: i32| look.px(v), |v: f32| look.pxf(v));
+    let full = Rect::new(0, 0, size.w, size.h);
+    c.fill_rounded_rect(full, pxf(14.0), look.popup_bg);
+    c.stroke_rounded_rect(full, pxf(14.0), look.line as f32, look.popup_border);
+    // Header: title + Clear all.
+    let s = style(look, 15.0, colors.text);
+    draw_text(&mut c, g, &s, Point::new(px(16), baseline(&s, 0, px(C_HEAD))), tr("Notifications"));
+    if !st.entries.is_empty() {
+        if hover == Some(CenterHit::ClearAll) {
+            c.fill_rounded_rect(clear_r, pxf(9.0), look.btn_hover);
+        }
+        text_centered(&mut c, g, &style(look, 13.0, colors.accent), clear_r, tr("Clear all"));
+    }
+    // Do-not-disturb row with a miniature switch (like the quick menu's).
+    if hover == Some(CenterHit::Dnd) {
+        c.fill_rounded_rect(dnd_r, pxf(9.0), look.btn_hover);
+    }
+    icons.draw_centered(&mut c, Icon::Moon, Rect::new(dnd_r.x + px(10), dnd_r.y, px(18), dnd_r.h), px(18), colors.text_dim);
+    let s = style(look, 14.0, colors.text);
+    draw_text(&mut c, g, &s, Point::new(dnd_r.x + px(40), baseline(&s, dnd_r.y, dnd_r.h)), tr("Do not disturb"));
+    let (tw, th) = (px(32), px(18));
+    let t = Rect::new(dnd_r.right() - px(10) - tw, dnd_r.y + (dnd_r.h - th) / 2, tw, th);
+    let half = th / 2;
+    c.fill_rounded_rect(t, th as f32 * 0.5, if st.dnd { colors.accent } else { colors.border_strong });
+    let kx = if st.dnd { t.right() - half } else { t.x + half };
+    c.fill_circle(kx as f32, t.y as f32 + th as f32 * 0.5, pxf(7.0), Color::WHITE);
+    c.fill_rect(Rect::new(px(16), list_r.y - look.line, size.w - px(32), look.line), look.border);
+    // History, newest first, clipped to the list viewport.
+    if st.entries.is_empty() {
+        text_centered(&mut c, g, &style(look, 13.5, colors.text_dim), list_r, tr("No notifications"));
+        return;
+    }
+    c.set_clip(list_r);
+    for (i, e) in st.entries.iter().enumerate() {
+        let r = Rect::new(px(6), list_r.y + i as i32 * px(C_ENTRY) - scroll, size.w - px(12), px(C_ENTRY));
+        if !r.intersects(&list_r) {
+            continue;
+        }
+        if hover == Some(CenterHit::Entry(e.id)) {
+            c.fill_rounded_rect(r.inset(px(2), px(2)), pxf(10.0), look.btn_hover);
+        }
+        if e.critical {
+            c.fill_rounded_rect(Rect::new(r.x + px(4), r.y + px(10), px(3), r.h - px(20)), pxf(1.5), colors.danger);
+        }
+        if !e.read {
+            c.fill_circle((r.x + px(12)) as f32, (r.y + px(16)) as f32, pxf(3.5), colors.accent);
+        }
+        icons.draw_centered(&mut c, e.icon, Rect::new(r.x + px(20), r.y + px(6), px(18), px(18)), px(18), colors.accent);
+        let time = e.time_text(st.clock_24h);
+        let ts = style(look, 11.5, colors.text_dim);
+        let tw2 = measure(&ts, time.as_str()) as i32;
+        draw_text(&mut c, g, &ts, Point::new(r.right() - px(12) - tw2, baseline(&ts, r.y + px(6), px(18))), time.as_str());
+        let s = style(look, 12.0, colors.text_dim);
+        draw_text_elided(&mut c, g, &s, Point::new(r.x + px(46), baseline(&s, r.y + px(6), px(18))), &e.app, (r.w - px(46) - tw2 - px(24)) as f32);
+        let s = style(look, 14.0, colors.text);
+        draw_text_elided(&mut c, g, &s, Point::new(r.x + px(20), baseline(&s, r.y + px(26), px(20))), &e.title, (r.w - px(40)) as f32);
+        let s = style(look, 12.5, colors.text_dim);
+        let mut y = r.y + px(48);
+        for line in e.lines.iter().take(2) {
+            draw_text_elided(&mut c, g, &s, Point::new(r.x + px(20), baseline(&s, y, px(16))), line, (r.w - px(40)) as f32);
+            y += px(16);
+        }
+        if i + 1 < st.entries.len() {
+            c.fill_rect(Rect::new(r.x + px(20), r.bottom() - look.line, r.w - px(40), look.line), look.border);
+        }
+    }
+    c.reset_clip();
+    // Scrollbar thumb when the list overflows.
+    let total = st.entries.len() as i32 * px(C_ENTRY);
+    if total > list_r.h && list_r.h > 0 {
+        let thumb_h = (list_r.h * list_r.h / total).max(px(24));
+        let max_scroll = (total - list_r.h).max(1);
+        let thumb_y = list_r.y + (list_r.h - thumb_h) * scroll / max_scroll;
+        c.fill_rounded_rect(Rect::new(size.w - px(7), thumb_y, px(4), thumb_h), pxf(2.0), colors.border_strong);
+    }
+    let _ = scale;
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1339,6 +1624,57 @@ mod tests {
         assert!(ts.promote(3000));
         assert!(ts.visible.last().unwrap().critical);
         assert_eq!(ts.visible.last().unwrap().expires, None);
+    }
+
+    fn entry(id: u64, read: bool) -> NotifEntry {
+        NotifEntry {
+            id,
+            at_ms: 3_600_000,
+            wall_min: Some(20_787 * 1440 + 14 * 60 + 32),
+            icon: Icon::Info,
+            app: String::from("Test"),
+            title: String::from("Hola"),
+            lines: alloc::vec![String::from("cuerpo")],
+            critical: false,
+            read,
+            owner: None,
+        }
+    }
+
+    #[test]
+    fn center_geometry_hit_and_scroll() {
+        let panel = Panel::new(Size::new(1280, 800), Scale::ONE);
+        // Bell sits between clock and power; approved order is preserved.
+        assert!(panel.clock_rect().right() <= panel.bell_rect().x);
+        assert!(panel.bell_rect().right() <= panel.power_btn().x);
+        assert_eq!(
+            panel.hit(Point::new(panel.rect.x + panel.bell_rect().x + 4, panel.rect.y + panel.bell_rect().y + 4)),
+            Some(PanelHit::Bell)
+        );
+        let entries: Vec<NotifEntry> = (0..8).map(|i| entry(i + 1, i > 0)).collect();
+        let mut ct = Center::new();
+        ct.open = true;
+        ct.place(panel.rect, Size::new(1280, 800), Scale::ONE, entries.len());
+        // Right-aligned with the panel, above it, list capped at 5 entries.
+        assert_eq!(ct.rect.right(), panel.rect.right());
+        assert_eq!(ct.rect.bottom(), panel.rect.y - 10);
+        assert_eq!(ct.list_rect().h, 5 * C_ENTRY);
+        // Header/DND/entry hits; outside is None.
+        let at = |x: i32, y: i32| Point::new(ct.rect.x + x, ct.rect.y + y);
+        assert_eq!(ct.hit(at(ct.rect.w - 20, 20), &entries), Some(CenterHit::ClearAll));
+        assert_eq!(ct.hit(at(60, C_HEAD + 20), &entries), Some(CenterHit::Dnd));
+        assert_eq!(ct.hit(at(60, C_HEAD + C_DND + 20), &entries), Some(CenterHit::Entry(1)));
+        assert_eq!(ct.hit(Point::new(10, 10), &entries), None);
+        // Scroll clamps to the overflow; empty center has no clear/entry hits.
+        ct.scroll = 10_000;
+        ct.clamp_scroll(entries.len());
+        assert_eq!(ct.scroll, 3 * C_ENTRY);
+        ct.place(panel.rect, Size::new(1280, 800), Scale::ONE, 0);
+        assert_eq!(ct.scroll, 0);
+        assert_eq!(ct.hit(at(ct.rect.w - 20, 20), &[]), Some(CenterHit::Inside));
+        // Arrival time formatting.
+        assert_eq!(entry(1, false).time_text(true).as_str(), "14:32");
+        assert_eq!(entry(1, false).time_text(false).as_str(), "2:32 PM");
     }
 
     #[test]
