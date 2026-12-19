@@ -92,6 +92,8 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
 
 ## 5. Estado actual (hitos completados ✅)
 
+- **Batería ACPI en VirtualBox (cambio escrito, pendiente de compilación y pruebas):** el log del portátil anfitrión detectó `BAT0` y un adaptador ACPI, pero devolvió `ec: no battery found` sin imprimir `_BST`/`_BIF`. Se eliminó la comprobación que impedía evaluar cualquier batería ACPI cuando el puerto EC devolvía `0xff`; los accesos individuales al EC conservan sus propias comprobaciones. El estado del puerto y los paquetes AML se registran en las primeras cuatro lecturas. Añadido self-test `acpi_battery_without_ec` con datos sintéticos y control de capacidad inválida. No se ha demostrado aún que VirtualBox exponga datos interpretables ni que el cambio funcione en hardware físico.
+
 - **Recuperación documental (2026-12-19):** preservado íntegramente el maestro de `7028165` en `docs/historial/MaxOS_PROYECTO_7028165.md`; recuperadas recetas y advertencias en la sección 3, conservando el estado reciente de `main` en `1cd56ee`. La rama de recuperación integra ese commit de `main`; no se ejecutaron pruebas del sistema.
 - **A17 — VirtualBox (ICH9) ✅:** arranque completo (~390 ms), AHCI, `/Data`, xHCI HID, PS/2, e1000 por GSI 19 vía `_PRT`, compositor.
 - **A18–A20 — Hardware real (portátil Intel i3-1115G4) + USB ✅:** arranque desde USB Kingston hasta el escritorio, PS/2, ratón USB con MSI simple, ep0 FS (`8→64`), hubs USB2 en QEMU y **hot-plug USB en hardware real**; `sda` interno protegido.
@@ -124,6 +126,7 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
 ---
 
 ## 6. Siguiente paso (activo)
+0. **Validar cambio de batería para VirtualBox:** ejecutar `cargo xtask x86 --selftest --append "test=acpi_battery_without_ec" --cpu host --qemu "-enable-kvm" --run` en un anfitrión con KVM; compilar la imagen normal y arrancarla en VirtualBox en el portátil. Consultar `grep -aiE 'acpi:|ec:|battery|bater' /mnt/c/vm/maxos.log`: comprobar el estado del puerto, los valores `_BST`/`_BIF`/`_BIX`, la fuente ACPI y el porcentaje/carga frente al anfitrión. Si falla, conservar el log; si funciona, verificar también en hardware físico, con y sin cargador. En esta sesión no estaban disponibles Rust/Cargo ni QEMU; no se ha compilado ni ejecutado el test.
 1. **Batería y porcentaje real genérico (cualquier PC/portátil x86_64) — corrección pendiente de probar en el portátil:**
    - Base en `boot/efi/src/main.rs` (`acpi,rsdp` en `/chosen`), `kernel/src/drivers/acpi_bat.rs` (tablas → namespace AML → evaluador acotado de `_STA`, `_BIF`/`_BIX`, `_BST`, `_PSR`) y `kernel/src/drivers/ec.rs`.
    - **Causa de que no se viera en el portátil:** el parser AML calculaba mal el final de cada bloque (`PkgLength` ya incluye sus propios bytes: era `p + pb + plen`, ahora `p + plen`), así que se perdían los dispositivos vecinos (`BAT0`, `AC`, `EC`) y se corrompía el opcode siguiente a cada `Package`/`Buffer`.

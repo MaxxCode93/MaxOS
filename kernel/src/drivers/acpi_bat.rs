@@ -1551,13 +1551,20 @@ fn read_dev(st: &AcpiState, dev: &str, diag: bool) -> Option<super::ec::Battery>
     })
 }
 
+fn read_batteries(st: &AcpiState, ec_status: u8, diag: bool) -> Option<super::ec::Battery> {
+    if diag {
+        info!("acpi: EC status port {:#x} = {:#04x}; evaluating battery AML", st.ec_cmd, ec_status);
+    }
+    // Neither an absent EC nor a wrong `_STA` means ACPI battery methods cannot work.
+    // EmbeddedControl field reads still check the EC in ec_read_raw; other AML sources,
+    // including virtual hardware, can be evaluated without it.
+    st.batteries.iter().find_map(|dev| read_dev(st, dev, diag))
+}
+
 pub fn battery() -> Option<super::ec::Battery> {
     let guard = STATE.lock();
     let st = guard.as_ref()?;
     if st.batteries.is_empty() {
-        return None;
-    }
-    if crate::arch::cpu::inb(st.ec_cmd) == 0xFF {
         return None;
     }
     // Serialized by `STATE`'s lock, so the load/sub pair cannot race.
@@ -1565,6 +1572,36 @@ pub fn battery() -> Option<super::ec::Battery> {
         DIAG_LEFT.fetch_sub(1, Ordering::Relaxed);
         true
     };
-    // No `_STA` gate: a wrong `_STA` must not hide a battery whose `_BST` reads sensibly.
-    st.batteries.iter().find_map(|dev| read_dev(st, dev, diag))
+    // Diagnostic only: 0xff must not prevent evaluation of a battery that does not use EC.
+    let ec_status = if diag { crate::arch::cpu::inb(st.ec_cmd) } else { 0 };
+    read_batteries(st, ec_status, diag)
+}
+
+#[cfg(feature = "selftest")]
+mod battery_tests {
+    use super::*;
+
+    crate::ktest!(
+        fn acpi_battery_without_ec() {
+            let mut ns = BTreeMap::new();
+            ns.insert(String::from("\\BAT0._BST"), Obj::Const(Val::Pkg(alloc::vec![
+                Val::Int(2), Val::Int(20), Val::Int(75), Val::Int(11000),
+            ])));
+            ns.insert(String::from("\\BAT0._BIF"), Obj::Const(Val::Pkg(alloc::vec![
+                Val::Int(0), Val::Int(120), Val::Int(100),
+            ])));
+            let mut st = AcpiState {
+                tables: Vec::new(), ns, ec_data: 0x62, ec_cmd: 0x66,
+                batteries: alloc::vec![String::from("\\BAT0")], ac_adapters: Vec::new(),
+            };
+            // No port I/O: these AML objects are constants, and 0xff represents an absent EC.
+            let battery = read_batteries(&st, 0xff, false).expect("ACPI battery without EC");
+            assert_eq!(battery.percent, 75);
+            assert!(battery.present && battery.charging);
+            st.ns.insert(String::from("\\BAT0._BIF"), Obj::Const(Val::Pkg(alloc::vec![
+                Val::Int(0), Val::Int(0), Val::Int(0),
+            ])));
+            assert!(read_batteries(&st, 0xff, false).is_none());
+        }
+    );
 }
