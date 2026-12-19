@@ -16,6 +16,8 @@ pub const HOME: &str = maxos_rt::abi::paths::DEFAULT_USER_HOME;
 
 /// The virtual «This PC» location (B3/V3b): not a path, the drive cards.
 pub const THIS_PC: &str = "this-pc:";
+/// User trash folder.
+pub const TRASH_DIR: &str = maxos_rt::abi::paths::TRASH_DIR;
 
 /// Folders created in a new home folder (and shown as favourites).
 pub const STANDARD: [(&str, Icon); 5] = [
@@ -122,6 +124,13 @@ impl Places {
                 available: home && fs::exists(&join(HOME, name)),
             });
         }
+        v.push(Place {
+            name: String::from(tr("Trash")),
+            icon: Icon::Trash,
+            path: String::from(TRASH_DIR),
+            dev: String::new(),
+            available: home,
+        });
         Places(v)
     }
 

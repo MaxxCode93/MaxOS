@@ -31,6 +31,8 @@ pub const STORAGE_DIR: &str = "/Storage";
 pub const USERS_DIR: &str = "/Data/Users";
 /// Default single-user home directory.
 pub const DEFAULT_USER_HOME: &str = "/Data/Users/Max";
+/// User trash directory inside `DEFAULT_USER_HOME`.
+pub const TRASH_DIR: &str = "/Data/Users/Max/.Trash";
 /// Temporary files directory.
 pub const TMP_DIR: &str = "/Data/Temp";
 

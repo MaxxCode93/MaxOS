@@ -31,7 +31,7 @@ use crate::tree::{TAct, Tree};
 use crate::errors;
 use crate::jobs::{self, Job, LoadState, SizeState, Waker};
 use crate::ops::{self, OpKind, OpState};
-use crate::places::{self, HOME, Places, THIS_PC};
+use crate::places::{self, HOME, Places, THIS_PC, TRASH_DIR};
 use crate::view::{self, SIDEBAR_W, W};
 
 /// The text editor, by convention: `/bin/editor <path>`.
@@ -46,6 +46,8 @@ pub enum Cmd {
     NewFile,
     Rename,
     Delete,
+    Restore,
+    EmptyTrash,
     Copy,
     Cut,
     Paste,
@@ -342,6 +344,7 @@ fn display_name(path: &str) -> &str {
         p if p == maxos_rt::abi::paths::DATA_DIR => tr("Data disk"),
         HOME => tr("Home"),
         THIS_PC => tr("This PC"),
+        p if p == TRASH_DIR => tr("Trash"),
         p => file_name(p),
     }
 }
@@ -555,6 +558,10 @@ impl Files {
     fn breadcrumb_items(&self, cwd: &str) -> Vec<(String, String)> {
         let mut out = vec![(String::from(tr("This PC")), String::from(THIS_PC))];
         if cwd == THIS_PC {
+            return out;
+        }
+        if cwd == TRASH_DIR {
+            out.push((String::from(tr("Trash")), String::from(TRASH_DIR)));
             return out;
         }
         let mut best: Option<(&str, &str)> = None;
@@ -830,6 +837,9 @@ impl Files {
             l.sort = old.sort;
             l.show_hidden = old.show_hidden;
             ui.set_list_model(self.w.list, l);
+        }
+        if self.cwd == TRASH_DIR {
+            let _ = fs::create_dir_all(TRASH_DIR);
         }
         let stamp = dir_stamp(&self.cwd);
         self.stamp = stamp;
@@ -1196,6 +1206,22 @@ impl Files {
         let one = sel.len() == 1;
         let dir = one && sel[0].is_dir;
         let rw = !self.ro;
+        if maxos_app::trash::is_in_trash(&self.cwd) {
+            let items = vec![
+                MenuItem::new(tr("Restore"), Msg::Cmd(Cmd::Restore))
+                    .icon(Icon::Refresh)
+                    .enabled(!sel.is_empty()),
+                MenuItem::separator(),
+                MenuItem::new(tr("Delete\u{2026}"), Msg::Cmd(Cmd::Delete))
+                    .icon(Icon::Trash)
+                    .danger()
+                    .shortcut("Del")
+                    .enabled(rw && !sel.is_empty()),
+            ];
+            let at = ui.pointer().unwrap_or_default();
+            ui.popup_menu(at, items, None);
+            return;
+        }
         let mut items = vec![
             MenuItem::new(tr("Open"), Msg::Cmd(Cmd::Open))
                 .icon(Icon::Folder)
@@ -1245,6 +1271,20 @@ impl Files {
 
     fn folder_menu(&mut self, ui: &mut Ui<Msg>, at: Point) {
         let rw = !self.ro;
+        if self.cwd == TRASH_DIR {
+            let items = vec![
+                MenuItem::new(tr("Empty trash"), Msg::Cmd(Cmd::EmptyTrash))
+                    .icon(Icon::Trash)
+                    .danger()
+                    .enabled(rw && maxos_app::trash::count() > 0),
+                MenuItem::separator(),
+                MenuItem::new(tr("Refresh"), Msg::Refresh)
+                    .icon(Icon::Refresh)
+                    .shortcut("F5"),
+            ];
+            ui.popup_menu(at, items, None);
+            return;
+        }
         let hidden = self.model(ui).show_hidden;
         let items = vec![
             MenuItem::new(tr("New Folder\u{2026}"), Msg::Cmd(Cmd::NewFolder))
@@ -1419,7 +1459,54 @@ impl Files {
                 if sel.is_empty() || self.read_only(ui) || self.busy(ui) {
                     return;
                 }
+                if !maxos_app::trash::is_in_trash(&self.cwd)
+                    && sel.iter().all(|s| maxos_app::trash::is_trashable(&join(&self.cwd, &s.name)))
+                {
+                    for s in &sel {
+                        let p = join(&self.cwd, &s.name);
+                        if let Err(e) = maxos_app::trash::move_to_trash(&p) {
+                            self.info(
+                                ui,
+                                &tr_fmt("Couldn\u{2019}t start: {0}", &[errors::reason(e).as_str()]),
+                                Tone::Error,
+                            );
+                            break;
+                        }
+                    }
+                    self.start_load(ui, true, Vec::new());
+                    return;
+                }
                 self.delete_dialog(ui, sel);
+            }
+            Cmd::Restore => {
+                if self.cwd != TRASH_DIR {
+                    return;
+                }
+                let sel = self.selection(ui);
+                for s in &sel {
+                    if let Err(e) = maxos_app::trash::restore(&s.name) {
+                        self.info(
+                            ui,
+                            &tr_fmt("Couldn\u{2019}t start: {0}", &[errors::reason(e).as_str()]),
+                            Tone::Error,
+                        );
+                        break;
+                    }
+                }
+                self.start_load(ui, true, Vec::new());
+            }
+            Cmd::EmptyTrash => {
+                if self.cwd != TRASH_DIR || self.read_only(ui) {
+                    return;
+                }
+                if let Err(e) = maxos_app::trash::empty() {
+                    self.info(
+                        ui,
+                        &tr_fmt("Couldn\u{2019}t start: {0}", &[errors::reason(e).as_str()]),
+                        Tone::Error,
+                    );
+                }
+                self.start_load(ui, true, Vec::new());
             }
             Cmd::Copy | Cmd::Cut => {
                 let sel = self.selection(ui);
@@ -1916,6 +2003,15 @@ impl Files {
         };
         ui.focus(self.w.list);
         if k != Some(0) {
+            return;
+        }
+        if self.cwd == TRASH_DIR {
+            for (path, _) in &items {
+                if let Some(id) = path.rsplit('/').next() {
+                    let _ = maxos_app::trash::delete_permanently(id);
+                }
+            }
+            self.start_load(ui, true, Vec::new());
             return;
         }
         let n = items.len();

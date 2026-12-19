@@ -77,10 +77,16 @@
   - **D2 (`984fc03`, `7c0ecf9`, `b136438`):** menú contextual con clic derecho en el fondo (`Nueva carpeta`, `Terminal`, `Actualizar`, `Ajustes`) y sobre iconos (`Abrir`, `Eliminar`, `Actualizar`), más recarga automática por `(mtime, size)` de `Desktop/`.
   - **D3:** nuevo icono `Icon::Computer` para `Este equipo`, pastilla semitransparente para legibilidad del texto sobre cualquier fondo, arrastrar y soltar iconos en la cuadrícula con guardado en `.positions`, mover archivos/carpetas al soltarlos sobre una carpeta, renombrar inline (`Renombrar` en el menú contextual), soporte de accesos directos `.link` y fijar apps al escritorio con clic derecho en el lanzador.
 
+- **Papelera (`Trash`) en `Archivos` (Paso T1) ✅:**
+  - Añadido `TRASH_DIR` (`/Data/Users/Max/.Trash`) en `libs/abi/src/paths.rs` y módulo compartido `libs/app/src/trash.rs` (mover a papelera guardando `origin=` en `.meta/`, restaurar, borrado permanente y vaciar papelera).
+  - Integrada `Papelera` en `LUGARES` de `Archivos`, envío a papelera al eliminar en `/Data`, y menú contextual **Restaurar** / **Vaciar papelera** dentro de `.Trash`.
+
 ---
 
 ## 6. Siguiente paso (activo)
-1. **Validación en QEMU / hardware real del Escritorio interactivo (D1–D3)** y definir el siguiente bloque de funcionalidades (p. ej. arrastrar archivos desde `Archivos` o papelera).
+1. **Papelera en el Escritorio (Pasos T2–T3):**
+   - **Paso T2:** icono de Papelera en el Escritorio (vacía/llena), apertura en `Archivos` y menú contextual (**Abrir** / **Vaciar papelera**).
+   - **Paso T3:** eliminar desde el Escritorio moviendo a `.Trash`, arrastrar iconos sobre la Papelera y recarga automática por `mtime` de `.Trash/`.
 
 ---
 

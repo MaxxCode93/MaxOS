@@ -201,6 +201,7 @@ pub mod convert;
 pub mod dialogs;
 pub mod notify;
 pub mod format;
+pub mod trash;
 mod run;
 
 pub use conn::{Connection, Window, WindowOptions};
