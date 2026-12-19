@@ -393,9 +393,10 @@ ktest!(
                 );
             }
             if ops::stat(maxos_abi::paths::APPS_DIR).is_ok() {
-                assert_eq!(ops::mkdir("/bin/new").err(), Some(Error::READ_ONLY));
+                let new_path = alloc::format!("{}/new", maxos_abi::paths::APPS_DIR);
+                assert_eq!(ops::mkdir(&new_path).err(), Some(Error::READ_ONLY));
                 assert_eq!(
-                    ops::open("/bin/new", vfs::WRITE | vfs::CREATE).err(),
+                    ops::open(&new_path, vfs::WRITE | vfs::CREATE).err(),
                     Some(Error::READ_ONLY)
                 );
                 assert_eq!(ops::unlink(maxos_abi::paths::BIN_INIT).err(), Some(Error::READ_ONLY));

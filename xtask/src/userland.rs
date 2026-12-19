@@ -154,7 +154,20 @@ fn collect_assets(dir: &Path, rel: &str, out: &mut Vec<(String, Vec<u8>)>) -> Re
             collect_assets(&e.path(), &path, out)?;
         } else {
             let data = std::fs::read(e.path()).map_err(|err| format!("{path}: {err}"))?;
-            out.push((path, data));
+            let mapped = if let Some(rest) = path.strip_prefix("etc/") {
+                format!(
+                    "{}/{rest}",
+                    maxos_abi::paths::SYSTEM_CONFIG_DIR.trim_start_matches('/')
+                )
+            } else if let Some(rest) = path.strip_prefix("fonts/") {
+                format!(
+                    "{}/{rest}",
+                    maxos_abi::paths::FONTS_DIR.trim_start_matches('/')
+                )
+            } else {
+                path
+            };
+            out.push((mapped, data));
         }
     }
     Ok(())
