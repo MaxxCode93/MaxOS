@@ -169,16 +169,28 @@ struct Compositor {
     start_ns: u64,
     /// Last logged window list and launcher / switcher state (`wmlog`).
     wm_seen: (Vec<maxos_wm::WindowInfo>, bool, bool),
+    desktop_stamp: Option<(u64, u64)>,
 }
 
-fn build_desktop_icons() -> Vec<(String, Icon, String)> {
+fn desktop_dir() -> String {
+    alloc::format!("{}/Desktop", maxos_rt::abi::paths::DEFAULT_USER_HOME)
+}
+
+fn desktop_stamp() -> Option<(u64, u64)> {
+    maxos_rt::fs::metadata(&desktop_dir())
+        .ok()
+        .map(|m| (m.mtime, m.size))
+}
+
+fn build_desktop_icons() -> Vec<(String, Icon, String, Option<String>)> {
     let mut out = Vec::new();
     out.push((
         String::from(maxos_i18n::tr("This PC")),
         Icon::Grid,
         alloc::format!("{} this-pc:", maxos_rt::abi::paths::BIN_FILES),
+        None,
     ));
-    let dir = alloc::format!("{}/Desktop", maxos_rt::abi::paths::DEFAULT_USER_HOME);
+    let dir = desktop_dir();
     if let Ok(rd) = maxos_rt::fs::read_dir(&dir) {
         let mut ents: Vec<(String, bool)> = rd
             .flatten()
@@ -193,10 +205,42 @@ fn build_desktop_icons() -> Vec<(String, Icon, String)> {
             } else {
                 (Icon::FileText, alloc::format!("{} {}", maxos_rt::abi::paths::BIN_EDITOR, full))
             };
-            out.push((name, icon, cmd));
+            out.push((name, icon, cmd, Some(full)));
         }
     }
     out
+}
+
+fn create_desktop_folder() {
+    let dir = desktop_dir();
+    let _ = maxos_rt::fs::create_dir_all(&dir);
+    let base = maxos_i18n::tr("New folder");
+    let first = alloc::format!("{dir}/{base}");
+    if maxos_rt::fs::metadata(&first).is_err() {
+        let _ = maxos_rt::fs::create_dir(&first);
+        return;
+    }
+    for n in 2..100 {
+        let cand = alloc::format!("{dir}/{base} ({n})");
+        if maxos_rt::fs::metadata(&cand).is_err() {
+            let _ = maxos_rt::fs::create_dir(&cand);
+            return;
+        }
+    }
+}
+
+fn delete_desktop_entry(path: &str) {
+    let prefix = alloc::format!("{}/", desktop_dir());
+    if !path.starts_with(&prefix) {
+        return;
+    }
+    if let Ok(meta) = maxos_rt::fs::metadata(path) {
+        if meta.is_dir() {
+            let _ = maxos_rt::fs::remove_dir_all(path);
+        } else {
+            let _ = maxos_rt::fs::remove_file(path);
+        }
+    }
 }
 
 fn main() -> i32 {
@@ -366,6 +410,7 @@ fn main() -> i32 {
         first_frame: true,
         start_ns,
         wm_seen: (Vec::new(), false, false),
+        desktop_stamp: desktop_stamp(),
     };
     c.setup_cursor();
     c.run()
@@ -453,6 +498,10 @@ impl Compositor {
                 self.eng.set_status(s);
             }
             self.next_status = now + STATUS_PERIOD_MS;
+            let st = desktop_stamp();
+            if st != self.desktop_stamp {
+                self.refresh_desktop();
+            }
         }
         self.store.tick(now);
     }
@@ -751,6 +800,11 @@ impl Compositor {
         }
     }
 
+    fn refresh_desktop(&mut self) {
+        self.desktop_stamp = desktop_stamp();
+        self.eng.set_desktop_icons(build_desktop_icons());
+    }
+
     /// Client events, host actions, cursor.
     fn flush_outputs(&mut self, now: u64) {
         while let Some((id, ev)) = self.eng.next_event() {
@@ -780,6 +834,17 @@ impl Compositor {
                 HostAction::Launch { command } => {
                     let hs = self.grant(&command);
                     launch(&command, hs)
+                }
+                HostAction::DesktopNewFolder => {
+                    create_desktop_folder();
+                    self.refresh_desktop();
+                }
+                HostAction::DesktopDelete { path } => {
+                    delete_desktop_entry(&path);
+                    self.refresh_desktop();
+                }
+                HostAction::DesktopRefresh => {
+                    self.refresh_desktop();
                 }
                 HostAction::SettingChanged { setting } => {
                     if matches!(setting, maxos_proto::Setting::Scale(_)) {

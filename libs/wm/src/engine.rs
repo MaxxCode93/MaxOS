@@ -9,7 +9,7 @@ use maxos_proto::{Event, Request};
 use maxos_ui::{Fonts, IconCache, Scale};
 
 use crate::cursor::{CursorImage, CursorKind, CursorSet};
-use crate::desktop::DesktopIcons;
+use crate::desktop::{DesktopIcons, DesktopMenu};
 use crate::keymap::{Keyboard, Layout};
 use crate::look::{wallpaper, Look};
 use crate::shell::{wrap_body, Center, ClockFace, Launcher, Menu, NotifEntry, Panel, Switcher, Toast, Toasts, HISTORY_MAX};
@@ -117,6 +117,7 @@ pub struct Engine {
     pub(crate) wall_offset: Option<i64>,
     pub(crate) clock_face: ClockFace,
     pub(crate) desktop: DesktopIcons,
+    pub(crate) desktop_menu: DesktopMenu,
     pub(crate) panel: Panel,
     pub(crate) launcher: Launcher,
     pub(crate) menu: Menu,
@@ -258,6 +259,7 @@ impl Engine {
             wall_offset: None,
             clock_face: ClockFace::Uptime(0),
             desktop: DesktopIcons::new(),
+            desktop_menu: DesktopMenu::new(),
             panel: Panel::new(screen, scale),
             launcher: Launcher::new(),
             menu: Menu::new(),
@@ -297,7 +299,7 @@ impl Engine {
     }
 
     /// Replaces the desktop background icons and damages their old/new rects.
-    pub fn set_desktop_icons(&mut self, entries: Vec<(String, maxos_ui::Icon, String)>) {
+    pub fn set_desktop_icons(&mut self, entries: Vec<(String, maxos_ui::Icon, String, Option<String>)>) {
         let dirty = self.desktop.set_items(entries, self.work_area(), self.look.s.percent() as i32);
         for r in dirty {
             self.damage.add(r);
@@ -332,6 +334,8 @@ impl Engine {
         self.launcher.dirty = true;
         self.menu.open = false;
         self.menu.dirty = true;
+        self.desktop_menu.open = false;
+        self.desktop_menu.dirty = true;
         self.center.open = false;
         self.center.dirty = true;
         self.switcher.open = false;
@@ -428,6 +432,7 @@ impl Engine {
         self.launcher.place(self.panel.rect, self.look.s);
         self.launcher.dirty = true;
         self.menu.open = false;
+        self.desktop_menu.open = false;
         self.center.open = false;
         self.switcher.open = false;
         self.toasts.layout(self.panel.rect, self.look.s);
@@ -569,6 +574,7 @@ impl Engine {
         self.panel.dirty = true;
         self.launcher.dirty = true;
         self.menu.dirty = true;
+        self.desktop_menu.dirty = true;
         self.center.dirty = true;
         self.switcher.dirty = true;
         self.damage_all();

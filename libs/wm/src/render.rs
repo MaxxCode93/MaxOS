@@ -6,7 +6,7 @@ use maxos_gfx::{blend_over, mul_alpha, BlitMode, Canvas, Color, Filter, GlyphCac
 use maxos_ui::IconCache;
 
 use crate::cursor::CursorImage;
-use crate::desktop::DesktopIcons;
+use crate::desktop::{render_desktop_menu, DesktopIcons, DesktopMenu};
 use crate::engine::Engine;
 use crate::look::{
     ease_out, progress, subtract, Look, PANEL_RADIUS, SHADOW_BLUR_FOCUS, SHADOW_BLUR_IDLE, SHADOW_OFF_FOCUS, SHADOW_OFF_IDLE,
@@ -35,6 +35,7 @@ struct Scene<'a> {
     wins: &'a [Window],
     wallpaper: &'a Surface<'static>,
     desktop: &'a DesktopIcons,
+    desktop_menu: &'a DesktopMenu,
     panel: &'a Panel,
     panel_hidden: bool,
     launcher: &'a Launcher,
@@ -197,6 +198,10 @@ fn paint(c: &mut Canvas<'_>, ctx: &mut Ctx<'_>, s: &Scene<'_>, r: Rect, start: O
         c.draw_shadow(ctx.shadows.get(pxf(14.0), px(24)), s.menu.rect.translate(0, px(6)), look.popup_shadow);
         blit_overlay(c, &s.menu.cache, s.menu.rect.origin(), 255);
     }
+    if s.desktop_menu.open && s.desktop_menu.rect.outset(reach).intersects(&r) {
+        c.draw_shadow(ctx.shadows.get(pxf(14.0), px(24)), s.desktop_menu.rect.translate(0, px(6)), look.popup_shadow);
+        blit_overlay(c, &s.desktop_menu.cache, s.desktop_menu.rect.origin(), 255);
+    }
     for t in &s.toasts.visible {
         if s.panel_hidden && !t.critical {
             continue;
@@ -321,6 +326,9 @@ impl Engine {
             let st = MenuState { dark: look.dark, layout: self.kbd.layout(), reduce_motion: self.reduce_motion };
             render_menu(&mut self.menu, &st, &look, &mut self.glyphs, &mut self.icons);
         }
+        if self.desktop_menu.open && self.desktop_menu.dirty {
+            render_desktop_menu(&mut self.desktop_menu, &look, &mut self.glyphs, &mut self.icons);
+        }
         if self.switcher.open && (self.switcher.dirty || self.switcher.thumbs_dirty || !self.switcher.part.is_empty()) {
             render_switcher(&mut self.switcher, &self.wins, &look, &mut self.glyphs, &mut self.icons);
         }
@@ -350,6 +358,7 @@ impl Engine {
             wins: &self.wins,
             wallpaper: &self.wallpaper,
             desktop: &self.desktop,
+            desktop_menu: &self.desktop_menu,
             panel: &self.panel,
             panel_hidden,
             launcher: &self.launcher,

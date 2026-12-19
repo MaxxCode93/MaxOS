@@ -351,6 +351,15 @@ pub enum HostAction {
         /// The command.
         command: String,
     },
+    /// Create a new folder on the user's Desktop and refresh desktop icons.
+    DesktopNewFolder,
+    /// Delete a file or folder on the user's Desktop and refresh desktop icons.
+    DesktopDelete {
+        /// Absolute path inside `/Data/Users/Max/Desktop`.
+        path: String,
+    },
+    /// Refresh the desktop icons from `/Data/Users/Max/Desktop`.
+    DesktopRefresh,
     /// Power the machine off.
     PowerOff,
     /// Reboot.

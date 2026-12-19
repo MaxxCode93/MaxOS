@@ -72,13 +72,14 @@
   - Barra lateral unificada con scroll único (`c72ea85`), sin chevrons en carpetas vacías y sin auto-expandir `Este equipo` al pulsar `LUGARES` (`a025cf2`).
   - Breadcrumbs clickeables solo en su texto (`Este equipo › Unidad › carpeta`) con edición al hacer clic fuera y restauración al perder el foco (`0f1b683`, `1b07b73`, `f8d658a`).
   - Eliminados sufijos `(sdb)`/`(sda1)`, `SISTEMA` oculto por defecto con interruptor en menú `...`, actualización en tiempo real de `Mostrar archivos ocultos` / `Mostrar archivos del sistema` en `Este equipo`, y guardado de preferencias por usuario en `/Data/Users/Max/.files.conf` (`92a360c`, `90b2645`, `bd396bc`, `6cd7781`, `c3f2213`).
+- **Escritorio interactivo (Pasos D1–D2) ✅:**
+  - **D1 (`fb126ba`, `787f48c`):** iconos en el Escritorio (`Este equipo` + `/Data/Users/Max/Desktop`), cuadrícula, selección con 1 clic y apertura con doble clic.
+  - **D2:** menú contextual con clic derecho en el fondo (`Nueva carpeta`, `Terminal`, `Actualizar`, `Ajustes`) y sobre iconos (`Abrir`, `Eliminar` en entradas de `Desktop/`, `Actualizar` en `Este equipo`), más recarga automática por `(mtime, size)` de `Desktop/`.
 
 ---
 
 ## 6. Siguiente paso (activo)
 1. **Iconos en el Escritorio (en curso):**
-   - **Paso D1:** `libs/wm/src/desktop.rs` + `user/compositor` — dibujar iconos (`Este equipo` + contenido de `/Data/Users/Max/Desktop`), cuadrícula en el fondo, selección con 1 clic y apertura con doble clic.
-   - **Paso D2:** recarga automática por `mtime` de `Desktop/` y menú contextual con clic derecho en el fondo y sobre iconos.
    - **Paso D3:** accesos directos `.link` para fijar apps al escritorio.
 
 ---

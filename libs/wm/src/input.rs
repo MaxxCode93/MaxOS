@@ -5,6 +5,7 @@ use maxos_gfx::{Point, Rect};
 use maxos_proto::{Button, Edges, Event, Key, KeyState, Modifiers};
 
 use crate::cursor::CursorKind;
+use crate::desktop::DesktopMenuAction;
 use crate::engine::{Engine, Grab};
 use crate::keymap::KeyEvent;
 use crate::look::dist2;
@@ -18,6 +19,7 @@ pub(crate) enum ShellTarget {
     Panel(PanelHit),
     Launcher(LauncherHit),
     Menu(usize),
+    DesktopMenu(usize),
     Switcher(usize),
     /// A notification toast: (id, on its close X).
     Toast(u64, bool),
@@ -29,6 +31,7 @@ pub(crate) enum ShellTarget {
 pub(crate) enum Hit {
     Switcher(Option<usize>),
     Menu(Option<usize>),
+    DesktopMenu(Option<usize>),
     Center(CenterHit),
     Toast(u64, bool),
     Launcher(LauncherHit),
@@ -79,6 +82,9 @@ impl Engine {
         }
         if let Some(h) = self.menu.hit(p) {
             return Hit::Menu(h);
+        }
+        if let Some(h) = self.desktop_menu.hit(p) {
+            return Hit::DesktopMenu(h);
         }
         if let Some(h) = self.center.hit(p, &self.history) {
             return Hit::Center(h);
@@ -183,6 +189,15 @@ impl Engine {
             }
             self.menu.dirty = true;
             self.damage.add(self.menu.rect);
+        }
+        let dmh = match hit {
+            Hit::DesktopMenu(h) => h,
+            _ => None,
+        };
+        if self.desktop_menu.hover != dmh {
+            self.desktop_menu.hover = dmh;
+            self.desktop_menu.dirty = true;
+            self.damage.add(self.desktop_menu.rect);
         }
         let ch = match hit {
             Hit::Center(h) => Some(h),
@@ -378,12 +393,19 @@ impl Engine {
                 return;
             }
         }
+        if self.desktop_menu.open && !matches!(hit, Hit::DesktopMenu(_)) {
+            self.close_desktop_menu();
+            if !(button == Button::Right && matches!(hit, Hit::Desktop)) {
+                self.refresh_pointer();
+                return;
+            }
+        }
         if self.launcher_active() && !matches!(hit, Hit::Launcher(_) | Hit::Menu(_) | Hit::Toast(..) | Hit::Center(_)) {
             self.close_launcher();
             return;
         }
         match hit {
-            Hit::Switcher(_) | Hit::Menu(None) | Hit::Center(CenterHit::Inside) | Hit::Launcher(LauncherHit::Inside) => {}
+            Hit::Switcher(_) | Hit::Menu(None) | Hit::DesktopMenu(None) | Hit::Center(CenterHit::Inside) | Hit::Launcher(LauncherHit::Inside) => {}
             Hit::Desktop => {
                 if left {
                     let (dirty, cmd) = self.desktop.press(self.now, p);
@@ -393,9 +415,24 @@ impl Engine {
                     if let Some(command) = cmd {
                         self.actions.push_back(HostAction::Launch { command });
                     }
+                } else if button == Button::Right {
+                    let target = self.desktop.hit(p);
+                    for r in self.desktop.select(target) {
+                        self.damage.add(r);
+                    }
+                    let deletable = target
+                        .and_then(|i| self.desktop.items.get(i))
+                        .is_some_and(|it| it.path.is_some());
+                    self.desktop_menu.open_at(p, target, deletable, self.work_area(), self.look.s);
+                    self.damage.add(self.desktop_menu.rect.outset(self.overlay_reach()));
                 }
             }
             Hit::Menu(Some(i)) => self.grab = Grab::Shell(ShellTarget::Menu(i)),
+            Hit::DesktopMenu(Some(i)) => {
+                if left {
+                    self.grab = Grab::Shell(ShellTarget::DesktopMenu(i));
+                }
+            }
             Hit::Center(h) => {
                 if left {
                     self.grab = Grab::Shell(ShellTarget::Center(h));
@@ -527,6 +564,7 @@ impl Engine {
                     Hit::Panel(h) => Some(ShellTarget::Panel(h)),
                     Hit::Launcher(h) => Some(ShellTarget::Launcher(h)),
                     Hit::Menu(Some(i)) => Some(ShellTarget::Menu(i)),
+                    Hit::DesktopMenu(Some(i)) => Some(ShellTarget::DesktopMenu(i)),
                     Hit::Switcher(Some(k)) => Some(ShellTarget::Switcher(k)),
                     Hit::Toast(id, close) => Some(ShellTarget::Toast(id, close)),
                     Hit::Center(h) => Some(ShellTarget::Center(h)),
@@ -698,6 +736,7 @@ impl Engine {
             }
             ShellTarget::Launcher(LauncherHit::Inside) => {}
             ShellTarget::Menu(i) => self.menu_activate(i),
+            ShellTarget::DesktopMenu(i) => self.desktop_menu_activate(i),
             ShellTarget::Switcher(k) => {
                 self.switcher.sel = k;
                 self.close_switcher(true);
@@ -717,6 +756,40 @@ impl Engine {
                 self.actions.push_back(HostAction::Launch { command: a.command.clone() });
             }
         self.close_launcher();
+    }
+
+    fn desktop_menu_activate(&mut self, i: usize) {
+        let act = self.desktop_menu.action(i);
+        self.close_desktop_menu();
+        let Some(act) = act else { return };
+        match act {
+            DesktopMenuAction::Open(idx) => {
+                if let Some(it) = self.desktop.items.get(idx) {
+                    self.actions.push_back(HostAction::Launch { command: it.command.clone() });
+                }
+            }
+            DesktopMenuAction::Delete(idx) => {
+                if let Some(path) = self.desktop.items.get(idx).and_then(|it| it.path.clone()) {
+                    self.actions.push_back(HostAction::DesktopDelete { path });
+                }
+            }
+            DesktopMenuAction::NewFolder => {
+                self.actions.push_back(HostAction::DesktopNewFolder);
+            }
+            DesktopMenuAction::Terminal => {
+                self.actions.push_back(HostAction::Launch {
+                    command: alloc::string::String::from(maxos_abi::paths::BIN_TERMINAL),
+                });
+            }
+            DesktopMenuAction::Refresh => {
+                self.actions.push_back(HostAction::DesktopRefresh);
+            }
+            DesktopMenuAction::Settings => {
+                self.actions.push_back(HostAction::Launch {
+                    command: alloc::string::String::from(maxos_abi::paths::BIN_SETTINGS),
+                });
+            }
+        }
     }
 
     fn menu_activate(&mut self, i: usize) {
@@ -907,11 +980,13 @@ impl Engine {
                 }
                 true
             }
-            Key::Escape if self.launcher_active() || self.menu.open || self.center.open => {
+            Key::Escape if self.launcher_active() || self.menu.open || self.desktop_menu.open || self.center.open => {
                 if self.center.open {
                     self.close_center();
                 } else if self.menu.open {
                     self.close_menu();
+                } else if self.desktop_menu.open {
+                    self.close_desktop_menu();
                 } else {
                     self.close_launcher();
                 }
