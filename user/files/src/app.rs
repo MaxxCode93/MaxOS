@@ -35,7 +35,7 @@ use crate::places::{self, HOME, Places, THIS_PC};
 use crate::view::{self, SIDEBAR_W, W};
 
 /// The text editor, by convention: `/bin/editor <path>`.
-const EDITOR: &str = "/bin/editor";
+const EDITOR: &str = maxos_rt::abi::paths::BIN_EDITOR;
 
 /// Commands from menus, toolbar buttons and shortcuts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -295,7 +295,7 @@ fn quoted(s: &str) -> String {
 fn display_name(path: &str) -> &str {
     match path {
         "/" => tr("System"),
-        "/data" => tr("Data disk"),
+        p if p == maxos_rt::abi::paths::DATA_DIR => tr("Data disk"),
         HOME => tr("Home"),
         THIS_PC => tr("This PC"),
         p => file_name(p),
@@ -324,7 +324,7 @@ impl Files {
     pub fn new(ui: &mut Ui<Msg>, cx: &Context<Msg>, start: Option<String>, home: bool) -> Files {
         let (rx, waker) = jobs::wake_channel().expect("files: wake channel");
         let clock = Clock::new(maxos_rt::time::wall_clock_ns().unwrap_or(0), tz_minutes());
-        let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+        let data = fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir());
         let mut w = W::default();
         view::build(
             ui,
@@ -1069,7 +1069,7 @@ impl Files {
                     .enabled(p.available),
             );
         }
-        let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+        let data = fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir());
         for pl in Places::this_pc()
             .0
             .iter()
@@ -1101,7 +1101,7 @@ impl Files {
 
     fn read_only(&mut self, ui: &mut Ui<Msg>) -> bool {
         if self.ro {
-            let what = if self.cwd == "/" || !is_within(&self.cwd, "/data") {
+            let what = if self.cwd == "/" || !is_within(&self.cwd, maxos_rt::abi::paths::DATA_DIR) {
                 tr("the read-only system image")
             } else {
                 tr("a read-only disk")
@@ -2259,7 +2259,7 @@ impl Files {
 impl Files {
     /// Reads the drives again and redraws the sidebar tree (`_force` is kept for the callers).
     fn rebuild_sidebar(&mut self, ui: &mut Ui<Msg>, _force: bool) {
-        let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+        let data = fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir());
         self.tree.set_disks(Places::disks(data));
         self.tree.clear_cache();
         self.sidebar_select(ui);
@@ -2296,7 +2296,7 @@ impl Files {
             TAct::Menu(dev) => {
                 self.draw_tree(ui);
                 if self.pc.cards.is_empty() {
-                    let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+                    let data = fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir());
                     self.pc.reload(data);
                 }
                 if let Some(k) = self.pc.cards.iter().position(|c| c.dev == dev) {
@@ -2329,7 +2329,7 @@ impl Files {
 
     /// Shows the drive cards (reading the volumes again) over the file list.
     fn show_pc(&mut self, ui: &mut Ui<Msg>) {
-        let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+        let data = fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir());
         self.pc.reload(data);
         self.rebuild_sidebar(ui, false);
         ui.set_visible(self.w.pc, true);
@@ -2377,7 +2377,7 @@ impl Files {
     /// A drive of the sidebar that is not mounted was picked: mount it (read-only if it is
     /// protected) and open it, or say why it cannot be opened (`pc_open` does both).
     fn open_drive(&mut self, ui: &mut Ui<Msg>, dev: String) {
-        let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+        let data = fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir());
         self.pc.reload(data);
         match self.pc.cards.iter().position(|c| c.dev == dev) {
             Some(k) => self.pc_open(ui, k),
@@ -2403,7 +2403,7 @@ impl Files {
                 self.info(ui, &tr_fmt("Could not mount {0}.", &[dev.as_str()]), true);
                 return;
             }
-            let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+            let data = fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir());
             self.pc.reload(data);
             self.rebuild_sidebar(ui, true);
             path = format!("/{}", dev);
@@ -2424,7 +2424,7 @@ impl Files {
             self.info(ui, &tr_fmt("Could not mount {0}.", &[dev.as_str()]), true);
             return;
         }
-        let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+        let data = fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir());
         self.pc.reload(data);
         self.rebuild_sidebar(ui, true);
         if self.cwd == THIS_PC {
@@ -2449,7 +2449,7 @@ impl Files {
             self.info(ui, &tr_fmt("Could not eject {0}.", &[dev.as_str()]), true);
             return;
         }
-        let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+        let data = fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir());
         self.pc.reload(data);
         self.rebuild_sidebar(ui, true);
         if self.cwd == THIS_PC {
@@ -2499,7 +2499,7 @@ impl Files {
             let _ = fs::set_volume_label(&dev, &new_name);
         }
         self.close_dialog(ui);
-        let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+        let data = fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir());
         self.pc.reload(data);
         self.rebuild_sidebar(ui, true);
         if self.cwd == THIS_PC {
@@ -2659,7 +2659,7 @@ impl Files {
             }
         }
         let _ = places::save_drive_name(&dev, &label);
-        let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+        let data = fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir());
         self.pc.reload(data);
         self.rebuild_sidebar(ui, true);
         if self.cwd == THIS_PC {
