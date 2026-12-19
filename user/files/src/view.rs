@@ -74,7 +74,7 @@ pub fn build(ui: &mut Ui<Msg>, w: &mut W, favourites: Places, listing: Listing) 
                             .tooltip(tr("Enclosing folder (Alt+Up)"))
                             .on_click(Msg::Up)
                             .bind(&mut w.up);
-                        b.stack().fill().min_width(80).children(|b| {
+                        b.stack().fill().min_width(80).height(32).children(|b| {
                             b.canvas(Color::TRANSPARENT)
                                 .fill()
                                 .bind(&mut w.crumbs)
