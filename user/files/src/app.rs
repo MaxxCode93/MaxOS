@@ -56,6 +56,7 @@ pub enum Cmd {
     Properties,
     FolderProperties,
     ToggleHidden,
+    ToggleSystem,
 }
 
 #[derive(Clone)]
@@ -561,7 +562,7 @@ impl Files {
             d.canvas.stroke_rounded_rect(
                 Rect::new(0, 0, size.w, size.h),
                 t.radius,
-                1,
+                1.0,
                 t.colors.border,
             );
             let mut x = t.px(10);
@@ -601,7 +602,7 @@ impl Files {
                     self.draw_crumbs(ui);
                 }
             }
-            CanvasEvent::PointerDown { pos, button: PointerButton::Primary, .. } => {
+            CanvasEvent::PointerDown { pos, button: MouseButton::Left, .. } => {
                 if let Some((_, target)) = self.crumb_rects.iter().find(|(r, _)| r.contains(pos)) {
                     let target = target.clone();
                     if target != self.cwd {
@@ -1227,6 +1228,15 @@ impl Files {
             )
             .icon(Icon::Eye)
             .shortcut("Ctrl+H"),
+            MenuItem::new(
+                if self.tree.show_system() {
+                    tr("Hide System Files")
+                } else {
+                    tr("Show System Files")
+                },
+                Msg::Cmd(Cmd::ToggleSystem),
+            )
+            .icon(Icon::Cpu),
             MenuItem::new(tr("Refresh"), Msg::Refresh)
                 .icon(Icon::Refresh)
                 .shortcut("F5"),
@@ -1458,6 +1468,11 @@ impl Files {
                 m.set_show_hidden(on);
                 self.select_names(ui, &keep);
                 self.status(ui);
+            }
+            Cmd::ToggleSystem => {
+                let on = !self.tree.show_system();
+                self.tree.set_show_system(on);
+                self.sidebar_select(ui);
             }
         }
     }

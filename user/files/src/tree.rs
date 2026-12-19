@@ -86,6 +86,7 @@ pub struct Tree {
     reveal_pending: bool,
     follow_cur: bool,
     init: bool,
+    show_system: bool,
 }
 
 /// Is `path` equal to or inside `dir`?
@@ -116,6 +117,14 @@ impl Tree {
         self.cache.clear();
     }
 
+    pub fn show_system(&self) -> bool {
+        self.show_system
+    }
+
+    pub fn set_show_system(&mut self, on: bool) {
+        self.show_system = on;
+    }
+
     pub fn content_height(&self) -> i32 {
         self.content_h.max(120)
     }
@@ -140,16 +149,18 @@ impl Tree {
                 cand.push((format!("pc>{name}"), path.clone(), true));
             }
         }
-        cand.push((
-            format!("sys>{}", maxos_rt::abi::paths::SYSTEM_DIR),
-            String::from(maxos_rt::abi::paths::SYSTEM_DIR),
-            false,
-        ));
-        cand.push((
-            format!("sys>{}", maxos_rt::abi::paths::APPS_DIR),
-            String::from(maxos_rt::abi::paths::APPS_DIR),
-            false,
-        ));
+        if self.show_system {
+            cand.push((
+                format!("sys>{}", maxos_rt::abi::paths::SYSTEM_DIR),
+                String::from(maxos_rt::abi::paths::SYSTEM_DIR),
+                false,
+            ));
+            cand.push((
+                format!("sys>{}", maxos_rt::abi::paths::APPS_DIR),
+                String::from(maxos_rt::abi::paths::APPS_DIR),
+                false,
+            ));
+        }
         let mut best: Option<(String, String, bool)> = None;
         for c in cand {
             if within(cwd, &c.1) && best.as_ref().is_none_or(|b| c.1.len() > b.1.len()) {
@@ -268,41 +279,42 @@ impl Tree {
                 }
             }
         }
-        rows.push(sep());
-        rows.push(TRow {
-            key: String::new(),
-            name: String::from(tr("SYSTEM")),
-            path: String::new(),
-            dev: String::new(),
-            icon: Icon::Folder,
-            depth: 0,
-            avail: true,
-            expandable: false,
-            expanded: false,
-            kind: HEAD,
-        });
-        for (name, icon, path) in [
-            (tr("System"), Icon::Cpu, maxos_rt::abi::paths::SYSTEM_DIR),
-            (tr("Programs"), Icon::Terminal, maxos_rt::abi::paths::APPS_DIR),
-        ] {
-            let key = format!("sys>{path}");
-            let open = self.expanded.contains(&key);
-            let idx = rows.len();
-            let expandable = self.has_kids(path);
+        if self.show_system {
+            rows.push(sep());
             rows.push(TRow {
-                key: key.clone(),
-                name: String::from(name),
-                path: String::from(path),
+                key: String::new(),
+                name: String::from(tr("SYSTEM")),
+                path: String::new(),
                 dev: String::new(),
-                icon,
+                icon: Icon::Folder,
                 depth: 0,
                 avail: true,
-                expandable,
-                expanded: open && expandable,
-                kind: ITEM,
+                expandable: false,
+                expanded: false,
+                kind: HEAD,
             });
-            if open && self.walk(&mut rows, path, &key, 1) == 0 {
-                rows[idx].expandable = false;
+            for (name, icon, path) in [
+                (tr("System"), Icon::Cpu, maxos_rt::abi::paths::SYSTEM_DIR),
+                (tr("Programs"), Icon::Terminal, maxos_rt::abi::paths::APPS_DIR),
+            ] {
+                let key = format!("sys>{path}");
+                let open = self.expanded.contains(&key);
+                let expandable = self.has_kids(path);
+                rows.push(TRow {
+                    key: key.clone(),
+                    name: String::from(name),
+                    path: String::from(path),
+                    dev: String::new(),
+                    icon,
+                    depth: 0,
+                    avail: true,
+                    expandable,
+                    expanded: open && expandable,
+                    kind: ITEM,
+                });
+                if open && self.walk(&mut rows, path, &key, 1) == 0 {
+                    // keep collapsed when empty
+                }
             }
         }
         self.rows = rows;
