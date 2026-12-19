@@ -1,6 +1,8 @@
 # MaxOS — Documento maestro
 
 > **IA que retome esto:** lee este archivo al inicio de cada sesión. Resume el estado, respeta las reglas de trabajo y actualiza las secciones 5 y 6 cuando haya cambios.
+>
+> **Alcance de esta recuperación:** el estado reciente de este documento procede de `main` en el commit `1cd56ee` (consultado el 2026-12-19). La rama de recuperación integra ese commit de `main`; para cambios posteriores, comprobar la revisión actual antes de dar por vigente este estado. El documento anterior completo se conserva en [`docs/historial/MaxOS_PROYECTO_7028165.md`](docs/historial/MaxOS_PROYECTO_7028165.md). Es histórico: contiene rutas, instrucciones y estados que pueden haber sido sustituidos; contrastar antes de ejecutar.
 
 ---
 
@@ -12,7 +14,7 @@
 ---
 
 ## 2. Reglas de trabajo y entrega
-- **Entrega directa a `main` (regla vigente del usuario):** NO generar archivos `.patch` ni `.py` para descargar; la IA hace commit y **`git push` directo a `main` en `github.com:MaxxCode93/MaxOS`**, y el usuario ejecuta `git pull` en local.
+- **Entrega:** el documento de `main` en `1cd56ee` registraba la preferencia de trabajar con cambios directos en Git, sin archivos `.patch` ni `.py` para descargar. La rama y el método de entrega de cada sesión dependen de las instrucciones vigentes del entorno; no asumir que se puede escribir directamente en `main`.
 - **Comandos al final:** la IA incluye **siempre** al final de cada respuesta los comandos exactos para actualizar y probar.
 - **Reglas técnicas:**
   - Cero crates externos (`core` + `alloc`), Rust estable (`rust-toolchain.toml`, `1.100.1`), sin busy-wait (`hlt`), todo `unsafe` documentado con `// SAFETY:`, listo para SMP.
@@ -40,6 +42,38 @@
 
 ---
 
+
+### Recetas y advertencias recuperadas del historial
+
+Estas notas se contrastaron con el código y documentación de `main` en `1cd56ee` cuando se indica; **no se ejecutaron en esta recuperación**. El historial completo conserva las recetas originales y resultados, pero no todas siguen vigentes.
+
+**Seguridad:** usar únicamente imágenes y discos de prueba. Identificar los dispositivos antes de cualquier operación; nunca grabar sobre la Dahua ni sobre un disco con datos importantes. El script `~/mkvdi.sh` pertenece al entorno local del autor y **no está versionado en este repositorio**.
+
+**QEMU y captura de la batería de self-tests (WSL con KVM):**
+
+```sh
+cd ~/vibeOS
+timeout --foreground -k 5 600 cargo xtask x86 --selftest --append "test" --cpu host --qemu "-enable-kvm -smp 4" --run < /dev/null > /tmp/maxos-selftest.log 2>&1
+grep -aE 'PASS|FAIL|panic|irqwatch' /tmp/maxos-selftest.log | tail -60
+```
+
+El historial registró intermitencias del watchdog `irqwatch` bajo carga o en anfitriones lentos; un fallo exige revisar el log y, si procede, comparar con la misma prueba en una base conocida, **sin asumir que es solo ruido**. `--data <imagen>` conecta un disco adicional: debe ser exclusivamente una imagen de prueba. La opción sigue existiendo en `xtask/src/x86.rs` de `1cd56ee`.
+
+**Portátil e imagen USB:** si existe el script local del autor, `~/mkvdi.sh "debug ps2"` era la receta para generar `/mnt/c/vm/maxos.img`. Verificar fecha y tamaño antes de usar la imagen:
+
+```sh
+ls -l --time-style=full-iso /mnt/c/vm/maxos.img
+date
+```
+
+Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog screenpause=15"`: esas pausas introducen retrasos deliberados y no deben interpretarse como rendimiento normal. El volcado USB requiere el **LBA e ID de la imagen generada en esa ejecución**, no los ejemplos antiguos; `tools/maxlog.py` permanece en el repositorio, pero las dependencias y el comportamiento concreto de `~/mkvdi.sh` deben revisarse localmente. La receta histórica para leer el log en PowerShell está en la sección A19 del documento archivado; es solo de referencia y requiere identificar de forma inequívoca la USB.
+
+**VirtualBox:** el historial contiene una secuencia `VBoxManage` para apagar la VM, reemplazar `C:\vm\maxos.vdi` y arrancar. **No ejecutarla tal cual:** incluye eliminación y reemplazo de una imagen. Antes de adaptarla, confirmar VM, controlador, puertos, rutas y copias de seguridad; conservar intacto el disco de datos. También documenta `GUI/Scale false` para evitar escalado borroso y un UUID específico de una VM antigua, que no debe reutilizarse sin verificar.
+
+**Pruebas end-to-end:** el 2026-12-13 se documentó que `cargo xtask e2e` apuntaba a aarch64 y no servía para validar x86. La vigencia exacta de esa limitación en `1cd56ee` **no se ha comprobado ejecutando la prueba**; no presentarla como validación del escritorio x86 sin verificar la ruta de ejecución.
+
+**Resultados históricos, no garantías actuales:** el registro conserva baterías 149/149, pruebas de SMP con 2 CPU en el portátil, controles negativos de TLB shootdown y medidas del splash. Los detalles, fechas y condiciones están en el archivo histórico; los resultados no sustituyen una ejecución sobre la revisión actual.
+
 ## 4. Arquitectura esencial
 - **Cargador (`boot/efi`):** UEFI propio en `x86_64` (`BOOTX64.EFI`). Lee ACPI (`MADT`, `MCFG`, `FADT`→`DSDT`/`_PRT`), construye un DT sintético, configura mapa directo (`0xffff_8000_0000_0000`) y kernel (`0xffff_ffff_8000_0000`) y salta a `kmain`. ESP: `\EFI\BOOT\BOOTX64.EFI`, `\maxos\kernel.bin`, `cmdline.txt`, opcional `system.img`.
 - **Kernel (`kernel/`):** `arch/x86_64` (GS base → `PerCpu` alineado a 128 B, syscalls `rax`, consola 16550 + drain thread, reloj TSC + LAPIC TSC-deadline, SMP opt-in con `smptest` y TLB shootdown por lotes).
@@ -57,6 +91,8 @@
 ---
 
 ## 5. Estado actual (hitos completados ✅)
+
+- **Recuperación documental (2026-12-19):** preservado íntegramente el maestro de `7028165` en `docs/historial/MaxOS_PROYECTO_7028165.md`; recuperadas recetas y advertencias en la sección 3, conservando el estado reciente de `main` en `1cd56ee`. La rama de recuperación integra ese commit de `main`; no se ejecutaron pruebas del sistema.
 - **A17 — VirtualBox (ICH9) ✅:** arranque completo (~390 ms), AHCI, `/Data`, xHCI HID, PS/2, e1000 por GSI 19 vía `_PRT`, compositor.
 - **A18–A20 — Hardware real (portátil Intel i3-1115G4) + USB ✅:** arranque desde USB Kingston hasta el escritorio, PS/2, ratón USB con MSI simple, ep0 FS (`8→64`), hubs USB2 en QEMU y **hot-plug USB en hardware real**; `sda` interno protegido.
 - **A21 — SMP y TLB shootdown ✅:** trampolín AP, `maxcpus=N`, TLB shootdown por lotes de 16 con self-tests y controles negativos en verde (`smptest`).
