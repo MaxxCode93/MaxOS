@@ -1401,14 +1401,15 @@ impl Center {
         Rect::new(0, top, self.rect.w, (self.rect.h - top).max(0))
     }
 
+    /// Clear-history trash chip: twin of the moon chip, rightmost in the header.
     fn clear_rect(&self) -> Rect {
-        Rect::new(self.rect.w - self.s.px(8 + 92), self.s.px(8), self.s.px(92), self.s.px(30))
+        Rect::new(self.rect.w - self.s.px(12 + 34), self.s.px(6), self.s.px(34), self.s.px(34))
     }
 
-    /// Do-not-disturb moon chip in the header, left of "Clear all": a round
+    /// Do-not-disturb moon chip in the header, left of the trash chip: a round
     /// toggle, deliberately unlike the notification cards below it.
     fn moon_rect(&self) -> Rect {
-        Rect::new(self.rect.w - self.s.px(8 + 92 + 8 + 34), self.s.px(6), self.s.px(34), self.s.px(34))
+        Rect::new(self.rect.w - self.s.px(12 + 34 + 8 + 34), self.s.px(6), self.s.px(34), self.s.px(34))
     }
 
     /// Card rect of entry `i` (the 8px gap between cards is not clickable).
@@ -1468,20 +1469,22 @@ pub(crate) fn render_center(ct: &mut Center, st: &CenterState<'_>, look: &Look, 
     let (px, pxf) = (|v: i32| look.px(v), |v: f32| look.pxf(v));
     let full = Rect::new(0, 0, size.w, size.h);
     c.fill_rounded_rect(full, pxf(14.0), look.popup_bg);
-    // Header: title, do-not-disturb moon chip, Clear all. With DND on the
-    // whole header turns nocturnal (indigo tint + stars) so the state reads
-    // without any label; the chip itself fills like a night sky.
-    if st.dnd {
-        let tint = if look.dark { Color::rgba(96, 108, 220, 46) } else { Color::rgba(58, 66, 140, 30) };
-        c.fill_rounded_rect(Rect::new(0, 0, size.w, px(C_HEAD)), pxf(14.0), tint);
-        c.fill_rect(Rect::new(0, px(C_HEAD) - px(14), size.w, px(14)), tint);
-        for (dx, dy, r) in [(158, 13, 1.6), (146, 26, 1.2), (170, 30, 1.1)] {
-            c.fill_circle((size.w - px(dx)) as f32, pxf(dy as f32), pxf(r), Color::WHITE.fade(170));
-        }
-    }
+    // Header: title with a soft count pill, then the chip pair at the right
+    // (moon = do-not-disturb, trash = clear history). DND changes nothing
+    // else in the center: only the moon chip itself fills in.
     c.stroke_rounded_rect(full, pxf(14.0), look.line as f32, look.popup_border);
     let s = style(look, 15.0, colors.text);
-    draw_text(&mut c, g, &s, Point::new(px(16), baseline(&s, 0, px(C_HEAD))), tr("Notifications"));
+    let title = tr("Notifications");
+    let title_w = measure(&s, title) as i32;
+    draw_text(&mut c, g, &s, Point::new(px(16), baseline(&s, 0, px(C_HEAD))), title);
+    if !st.entries.is_empty() {
+        let mut b: Buf<8> = Buf::new();
+        let _ = write!(b, "{}", st.entries.len());
+        let cs = style(look, 12.0, colors.text_dim);
+        let pill = Rect::new(px(16) + title_w + px(8), (px(C_HEAD) - px(20)) / 2, measure(&cs, b.as_str()) as i32 + px(16), px(20));
+        c.fill_rounded_rect(pill, pxf(10.0), look.btn_hover);
+        text_centered(&mut c, g, &cs, pill, b.as_str());
+    }
     // Moon chip: quiet outline when off, filled night disc when on.
     let moon_hover = hover == Some(CenterHit::Dnd);
     let (mcx, mcy) = ((moon_r.x + moon_r.w / 2) as f32, (moon_r.y + moon_r.h / 2) as f32);
@@ -1498,12 +1501,28 @@ pub(crate) fn render_center(ct: &mut Center, st: &CenterState<'_>, look: &Look, 
         c.stroke_rounded_rect(moon_r, pxf(17.0), look.line as f32, if moon_hover { colors.border_strong } else { look.border });
         icons.draw_centered(&mut c, Icon::Moon, moon_r, px(18), if moon_hover { colors.text } else { colors.text_dim });
     }
-    if !st.entries.is_empty() {
-        if hover == Some(CenterHit::ClearAll) {
-            c.fill_rounded_rect(clear_r, pxf(9.0), look.btn_hover);
-        }
-        text_centered(&mut c, g, &style(look, 13.0, colors.accent), clear_r, tr("Clear all"));
+    // Trash chip: same round shape; muted and inert when the history is empty.
+    let clear_hover = hover == Some(CenterHit::ClearAll) && !st.entries.is_empty();
+    let (tcx, tcy) = ((clear_r.x + clear_r.w / 2) as f32, (clear_r.y + clear_r.h / 2) as f32);
+    if clear_hover {
+        c.fill_circle(tcx, tcy, pxf(17.0), look.btn_hover);
     }
+    let trash_border = if st.entries.is_empty() {
+        look.border.fade(120)
+    } else if clear_hover {
+        colors.border_strong
+    } else {
+        look.border
+    };
+    c.stroke_rounded_rect(clear_r, pxf(17.0), look.line as f32, trash_border);
+    let trash_col = if st.entries.is_empty() {
+        colors.text_disabled
+    } else if clear_hover {
+        colors.danger
+    } else {
+        colors.text_dim
+    };
+    icons.draw_centered(&mut c, Icon::Trash, clear_r, px(18), trash_col);
     c.fill_rect(Rect::new(px(16), px(C_HEAD) - look.line, size.w - px(32), look.line), look.border);
     // History, newest first, clipped to the list viewport.
     if st.entries.is_empty() {
@@ -1524,8 +1543,7 @@ pub(crate) fn render_center(ct: &mut Center, st: &CenterState<'_>, look: &Look, 
             c.fill_rounded_rect(Rect::new(r.x + px(5), r.y + px(12), px(3), r.h - px(24)), pxf(1.5), colors.danger);
         }
         // Header row: app icon + name left, time right, unread dot by the time.
-        let asleep = st.dnd && !e.critical;
-        icons.draw_centered(&mut c, e.icon, Rect::new(r.x + px(14), r.y + px(5), px(18), px(18)), px(18), if asleep { colors.text_disabled } else { colors.accent });
+        icons.draw_centered(&mut c, e.icon, Rect::new(r.x + px(14), r.y + px(5), px(18), px(18)), px(18), colors.accent);
         let time = e.time_text(st.clock_24h);
         let ts = style(look, 11.5, colors.text_dim);
         let tw2 = measure(&ts, time.as_str()) as i32;
@@ -1535,7 +1553,7 @@ pub(crate) fn render_center(ct: &mut Center, st: &CenterState<'_>, look: &Look, 
         }
         let s = style(look, 12.0, colors.text_dim);
         draw_text_elided(&mut c, g, &s, Point::new(r.x + px(40), baseline(&s, r.y + px(5), px(18))), &e.app, (r.w - px(40) - tw2 - px(34)) as f32);
-        let s = style(look, 14.0, if asleep { colors.text_dim } else { colors.text });
+        let s = style(look, 14.0, colors.text);
         draw_text_elided(&mut c, g, &s, Point::new(r.x + px(14), baseline(&s, r.y + px(24), px(18))), &e.title, (r.w - px(28)) as f32);
         let s = style(look, 12.5, colors.text_dim);
         let mut y = r.y + px(43);
@@ -1687,12 +1705,12 @@ mod tests {
         assert_eq!(ct.rect.right(), panel.rect.right());
         assert_eq!(ct.rect.bottom(), panel.rect.y - 10);
         assert_eq!(ct.list_rect().h, 5 * C_ENTRY);
-        // Header moon chip / clear / entry hits; outside is None. The list
+        // Header chip pair (moon, trash) / entry hits; outside is None. The list
         // starts right under the header (no DND row in it any more).
         let (ox, oy) = (ct.rect.x, ct.rect.y);
         let at = move |x: i32, y: i32| Point::new(ox + x, oy + y);
-        assert_eq!(ct.hit(at(ct.rect.w - 20, 20), &entries), Some(CenterHit::ClearAll));
-        assert_eq!(ct.hit(at(ct.rect.w - 125, 23), &entries), Some(CenterHit::Dnd));
+        assert_eq!(ct.hit(at(ct.rect.w - 29, 23), &entries), Some(CenterHit::ClearAll));
+        assert_eq!(ct.hit(at(ct.rect.w - 71, 23), &entries), Some(CenterHit::Dnd));
         assert_eq!(ct.hit(at(60, C_HEAD + 20), &entries), Some(CenterHit::Entry(1)));
         assert_eq!(ct.hit(Point::new(10, 10), &entries), None);
         // Scroll clamps to the overflow; empty center has no clear/entry hits.
@@ -1701,10 +1719,10 @@ mod tests {
         assert_eq!(ct.scroll, 3 * C_ENTRY);
         ct.place(panel.rect, Size::new(1280, 800), Scale::ONE, 0);
         assert_eq!(ct.scroll, 0);
-        let p = Point::new(ct.rect.x + ct.rect.w - 20, ct.rect.y + 20);
+        let p = Point::new(ct.rect.x + ct.rect.w - 29, ct.rect.y + 23);
         assert_eq!(ct.hit(p, &[]), Some(CenterHit::Inside));
         // The moon chip still toggles with an empty history.
-        let p = Point::new(ct.rect.x + ct.rect.w - 125, ct.rect.y + 23);
+        let p = Point::new(ct.rect.x + ct.rect.w - 71, ct.rect.y + 23);
         assert_eq!(ct.hit(p, &[]), Some(CenterHit::Dnd));
         // Arrival time formatting.
         assert_eq!(entry(1, false).time_text(true).as_str(), "14:32");

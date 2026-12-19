@@ -92,7 +92,6 @@ pub static ES: &[(&str, &str)] = &[
     ("Choose a Public Key", "Elegir una clave pública"),
     ("Choose the language of the interface. Translations are added app by app; texts that are not translated yet stay in English.", "Elige el idioma de la interfaz. Las traducciones se añaden app por app; los textos que aún no están traducidos siguen en inglés."),
     ("Clear", "Borrar"),
-    ("Clear all", "Borrar todo"),
     ("Clear history", "Borrar historial"),
     ("Clear scrollback", "Borrar el historial"),
     ("Clock", "Reloj"),
