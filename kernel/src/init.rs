@@ -70,6 +70,10 @@ pub static LATE_INIT: &[InitStage] = &[
         run: crate::drivers::e1000::init,
     },
     InitStage {
+        name: "iwm",
+        run: crate::drivers::iwm::init,
+    },
+    InitStage {
         name: "net",
         run: crate::net::init,
     },

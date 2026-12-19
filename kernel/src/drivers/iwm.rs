@@ -1,0 +1,111 @@
+//! Intel Dual Band Wireless-AC 7265 (`8086:095a`/`095b`): the laptop's WiFi card.
+//!
+//! The chip does nothing without its firmware (`.ucode`), so the driver grows in
+//! phases, each one verified on the real laptop (QEMU has no 7265):
+//!
+//! * W0 (this): read-only probe. Claim, map BAR0, log identity and the CSR block.
+//!   No reset, no register writes, no network device.
+//! * W1: firmware container (TLV) parser + how the `.ucode` reaches the kernel.
+//! * W2: PCIe transport (command/RX rings, MSI), INIT firmware alive, MAC from NVM.
+//! * W3: runtime firmware + scan. W4: open-network data path. W5: WPA2-PSK.
+//!
+//! Register layout follows the public `iwm`/`iwlwifi` CSR definitions.
+
+use crate::drivers::pci::{self, PciDevice};
+use crate::{info, warn};
+
+const VENDOR_INTEL: u16 = 0x8086;
+/// Wireless 7265 (095a) and its 095b variant. The 3165/3166 share the family
+/// but are out of scope until the 7265 works.
+const DEVICE_IDS: [u16; 2] = [0x095a, 0x095b];
+
+// CSR block (BAR0). Only the offsets W0 reads; the rest arrives with W2.
+const CSR_HW_IF_CONFIG: usize = 0x000;
+const CSR_INT: usize = 0x008;
+const CSR_INT_MASK: usize = 0x00c;
+const CSR_FH_INT_STATUS: usize = 0x010;
+const CSR_GPIO_IN: usize = 0x018;
+const CSR_RESET: usize = 0x020;
+const CSR_GP_CNTRL: usize = 0x024;
+const CSR_HW_REV: usize = 0x028;
+
+const HW_IF_CONFIG_NIC_READY: u32 = 1 << 22;
+const GP_CNTRL_HW_RF_KILL_SW: u32 = 1 << 27;
+
+/// W0: look, do not touch. Identifies the exact stepping (which decides the
+/// firmware file: D-step takes `iwlwifi-7265D-*.ucode`, earlier steps take
+/// `iwlwifi-7265-*.ucode`) and whether the hardware RF-kill switch is asserted.
+fn probe(d: &'static PciDevice) -> Result<(), &'static str> {
+    d.claim("iwm").map_err(|_| "already claimed")?;
+    d.enable().map_err(|_| "enable failed")?;
+    let r = d.map_bar(0).map_err(|_| "BAR0 not usable")?;
+    if r.len() < CSR_HW_REV + 4 {
+        return Err("BAR0 too small for the CSR block");
+    }
+
+    let hw_rev = r.read32(CSR_HW_REV);
+    // 7000-series HW_REV fields: type in bits 15..4, revision step (A..D) in
+    // bits 3..2, minor in bits 1..0.
+    let hw_type = (hw_rev >> 4) & 0xfff;
+    let step = (hw_rev >> 2) & 0x3;
+    let minor = hw_rev & 0x3;
+    let step_name = ["A", "B", "C", "D"][step as usize];
+
+    let hw_if_config = r.read32(CSR_HW_IF_CONFIG);
+    let gp_cntrl = r.read32(CSR_GP_CNTRL);
+
+    info!(
+        "iwm: pci {} 7265 subsys {:04x}:{:04x} rev {:02x} class {:06x} bar0 {} KiB",
+        d.address,
+        d.ids.subsys_vendor,
+        d.ids.subsys_device,
+        d.ids.revision,
+        d.class.0,
+        r.len() / 1024
+    );
+    info!(
+        "iwm: hw_rev {:08x} type {:03x} step {} minor {} -> firmware {}",
+        hw_rev,
+        hw_type,
+        step_name,
+        minor,
+        if step == 3 {
+            "iwlwifi-7265D-29.ucode"
+        } else {
+            "iwlwifi-7265-17.ucode"
+        }
+    );
+    info!(
+        "iwm: hw_if_config {:08x} nic_ready {} gp_cntrl {:08x} rf_kill_sw_bit {}",
+        hw_if_config,
+        hw_if_config & HW_IF_CONFIG_NIC_READY != 0,
+        gp_cntrl,
+        gp_cntrl & GP_CNTRL_HW_RF_KILL_SW != 0
+    );
+    info!(
+        "iwm: int {:08x} int_mask {:08x} fh_int {:08x} gpio_in {:08x} reset {:08x}",
+        r.read32(CSR_INT),
+        r.read32(CSR_INT_MASK),
+        r.read32(CSR_FH_INT_STATUS),
+        r.read32(CSR_GPIO_IN),
+        r.read32(CSR_RESET)
+    );
+    info!(
+        "iwm: msi cap {} msix vectors {:?} intx {}",
+        d.find_capability(0x05).is_some(),
+        d.msix_vectors(),
+        d.intx().is_some()
+    );
+    Ok(())
+}
+
+pub fn init() {
+    for d in pci::devices() {
+        if d.ids.vendor != VENDOR_INTEL || !DEVICE_IDS.contains(&d.ids.device) {
+            continue;
+        }
+        if let Err(e) = probe(d) {
+            warn!("iwm: pci {}: {}", d.address, e);
+        }
+    }
+}
