@@ -351,7 +351,7 @@ pub(crate) fn render_panel(p: &mut Panel, st: &PanelState<'_>, look: &Look, g: &
     }
     let (hover, pressed) = (p.hover, p.pressed);
     let lb = p.launcher_btn();
-    let (pw, cr, lr, sr) = (p.power_btn(), p.clock_rect(), p.layout_rect(), p.status_rect());
+    let (pw, cr, lr, sr, br) = (p.power_btn(), p.clock_rect(), p.layout_rect(), p.status_rect(), p.battery_rect());
     let tasks = p.tasks.clone();
     let colors = look.ui.colors;
     let mut c = p.cache.canvas();
@@ -424,7 +424,7 @@ pub(crate) fn render_panel(p: &mut Panel, st: &PanelState<'_>, look: &Look, g: &
     c.stroke_rounded_rect(chip, pxf(5.0), l as f32, colors.border_strong);
     text_centered(&mut c, g, &style(look, 11.5, colors.text_dim), chip, st.layout.short_name());
     // Battery, between the status meters and the clock: proportional fill + percent.
-    if let (Some(br), Some(bat)) = (p.battery_rect(), st.status.battery) {
+    if let (Some(br), Some(bat)) = (br, st.status.battery) {
         if let Some(bg) = bg_for(PanelHit::Battery, false) {
             c.fill_rounded_rect(br, pxf(10.0), bg);
         }
