@@ -131,7 +131,7 @@ impl Shell {
         let path = if name.contains('/') {
             String::from(env::absolute(name).as_ref())
         } else {
-            alloc::format!("/bin/{name}")
+            alloc::format!("{}/{name}", maxos_rt::abi::paths::APPS_DIR)
         };
         fs::metadata(&path)
             .is_ok_and(|m| !m.is_dir())

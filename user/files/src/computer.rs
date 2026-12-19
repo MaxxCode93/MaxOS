@@ -174,7 +174,7 @@ impl Pc {
                 detail: parts.join(" \u{b7} "),
                 path: if v.state == 0 {
                     if is_data {
-                        String::from("/data")
+                        String::from(maxos_rt::abi::paths::DATA_DIR)
                     } else {
                         format!("/{}", v.dev_name())
                     }

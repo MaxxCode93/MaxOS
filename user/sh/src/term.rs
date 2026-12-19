@@ -93,7 +93,7 @@ impl Complete for Completer {
                     out.push(String::from(*b));
                 }
             }
-            if let Ok(rd) = fs::read_dir("/bin") {
+            if let Ok(rd) = fs::read_dir(maxos_rt::abi::paths::APPS_DIR) {
                 for e in rd.flatten() {
                     if e.name.starts_with(word) {
                         out.push(e.name);

@@ -131,8 +131,8 @@ impl Tree {
                 cand.push((format!("pc>{name}"), path.clone(), true));
             }
         }
-        cand.push((String::from("sys>/"), String::from("/"), false));
-        cand.push((String::from("sys>/bin"), String::from("/bin"), false));
+        cand.push((String::from("sys>/"), String::from(maxos_rt::abi::paths::SYSTEM_DIR), false));
+        cand.push((String::from("sys>/bin"), String::from(maxos_rt::abi::paths::APPS_DIR), false));
         let mut best: Option<(String, String, bool)> = None;
         for c in cand {
             if within(cwd, &c.1) && best.as_ref().is_none_or(|b| c.1.len() > b.1.len()) {
@@ -264,8 +264,8 @@ impl Tree {
             kind: HEAD,
         });
         for (name, icon, path) in [
-            (tr("System"), Icon::Cpu, "/"),
-            (tr("Programs"), Icon::Terminal, "/bin"),
+            (tr("System"), Icon::Cpu, maxos_rt::abi::paths::SYSTEM_DIR),
+            (tr("Programs"), Icon::Terminal, maxos_rt::abi::paths::APPS_DIR),
         ] {
             let key = format!("sys>{path}");
             let open = self.expanded.contains(&key);

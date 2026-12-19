@@ -34,7 +34,9 @@ pub const STORAGE_DIR: &str = "/";
 /// User profiles root (Phase 2/3: `"/Users"`).
 pub const USERS_DIR: &str = "/data/Users";
 /// Default single-user home directory (Phase 2/3: `"/Users/Max"`).
-pub const DEFAULT_USER_HOME: &str = "/data/Users/Max";
+pub const DEFAULT_USER_HOME: &str = "/data/home";
+/// Temporary files directory.
+pub const TMP_DIR: &str = "/data/tmp";
 
 // ---- Core system binaries --------------------------------------------------------------------
 
@@ -60,6 +62,7 @@ pub const SSL_ROOTS: &str = "/etc/ssl/roots.bin";
 pub const DESKTOP_CONF: &str = "/data/etc/desktop.conf";
 pub const NET_CONF: &str = "/data/etc/net.conf";
 pub const SSHD_CONF: &str = "/data/etc/sshd.conf";
+pub const DRIVE_NAMES_CONF: &str = "/data/etc/drive_names.conf";
 pub const AGENT_CONF: &str = "/data/etc/agent.conf";
 pub const USER_SSL_CERTS_DIR: &str = "/data/etc/ssl/certs";
 pub const AGENT_SESSIONS_DIR: &str = "/data/agent/sessions";

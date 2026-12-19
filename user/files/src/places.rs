@@ -12,7 +12,7 @@ use maxos_rt::fs;
 use maxos_ui::{Icon, ListModel, Row, Tone};
 
 /// Where the user's files live (on the persistent disk).
-pub const HOME: &str = "/data/home";
+pub const HOME: &str = maxos_rt::abi::paths::DEFAULT_USER_HOME;
 
 /// The virtual «This PC» location (B3/V3b): not a path, the drive cards.
 pub const THIS_PC: &str = "this-pc:";
@@ -31,7 +31,7 @@ pub fn ensure_home() -> bool {
     if fs::metadata(HOME).is_ok_and(|m| m.is_dir()) {
         return true;
     }
-    if !fs::metadata("/data").is_ok_and(|m| m.is_dir() && !m.read_only()) {
+    if !fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir() && !m.read_only()) {
         return false;
     }
     if fs::create_dir_all(HOME).is_err() {
@@ -44,7 +44,7 @@ pub fn ensure_home() -> bool {
     true
 }
 
-const DRIVE_NAMES_PATH: &str = "/data/etc/drive_names.conf";
+const DRIVE_NAMES_PATH: &str = maxos_rt::abi::paths::DRIVE_NAMES_CONF;
 
 /// Reads custom user-assigned drive names (`dev=name`) from `/data/etc/drive_names.conf`.
 pub fn load_drive_names() -> BTreeMap<String, String> {
@@ -80,7 +80,7 @@ pub fn save_drive_name(dev: &str, name: &str) -> bool {
     } else {
         map.insert(String::from(dev), String::from(trimmed));
     }
-    let _ = fs::create_dir_all("/data/etc");
+    let _ = fs::create_dir_all(maxos_rt::abi::paths::USER_CONFIG_DIR);
     let mut out = String::new();
     for (k, v) in &map {
         out.push_str(k);
@@ -165,7 +165,7 @@ impl Places {
             };
             let path = if open {
                 if is_data {
-                    String::from("/data")
+                    String::from(maxos_rt::abi::paths::DATA_DIR)
                 } else {
                     format!("/{}", d.dev_name())
                 }
@@ -194,7 +194,7 @@ impl Places {
             v.push(Place {
                 name: String::from(tr("Data disk")),
                 icon: Icon::Memory,
-                path: String::from("/data"),
+                path: String::from(maxos_rt::abi::paths::DATA_DIR),
                 dev: String::new(),
                 available: data,
             });
@@ -208,14 +208,14 @@ impl Places {
         v.push(Place {
             name: String::from(tr("System")),
             icon: Icon::Cpu,
-            path: String::from("/"),
+            path: String::from(maxos_rt::abi::paths::SYSTEM_DIR),
             dev: String::new(),
             available: true,
         });
         v.push(Place {
             name: String::from(tr("Programs")),
             icon: Icon::Terminal,
-            path: String::from("/bin"),
+            path: String::from(maxos_rt::abi::paths::APPS_DIR),
             dev: String::new(),
             available: true,
         });

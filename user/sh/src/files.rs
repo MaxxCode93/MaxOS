@@ -202,7 +202,7 @@ impl Shell {
                 }
             };
             ents.sort_unstable_by(|a, b| a.name.cmp(&b.name));
-            let exec = p == "/bin";
+            let exec = p == maxos_rt::abi::paths::APPS_DIR;
             let names: Vec<String> = ents
                 .iter()
                 .map(|e| self.ls_name(&e.name, e.is_dir(), exec))
@@ -438,8 +438,8 @@ impl Shell {
         let mut paths: Vec<String> = args.iter().map(|a| self.abs(a)).collect();
         if paths.is_empty() {
             paths.push(String::from("/"));
-            if fs::exists("/data") {
-                paths.push(String::from("/data"));
+            if fs::exists(maxos_rt::abi::paths::DATA_DIR) {
+                paths.push(String::from(maxos_rt::abi::paths::DATA_DIR));
             }
         }
         out!(
