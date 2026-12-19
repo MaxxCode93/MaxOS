@@ -19,6 +19,8 @@ pub(crate) enum ShellTarget {
     Launcher(LauncherHit),
     Menu(usize),
     Switcher(usize),
+    /// A notification toast: (id, on its close X).
+    Toast(u64, bool),
 }
 
 /// What is under the pointer.
@@ -26,6 +28,7 @@ pub(crate) enum ShellTarget {
 pub(crate) enum Hit {
     Switcher(Option<usize>),
     Menu(Option<usize>),
+    Toast(u64, bool),
     Launcher(LauncherHit),
     Panel(PanelHit),
     Window(u32, Zone),
@@ -74,6 +77,10 @@ impl Engine {
         }
         if let Some(h) = self.menu.hit(p) {
             return Hit::Menu(h);
+        }
+        // Toasts capture only their own rect; everything else falls through.
+        if let Some((id, close)) = self.toasts.hit(p, self.look.s, self.panel_hidden()) {
+            return Hit::Toast(id, close);
         }
         if self.launcher_active()
             && let Some(h) = self.launcher.hit(p) {
@@ -171,6 +178,19 @@ impl Engine {
             }
             self.menu.dirty = true;
             self.damage.add(self.menu.rect);
+        }
+        let th = match hit {
+            Hit::Toast(id, _) => Some(id),
+            _ => None,
+        };
+        for t in &mut self.toasts.visible {
+            let want = th == Some(t.id);
+            if t.hover != want {
+                t.hover = want;
+                t.dirty = true;
+                let r = t.rect;
+                self.damage.add(r.outset(self.overlay_reach()));
+            }
         }
         let sh = match hit {
             Hit::Switcher(h) => h,
@@ -319,18 +339,23 @@ impl Engine {
         }
         if self.menu.open && !matches!(hit, Hit::Menu(_)) {
             self.close_menu();
-            if !matches!(hit, Hit::Launcher(_)) {
+            if !matches!(hit, Hit::Launcher(_) | Hit::Toast(..)) {
                 self.refresh_pointer();
                 return;
             }
         }
-        if self.launcher_active() && !matches!(hit, Hit::Launcher(_) | Hit::Menu(_)) {
+        if self.launcher_active() && !matches!(hit, Hit::Launcher(_) | Hit::Menu(_) | Hit::Toast(..)) {
             self.close_launcher();
             return;
         }
         match hit {
             Hit::Switcher(_) | Hit::Menu(None) | Hit::Launcher(LauncherHit::Inside) | Hit::Desktop => {}
             Hit::Menu(Some(i)) => self.grab = Grab::Shell(ShellTarget::Menu(i)),
+            Hit::Toast(id, close) => {
+                if left {
+                    self.grab = Grab::Shell(ShellTarget::Toast(id, close));
+                }
+            }
             Hit::Launcher(h) => {
                 if left {
                     self.grab = Grab::Shell(ShellTarget::Launcher(h));
@@ -453,6 +478,7 @@ impl Engine {
                     Hit::Launcher(h) => Some(ShellTarget::Launcher(h)),
                     Hit::Menu(Some(i)) => Some(ShellTarget::Menu(i)),
                     Hit::Switcher(Some(k)) => Some(ShellTarget::Switcher(k)),
+                    Hit::Toast(id, close) => Some(ShellTarget::Toast(id, close)),
                     _ => None,
                 };
                 if now_t == Some(t) {
@@ -618,6 +644,7 @@ impl Engine {
                 self.switcher.sel = k;
                 self.close_switcher(true);
             }
+            ShellTarget::Toast(id, _) => self.close_notification(id),
         }
     }
 

@@ -10,8 +10,8 @@ use crate::look::{
     ease_out, progress, subtract, Look, PANEL_RADIUS, SHADOW_BLUR_FOCUS, SHADOW_BLUR_IDLE, SHADOW_OFF_FOCUS, SHADOW_OFF_IDLE,
 };
 use crate::shell::{
-    blit_overlay, render_launcher, render_menu, render_panel, render_switcher, Launcher, Menu, MenuState, Panel, PanelState,
-    Switcher, L_ANIM_MS,
+    blit_overlay, render_launcher, render_menu, render_panel, render_switcher, render_toast, Launcher, Menu, MenuState, Panel,
+    PanelState, Switcher, Toasts, L_ANIM_MS, T_ANIM_MS,
 };
 use crate::window::{content_of, Window};
 
@@ -34,6 +34,7 @@ struct Scene<'a> {
     panel_hidden: bool,
     launcher: &'a Launcher,
     menu: &'a Menu,
+    toasts: &'a Toasts,
     switcher: &'a Switcher,
     snap: Option<Rect>,
     cursor: Option<(&'a CursorImage, Point)>,
@@ -189,6 +190,30 @@ fn paint(c: &mut Canvas<'_>, ctx: &mut Ctx<'_>, s: &Scene<'_>, r: Rect, start: O
         c.draw_shadow(ctx.shadows.get(pxf(14.0), px(24)), s.menu.rect.translate(0, px(6)), look.popup_shadow);
         blit_overlay(c, &s.menu.cache, s.menu.rect.origin(), 255);
     }
+    for t in &s.toasts.visible {
+        if s.panel_hidden && !t.critical {
+            continue;
+        }
+        if !t.rect.outset(reach).intersects(&r) {
+            continue;
+        }
+        let (op, dx) = if let Some(start) = t.closing {
+            let p = ease_out(progress(start, T_ANIM_MS, ctx.now));
+            (((1.0 - p) * 255.0) as u8, (p * pxf(24.0)) as i32)
+        } else if let Some(start) = t.anim_in {
+            let p = ease_out(progress(start, T_ANIM_MS, ctx.now));
+            ((p * 255.0) as u8, ((1.0 - p) * pxf(24.0)) as i32)
+        } else {
+            (255, 0)
+        };
+        if op == 0 {
+            continue;
+        }
+        let at = t.rect.origin().offset(dx, 0);
+        let rr = Rect::new(at.x, at.y, t.rect.w, t.rect.h);
+        c.draw_shadow(ctx.shadows.get(pxf(14.0), px(24)), rr.translate(0, px(6)), look.popup_shadow.fade(op));
+        blit_overlay(c, &t.cache, at, op);
+    }
     if s.switcher.open && s.switcher.rect.outset(reach).intersects(&r) {
         c.draw_shadow(ctx.shadows.get(pxf(20.0), px(30)), s.switcher.rect.translate(0, px(10)), look.popup_shadow);
         blit_overlay(c, &s.switcher.cache, s.switcher.rect.origin(), 255);
@@ -285,6 +310,13 @@ impl Engine {
         if self.switcher.open && (self.switcher.dirty || self.switcher.thumbs_dirty || !self.switcher.part.is_empty()) {
             render_switcher(&mut self.switcher, &self.wins, &look, &mut self.glyphs, &mut self.icons);
         }
+        for i in 0..self.toasts.visible.len() {
+            if self.toasts.visible[i].dirty {
+                // Split borrows: toast mutably, glyphs/icons mutably.
+                let (toasts, glyphs, icons) = (&mut self.toasts, &mut self.glyphs, &mut self.icons);
+                render_toast(&mut toasts.visible[i], &look, glyphs, icons);
+            }
+        }
     }
 
     pub(crate) fn compose(&mut self, target: &mut Canvas<'_>, damage: &Region) {
@@ -300,6 +332,7 @@ impl Engine {
             panel_hidden,
             launcher: &self.launcher,
             menu: &self.menu,
+            toasts: &self.toasts,
             switcher: &self.switcher,
             snap: self.snap.map(|(_, r)| r),
             cursor,

@@ -22,6 +22,7 @@ pub const APPS_CONF: &str = "/etc/apps.conf";
 /// | `wmlog` | log the window list (geometry, state) whenever it changes (tests) |
 /// | `debugkeys` | Ctrl+Alt+Shift+F12 crashes the compositor on purpose (restart tests) |
 /// | `fakebattery=NN[+]` | (measurement) show a fake battery at NN % in the panel (`+`: charging), overriding the kernel's battery info |
+/// | `fakenotify` | (measurement) show three example notification toasts at startup |
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
     pub sw_cursor: bool,
@@ -31,6 +32,8 @@ pub struct Options {
     pub debug_keys: bool,
     /// `fakebattery=NN[+]`: (percent, charging) shown instead of the real battery.
     pub fake_battery: Option<(u8, bool)>,
+    /// `fakenotify`: example toasts at startup.
+    pub fake_notify: bool,
 }
 
 impl Options {
@@ -54,6 +57,7 @@ impl Options {
                     "perfpanel" => o.perf_panel = true,
                     "wmlog" => o.wmlog = true,
                     "debugkeys" => o.debug_keys = true,
+                    "fakenotify" => o.fake_notify = true,
                     _ => {}
                 },
             }

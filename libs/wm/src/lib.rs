@@ -225,6 +225,39 @@ pub struct Status {
     pub battery: Option<Battery>,
 }
 
+/// Notification urgency: critical toasts stay until closed and show over fullscreen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Urgency {
+    #[default]
+    Normal,
+    Critical,
+}
+
+/// A notification toast (bottom-right, above the panel). Built by the host or, later,
+/// by apps through the compositor protocol; shown with [`Engine::push_notification`].
+#[derive(Clone, Debug)]
+pub struct Notification {
+    pub icon: Icon,
+    pub app: String,
+    pub title: String,
+    pub body: String,
+    pub urgency: Urgency,
+}
+
+impl Notification {
+    pub fn new(icon: Icon, app: &str, title: &str) -> Notification {
+        Notification { icon, app: String::from(app), title: String::from(title), body: String::new(), urgency: Urgency::Normal }
+    }
+    pub fn body(mut self, body: &str) -> Notification {
+        self.body = String::from(body);
+        self
+    }
+    pub fn urgency(mut self, urgency: Urgency) -> Notification {
+        self.urgency = urgency;
+        self
+    }
+}
+
 /// Engine configuration.
 #[derive(Clone, Debug)]
 pub struct Config {

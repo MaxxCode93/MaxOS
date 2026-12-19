@@ -48,7 +48,7 @@ use maxos_rt::service::{self, Listener};
 use maxos_rt::sysinfo::{self, Timer};
 use maxos_rt::time::Instant;
 use maxos_rt::{Error, Handle, println};
-use maxos_wm::{Battery, Config, Engine, HostAction, Status};
+use maxos_wm::{Battery, Config, Engine, HostAction, Icon, Notification, Status, Urgency};
 
 use clients::{Buffer, Client, Memory};
 use options::Options;
@@ -264,7 +264,20 @@ fn main() -> i32 {
         ..Config::default()
     };
     let napps = cfg.apps.len();
-    let eng = Engine::new(cfg, fonts);
+    let mut eng = Engine::new(cfg, fonts);
+    if opts.fake_notify {
+        eng.push_notification(Notification::new(Icon::Settings, "MaxOS", "Copia terminada").body("3 archivos copiados a Descargas."));
+        eng.push_notification(
+            Notification::new(Icon::Battery, "MaxOS", "Batería baja")
+                .body("Queda un 15 % de batería. Conecta el cargador.")
+                .urgency(Urgency::Critical),
+        );
+        eng.push_notification(
+            Notification::new(Icon::Refresh, "MaxOS", "Actualización disponible").body(
+                "Hay una versión nueva del sistema lista para instalar. Reinicia cuando puedas para aplicarla; tus archivos y ajustes se conservan tal como están ahora mismo.",
+            ),
+        );
+    }
     println!("compositor: language {}", eng.language().code());
     let t_engine = Instant::now().as_nanos();
     println!(

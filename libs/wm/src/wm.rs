@@ -8,7 +8,7 @@ use maxos_proto::{Event, WindowKind, WindowStates};
 
 use crate::engine::{Engine, Grab};
 use crate::look::{ease_out, lerp_rect, progress, scale_rect};
-use crate::shell::L_ANIM_MS;
+use crate::shell::{L_ANIM_MS, T_ANIM_MS};
 use crate::window::{decor_for, frame_for, Anim, AnimKind, GeoAnim, Mode, Window};
 use crate::ClientId;
 
@@ -531,6 +531,27 @@ impl Engine {
                 if !opening {
                     self.launcher.open = false;
                 }
+            }
+        }
+        // Toast entry/exit animations; removal promotes the queue.
+        if self.toasts.animating() {
+            self.damage_toasts();
+            let dur = self.anim_dur(T_ANIM_MS);
+            let mut removed = false;
+            for t in &mut self.toasts.visible {
+                if t.anim_in.is_some_and(|s| progress(s, dur, now) >= 1.0) {
+                    t.anim_in = None;
+                }
+            }
+            let before = self.toasts.visible.len();
+            self.toasts.visible.retain(|t| !t.closing.is_some_and(|s| progress(s, dur, now) >= 1.0));
+            if self.toasts.visible.len() != before {
+                removed = true;
+            }
+            if removed {
+                self.toasts.promote(now);
+                self.layout_toasts();
+                self.refresh_pointer();
             }
         }
         // A window that finished moving (maximize, restore, tile) may now be under (or no

@@ -11,9 +11,9 @@ use maxos_ui::{Fonts, IconCache, Scale};
 use crate::cursor::{CursorImage, CursorKind, CursorSet};
 use crate::keymap::{Keyboard, Layout};
 use crate::look::{wallpaper, Look};
-use crate::shell::{ClockFace, Launcher, Menu, Panel, Switcher};
+use crate::shell::{wrap_body, ClockFace, Launcher, Menu, Panel, Switcher, Toast, Toasts};
 use crate::window::{Ctl, Window};
-use crate::{AppEntry, ClientId, ClientMemory, Config, HostAction, Status};
+use crate::{AppEntry, ClientId, ClientMemory, Config, HostAction, Notification, Status, Urgency};
 
 /// Pointer grab: who receives pointer events while buttons are held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,6 +117,7 @@ pub struct Engine {
     pub(crate) launcher: Launcher,
     pub(crate) menu: Menu,
     pub(crate) switcher: Switcher,
+    pub(crate) toasts: Toasts,
     pub(crate) clipboard: String,
 
     pub(crate) now: u64,
@@ -251,6 +252,7 @@ impl Engine {
             launcher: Launcher::new(),
             menu: Menu::new(),
             switcher: Switcher::new(),
+            toasts: Toasts::new(),
             clipboard: String::new(),
             now: 0,
             panel_was_hidden: false,
@@ -310,6 +312,10 @@ impl Engine {
         self.menu.open = false;
         self.menu.dirty = true;
         self.switcher.open = false;
+        self.toasts.layout(self.panel.rect, scale);
+        for t in &mut self.toasts.visible {
+            t.dirty = true;
+        }
         self.snap = None;
         let (o, n) = (old.percent() as i64, scale.percent() as i64);
         let k = |v: i32| ((v as i64 * n + o / 2) / o) as i32;
@@ -399,6 +405,7 @@ impl Engine {
         self.launcher.dirty = true;
         self.menu.open = false;
         self.switcher.open = false;
+        self.toasts.layout(self.panel.rect, self.look.s);
         for i in 0..self.wins.len() {
             let mode = self.wins[i].mode;
             let id = self.wins[i].id;
@@ -689,6 +696,67 @@ impl Engine {
         self.update_clock(now);
     }
 
+    /// Shows a notification toast above the panel's right edge (max 3 visible, the rest
+    /// queue; normal ones expire after 5 s, critical ones stay until closed). Returns
+    /// the toast id. This is the internal API: the compositor calls it for system
+    /// notices today, the client protocol will call it for apps in N1.
+    pub fn push_notification(&mut self, n: Notification) -> u64 {
+        let lines = wrap_body(&self.look, &n.body);
+        let t = Toast {
+            id: 0,
+            icon: n.icon,
+            app: n.app,
+            title: n.title,
+            lines,
+            critical: n.urgency == Urgency::Critical,
+            rect: Rect::EMPTY,
+            cache: Surface::new(0, 0),
+            dirty: true,
+            hover: false,
+            anim_in: None,
+            closing: None,
+            expires: None,
+        };
+        let now = self.now;
+        let id = self.toasts.push(t, now);
+        self.layout_toasts();
+        id
+    }
+
+    /// Closes a toast by id (exit animation, then removal; a queued one just drops).
+    pub fn close_notification(&mut self, id: u64) {
+        self.toasts.queue.retain(|t| t.id != id);
+        let now = self.now;
+        for t in &mut self.toasts.visible {
+            if t.id == id && t.closing.is_none() {
+                t.closing = Some(now);
+                t.anim_in = None;
+            }
+        }
+        self.damage_toasts();
+    }
+
+    /// Recomputes toast geometry and damages what moved.
+    pub(crate) fn layout_toasts(&mut self) {
+        let area = self.toasts.layout(self.panel.rect, self.look.s);
+        if !area.is_empty() {
+            self.damage.add(area.outset(self.overlay_reach()));
+        }
+        self.damage_toasts();
+    }
+
+    pub(crate) fn damage_toasts(&mut self) {
+        let b = self.toasts.bounds();
+        if !b.is_empty() {
+            self.damage.add(b.outset(self.overlay_reach()));
+        }
+    }
+
+    /// Number of visible + queued toasts (tests/host).
+    pub fn notification_count(&self) -> usize {
+        self.toasts.visible.len() + self.toasts.queue.len()
+    }
+
     // -----------------------------------------------------------------------------------------
     // Time, frames
 
@@ -702,6 +770,9 @@ impl Engine {
             min(self.last_frame.map_or(self.now, |t| (t + self.frame_interval).max(self.now)));
         }
         if let Some(t) = self.kbd.next_repeat() {
+            min(t);
+        }
+        if let Some(t) = self.toasts.next_expiry() {
             min(t);
         }
         if self.show_clock {
@@ -723,6 +794,19 @@ impl Engine {
             }
         }
         self.update_clock(self.now);
+        // Expire toasts: start their exit animation (step_anims removes them).
+        let now = self.now;
+        let mut changed = false;
+        for t in &mut self.toasts.visible {
+            if t.closing.is_none() && t.expires.is_some_and(|e| now >= e) {
+                t.closing = Some(now);
+                t.anim_in = None;
+                changed = true;
+            }
+        }
+        if changed {
+            self.damage_toasts();
+        }
     }
 
     fn update_clock(&mut self, now: u64) {
@@ -740,7 +824,7 @@ impl Engine {
     }
 
     pub(crate) fn anims_active(&self) -> bool {
-        self.launcher.anim.is_some() || self.wins.iter().any(|w| w.anim.is_some() || w.geo.is_some())
+        self.launcher.anim.is_some() || self.toasts.animating() || self.wins.iter().any(|w| w.anim.is_some() || w.geo.is_some())
     }
 
     /// True if a frame should be rendered (damage, animation or owed frame callbacks).
@@ -764,6 +848,7 @@ impl Engine {
         if hidden != self.panel_was_hidden {
             self.panel_was_hidden = hidden;
             self.damage.add(self.panel.rect.outset(self.overlay_reach()));
+            self.damage_toasts();
         }
         self.prepare();
         let mut damage = core::mem::take(&mut self.damage);

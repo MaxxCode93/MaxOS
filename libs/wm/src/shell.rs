@@ -1026,6 +1026,215 @@ pub(crate) fn render_switcher(s: &mut Switcher, wins: &[Window], look: &Look, g:
 }
 
 /// Blits a cached overlay surface with an opacity and vertical offset.
+
+// ---------------------------------------------------------------------------------------------
+// Notification toasts
+
+pub(crate) const TOAST_W: i32 = 350;
+pub(crate) const TOAST_GAP: i32 = 10;
+pub(crate) const TOAST_MAX: usize = 3;
+pub(crate) const TOAST_MS: u64 = 5000;
+pub(crate) const T_ANIM_MS: u32 = 140;
+
+pub(crate) struct Toast {
+    pub id: u64,
+    pub icon: Icon,
+    pub app: String,
+    pub title: String,
+    /// Body wrapped to at most 3 lines (ellipsis on the last when cut).
+    pub lines: Vec<String>,
+    pub critical: bool,
+    pub rect: Rect,
+    pub cache: Surface<'static>,
+    pub dirty: bool,
+    pub hover: bool,
+    /// Entry animation start; `None` once settled.
+    pub anim_in: Option<u64>,
+    /// Exit animation start (expiring or closed); removed when it finishes.
+    pub closing: Option<u64>,
+    /// Absolute expiry (normal urgency only).
+    pub expires: Option<u64>,
+}
+
+impl Toast {
+    pub fn height(&self, s: Scale) -> i32 {
+        s.px(14 + 20 + 22) + self.lines.len() as i32 * s.px(18) + s.px(12)
+    }
+    fn close_rect(&self, s: Scale) -> Rect {
+        let b = s.px(24);
+        Rect::new(self.rect.w - s.px(8) - b, s.px(8), b, b)
+    }
+}
+
+/// The toast stack: up to [`TOAST_MAX`] visible above the panel's right edge, newest at
+/// the bottom, the rest queued. Pure geometry/state; the engine owns time and damage.
+#[derive(Default)]
+pub(crate) struct Toasts {
+    pub visible: Vec<Toast>,
+    pub queue: Vec<Toast>,
+    pub next_id: u64,
+}
+
+impl Toasts {
+    pub fn new() -> Toasts {
+        Toasts { visible: Vec::new(), queue: Vec::new(), next_id: 1 }
+    }
+
+    /// Adds a toast, visible at once if a slot is free. Returns its id.
+    pub fn push(&mut self, mut t: Toast, now: u64) -> u64 {
+        t.id = self.next_id;
+        self.next_id += 1;
+        let id = t.id;
+        if self.visible.len() < TOAST_MAX {
+            Self::arm(&mut t, now);
+            self.visible.push(t);
+        } else {
+            self.queue.push(t);
+        }
+        id
+    }
+
+    fn arm(t: &mut Toast, now: u64) {
+        t.anim_in = Some(now);
+        t.expires = if t.critical { None } else { Some(now + TOAST_MS) };
+    }
+
+    /// Promotes queued toasts into free slots. True if any moved.
+    pub fn promote(&mut self, now: u64) -> bool {
+        let mut moved = false;
+        while self.visible.len() < TOAST_MAX && !self.queue.is_empty() {
+            let mut t = self.queue.remove(0);
+            Self::arm(&mut t, now);
+            self.visible.push(t);
+            moved = true;
+        }
+        moved
+    }
+
+    /// Stack geometry: right-aligned with the panel, newest at the bottom, growing up
+    /// from just above the panel. Returns the union of the old and new rects.
+    pub fn layout(&mut self, panel: Rect, s: Scale) -> Rect {
+        let mut area = Rect::EMPTY;
+        let w = s.px(TOAST_W).min(panel.w);
+        let x = panel.right() - w;
+        let mut bottom = panel.y - s.px(TOAST_GAP);
+        for t in self.visible.iter_mut().rev() {
+            let h = t.height(s);
+            let r = Rect::new(x, bottom - h, w, h);
+            if r != t.rect {
+                for old in [t.rect, r] {
+                    if !old.is_empty() {
+                        area = if area.is_empty() { old } else { area.union(&old) };
+                    }
+                }
+                t.rect = r;
+                t.dirty = true;
+            }
+            bottom -= h + s.px(TOAST_GAP);
+        }
+        area
+    }
+
+    pub fn bounds(&self) -> Rect {
+        self.visible.iter().fold(Rect::EMPTY, |a, t| if a.is_empty() { t.rect } else { a.union(&t.rect) })
+    }
+
+    /// (id, on the close X) under `p`, topmost (newest) first.
+    pub fn hit(&self, p: Point, s: Scale, panel_hidden: bool) -> Option<(u64, bool)> {
+        for t in self.visible.iter().rev() {
+            if t.closing.is_some() || (panel_hidden && !t.critical) {
+                continue;
+            }
+            if t.rect.contains(p) {
+                let l = Point::new(p.x - t.rect.x, p.y - t.rect.y);
+                return Some((t.id, t.close_rect(s).contains(l)));
+            }
+        }
+        None
+    }
+
+    pub fn next_expiry(&self) -> Option<u64> {
+        self.visible.iter().filter(|t| t.closing.is_none()).filter_map(|t| t.expires).min()
+    }
+
+    pub fn animating(&self) -> bool {
+        self.visible.iter().any(|t| t.anim_in.is_some() || t.closing.is_some())
+    }
+}
+
+/// Wraps `body` to the toast text width: at most 3 lines, the last elided when cut.
+pub(crate) fn wrap_body(look: &Look, body: &str) -> Vec<String> {
+    let st = style(look, 13.0, look.ui.colors.text_dim);
+    let max_w = look.px(TOAST_W - 28 - 30) as f32;
+    let mut lines: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for word in body.split_whitespace() {
+        let cand = if cur.is_empty() { String::from(word) } else { alloc::format!("{cur} {word}") };
+        if measure(&st, &cand) <= max_w || cur.is_empty() {
+            cur = cand;
+        } else {
+            lines.push(core::mem::take(&mut cur));
+            cur = String::from(word);
+            if lines.len() == 3 {
+                break;
+            }
+        }
+    }
+    if lines.len() < 3 && !cur.is_empty() {
+        lines.push(cur);
+    }
+    if lines.len() == 3 {
+        // Mark truncation when words were left over.
+        let shown: usize = lines.iter().map(|l| l.split_whitespace().count()).sum();
+        if shown < body.split_whitespace().count() {
+            let last = lines[2].clone();
+            lines[2] = alloc::format!("{last}\u{2026}");
+        }
+    }
+    lines
+}
+
+pub(crate) fn render_toast(t: &mut Toast, look: &Look, g: &mut GlyphCache, icons: &mut IconCache) {
+    t.dirty = false;
+    let size = t.rect.size();
+    if t.cache.size() != size {
+        t.cache = Surface::new(size.w, size.h);
+    }
+    let colors = look.ui.colors;
+    let (hover, critical) = (t.hover, t.critical);
+    let mut c = t.cache.canvas();
+    c.clear(Color::TRANSPARENT);
+    let (px, pxf) = (|v: i32| look.px(v), |v: f32| look.pxf(v));
+    let full = Rect::new(0, 0, size.w, size.h);
+    c.fill_rounded_rect(full, pxf(14.0), look.popup_bg);
+    c.stroke_rounded_rect(full, pxf(14.0), look.line as f32, if critical { colors.danger } else { look.popup_border });
+    if critical {
+        c.fill_rounded_rect(Rect::new(px(6), px(10), px(3), size.h - px(20)), pxf(1.5), colors.danger);
+    }
+    // Header: app icon + name, close X on hover.
+    let ir = Rect::new(px(14), px(10), px(18), px(18));
+    icons.draw_centered(&mut c, t.icon, ir, px(18), colors.accent);
+    let s = style(look, 12.0, colors.text_dim);
+    draw_text_elided(&mut c, g, &s, Point::new(px(40), baseline(&s, px(10), px(18))), &t.app, px(TOAST_W - 90) as f32);
+    if hover {
+        let xr = t.close_rect(look.s);
+        let (cx, cy, r) = (xr.x + xr.w / 2, xr.y + xr.h / 2, px(5));
+        for d in -r..=r {
+            c.fill_rect(Rect::new(cx + d, cy + d, px(2).max(1), px(2).max(1)), colors.text_dim);
+            c.fill_rect(Rect::new(cx + d, cy - d, px(2).max(1), px(2).max(1)), colors.text_dim);
+        }
+    }
+    // Title, then body lines.
+    let s = style(look, 14.5, colors.text);
+    draw_text_elided(&mut c, g, &s, Point::new(px(14), baseline(&s, px(32), px(22))), &t.title, px(TOAST_W - 28) as f32);
+    let s = style(look, 13.0, colors.text_dim);
+    let mut y = px(56);
+    for line in &t.lines {
+        draw_text_elided(&mut c, g, &s, Point::new(px(14), baseline(&s, y, px(18))), line, px(TOAST_W - 28) as f32);
+        y += px(18);
+    }
+}
+
 pub(crate) fn blit_overlay(c: &mut Canvas<'_>, s: &Surface<'_>, at: Point, opacity: u8) {
     let mode = if opacity == 255 { BlitMode::Over } else { BlitMode::Opacity(opacity) };
     c.blit(&s.view(), s.bounds(), at, mode);
@@ -1069,6 +1278,61 @@ mod tests {
         assert!(p.status_rect().right() <= b.x);
         assert!(p.layout_rect().right() <= p.status_rect().x);
         assert_eq!(p.hit(Point::new(p.rect.x + b.x + 4, p.rect.y + b.y + 4)), Some(PanelHit::Battery));
+    }
+
+    fn toast(title: &str, critical: bool) -> Toast {
+        Toast {
+            id: 0,
+            icon: Icon::Settings,
+            app: String::from("MaxOS"),
+            title: String::from(title),
+            lines: alloc::vec![String::from("cuerpo")],
+            critical,
+            rect: Rect::EMPTY,
+            cache: Surface::new(0, 0),
+            dirty: true,
+            hover: false,
+            anim_in: None,
+            closing: None,
+            expires: None,
+        }
+    }
+
+    #[test]
+    fn toast_stack_geometry_and_queue() {
+        let panel = Panel::new(Size::new(1280, 800), Scale::ONE);
+        let mut ts = Toasts::new();
+        for i in 0..5 {
+            ts.push(toast("t", i == 4), 1000);
+        }
+        // Max 3 visible, the rest queued; normal ones expire, critical does not.
+        assert_eq!((ts.visible.len(), ts.queue.len()), (3, 2));
+        assert_eq!(ts.next_expiry(), Some(1000 + TOAST_MS));
+        ts.layout(panel.rect, Scale::ONE);
+        // Right-aligned with the panel, above it, newest at the bottom, no overlaps.
+        let newest = ts.visible.last().unwrap().rect;
+        assert_eq!(newest.right(), panel.rect.right());
+        assert_eq!(newest.bottom(), panel.rect.y - TOAST_GAP);
+        for w in ts.visible.windows(2) {
+            assert!(w[0].rect.bottom() <= w[1].rect.y - TOAST_GAP + 1);
+            assert_eq!(w[0].rect.x, w[1].rect.x);
+        }
+        // Hit only on the toast itself; X reported separately.
+        let c = Point::new(newest.x + 10, newest.y + 10);
+        assert_eq!(ts.hit(c, Scale::ONE, false), Some((ts.visible[2].id, false)));
+        let x = Point::new(newest.right() - 12, newest.y + 12);
+        assert_eq!(ts.hit(x, Scale::ONE, false), Some((ts.visible[2].id, true)));
+        assert_eq!(ts.hit(Point::new(10, 10), Scale::ONE, false), None);
+        // Fullscreen hides normal toasts, critical ones still hit.
+        assert_eq!(ts.hit(c, Scale::ONE, true), None);
+        // Promotion after a slot frees (critical queued toast keeps no expiry).
+        ts.visible.remove(0);
+        assert!(ts.promote(2000));
+        assert_eq!((ts.visible.len(), ts.queue.len()), (3, 1));
+        ts.visible.remove(0);
+        assert!(ts.promote(3000));
+        assert!(ts.visible.last().unwrap().critical);
+        assert_eq!(ts.visible.last().unwrap().expires, None);
     }
 
     #[test]
