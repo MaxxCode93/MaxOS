@@ -43,6 +43,8 @@ pub(crate) struct Client {
     /// Settings subscription: 0 none, 1 `GetSettings` (gets `Settings` events), 2
     /// `GetFullSettings` (gets `FullSettings` events).
     pub settings_sub: u8,
+    /// Has sent `Notify`: may receive `NotificationClosed` events.
+    pub notified: bool,
 }
 
 /// Counters for tests and benchmarks.
@@ -697,9 +699,9 @@ impl Engine {
     }
 
     /// Shows a notification toast above the panel's right edge (max 3 visible, the rest
-    /// queue; normal ones expire after 5 s, critical ones stay until closed). Returns
-    /// the toast id. This is the internal API: the compositor calls it for system
-    /// notices today, the client protocol will call it for apps in N1.
+    /// queue; normal ones expire after their timeout, critical ones stay until closed).
+    /// Returns the toast id. Internal API for system notices; apps go through
+    /// `Request::Notify` (see `notify_client`).
     pub fn push_notification(&mut self, n: Notification) -> u64 {
         let lines = wrap_body(&self.look, &n.body);
         let t = Toast {
@@ -716,6 +718,8 @@ impl Engine {
             anim_in: None,
             closing: None,
             expires: None,
+            timeout_ms: n.timeout_ms as u64,
+            owner: None,
         };
         let now = self.now;
         let id = self.toasts.push(t, now);
@@ -724,16 +728,140 @@ impl Engine {
     }
 
     /// Closes a toast by id (exit animation, then removal; a queued one just drops).
+    /// Silent: no `NotificationClosed` event (host-initiated).
     pub fn close_notification(&mut self, id: u64) {
-        self.toasts.queue.retain(|t| t.id != id);
+        self.close_toast(id, None);
+    }
+
+    /// Closes a toast, reporting `reason` to its owner when given (protocol toasts
+    /// with a non-zero client id whose client opted in by sending `Notify`).
+    pub(crate) fn close_toast(&mut self, id: u64, reason: Option<u8>) {
+        let mut report = None;
+        self.toasts.queue.retain(|t| {
+            if t.id == id {
+                report = t.owner;
+                false
+            } else {
+                true
+            }
+        });
         let now = self.now;
         for t in &mut self.toasts.visible {
             if t.id == id && t.closing.is_none() {
                 t.closing = Some(now);
                 t.anim_in = None;
+                report = t.owner;
             }
         }
+        if let (Some(reason), Some((client, nid))) = (reason, report)
+            && nid != 0
+            && self.clients.iter().any(|c| c.id == client && c.notified)
+        {
+            self.send(client, maxos_proto::Event::NotificationClosed { id: nid, reason });
+        }
         self.damage_toasts();
+    }
+
+    /// A client's `Notify`: icon/name come from its `Hello`. Repeating a non-zero
+    /// `nid` updates that toast in place. At most 5 toasts (visible + queued) per
+    /// client; extras are dropped silently.
+    pub(crate) fn notify_client(&mut self, client: ClientId, nid: u32, n: Notification) {
+        if let Some(c) = self.clients.iter_mut().find(|c| c.id == client) {
+            c.notified = true;
+        }
+        let lines = wrap_body(&self.look, &n.body);
+        // Update in place when the id repeats.
+        if nid != 0 {
+            let now = self.now;
+            for t in self.toasts.visible.iter_mut().chain(self.toasts.queue.iter_mut()) {
+                if t.owner == Some((client, nid)) {
+                    t.icon = n.icon;
+                    t.app = n.app;
+                    t.title = n.title;
+                    t.lines = lines;
+                    t.critical = n.urgency == Urgency::Critical;
+                    t.timeout_ms = n.timeout_ms as u64;
+                    t.dirty = true;
+                    if t.closing.take().is_some() {
+                        t.anim_in = Some(now);
+                    }
+                    if t.rect.is_empty() {
+                        t.expires = None; // queued: armed on promotion
+                    } else if t.critical {
+                        t.expires = None;
+                    } else {
+                        t.expires = Some(now + if t.timeout_ms == 0 { crate::shell::TOAST_MS } else { t.timeout_ms });
+                    }
+                    self.layout_toasts();
+                    return;
+                }
+            }
+        }
+        let owned = self
+            .toasts
+            .visible
+            .iter()
+            .chain(self.toasts.queue.iter())
+            .filter(|t| t.owner.is_some_and(|(c, _)| c == client))
+            .count();
+        if owned >= 5 {
+            return;
+        }
+        let t = Toast {
+            id: 0,
+            icon: n.icon,
+            app: n.app,
+            title: n.title,
+            lines,
+            critical: n.urgency == Urgency::Critical,
+            rect: Rect::EMPTY,
+            cache: Surface::new(0, 0),
+            dirty: true,
+            hover: false,
+            anim_in: None,
+            closing: None,
+            expires: None,
+            timeout_ms: n.timeout_ms as u64,
+            owner: Some((client, nid)),
+        };
+        let now = self.now;
+        self.toasts.push(t, now);
+        self.layout_toasts();
+    }
+
+    /// Withdraws a client's notification by its id (no event back: it asked).
+    pub(crate) fn close_client_notification(&mut self, client: ClientId, nid: u32) {
+        let id = self
+            .toasts
+            .visible
+            .iter()
+            .chain(self.toasts.queue.iter())
+            .find(|t| t.owner == Some((client, nid)))
+            .map(|t| t.id);
+        if let Some(id) = id {
+            self.close_toast(id, None);
+        }
+    }
+
+    /// Toast body clicked: report activation and focus the owner's window.
+    pub(crate) fn activate_toast(&mut self, id: u64) {
+        let owner = self
+            .toasts
+            .visible
+            .iter()
+            .find(|t| t.id == id)
+            .and_then(|t| t.owner);
+        self.close_toast(id, Some(maxos_proto::NOTIF_ACTIVATED));
+        if let Some((client, _)) = owner
+            && let Some(wid) = self
+                .wins
+                .iter()
+                .rev()
+                .find(|w| w.client == client && !w.dying && w.mapped)
+                .map(|w| w.id)
+        {
+            self.activate(wid);
+        }
     }
 
     /// Recomputes toast geometry and damages what moved.
@@ -794,18 +922,18 @@ impl Engine {
             }
         }
         self.update_clock(self.now);
-        // Expire toasts: start their exit animation (step_anims removes them).
+        // Expire toasts: start their exit animation (step_anims removes them) and
+        // report NOTIF_EXPIRED to protocol owners.
         let now = self.now;
-        let mut changed = false;
-        for t in &mut self.toasts.visible {
-            if t.closing.is_none() && t.expires.is_some_and(|e| now >= e) {
-                t.closing = Some(now);
-                t.anim_in = None;
-                changed = true;
-            }
-        }
-        if changed {
-            self.damage_toasts();
+        let expired: Vec<u64> = self
+            .toasts
+            .visible
+            .iter()
+            .filter(|t| t.closing.is_none() && t.expires.is_some_and(|e| now >= e))
+            .map(|t| t.id)
+            .collect();
+        for id in expired {
+            self.close_toast(id, Some(maxos_proto::NOTIF_EXPIRED));
         }
     }
 
@@ -1021,7 +1149,7 @@ impl Engine {
         }
         let id = ClientId(self.next_client);
         self.next_client = self.next_client.wrapping_add(1).max(1);
-        self.clients.push(Client { id, greeted: false, name: String::new(), icon: maxos_ui::Icon::Grid, windows: 0, queued: 0, errors: 0, settings_sub: 0 });
+        self.clients.push(Client { id, greeted: false, name: String::new(), icon: maxos_ui::Icon::Grid, windows: 0, queued: 0, errors: 0, settings_sub: 0, notified: false });
         Some(id)
     }
 

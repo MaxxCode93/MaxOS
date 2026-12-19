@@ -12,7 +12,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use maxos_app::WindowOptions;
+use maxos_app::{Context, Notification, WindowOptions};
 use maxos_i18n::{tr, tr_fmt};
 use maxos_rt::println;
 use maxos_ui::*;
@@ -36,6 +36,8 @@ enum Msg {
     Activate(usize),
     Context(usize),
     Menu(&'static str),
+    Notify,
+    NotifClosed(u32, u8),
 }
 
 const PAGES: [&str; 4] = ["Controls", "Text", "List", "Settings"];
@@ -51,11 +53,13 @@ struct Widgets {
     notes: WidgetId,
     list: WidgetId,
     clicks: u32,
+    cx: Option<Context<Msg>>,
 }
 
 impl Widgets {
-    fn new(ui: &mut Ui<Msg>, _cx: &maxos_app::Context<Msg>) -> Widgets {
-        let mut w = Widgets::default();
+    fn new(ui: &mut Ui<Msg>, cx: &Context<Msg>) -> Widgets {
+        let mut w = Widgets { cx: Some(cx.clone()), ..Widgets::default() };
+        cx.on_notification_closed(|id, reason| Msg::NotifClosed(id, reason));
         let rows: Vec<String> = (1..=200)
             .map(|i| tr_fmt("Row {0} \u{b7} item number {1}", &[format!("{i:03}").as_str(), format!("{i}").as_str()]))
             .collect();
@@ -110,6 +114,7 @@ fn controls_page(b: &mut Builder<'_, Msg>, w: &mut Widgets) -> WidgetId {
                 .on_click(Msg::Button("Delete"));
             b.button(tr("Flat")).flat().on_click(Msg::Button("Flat"));
             b.button(tr("Disabled")).enabled(false);
+            b.button(tr("Notify")).icon(Icon::Info).on_click(Msg::Notify);
         });
         b.row().spacing(4).children(|b| {
             for (i, n, tip) in [
@@ -282,6 +287,19 @@ impl App for Widgets {
                 self.status(ui, &format!("menu for row {}", i + 1));
             }
             Msg::Menu(what) => self.status(ui, &format!("menu: {}", what)),
+            Msg::Notify => {
+                self.clicks += 1;
+                if let Some(cx) = &self.cx {
+                    cx.notify(
+                        Notification::new(tr("Hello from Widgets"))
+                            .body(&format!("Notification number {} from the gallery app.", self.clicks)),
+                    );
+                }
+                self.status(ui, &format!("notification {} sent", self.clicks));
+            }
+            Msg::NotifClosed(id, reason) => {
+                self.status(ui, &format!("notification {} closed (reason {})", id, reason))
+            }
         }
     }
 }

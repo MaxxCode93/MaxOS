@@ -19,7 +19,7 @@ use maxos_ui::{Icon, IconCache, Scale};
 use crate::keymap::Layout;
 use crate::look::{Look, PANEL_H, PANEL_MARGIN};
 use crate::window::Window;
-use crate::{AppEntry, Status};
+use crate::{AppEntry, ClientId, Status};
 
 // ---------------------------------------------------------------------------------------------
 // Small drawing helpers
@@ -1054,6 +1054,10 @@ pub(crate) struct Toast {
     pub closing: Option<u64>,
     /// Absolute expiry (normal urgency only).
     pub expires: Option<u64>,
+    /// Expiry delay once visible (0 = [`TOAST_MS`] default).
+    pub timeout_ms: u64,
+    /// Owning client and its notification id, for protocol toasts.
+    pub owner: Option<(ClientId, u32)>,
 }
 
 impl Toast {
@@ -1096,7 +1100,7 @@ impl Toasts {
 
     fn arm(t: &mut Toast, now: u64) {
         t.anim_in = Some(now);
-        t.expires = if t.critical { None } else { Some(now + TOAST_MS) };
+        t.expires = if t.critical { None } else { Some(now + if t.timeout_ms == 0 { TOAST_MS } else { t.timeout_ms }) };
     }
 
     /// Promotes queued toasts into free slots. True if any moved.
@@ -1295,6 +1299,8 @@ mod tests {
             anim_in: None,
             closing: None,
             expires: None,
+            timeout_ms: 0,
+            owner: None,
         }
     }
 

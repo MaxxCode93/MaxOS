@@ -242,11 +242,13 @@ pub struct Notification {
     pub title: String,
     pub body: String,
     pub urgency: Urgency,
+    /// Expiry in ms (0 = default; critical toasts never expire).
+    pub timeout_ms: u32,
 }
 
 impl Notification {
     pub fn new(icon: Icon, app: &str, title: &str) -> Notification {
-        Notification { icon, app: String::from(app), title: String::from(title), body: String::new(), urgency: Urgency::Normal }
+        Notification { icon, app: String::from(app), title: String::from(title), body: String::new(), urgency: Urgency::Normal, timeout_ms: 0 }
     }
     pub fn body(mut self, body: &str) -> Notification {
         self.body = String::from(body);
@@ -254,6 +256,10 @@ impl Notification {
     }
     pub fn urgency(mut self, urgency: Urgency) -> Notification {
         self.urgency = urgency;
+        self
+    }
+    pub fn timeout_ms(mut self, timeout_ms: u32) -> Notification {
+        self.timeout_ms = timeout_ms;
         self
     }
 }

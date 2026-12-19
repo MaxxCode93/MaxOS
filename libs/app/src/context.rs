@@ -8,6 +8,8 @@ use core::cell::RefCell;
 
 use maxos_gfx::Size;
 use maxos_proto::{Request, Setting, Settings};
+
+use crate::notify::Notification;
 use maxos_rt::abi::{WaitItem, limits};
 use maxos_rt::handle::AsHandle;
 use maxos_rt::{Error, Result};
@@ -60,6 +62,10 @@ pub(crate) struct Inner<M> {
     pub(crate) on_visibility: Option<Box<dyn FnMut(bool) -> M>>,
     /// Requests for the compositor, sent by the loop.
     pub(crate) outbox: Vec<Request>,
+    /// Next notification id to assign (never 0).
+    next_notif: u32,
+    /// `on_notification_closed` callback: (id, reason) -> message.
+    pub(crate) on_notif_closed: Option<Box<dyn FnMut(u32, u8) -> M>>,
 }
 
 /// The app's handle on its event loop, given to the `build` closure of [`crate::run`].
@@ -109,6 +115,8 @@ impl<M: Clone + 'static> Context<M> {
                 on_settings: None,
                 on_visibility: None,
                 outbox: Vec::new(),
+                next_notif: 1,
+                on_notif_closed: None,
             })),
         }
     }
@@ -238,6 +246,36 @@ impl<M: Clone + 'static> Context<M> {
     /// settings to every subscriber (an invalid value is logged as a compositor error).
     pub fn set_setting(&self, s: Setting) {
         self.inner.borrow_mut().outbox.push(Request::SetSetting { setting: s });
+    }
+
+    /// Shows a desktop notification (toast above the taskbar, with this app's name
+    /// and icon). Returns its id: repeating an id in a later `notify` updates that
+    /// toast in place, and [`Context::close_notification`] withdraws it. Clicking the
+    /// toast focuses this app's window. Silent no-op on a compositor without
+    /// notification support.
+    pub fn notify(&self, n: Notification) -> u32 {
+        let mut i = self.inner.borrow_mut();
+        let id = if n.id != 0 {
+            n.id
+        } else {
+            let id = i.next_notif;
+            i.next_notif = i.next_notif.wrapping_add(1).max(1);
+            id
+        };
+        i.outbox.push(n.request(id));
+        id
+    }
+
+    /// Withdraws a notification by the id [`Context::notify`] returned.
+    pub fn close_notification(&self, id: u32) {
+        self.inner.borrow_mut().outbox.push(Request::CloseNotification { id });
+    }
+
+    /// Sends `f(id, reason)` to `update` when one of this app's notifications leaves
+    /// the screen: reason 0 expired, 1 dismissed by the user, 2 activated (clicked;
+    /// the window is focused for you).
+    pub fn on_notification_closed(&self, f: impl FnMut(u32, u8) -> M + 'static) {
+        self.inner.borrow_mut().on_notif_closed = Some(Box::new(f));
     }
 
     /// Sends `f(visible)` to `update` when the window is minimized (`false`) or restored

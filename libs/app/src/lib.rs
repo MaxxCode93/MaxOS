@@ -199,11 +199,13 @@ pub mod conn;
 mod context;
 pub mod convert;
 pub mod dialogs;
+pub mod notify;
 pub mod format;
 mod run;
 
 pub use conn::{Connection, Window, WindowOptions};
 pub use context::{Context, MAX_WATCHES, SourceId};
+pub use notify::{Notification, Urgency};
 pub use run::{EXIT_DISCONNECTED, run};
 pub use maxos_proto::{Event, Request, Resolution, Setting, Settings, WindowKind, WindowStates};
 

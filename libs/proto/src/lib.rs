@@ -132,6 +132,20 @@ pub const MAX_NAME: usize = 64;
 pub const MAX_DAMAGE_RECTS: usize = 32;
 /// Maximum clipboard text carried in one message, in bytes.
 pub const MAX_CLIPBOARD: usize = 4000;
+/// Maximum length of a notification title in bytes.
+pub const MAX_NOTIF_TITLE: usize = 128;
+/// Maximum length of a notification body in bytes.
+pub const MAX_NOTIF_BODY: usize = 512;
+/// Notification urgency: normal toast, expires after its timeout.
+pub const URGENCY_NORMAL: u8 = 0;
+/// Notification urgency: critical toast, stays until dismissed.
+pub const URGENCY_CRITICAL: u8 = 1;
+/// [`Event::NotificationClosed`] reason: the toast timed out.
+pub const NOTIF_EXPIRED: u8 = 0;
+/// [`Event::NotificationClosed`] reason: the user dismissed it (close button).
+pub const NOTIF_DISMISSED: u8 = 1;
+/// [`Event::NotificationClosed`] reason: the user clicked the toast body.
+pub const NOTIF_ACTIVATED: u8 = 2;
 /// "No icon" value for [`Request::Hello`]'s `icon`.
 pub const NO_ICON: u16 = 0xFFFF;
 /// Maximum length of a keyboard layout name in [`Settings`] / [`Setting::Layout`], in bytes.
@@ -906,6 +920,28 @@ pub enum Request {
         /// Content height.
         height: u32,
     },
+    /// Shows a desktop notification (toast). The app name and icon shown come from this
+    /// connection's [`Request::Hello`], never from the message. `id` is client-chosen
+    /// (0 = untracked): repeating an id updates that toast in place, and the id is how
+    /// [`Request::CloseNotification`] and [`Event::NotificationClosed`] refer to it.
+    /// `timeout_ms` 0 means the compositor default; critical toasts never expire.
+    Notify {
+        /// Client-chosen id (0 = untracked).
+        id: u32,
+        /// [`URGENCY_NORMAL`] or [`URGENCY_CRITICAL`].
+        urgency: u8,
+        /// Expiry in ms (0 = default; ignored for critical).
+        timeout_ms: u32,
+        /// Title (≤ [`MAX_NOTIF_TITLE`] bytes).
+        title: String,
+        /// Body (≤ [`MAX_NOTIF_BODY`] bytes, may be empty).
+        body: String,
+    },
+    /// Withdraws a notification previously sent with [`Request::Notify`] (same `id`).
+    CloseNotification {
+        /// The id given to `Notify`.
+        id: u32,
+    },
 }
 
 /// Compositor → client messages.
@@ -1050,6 +1086,16 @@ pub enum Event {
     FullSettings {
         /// Current values.
         settings: Settings,
+    },
+    /// A notification this client sent (with a non-zero id) left the screen. Only sent
+    /// to clients that have used [`Request::Notify`]. `reason` is [`NOTIF_EXPIRED`],
+    /// [`NOTIF_DISMISSED`] or [`NOTIF_ACTIVATED`]; on activation the compositor also
+    /// focuses the client's window, if it has one.
+    NotificationClosed {
+        /// The id given to `Notify`.
+        id: u32,
+        /// Why it closed.
+        reason: u8,
     },
 }
 
@@ -1459,6 +1505,18 @@ impl Request {
                 w.u32(*width);
                 w.u32(*height);
             }
+            Request::Notify { id, urgency, timeout_ms, title, body } => {
+                w.u8(20);
+                w.u32(*id);
+                w.u8(*urgency);
+                w.u32(*timeout_ms);
+                w.str(title, MAX_NOTIF_TITLE)?;
+                w.str(body, MAX_NOTIF_BODY)?;
+            }
+            Request::CloseNotification { id } => {
+                w.u8(21);
+                w.u32(*id);
+            }
         }
         Ok(())
     }
@@ -1549,6 +1607,21 @@ impl Request {
             17 => Request::SetSetting { setting: Setting::decode(&mut r)? },
             18 => Request::GetFullSettings,
             19 => Request::SetSize { window: r.u32()?, width: r.u32()?, height: r.u32()? },
+            20 => {
+                let id = r.u32()?;
+                let urgency = r.u8()?;
+                if urgency > URGENCY_CRITICAL {
+                    return Err(DecodeError::BadValue);
+                }
+                Request::Notify {
+                    id,
+                    urgency,
+                    timeout_ms: r.u32()?,
+                    title: r.str(MAX_NOTIF_TITLE)?,
+                    body: r.str(MAX_NOTIF_BODY)?,
+                }
+            }
+            21 => Request::CloseNotification { id: r.u32()? },
             op => return Err(DecodeError::UnknownOpcode(op)),
         };
         r.end()?;
@@ -1690,6 +1763,11 @@ impl Event {
                 w.bool(settings.fixed_resolution);
                 w.str(&settings.language, MAX_LANG_NAME)?;
             }
+            Event::NotificationClosed { id, reason } => {
+                w.u8(18);
+                w.u32(*id);
+                w.u8(*reason);
+            }
         }
         Ok(())
     }
@@ -1762,6 +1840,14 @@ impl Event {
                     language: r.str(MAX_LANG_NAME)?,
                 },
             },
+            18 => {
+                let id = r.u32()?;
+                let reason = r.u8()?;
+                if reason > NOTIF_ACTIVATED {
+                    return Err(DecodeError::BadValue);
+                }
+                Event::NotificationClosed { id, reason }
+            }
             op => return Err(DecodeError::UnknownOpcode(op)),
         };
         r.end()?;

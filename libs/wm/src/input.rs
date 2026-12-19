@@ -645,7 +645,8 @@ impl Engine {
                 self.switcher.sel = k;
                 self.close_switcher(true);
             }
-            ShellTarget::Toast(id, _) => self.close_notification(id),
+            ShellTarget::Toast(id, true) => self.close_toast(id, Some(maxos_proto::NOTIF_DISMISSED)),
+            ShellTarget::Toast(id, false) => self.activate_toast(id),
         }
     }
 

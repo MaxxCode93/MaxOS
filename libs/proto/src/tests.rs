@@ -51,6 +51,9 @@ fn requests() -> Vec<Request> {
         Request::SetSetting { setting: Setting::Resolution { w: 1920, h: 1200 } },
         Request::GetFullSettings,
         Request::SetSize { window: 2, width: 1104, height: 708 },
+        Request::Notify { id: 7, urgency: URGENCY_NORMAL, timeout_ms: 0, title: "Copia terminada".to_string(), body: "3 archivos".to_string() },
+        Request::Notify { id: 0, urgency: URGENCY_CRITICAL, timeout_ms: 60_000, title: "x".repeat(MAX_NOTIF_TITLE), body: "é".repeat(MAX_NOTIF_BODY / 2) },
+        Request::CloseNotification { id: 7 },
     ]
 }
 
@@ -93,6 +96,8 @@ fn events() -> Vec<Event> {
                 language: "es".to_string(),
             },
         },
+        Event::NotificationClosed { id: 7, reason: NOTIF_EXPIRED },
+        Event::NotificationClosed { id: u32::MAX, reason: NOTIF_ACTIVATED },
     ]
 }
 
@@ -388,4 +393,26 @@ fn scale_and_resolution_rules() {
         assert_eq!(Resolution::parse(bad), None, "{bad}");
     }
     assert_eq!(alloc::format!("{}", r(1440, 900)), "1440x900");
+}
+
+#[test]
+fn notification_wire_and_limits() {
+    let (mut b, mut h) = (Vec::new(), Vec::new());
+    Request::Notify { id: 7, urgency: URGENCY_CRITICAL, timeout_ms: 5000, title: "Hi".to_string(), body: String::new() }
+        .encode(&mut b, &mut h)
+        .unwrap();
+    assert_eq!(b[0], 20);
+    Request::CloseNotification { id: 7 }.encode(&mut b, &mut h).unwrap();
+    assert_eq!(b, [21, 7, 0, 0, 0]);
+    Event::NotificationClosed { id: 7, reason: NOTIF_DISMISSED }.encode(&mut b, &mut h).unwrap();
+    assert_eq!(b, [18, 7, 0, 0, 0, 1]);
+    // Overlong strings are rejected by the encoder, bad enum values by the decoder.
+    assert!(Request::Notify { id: 1, urgency: 0, timeout_ms: 0, title: "x".repeat(MAX_NOTIF_TITLE + 1), body: String::new() }
+        .encode(&mut b, &mut h)
+        .is_err());
+    assert!(Request::Notify { id: 1, urgency: 0, timeout_ms: 0, title: String::new(), body: "x".repeat(MAX_NOTIF_BODY + 1) }
+        .encode(&mut b, &mut h)
+        .is_err());
+    assert_eq!(Request::decode(&[20, 1, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0], &[]), Err(DecodeError::BadValue));
+    assert_eq!(Event::decode(&[18, 1, 0, 0, 0, 9], &[]), Err(DecodeError::BadValue));
 }

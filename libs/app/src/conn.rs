@@ -39,6 +39,8 @@ use maxos_rt::vmo::{self, Mapping, Vmo};
 use maxos_rt::{Error, Handle, Result, service};
 use maxos_ui::{Icon, Scale};
 
+use crate::notify::Notification;
+
 /// How long [`Connection::connect`] retries while the compositor is not up yet.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -151,6 +153,13 @@ pub struct Connection {
     wbuf: Vec<u8>,
     whandles: Vec<u32>,
     next_window: u32,
+    /// Next notification id to assign (never 0).
+    next_notif: u32,
+    /// False once the compositor answered `Notify` with Malformed (too old).
+    notify_ok: bool,
+    /// A Notify was sent and no event has come back yet: a Malformed error now
+    /// means notifications are unsupported, not a bug in another request.
+    notify_probe: bool,
 }
 
 impl Connection {
@@ -178,6 +187,9 @@ impl Connection {
             wbuf: Vec::with_capacity(256),
             whandles: Vec::new(),
             next_window: 1,
+            next_notif: 1,
+            notify_ok: true,
+            notify_probe: false,
         };
         let mut name = String::from(app_name);
         if name.len() > maxos_proto::MAX_NAME {
@@ -253,6 +265,50 @@ impl Connection {
         self.ch.write_blocking(&self.wbuf, &mut Vec::new())
     }
 
+    /// Shows a desktop notification; returns its id (assigned when the builder left
+    /// it 0) for [`Connection::close_notification`] and `NotificationClosed` events.
+    /// A compositor without notification support makes this a silent no-op after the
+    /// first attempt.
+    pub fn notify(&mut self, n: &Notification) -> Result<u32> {
+        let id = if n.id != 0 {
+            n.id
+        } else {
+            let id = self.next_notif;
+            self.next_notif = self.next_notif.wrapping_add(1).max(1);
+            id
+        };
+        if self.notify_ok {
+            self.notify_probe = true;
+            self.send(&n.request(id))?;
+        }
+        Ok(id)
+    }
+
+    /// Simple form: title + body, normal urgency, default timeout.
+    pub fn notify_text(&mut self, title: &str, body: &str) -> Result<u32> {
+        self.notify(&Notification::new(title).body(body))
+    }
+
+    /// Withdraws a notification by id.
+    pub fn close_notification(&mut self, id: u32) -> Result<()> {
+        if self.notify_ok {
+            self.send(&Request::CloseNotification { id })?;
+        }
+        Ok(())
+    }
+
+    /// Sends a request from the toolkit loop, honouring notification support.
+    pub(crate) fn send_outbox(&mut self, r: &Request) -> Result<()> {
+        match r {
+            Request::Notify { .. } | Request::CloseNotification { .. } if !self.notify_ok => Ok(()),
+            Request::Notify { .. } => {
+                self.notify_probe = true;
+                self.send(r)
+            }
+            _ => self.send(r),
+        }
+    }
+
     fn send_with(&mut self, r: &Request, h: Handle) -> Result<()> {
         r.encode(&mut self.wbuf, &mut self.whandles)
             .map_err(|_| Error::INVALID)?;
@@ -285,7 +341,18 @@ impl Connection {
                             self.settings = Some(settings.clone());
                             return Ok(Some(Event::FullSettings { settings }));
                         }
-                        Ok(e) => return Ok(Some(e)),
+                        Ok(Event::Error { code: maxos_proto::ErrorCode::Malformed, window: 0 })
+                            if self.notify_probe =>
+                        {
+                            // Old compositor: notifications unsupported, go silent.
+                            self.notify_ok = false;
+                            self.notify_probe = false;
+                            continue;
+                        }
+                        Ok(e) => {
+                            self.notify_probe = false;
+                            return Ok(Some(e));
+                        }
                         Err(_) => continue,
                     }
                 }

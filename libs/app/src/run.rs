@@ -313,6 +313,12 @@ impl<M: Clone + 'static> Looper<M> {
                     }
                     i.settings = Some(settings);
                 }
+                PEvent::NotificationClosed { id, reason } => {
+                    let mut i = self.cx.inner.borrow_mut();
+                    if let Some(f) = i.on_notif_closed.as_mut() {
+                        self.msgs.push(f(id, reason));
+                    }
+                }
                 PEvent::Error { code, window } => println!(
                     "{}: compositor error {:?} (window {})",
                     prog_name(),
@@ -358,7 +364,7 @@ impl<M: Clone + 'static> Looper<M> {
         let id = self.win.id();
         let out = core::mem::take(&mut self.cx.inner.borrow_mut().outbox);
         for r in &out {
-            self.conn.send(r)?;
+            self.conn.send_outbox(r)?;
         }
         for r in ui.take_requests() {
             match r {

@@ -9,7 +9,7 @@ use maxos_ui::Icon;
 
 use crate::engine::{Engine, Grab};
 use crate::window::{Buffer, Mode, Window};
-use crate::{ClientId, ClientMemory, HostAction};
+use crate::{ClientId, ClientMemory, HostAction, Notification, Urgency};
 
 impl Engine {
     pub(crate) fn protocol_error(&mut self, client: ClientId, code: ErrorCode, window: u32) {
@@ -231,6 +231,16 @@ impl Engine {
                 let settings = self.settings();
                 self.send_settings(client, settings);
             }
+            Request::Notify { id, urgency, timeout_ms, title, body } => {
+                // Icon/name from Hello, never from the message (no spoofing).
+                let (icon, name) = (self.clients[ci].icon, self.clients[ci].name.clone());
+                let n = Notification::new(icon, &name, &title)
+                    .body(&body)
+                    .urgency(if urgency == maxos_proto::URGENCY_CRITICAL { Urgency::Critical } else { Urgency::Normal })
+                    .timeout_ms(timeout_ms);
+                self.notify_client(client, id, n);
+            }
+            Request::CloseNotification { id } => self.close_client_notification(client, id),
             Request::SetSetting { setting } => {
                 // Any greeted client may change the desktop settings (there is no per-app
                 // permission model yet); values are validated here.
