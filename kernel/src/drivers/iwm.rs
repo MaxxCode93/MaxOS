@@ -20,7 +20,7 @@ const VENDOR_INTEL: u16 = 0x8086;
 /// but are out of scope until the 7265 works.
 const DEVICE_IDS: [u16; 2] = [0x095a, 0x095b];
 
-// CSR block (BAR0). Only the offsets W0 reads; the rest arrives with W2.
+// CSR block (BAR0). W0 reads the first block; W2 uses the rest.
 const CSR_HW_IF_CONFIG: usize = 0x000;
 const CSR_INT: usize = 0x008;
 const CSR_INT_MASK: usize = 0x00c;
@@ -129,6 +129,12 @@ fn probe(d: &'static PciDevice) -> Result<(), &'static str> {
         d.msix_vectors(),
         d.intx().is_some()
     );
+    if crate::bootargs::has("iwmtest") && hw_rev & 0xfff0 == HW_REV_TYPE_7265D {
+        match bring_up(r, hw_rev) {
+            Ok(()) => info!("iwm: W2 bring-up done, device stopped again"),
+            Err(e) => warn!("iwm: W2 bring-up failed: {}", e),
+        }
+    }
     Ok(())
 }
 
@@ -141,4 +147,680 @@ pub fn init() {
             warn!("iwm: pci {}: {}", d.address, e);
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// W2: synchronous bring-up to INIT firmware ALIVE + NVM/MAC read.
+//
+// Runs only with the `iwmtest` boot argument, polling instead of interrupts,
+// and stops the device again afterwards. It is a hardware milestone probe,
+// not the final driver shape: W3 turns this into a persistent device with
+// MSI and the runtime firmware. Sequence and register values follow the
+// public iwm/iwlwifi hardware definitions for the 7000 family.
+
+use core::time::Duration;
+
+use crate::drivers::virtio::dma::DmaBuf;
+use crate::mm::mmio::MmioRegion;
+
+const CSR_INT_COALESCING: usize = 0x004;
+const CSR_GIO_REG: usize = 0x03c;
+const CSR_UCODE_DRV_GP1_CLR: usize = 0x05c;
+const CSR_MBOX_SET: usize = 0x088;
+const CSR_MAC_SHADOW_REG_CTRL: usize = 0x0a8;
+const CSR_GIO_CHICKEN_BITS: usize = 0x100;
+const CSR_DBG_HPET_MEM: usize = 0x240;
+const CSR_DBG_LINK_PWR_MGMT: usize = 0x250;
+
+const HBUS_TARG_MEM_WADDR: usize = 0x410;
+const HBUS_TARG_MEM_WDAT: usize = 0x418;
+const HBUS_TARG_PRPH_WADDR: usize = 0x444;
+const HBUS_TARG_PRPH_RADDR: usize = 0x448;
+const HBUS_TARG_PRPH_WDAT: usize = 0x44c;
+const HBUS_TARG_PRPH_RDAT: usize = 0x450;
+const HBUS_TARG_WRPTR: usize = 0x460;
+
+const FH_TFDIB_CTRL0_9: usize = 0x1948;
+const FH_TFDIB_CTRL1_9: usize = 0x194c;
+const FH_SRVC_CHNL_SRAM_ADDR_9: usize = 0x19c8;
+const FH_KW_MEM_ADDR: usize = 0x197c;
+const FH_MEM_CBBC_QUEUE0: usize = 0x19d0;
+const FH_RSCSR_CHNL0_STTS_WPTR: usize = 0x1bc0;
+const FH_RSCSR_CHNL0_RBDCB_BASE: usize = 0x1bc4;
+const FH_RSCSR_CHNL0_WPTR: usize = 0x1bc8;
+const FH_RSCSR_CHNL0_RDPTR: usize = 0x1bcc;
+const FH_MEM_RCSR_CHNL0_CONFIG: usize = 0x1c00;
+const FH_MEM_RCSR_CHNL0_FLUSH: usize = 0x1c10;
+const FH_MEM_RSSR_RX_STATUS: usize = 0x1c44;
+const FH_TCSR_CHNL_TX_CONFIG: usize = 0x1d00; // + 0x20 * channel
+const FH_TX_CHICKEN_BITS: usize = 0x1e98;
+
+const PRPH_APMG_CLK_EN: u32 = 0x3004;
+const PRPH_APMG_CLK_DIS: u32 = 0x3008;
+const PRPH_APMG_PS_CTRL: u32 = 0x300c;
+const PRPH_APMG_PCIDEV_STT: u32 = 0x3010;
+const PRPH_APMG_RTC_INT_STT: u32 = 0x301c;
+const PRPH_LMPM_CHICK: u32 = 0xa01ff8;
+const PRPH_SCD_TXFACT: u32 = 0xa02c10;
+const PRPH_SCD_QUEUE_WRPTR: u32 = 0xa02c18; // + 4 * qid, qid < 20
+const PRPH_SCD_QUEUE_RDPTR: u32 = 0xa02c68;
+const PRPH_SCD_DRAM_BASE_ADDR: u32 = 0xa02c08;
+const PRPH_SCD_QUEUE_STATUS_BITS: u32 = 0xa02d0c;
+const PRPH_SCD_GP_CTRL: u32 = 0xa02da8;
+const PRPH_SCD_AGGR_SEL: u32 = 0xa02e48;
+const PRPH_SCD_CHAINEXT_EN: u32 = 0xa02e44;
+const PRPH_SCD_EN_CTRL: u32 = 0xa02e54;
+
+const GP_CNTRL_MAC_CLOCK_READY: u32 = 0x1;
+const GP_CNTRL_INIT_DONE: u32 = 0x4;
+const GP_CNTRL_MAC_ACCESS_REQ: u32 = 0x8;
+const GP_CNTRL_GOING_TO_SLEEP: u32 = 0x10;
+
+const INT_FH_TX: u32 = 1 << 27;
+const INT_MASK_ALL: u32 = 0xba00_008b;
+
+const N_RX: usize = 256;
+const RX_BUF: usize = 4096;
+const N_TFD: usize = 256;
+const TFD_SIZE: usize = 128;
+const CMD_QID: u32 = 0; // DQA firmware (enabled-capabilities bit 12 set)
+const CMD_FIFO: u32 = 7;
+
+fn sleep_ms(ms: u64) {
+    crate::sched::sleep(Duration::from_millis(ms));
+}
+
+/// Register access with the NIC lock the PRPH/SRAM windows require.
+struct Nic {
+    r: MmioRegion,
+    locks: u32,
+}
+
+impl Nic {
+    fn read(&self, off: usize) -> u32 {
+        self.r.read32(off)
+    }
+    fn write(&self, off: usize, v: u32) {
+        self.r.write32(off, v);
+    }
+    fn set(&self, off: usize, bits: u32) {
+        self.write(off, self.read(off) | bits);
+    }
+    fn clear(&self, off: usize, bits: u32) {
+        self.write(off, self.read(off) & !bits);
+    }
+
+    /// Poll `off` until `(value & mask) == bits`, about `ms` milliseconds.
+    fn poll(&self, off: usize, mask: u32, bits: u32, ms: u64) -> bool {
+        for _ in 0..ms.max(1) {
+            if self.read(off) & mask == bits {
+                return true;
+            }
+            sleep_ms(1);
+        }
+        self.read(off) & mask == bits
+    }
+
+    fn lock(&mut self) -> bool {
+        if self.locks > 0 {
+            self.locks += 1;
+            return true;
+        }
+        self.set(CSR_GP_CNTRL, GP_CNTRL_MAC_ACCESS_REQ);
+        let ok = self.poll(
+            CSR_GP_CNTRL,
+            GP_CNTRL_MAC_CLOCK_READY | GP_CNTRL_GOING_TO_SLEEP,
+            GP_CNTRL_MAC_CLOCK_READY,
+            150,
+        );
+        if ok {
+            self.locks = 1;
+        }
+        ok
+    }
+
+    fn unlock(&mut self) {
+        if self.locks > 0 {
+            self.locks -= 1;
+            if self.locks == 0 {
+                self.clear(CSR_GP_CNTRL, GP_CNTRL_MAC_ACCESS_REQ);
+            }
+        }
+    }
+
+    /// PRPH read; caller holds the NIC lock.
+    fn prph_read(&self, addr: u32) -> u32 {
+        self.write(HBUS_TARG_PRPH_RADDR, (addr & 0x000f_ffff) | (3 << 24));
+        self.read(HBUS_TARG_PRPH_RDAT)
+    }
+
+    /// PRPH write; caller holds the NIC lock.
+    fn prph_write(&self, addr: u32, v: u32) {
+        self.write(HBUS_TARG_PRPH_WADDR, addr);
+        self.write(HBUS_TARG_PRPH_WDAT, v);
+    }
+
+    fn prph_set(&self, addr: u32, bits: u32) {
+        let v = self.prph_read(addr);
+        self.prph_write(addr, v | bits);
+    }
+
+    fn prph_clear(&self, addr: u32, bits: u32) {
+        let v = self.prph_read(addr);
+        self.prph_write(addr, v & !bits);
+    }
+
+    /// Masked PRPH write in the APMG style: bits in `mask` come from `v`,
+    /// the rest are preserved by the hardware.
+    fn prph_write_masked(&self, addr: u32, v: u32, mask: u32) {
+        self.prph_write(addr, (v & mask) | (mask << 16));
+    }
+
+    /// Write dwords into chip SRAM through the MEM window (auto-increment).
+    /// Caller holds the NIC lock.
+    fn mem_write(&self, addr: u32, words: &[u32]) {
+        self.write(HBUS_TARG_MEM_WADDR, addr);
+        for w in words {
+            self.write(HBUS_TARG_MEM_WDAT, *w);
+        }
+    }
+
+    fn rf_killed(&self) -> bool {
+        self.read(CSR_GP_CNTRL) & GP_CNTRL_HW_RF_KILL_SW == 0
+    }
+}
+
+fn set_hw_ready(nic: &Nic) -> bool {
+    nic.set(CSR_HW_IF_CONFIG, HW_IF_CONFIG_NIC_READY);
+    if nic.poll(CSR_HW_IF_CONFIG, HW_IF_CONFIG_NIC_READY, HW_IF_CONFIG_NIC_READY, 1) {
+        nic.set(CSR_MBOX_SET, 0x20); // OS_ALIVE
+        true
+    } else {
+        false
+    }
+}
+
+fn prepare_card_hw(nic: &Nic) -> Result<(), &'static str> {
+    if set_hw_ready(nic) {
+        return Ok(());
+    }
+    nic.set(CSR_DBG_LINK_PWR_MGMT, 0x8000_0000);
+    sleep_ms(1);
+    for _ in 0..10 {
+        nic.set(CSR_HW_IF_CONFIG, 0x0800_0000); // PREPARE
+        for _ in 0..150 {
+            if set_hw_ready(nic) {
+                return Ok(());
+            }
+            sleep_ms(1);
+        }
+        sleep_ms(25);
+    }
+    Err("card never became ready")
+}
+
+fn apm_init(nic: &mut Nic) -> Result<(), &'static str> {
+    nic.set(CSR_GIO_CHICKEN_BITS, 0x2000_0000 | 0x0080_0000);
+    nic.set(CSR_DBG_HPET_MEM, 0xffff_0000);
+    nic.set(CSR_HW_IF_CONFIG, 0x0008_0000); // HAP_WAKE_L1A
+    nic.set(CSR_GP_CNTRL, GP_CNTRL_INIT_DONE);
+    if !nic.poll(CSR_GP_CNTRL, GP_CNTRL_MAC_CLOCK_READY, GP_CNTRL_MAC_CLOCK_READY, 25) {
+        return Err("MAC clock never ready in apm_init");
+    }
+    if !nic.lock() {
+        return Err("NIC lock failed in apm_init");
+    }
+    nic.prph_write(PRPH_APMG_CLK_EN, 0x200); // DMA_CLK_RQT
+    sleep_ms(1);
+    nic.prph_set(PRPH_APMG_PCIDEV_STT, 0x800); // L1_ACT_DIS
+    nic.prph_write(PRPH_APMG_RTC_INT_STT, 0x1000_0000);
+    nic.unlock();
+    Ok(())
+}
+
+fn start_hw(nic: &mut Nic) -> Result<(), &'static str> {
+    prepare_card_hw(nic)?;
+    nic.write(CSR_RESET, 0x80); // SW_RESET
+    sleep_ms(5);
+    apm_init(nic)?;
+    nic.write(CSR_INT_MASK, 0x80); // rfkill interrupt only
+    if nic.rf_killed() {
+        warn!("iwm: hardware RF-kill switch is on");
+    }
+    Ok(())
+}
+
+fn nic_config(nic: &mut Nic, hw_rev: u32, phy_cfg: u32) -> Result<(), &'static str> {
+    let mac_step = (hw_rev >> 2) & 0x3;
+    let mac_dash = hw_rev & 0x3;
+    let radio_type = phy_cfg & 0x3;
+    let radio_step = (phy_cfg >> 2) & 0x3;
+    let radio_dash = (phy_cfg >> 4) & 0x3;
+    let reg = mac_dash | (mac_step << 2) | (radio_type << 10) | (radio_dash << 12)
+        | (radio_step << 14);
+    let mask = 0x3 | 0xc | 0xc00 | 0x3000 | 0xc000 | 0x100 | 0x200;
+    let v = (nic.read(CSR_HW_IF_CONFIG) & !mask) | reg;
+    nic.write(CSR_HW_IF_CONFIG, v);
+    if !nic.lock() {
+        return Err("NIC lock failed in nic_config");
+    }
+    nic.prph_write_masked(PRPH_APMG_PS_CTRL, 0x0040_0000, 0x0040_0000);
+    nic.unlock();
+    Ok(())
+}
+
+/// One RX packet copied out of a DMA buffer.
+struct Packet {
+    code: u8,
+    flags: u8,
+    idx: u8,
+    qid: u8,
+    len: usize,
+    data: [u8; 2048],
+}
+
+struct Dev {
+    nic: Nic,
+    rx_ring: DmaBuf,
+    rx_status: DmaBuf,
+    rx_mem: DmaBuf,
+    rx_cursor: usize,
+    tx_ring: DmaBuf,
+    bc_table: DmaBuf,
+    keep_warm: DmaBuf,
+    fw_dma: DmaBuf,
+    cmd_buf: DmaBuf,
+    cmd_idx: usize,
+    scd_base: u32,
+}
+
+impl Dev {
+    fn rx_init(&mut self) -> Result<(), &'static str> {
+        for i in 0..N_RX {
+            let pa = self.rx_mem.pa(i * RX_BUF).as_usize() as u64;
+            self.rx_ring.write::<u32>(i * 4, (pa >> 8) as u32);
+        }
+        self.rx_status.write_bytes(0, &[0u8; 16]);
+        // Disable RX DMA channel 0 first.
+        if !self.nic.lock() {
+            return Err("NIC lock failed in rx_init");
+        }
+        self.nic.write(FH_MEM_RCSR_CHNL0_CONFIG, 0);
+        let idle = self.nic.poll(FH_MEM_RSSR_RX_STATUS, 0x0100_0000, 0x0100_0000, 10);
+        if !idle {
+            self.nic.unlock();
+            return Err("RX DMA channel never went idle");
+        }
+        self.nic.write(0x1c08, 0);
+        self.nic.write(FH_MEM_RCSR_CHNL0_FLUSH, 0);
+        self.nic.write(FH_RSCSR_CHNL0_RDPTR, 0);
+        self.nic.write(FH_RSCSR_CHNL0_WPTR, 0);
+        let ring_pa = self.rx_ring.pa(0).as_usize() as u64;
+        self.nic.write(FH_RSCSR_CHNL0_RBDCB_BASE, (ring_pa >> 8) as u32);
+        let st_pa = self.rx_status.pa(0).as_usize() as u64;
+        self.nic.write(FH_RSCSR_CHNL0_STTS_WPTR, (st_pa >> 4) as u32);
+        self.nic.write(FH_MEM_RCSR_CHNL0_CONFIG, 0x8080_1114);
+        self.nic.r.write8(CSR_INT_COALESCING, 0x40);
+        self.nic.unlock();
+        self.nic.write(FH_RSCSR_CHNL0_WPTR, 8);
+        self.rx_cursor = 0;
+        Ok(())
+    }
+
+    fn tx_init(&mut self) -> Result<(), &'static str> {
+        if !self.nic.lock() {
+            return Err("NIC lock failed in tx_init");
+        }
+        self.nic.prph_write(PRPH_SCD_TXFACT, 0);
+        let kw_pa = self.keep_warm.pa(0).as_usize() as u64;
+        self.nic.write(FH_KW_MEM_ADDR, (kw_pa >> 4) as u32);
+        let ring_pa = self.tx_ring.pa(0).as_usize() as u64;
+        self.nic
+            .write(FH_MEM_CBBC_QUEUE0 + 4 * CMD_QID as usize, (ring_pa >> 8) as u32);
+        self.nic.prph_set(PRPH_SCD_GP_CTRL, (1 << 18) | 1);
+        self.nic.unlock();
+        Ok(())
+    }
+
+    /// Drain closed RX buffers, calling `f` for each packet. Returns how
+    /// many packets were seen.
+    fn rx_drain<F: FnMut(&Packet)>(&mut self, mut f: F) -> usize {
+        let closed = (self.rx_status.read::<u16>(0) & 0xfff) as usize & (N_RX - 1);
+        let mut seen = 0;
+        while self.rx_cursor != closed {
+            let base = self.rx_cursor * RX_BUF;
+            let mut off = 0usize;
+            loop {
+                if off + 8 > RX_BUF {
+                    break;
+                }
+                let len_flags = self.rx_mem.read::<u32>(base + off);
+                let frame_len = (len_flags & 0x3fff) as usize;
+                if len_flags == 0x5555_0000 || frame_len < 4 || off + 4 + frame_len > RX_BUF {
+                    break;
+                }
+                let mut pkt = Packet {
+                    code: self.rx_mem.read::<u8>(base + off + 4),
+                    flags: self.rx_mem.read::<u8>(base + off + 5),
+                    idx: self.rx_mem.read::<u8>(base + off + 6),
+                    qid: self.rx_mem.read::<u8>(base + off + 7),
+                    len: (frame_len - 4).min(2048),
+                    data: [0; 2048],
+                };
+                if pkt.code == 0 && pkt.idx == 0 && pkt.qid == 0 {
+                    break;
+                }
+                self.rx_mem
+                    .read_bytes(base + off + 8, &mut pkt.data[..pkt.len]);
+                f(&pkt);
+                seen += 1;
+                off += (4 + frame_len + 0x3f) & !0x3f;
+            }
+            self.rx_cursor = (self.rx_cursor + 1) & (N_RX - 1);
+        }
+        if seen > 0 || closed != 0 {
+            let wptr = (closed.wrapping_sub(1) & !7) & (N_RX - 1);
+            self.nic.write(FH_RSCSR_CHNL0_WPTR, wptr as u32);
+        }
+        seen
+    }
+
+    /// Upload one firmware section through FH service channel 9.
+    fn load_section(&mut self, offset: u32, data: &[u8]) -> Result<(), &'static str> {
+        let mut done = 0usize;
+        while done < data.len() {
+            let chunk = (data.len() - done).min(0x2_0000);
+            self.fw_dma.write_bytes(0, &data[done..done + chunk]);
+            let dest = offset + done as u32;
+            let extended = (0x4_0000..=0x5_7fff).contains(&dest);
+            if !self.nic.lock() {
+                return Err("NIC lock failed loading firmware");
+            }
+            if extended {
+                self.nic.prph_set(PRPH_LMPM_CHICK, 1);
+            }
+            let cfg = FH_TCSR_CHNL_TX_CONFIG + 0x20 * 9;
+            self.nic.write(cfg, 0);
+            self.nic.write(FH_SRVC_CHNL_SRAM_ADDR_9, dest);
+            let pa = self.fw_dma.pa(0).as_usize() as u64;
+            self.nic.write(FH_TFDIB_CTRL0_9, pa as u32);
+            self.nic
+                .write(FH_TFDIB_CTRL1_9, (((pa >> 32) as u32 & 0xf) << 28) | chunk as u32);
+            self.nic.write(cfg + 8, 0x0010_1003); // TX_BUF_STS
+            self.nic.write(CSR_INT, INT_FH_TX);
+            self.nic.write(cfg, 0x8010_0000);
+            self.nic.unlock();
+            let ok = self.nic.poll(CSR_INT, INT_FH_TX, INT_FH_TX, 1000);
+            self.nic.write(CSR_INT, INT_FH_TX);
+            self.nic.write(CSR_FH_INT_STATUS, 0x3);
+            if extended && self.nic.lock() {
+                self.nic.prph_clear(PRPH_LMPM_CHICK, 1);
+                self.nic.unlock();
+            }
+            if !ok {
+                return Err("firmware chunk DMA timed out");
+            }
+            done += chunk;
+        }
+        Ok(())
+    }
+
+    fn post_alive(&mut self) -> Result<(), &'static str> {
+        // Zero scheduler context/status/translation SRAM.
+        if !self.nic.lock() {
+            return Err("NIC lock failed in post_alive");
+        }
+        let zeros = [0u32; 32];
+        let mut addr = self.scd_base + 0x600;
+        while addr < self.scd_base + 0x808 {
+            self.nic.mem_write(addr, &zeros);
+            addr += 128;
+        }
+        let bc_pa = self.bc_table.pa(0).as_usize() as u64;
+        self.nic
+            .prph_write(PRPH_SCD_DRAM_BASE_ADDR, (bc_pa >> 10) as u32);
+        self.nic.prph_write(PRPH_SCD_CHAINEXT_EN, 0);
+        // Enable the command queue.
+        self.nic.write(HBUS_TARG_WRPTR, CMD_QID << 8);
+        self.nic
+            .prph_write(PRPH_SCD_QUEUE_STATUS_BITS + 4 * CMD_QID, 0x0008_0000);
+        self.nic.prph_clear(PRPH_SCD_AGGR_SEL, 1 << CMD_QID);
+        self.nic.prph_write(PRPH_SCD_QUEUE_RDPTR + 4 * CMD_QID, 0);
+        self.nic.mem_write(
+            self.scd_base + 0x600 + CMD_QID * 8,
+            &[0, 0x0040_0040],
+        );
+        self.nic.prph_write(
+            PRPH_SCD_QUEUE_STATUS_BITS + 4 * CMD_QID,
+            0x017f_0000 | 0x10 | 0x8 | CMD_FIFO,
+        );
+        self.nic.prph_set(PRPH_SCD_EN_CTRL, 1 << CMD_QID);
+        self.nic.prph_write(PRPH_SCD_TXFACT, 0xff);
+        for chnl in 0..8 {
+            self.nic
+                .write(FH_TCSR_CHNL_TX_CONFIG + 0x20 * chnl, 0x8000_0008);
+        }
+        self.nic.set(FH_TX_CHICKEN_BITS, 0x2);
+        self.nic.unlock();
+        // Re-enable L1-Active.
+        if self.nic.lock() {
+            self.nic.prph_clear(PRPH_APMG_PCIDEV_STT, 0x800);
+            self.nic.unlock();
+        }
+        Ok(())
+    }
+
+    /// Send one host command; wait up to 1 s for its response when `want_resp`.
+    /// Returns the response packet (payload copied out).
+    fn send_cmd(
+        &mut self,
+        code: u8,
+        payload: &[u8],
+        want_resp: bool,
+    ) -> Result<Option<Packet>, &'static str> {
+        let idx = self.cmd_idx;
+        let total = 4 + payload.len();
+        self.cmd_buf.write_bytes(0, &[code, 0, idx as u8, CMD_QID as u8]);
+        self.cmd_buf.write_bytes(4, payload);
+        // TFD: one TB pointing at the command buffer.
+        let tfd = idx * TFD_SIZE;
+        self.tx_ring.write_bytes(tfd, &[0u8; TFD_SIZE]);
+        self.tx_ring.write::<u8>(tfd + 12, 1); // num_tbs
+        let pa = self.cmd_buf.pa(0).as_usize() as u64;
+        self.tx_ring.write_bytes(tfd + 13, &(pa as u32).to_le_bytes());
+        let hi_len = (((pa >> 32) as u16 & 0xf) | ((total as u16) << 4)).to_le_bytes();
+        self.tx_ring.write_bytes(tfd + 17, &hi_len);
+        // Scheduler byte-count table entry (duplicated below index 64).
+        let bc = 8u16; // sta 0, len 0 + CRC + delimiter
+        let bc_off = (CMD_QID as usize * 320 + idx) * 2;
+        self.bc_table.write::<u16>(bc_off, bc);
+        if idx < 64 {
+            self.bc_table.write::<u16>(bc_off + 256 * 2, bc);
+        }
+        self.cmd_idx = (idx + 1) & (N_TFD - 1);
+        self.nic
+            .write(HBUS_TARG_WRPTR, (CMD_QID << 8) | self.cmd_idx as u32);
+        if !want_resp {
+            return Ok(None);
+        }
+        let mut resp: Option<Packet> = None;
+        for _ in 0..1000 {
+            self.rx_drain(|pkt| {
+                if pkt.code == code && pkt.idx as usize == idx && pkt.qid & 0x80 == 0 {
+                    resp = Some(Packet {
+                        code: pkt.code,
+                        flags: pkt.flags,
+                        idx: pkt.idx,
+                        qid: pkt.qid,
+                        len: pkt.len,
+                        data: pkt.data,
+                    });
+                }
+            });
+            if resp.is_some() {
+                return Ok(resp);
+            }
+            sleep_ms(1);
+        }
+        Err("command response timed out")
+    }
+
+    fn stop(&mut self) {
+        self.nic.write(CSR_INT_MASK, 0);
+        self.nic.write(CSR_INT, 0xffff_ffff);
+        self.nic.write(CSR_FH_INT_STATUS, 0xffff_ffff);
+        if self.nic.lock() {
+            self.nic.prph_write(PRPH_SCD_TXFACT, 0);
+            self.nic.prph_write(PRPH_APMG_CLK_DIS, 0x200);
+            self.nic.unlock();
+        }
+        self.nic.clear(CSR_GP_CNTRL, GP_CNTRL_MAC_ACCESS_REQ);
+        self.nic.write(CSR_RESET, 0x80);
+        sleep_ms(5);
+    }
+}
+
+/// W2 milestone: INIT firmware ALIVE, then NVM/MAC. Synchronous, polled,
+/// stops the device at the end either way.
+fn bring_up(r: MmioRegion, hw_rev: u32) -> Result<(), &'static str> {
+    let fw = maxos_iwm_fw::Firmware::parse(FW_7265D).map_err(|_| "firmware parse")?;
+    let phy_cfg = fw.find_u32(maxos_iwm_fw::tlv::PHY_SKU).unwrap_or(0);
+    let mut dev = Dev {
+        nic: Nic { r, locks: 0 },
+        rx_ring: DmaBuf::new(N_RX * 4).ok_or("no memory")?,
+        rx_status: DmaBuf::new(16).ok_or("no memory")?,
+        rx_mem: DmaBuf::new(N_RX * RX_BUF).ok_or("no memory")?,
+        rx_cursor: 0,
+        tx_ring: DmaBuf::new(N_TFD * TFD_SIZE).ok_or("no memory")?,
+        bc_table: DmaBuf::new(32 * 320 * 2).ok_or("no memory")?,
+        keep_warm: DmaBuf::new(4096).ok_or("no memory")?,
+        fw_dma: DmaBuf::new(256 * 1024).ok_or("no memory")?,
+        cmd_buf: DmaBuf::new(4096).ok_or("no memory")?,
+        cmd_idx: 0,
+        scd_base: 0,
+    };
+    let result = bring_up_inner(&mut dev, &fw, hw_rev, phy_cfg);
+    dev.stop();
+    result
+}
+
+fn bring_up_inner(
+    dev: &mut Dev,
+    fw: &maxos_iwm_fw::Firmware,
+    hw_rev: u32,
+    phy_cfg: u32,
+) -> Result<(), &'static str> {
+    start_hw(&mut dev.nic)?;
+    info!("iwm: W2 hw started, rf_killed {}", dev.nic.rf_killed());
+
+    // nic_init: apm again, VMAIN power, config, rings.
+    dev.nic.write(CSR_INT, 0xffff_ffff);
+    apm_init(&mut dev.nic)?;
+    if !dev.nic.lock() {
+        return Err("NIC lock failed (VMAIN)");
+    }
+    dev.nic.prph_write_masked(PRPH_APMG_PS_CTRL, 0, 0x0300_0000);
+    dev.nic.unlock();
+    nic_config(&mut dev.nic, hw_rev, phy_cfg)?;
+    dev.rx_init()?;
+    dev.tx_init()?;
+    dev.nic.set(CSR_MAC_SHADOW_REG_CTRL, 0x800f_ffff);
+    info!("iwm: W2 rings up (rx {} bufs, cmd qid {})", N_RX, CMD_QID);
+
+    // RF-kill handshake, then load INIT sections.
+    dev.nic.write(CSR_UCODE_DRV_GP1_CLR, 0x2);
+    dev.nic.write(CSR_UCODE_DRV_GP1_CLR, 0x4);
+    dev.nic.write(CSR_INT, 0xffff_ffff);
+    dev.nic.write(CSR_INT_MASK, INT_FH_TX);
+    dev.nic.write(CSR_UCODE_DRV_GP1_CLR, 0x2);
+    dev.nic.write(CSR_UCODE_DRV_GP1_CLR, 0x2);
+    for s in fw.sections(maxos_iwm_fw::tlv::SEC_INIT) {
+        dev.load_section(s.offset, s.data)?;
+        info!(
+            "iwm: W2 init section @{:#x} {} KiB loaded",
+            s.offset,
+            s.data.len() / 1024
+        );
+    }
+    dev.nic.write(CSR_INT_MASK, INT_MASK_ALL);
+    dev.nic.write(CSR_RESET, 0); // release the chip processor
+    info!("iwm: W2 INIT firmware started, waiting ALIVE");
+
+    // Wait for the ALIVE notification (id 0x1) on the RX ring.
+    let mut alive: Option<Packet> = None;
+    for _ in 0..1000 {
+        dev.rx_drain(|pkt| {
+            if pkt.code == 0x1 {
+                alive = Some(Packet {
+                    code: pkt.code,
+                    flags: pkt.flags,
+                    idx: pkt.idx,
+                    qid: pkt.qid,
+                    len: pkt.len,
+                    data: pkt.data,
+                });
+            } else {
+                info!(
+                    "iwm: W2 rx notif code {:#x} flags {:#x} qid {:#x} len {}",
+                    pkt.code, pkt.flags, pkt.qid, pkt.len
+                );
+            }
+        });
+        if alive.is_some() {
+            break;
+        }
+        sleep_ms(1);
+    }
+    let alive = alive.ok_or("no ALIVE from INIT firmware")?;
+    let status = u16::from_le_bytes([alive.data[0], alive.data[1]]);
+    let flags = u16::from_le_bytes([alive.data[2], alive.data[3]]);
+    dev.scd_base = u32::from_le_bytes([
+        alive.data[40],
+        alive.data[41],
+        alive.data[42],
+        alive.data[43],
+    ]);
+    info!(
+        "iwm: W2 ALIVE len {} status {:#x} flags {:#x} scd_base {:#x}",
+        alive.len, status, flags, dev.scd_base
+    );
+    if status != 0xcafe {
+        return Err("ALIVE status not OK");
+    }
+
+    dev.post_alive()?;
+    info!("iwm: W2 scheduler up, command queue enabled");
+
+    // BT coex config (7000 family), no response expected.
+    let mut bt = [0u8; 8];
+    bt[0..4].copy_from_slice(&3u32.to_le_bytes());
+    bt[4..8].copy_from_slice(&0x10u32.to_le_bytes());
+    dev.send_cmd(0x9b, &bt, false)?;
+
+    // Read NVM HW section (type 0) first chunk; MAC at byte 0x2a, pairs swapped.
+    let mut req = [0u8; 8];
+    // op_code 0 (read), target 0, type 0, offset 0, length 2048
+    req[6..8].copy_from_slice(&2048u16.to_le_bytes());
+    let resp = dev
+        .send_cmd(0x88, &req, true)?
+        .ok_or("empty NVM response")?;
+    if resp.flags & 0x40 != 0 || resp.len < 8 {
+        return Err("NVM read failed");
+    }
+    let nvm_len = u16::from_le_bytes([resp.data[2], resp.data[3]]) as usize;
+    let nvm_status = u16::from_le_bytes([resp.data[6], resp.data[7]]);
+    info!(
+        "iwm: W2 NVM HW chunk len {} status {}",
+        nvm_len, nvm_status
+    );
+    if nvm_status != 0 || nvm_len < 0x30 {
+        return Err("NVM HW section too short");
+    }
+    let d = &resp.data[8..];
+    let mac = [d[0x2b], d[0x2a], d[0x2d], d[0x2c], d[0x2f], d[0x2e]];
+    info!(
+        "iwm: W2 MAC {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} -- W2 PASS",
+        mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]
+    );
+    Ok(())
 }
