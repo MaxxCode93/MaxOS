@@ -3020,6 +3020,14 @@ impl App for Files {
     type Msg = Msg;
 
     fn update(&mut self, ui: &mut Ui<Msg>, msg: Msg) {
+        if !matches!(msg, Msg::PathSubmit)
+            && ui.is_visible(self.w.path)
+            && ui.focused() != Some(self.w.path)
+        {
+            ui.set_visible(self.w.path, false);
+            ui.set_visible(self.w.crumbs, true);
+            self.draw_crumbs(ui);
+        }
         match msg {
             Msg::Back => {
                 if let Some(p) = self.history.back(&self.cwd) {
