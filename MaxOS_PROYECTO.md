@@ -88,7 +88,9 @@
 ---
 
 ## 6. Siguiente paso (activo)
-1. **Validación en QEMU / hardware real** de la integración `Archivos` ↔ Escritorio y atajos Windows, y definir el siguiente hito (p. ej. asociación de tipos de archivo al abrir, auditoría `rust-skills` o prueba USB en el portátil).
+1. **Batería y porcentaje real genérico (cualquier PC/portátil x86_64):**
+   - Implementar lectura ACPI/EC genérica de batería (`PNP0C0A` Control Method Battery / `_STA`, `_BIF`/`_BIX`, `_BST` + EC `0x62/0x66`) para que `sysinfo::battery()` muestre el porcentaje y estado de carga reales en el panel en cualquier portátil donde corra MaxOS (no específico de un solo modelo).
+2. **Validación en QEMU / hardware real** de la integración `Archivos` ↔ Escritorio y atajos Windows (`18ef9ba`).
 
 ---
 
