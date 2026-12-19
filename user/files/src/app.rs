@@ -298,6 +298,42 @@ fn quoted(s: &str) -> String {
 }
 
 /// The name shown for a folder (title, messages).
+const FILES_PREFS_NAME: &str = ".files.conf";
+
+fn load_files_prefs() -> (bool, bool) {
+    let path = format!("{}/{FILES_PREFS_NAME}", maxos_rt::abi::paths::DEFAULT_USER_HOME);
+    let Ok(text) = fs::read_to_string(&path) else {
+        return (false, false);
+    };
+    let mut hidden = false;
+    let mut system = false;
+    for line in text.lines() {
+        if let Some((k, v)) = line.trim().split_once('=') {
+            let on = matches!(v.trim(), "1" | "true" | "yes");
+            match k.trim() {
+                "show_hidden" => hidden = on,
+                "show_system" => system = on,
+                _ => {}
+            }
+        }
+    }
+    (hidden, system)
+}
+
+fn save_files_prefs(hidden: bool, system: bool) {
+    let home = maxos_rt::abi::paths::DEFAULT_USER_HOME;
+    if !fs::metadata(home).is_ok_and(|m| m.is_dir() && !m.read_only()) {
+        return;
+    }
+    let path = format!("{home}/{FILES_PREFS_NAME}");
+    let body = format!(
+        "show_hidden={}\nshow_system={}\n",
+        u8::from(hidden),
+        u8::from(system)
+    );
+    let _ = fs::write_atomic(&path, body);
+}
+
 fn display_name(path: &str) -> &str {
     match path {
         "/" => tr("System"),
@@ -341,6 +377,11 @@ impl Files {
             Listing::new(clock),
         );
         let _ = data;
+        let (pref_hidden, pref_system) = load_files_prefs();
+        let mut pc = Pc::default();
+        pc.set_show_hidden(pref_hidden);
+        let mut tree = Tree::default();
+        tree.set_show_system(pref_system);
         let mut f = Files {
             cx: cx.clone(),
             w,
@@ -363,14 +404,15 @@ impl Files {
             clock,
             quit_after_op: false,
             loaded_at: 0,
-            pc: Pc::default(),
+            pc,
             pending_format: None,
             dir_cache: DirCache::default(),
-            tree: Tree::default(),
+            tree,
             crumb_items: Vec::new(),
             crumb_rects: Vec::new(),
             crumb_hover: None,
         };
+        f.model_mut(ui).set_show_hidden(pref_hidden);
         if cx
             .watch(&f.rx, maxos_rt::abi::signals::READABLE, |_| Msg::Wake)
             .is_err()
@@ -1474,6 +1516,7 @@ impl Files {
                 } else {
                     self.select_names(ui, &keep);
                 }
+                save_files_prefs(on, self.tree.show_system());
                 self.status(ui);
             }
             Cmd::ToggleSystem => {
@@ -1481,6 +1524,7 @@ impl Files {
                 self.tree.set_show_system(on);
                 self.tree.clear_cache();
                 self.sidebar_select(ui);
+                save_files_prefs(self.model(ui).show_hidden, on);
             }
         }
     }
@@ -3124,7 +3168,7 @@ impl App for Files {
                 self.poll_props(ui);
             }
             Msg::Cmd(c) => {
-                if self.cwd != THIS_PC {
+                if self.cwd != THIS_PC || matches!(c, Cmd::ToggleHidden | Cmd::ToggleSystem) {
                     self.command(ui, c);
                 }
             }
