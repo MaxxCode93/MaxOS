@@ -60,6 +60,7 @@ pub enum Act {
 pub struct Pc {
     pub cards: Vec<Card>,
     hidden: usize,
+    show_hidden: bool,
     sel: Option<usize>,
     hover: Option<usize>,
     /// Card rectangles of the last draw (canvas pixels).
@@ -93,6 +94,10 @@ pub fn fit(role: TextRole, t: &Theme, s: &str, max: i32) -> String {
 }
 
 impl Pc {
+    pub fn set_show_hidden(&mut self, on: bool) {
+        self.show_hidden = on;
+    }
+
     /// Reads the volumes again (`data`: the data disk is attached).
     pub fn reload(&mut self, data: bool) {
         let list = fs::volumes().unwrap_or_default();
@@ -100,7 +105,7 @@ impl Pc {
         let mut cards: Vec<Card> = Vec::new();
         self.hidden = 0;
         for v in &list {
-            if v.hidden() {
+            if !self.show_hidden && v.hidden() {
                 self.hidden += 1;
                 continue;
             }

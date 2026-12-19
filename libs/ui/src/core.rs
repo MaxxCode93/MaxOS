@@ -234,6 +234,7 @@ impl Core {
             return;
         }
         self.nodes[i].lp.height = Some(h);
+        self.nodes[i].flags |= flag::FRESH;
         self.mark_dirty_up(i);
     }
 

@@ -1463,15 +1463,23 @@ impl Files {
             Cmd::FolderProperties => self.props_dialog(ui, Vec::new()),
             Cmd::ToggleHidden => {
                 let keep = self.selected_names(ui);
-                let m = self.model_mut(ui);
-                let on = !m.show_hidden;
-                m.set_show_hidden(on);
-                self.select_names(ui, &keep);
+                let on = !self.model_mut(ui).show_hidden;
+                self.model_mut(ui).set_show_hidden(on);
+                self.pc.set_show_hidden(on);
+                if self.cwd == THIS_PC {
+                    let data = fs::metadata(maxos_rt::abi::paths::DATA_DIR)
+                        .is_ok_and(|m| m.is_dir());
+                    self.pc.reload(data);
+                    self.draw_pc(ui);
+                } else {
+                    self.select_names(ui, &keep);
+                }
                 self.status(ui);
             }
             Cmd::ToggleSystem => {
                 let on = !self.tree.show_system();
                 self.tree.set_show_system(on);
+                self.tree.clear_cache();
                 self.sidebar_select(ui);
             }
         }

@@ -65,17 +65,18 @@
 - **B3 — Almacenamiento «Este equipo» ✅:** escaneo GPT/MBR, `MaxFS`, `FAT12/16/32` (R/W), `exFAT` (R/W), `NTFS` (R/W), `ext2/3/4` (RO), hot-plug y expulsión segura, política de unidades protegidas con doble confirmación (`FORMAT_ERASE_PROTECTED`).
 - **B4 — Identidad MaxOS y notificaciones ✅:** renombrado `vibe` → `Max`, centro de notificaciones y toasts (`7028165`).
 - **Dec. 205 (2026-12-19) — Jerarquía propia de MaxOS (Fases 1–3) ✅:**
-  - `33b725e..5ec6f0a`: todas las rutas centrales migradas a `maxos_abi::paths` (`kernel`, `libs`, `user`, `xtask`).
+  - `33b725e..5ec6f0a`: todas las rutas centrales migradas a `maxos_abi::paths` (`kernel`, `libs`, `user`, `xtask`, `dialogs.rs`).
   - `0a97235..fb0afc8`: directorio virtual `/Storage` en el VFS para discos/USBs y creación automática de `Users/Max/{Desktop,Documents,Downloads,Pictures,Music}` en `init`.
   - `494128e`: activada la jerarquía `/MaxOS`, `/Apps`, `/Data`, `/Storage` (`test=fs` **12/12 PASS en 63 ms**).
+- **Dec. 206 (2026-12-19) — Pulido de `Archivos` estilo Windows ✅:**
+  - Barra lateral unificada con scroll único (`c72ea85`), sin chevrons en carpetas vacías y sin auto-expandir `Este equipo` al pulsar `LUGARES` (`a025cf2`).
+  - Breadcrumbs clickeables solo en su texto (`Este equipo › Unidad › carpeta`) con edición al hacer clic fuera y restauración al perder el foco (`0f1b683`, `1b07b73`, `f8d658a`).
+  - Eliminados sufijos `(sdb)`/`(sda1)`, `SISTEMA` oculto por defecto con interruptor en menú `...`, y actualización en tiempo real de `Mostrar archivos ocultos` / `Mostrar archivos del sistema` en `Este equipo` (`92a360c`, `90b2645`, `bd396bc`).
 
 ---
 
 ## 6. Siguiente paso (activo)
-1. **Verificar escritorio completo en QEMU** con `--userland --gui --ps2` y la nueva jerarquía (`/MaxOS`, `/Apps`, `/Data`, `/Storage`).
-2. **Mejoras visuales del escritorio estilo Windows (opcional, siguiente bloque):**
-   - Mostrar en el compositor los archivos/accesos de `/Data/Users/Max/Desktop`.
-   - Ocultar `/MaxOS` por defecto en la vista principal de **Archivos** (mostrando «Este equipo», carpetas personales y `/Storage`), con opción para ver archivos del sistema.
+1. **Iconos en el Escritorio (Paso D1):** leer `/Data/Users/Max/Desktop` + icono fijo `Este equipo`, cuadrícula en el fondo del compositor, selección con 1 clic y apertura con doble clic (D2: `mtime` + menú contextual; D3: accesos `.link`).
 
 ---
 
