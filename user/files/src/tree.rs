@@ -140,8 +140,16 @@ impl Tree {
                 cand.push((format!("pc>{name}"), path.clone(), true));
             }
         }
-        cand.push((String::from("sys>/"), String::from(maxos_rt::abi::paths::SYSTEM_DIR), false));
-        cand.push((String::from("sys>/bin"), String::from(maxos_rt::abi::paths::APPS_DIR), false));
+        cand.push((
+            format!("sys>{}", maxos_rt::abi::paths::SYSTEM_DIR),
+            String::from(maxos_rt::abi::paths::SYSTEM_DIR),
+            false,
+        ));
+        cand.push((
+            format!("sys>{}", maxos_rt::abi::paths::APPS_DIR),
+            String::from(maxos_rt::abi::paths::APPS_DIR),
+            false,
+        ));
         let mut best: Option<(String, String, bool)> = None;
         for c in cand {
             if within(cwd, &c.1) && best.as_ref().is_none_or(|b| c.1.len() > b.1.len()) {

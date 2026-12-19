@@ -186,13 +186,6 @@ impl Pc {
                 open,
             });
         }
-        // Two drives with the same name: tell them apart by device.
-        let names: Vec<String> = cards.iter().map(|c| c.name.clone()).collect();
-        for c in cards.iter_mut() {
-            if names.iter().filter(|n| **n == c.name).count() > 1 {
-                c.name = format!("{} ({})", c.name, c.dev);
-            }
-        }
         // Internal drives first, removable ones after; the system drive leads its group.
         cards.sort_by_key(|c| (c.removable, !c.is_data));
         self.cards = cards;

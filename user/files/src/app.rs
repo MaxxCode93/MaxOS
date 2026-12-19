@@ -105,6 +105,7 @@ pub enum Msg {
     PcFormatErase(Option<usize>),
     /// The folder tree of the sidebar (V3d), and a place picked from the context menu.
     Tree(CanvasEvent),
+    Crumbs(CanvasEvent),
     GoPath(String),
 }
 
@@ -281,6 +282,10 @@ pub struct Files {
     dir_cache: DirCache,
     /// The sidebar folder tree (V3d).
     tree: Tree,
+    /// Clickable breadcrumb segments for the address bar.
+    crumb_items: Vec<(String, String)>,
+    crumb_rects: Vec<(Rect, String)>,
+    crumb_hover: Option<usize>,
 }
 
 fn now_ms() -> u64 {
@@ -295,6 +300,8 @@ fn quoted(s: &str) -> String {
 fn display_name(path: &str) -> &str {
     match path {
         "/" => tr("System"),
+        p if p == maxos_rt::abi::paths::SYSTEM_DIR => tr("System"),
+        p if p == maxos_rt::abi::paths::APPS_DIR => tr("Programs"),
         p if p == maxos_rt::abi::paths::DATA_DIR => tr("Data disk"),
         HOME => tr("Home"),
         THIS_PC => tr("This PC"),
@@ -359,6 +366,9 @@ impl Files {
             pending_format: None,
             dir_cache: DirCache::default(),
             tree: Tree::default(),
+            crumb_items: Vec::new(),
+            crumb_rects: Vec::new(),
+            crumb_hover: None,
         };
         if cx
             .watch(&f.rx, maxos_rt::abi::signals::READABLE, |_| Msg::Wake)
@@ -498,6 +508,118 @@ impl Files {
         self.chrome(ui);
     }
 
+    /// Breadcrumb segments `(label, target_path)` for `cwd`.
+    fn breadcrumb_items(&self, cwd: &str) -> Vec<(String, String)> {
+        let mut out = vec![(String::from(tr("This PC")), String::from(THIS_PC))];
+        if cwd == THIS_PC {
+            return out;
+        }
+        let mut best: Option<(&str, &str)> = None;
+        for c in &self.pc.cards {
+            if !c.path.is_empty()
+                && is_within(cwd, &c.path)
+                && best.is_none_or(|(p, _)| c.path.len() > p.len())
+            {
+                best = Some((c.path.as_str(), c.name.as_str()));
+            }
+        }
+        let (base, label) = if let Some((mount, name)) = best {
+            (mount, name)
+        } else if is_within(cwd, maxos_rt::abi::paths::SYSTEM_DIR) {
+            (maxos_rt::abi::paths::SYSTEM_DIR, tr("System"))
+        } else if is_within(cwd, maxos_rt::abi::paths::APPS_DIR) {
+            (maxos_rt::abi::paths::APPS_DIR, tr("Programs"))
+        } else {
+            return vec![(String::from(cwd), String::from(cwd))];
+        };
+        out.push((String::from(label), String::from(base)));
+        let rest = cwd[base.len()..].trim_start_matches('/');
+        let mut cur = String::from(base);
+        for comp in rest.split('/').filter(|s| !s.is_empty()) {
+            cur = join(&cur, comp);
+            out.push((String::from(comp), cur.clone()));
+        }
+        out
+    }
+
+    fn draw_crumbs(&mut self, ui: &mut Ui<Msg>) {
+        let id = self.w.crumbs;
+        let items = self.crumb_items.clone();
+        let hover = self.crumb_hover;
+        let mut rects: Vec<(Rect, String)> = Vec::with_capacity(items.len());
+        ui.draw_canvas(id, |d| {
+            let t = *d.theme;
+            let size = d.size();
+            if size.w <= 0 || size.h <= 0 {
+                return;
+            }
+            d.canvas.fill_rounded_rect(
+                Rect::new(0, 0, size.w, size.h),
+                t.radius,
+                t.colors.surface,
+            );
+            d.canvas.stroke_rounded_rect(
+                Rect::new(0, 0, size.w, size.h),
+                t.radius,
+                1,
+                t.colors.border,
+            );
+            let mut x = t.px(10);
+            let y = size.h / 2 + t.px(5);
+            for (i, (label, path)) in items.iter().enumerate() {
+                if i > 0 {
+                    let sep_w = d.text(TextRole::Small, Point::new(x, y), " \u{203A} ", t.colors.text_dim);
+                    x += sep_w as i32;
+                }
+                let is_last = i + 1 == items.len();
+                let color = if hover == Some(i) {
+                    t.colors.accent
+                } else if is_last {
+                    t.colors.text
+                } else {
+                    t.colors.text_dim
+                };
+                let w = d.text(TextRole::Small, Point::new(x, y), label, color) as i32;
+                rects.push((Rect::new(x, 0, w.max(1), size.h), path.clone()));
+                x += w;
+            }
+        });
+        self.crumb_rects = rects;
+    }
+
+    fn crumbs_event(&mut self, ui: &mut Ui<Msg>, e: CanvasEvent) {
+        match e {
+            CanvasEvent::PointerMove { pos, .. } => {
+                let h = self.crumb_rects.iter().position(|(r, _)| r.contains(pos));
+                if h != self.crumb_hover {
+                    self.crumb_hover = h;
+                    self.draw_crumbs(ui);
+                }
+            }
+            CanvasEvent::PointerLeave => {
+                if self.crumb_hover.take().is_some() {
+                    self.draw_crumbs(ui);
+                }
+            }
+            CanvasEvent::PointerDown { pos, button: PointerButton::Primary, .. } => {
+                if let Some((_, target)) = self.crumb_rects.iter().find(|(r, _)| r.contains(pos)) {
+                    let target = target.clone();
+                    if target != self.cwd {
+                        self.go(ui, target, true, Vec::new());
+                    }
+                } else {
+                    ui.set_visible(self.w.crumbs, false);
+                    ui.set_visible(self.w.path, true);
+                    ui.focus(self.w.path);
+                    let n = ui.text(self.w.path).len();
+                    ui.select_text(self.w.path, 0..n);
+                }
+            }
+            CanvasEvent::Resized(_) => self.draw_crumbs(ui),
+            _ => {}
+        }
+    }
+
     /// Windows-style friendly path for the address bar (`Este equipo › Unidad › carpeta`).
     fn display_path(&self, cwd: &str) -> String {
         if cwd == THIS_PC {
@@ -574,6 +696,11 @@ impl Files {
     fn chrome(&mut self, ui: &mut Ui<Msg>) {
         let shown = self.display_path(&self.cwd);
         ui.set_text(self.w.path, &shown);
+        ui.set_visible(self.w.path, false);
+        ui.set_visible(self.w.crumbs, true);
+        self.crumb_items = self.breadcrumb_items(&self.cwd);
+        self.crumb_hover = None;
+        self.draw_crumbs(ui);
         ui.set_title(&tr_fmt("Files \u{2014} {0}", &[display_name(&self.cwd)]));
         ui.set_enabled(self.w.back, self.history.can_back());
         ui.set_enabled(self.w.forward, self.history.can_forward());
@@ -2167,6 +2294,8 @@ impl Files {
                 ('h', false) => self.command(ui, Cmd::ToggleHidden),
                 ('n', true) => self.command(ui, Cmd::NewFolder),
                 ('l', false) => {
+                    ui.set_visible(self.w.crumbs, false);
+                    ui.set_visible(self.w.path, true);
                     ui.focus(self.w.path);
                     let n = ui.text(self.w.path).len();
                     ui.select_text(self.w.path, 0..n);
@@ -2193,7 +2322,11 @@ impl Files {
             Key::Right if m.alt => self.update(ui, Msg::Forward),
             Key::Enter if m.alt => self.command(ui, Cmd::Properties),
             Key::Escape => {
-                if !ui.text(self.w.search).is_empty() {
+                if ui.is_visible(self.w.path) {
+                    ui.set_visible(self.w.path, false);
+                    ui.set_visible(self.w.crumbs, true);
+                    ui.focus(if self.cwd == THIS_PC { self.w.pc } else { self.w.list });
+                } else if !ui.text(self.w.search).is_empty() {
                     ui.set_text(self.w.search, "");
                     self.filter(ui);
                     ui.focus(self.w.list);
@@ -2243,7 +2376,10 @@ impl Files {
 
     fn path_submit(&mut self, ui: &mut Ui<Msg>) {
         let input = String::from(ui.text(self.w.path));
+        ui.set_visible(self.w.path, false);
+        ui.set_visible(self.w.crumbs, true);
         if input.trim() == self.display_path(&self.cwd) {
+            ui.focus(if self.cwd == THIS_PC { self.w.pc } else { self.w.list });
             return;
         }
         if input.trim() == tr("This PC") || input.trim() == THIS_PC {
@@ -2907,6 +3043,7 @@ impl App for Files {
             Msg::Filter => self.filter(ui),
             Msg::Place(k) => self.place(ui, self.w.favourites, k),
             Msg::Tree(e) => self.tree_event(ui, e),
+            Msg::Crumbs(e) => self.crumbs_event(ui, e),
             Msg::GoPath(p) => self.go_place(ui, p, true),
             Msg::Pc(e) => self.pc_event(ui, e),
             Msg::PcOpen(k) => self.pc_open(ui, k),

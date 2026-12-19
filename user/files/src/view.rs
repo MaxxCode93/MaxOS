@@ -15,6 +15,7 @@ pub struct W {
     pub back: WidgetId,
     pub forward: WidgetId,
     pub up: WidgetId,
+    pub crumbs: WidgetId,
     pub path: WidgetId,
     pub search: WidgetId,
     pub new_folder: WidgetId,
@@ -73,11 +74,17 @@ pub fn build(ui: &mut Ui<Msg>, w: &mut W, favourites: Places, listing: Listing) 
                             .tooltip(tr("Enclosing folder (Alt+Up)"))
                             .on_click(Msg::Up)
                             .bind(&mut w.up);
-                        b.text_field("")
-                            .fill()
-                            .min_width(80)
-                            .on_submit(Msg::PathSubmit)
-                            .bind(&mut w.path);
+                        b.stack().fill().min_width(80).children(|b| {
+                            b.canvas(Color::TRANSPARENT)
+                                .fill()
+                                .bind(&mut w.crumbs)
+                                .on_event(Msg::Crumbs);
+                            b.text_field("")
+                                .fill()
+                                .visible(false)
+                                .on_submit(Msg::PathSubmit)
+                                .bind(&mut w.path);
+                        });
                         b.text_field("")
                             .placeholder(tr("Filter"))
                             .width(168)
