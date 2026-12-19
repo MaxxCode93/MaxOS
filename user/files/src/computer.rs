@@ -175,8 +175,10 @@ impl Pc {
                 path: if v.state == 0 {
                     if is_data {
                         String::from(maxos_rt::abi::paths::DATA_DIR)
-                    } else {
+                    } else if maxos_rt::abi::paths::STORAGE_DIR == "/" {
                         format!("/{}", v.dev_name())
+                    } else {
+                        format!("{}/{}", maxos_rt::abi::paths::STORAGE_DIR, v.dev_name())
                     }
                 } else {
                     String::new()

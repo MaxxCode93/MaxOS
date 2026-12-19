@@ -29,12 +29,12 @@ pub const DATA_DIR: &str = "/data";
 pub const USER_CONFIG_DIR: &str = "/data/etc";
 
 /// Parent directory for extra mounted disks and USB drives (Phase 3: `"/Storage"`).
-pub const STORAGE_DIR: &str = "/";
+pub const STORAGE_DIR: &str = "/Storage";
 
 /// User profiles root (Phase 2/3: `"/Users"`).
 pub const USERS_DIR: &str = "/data/Users";
 /// Default single-user home directory (Phase 2/3: `"/Users/Max"`).
-pub const DEFAULT_USER_HOME: &str = "/data/home";
+pub const DEFAULT_USER_HOME: &str = "/data/Users/Max";
 /// Temporary files directory.
 pub const TMP_DIR: &str = "/data/tmp";
 

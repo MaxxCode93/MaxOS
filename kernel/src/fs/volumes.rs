@@ -517,7 +517,11 @@ pub fn mount_dev(dev: &str) -> KResult<String> {
         Fs::Ext => ExtFs::mount(bdev).map_err(ext_err)?,
         _ => return Err(Error::UNSUPPORTED),
     };
-    let path = format!("/{}", dev);
+    let path = if maxos_abi::paths::STORAGE_DIR == "/" {
+        format!("/{}", dev)
+    } else {
+        format!("{}/{}", maxos_abi::paths::STORAGE_DIR, dev)
+    };
     super::mount(&path, fs)?;
     Ok(path)
 }

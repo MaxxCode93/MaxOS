@@ -337,6 +337,24 @@ impl Running {
     }
 }
 
+fn ensure_user_home() {
+    let Ok(meta) = maxos_rt::fs::metadata(maxos_rt::abi::paths::DATA_DIR) else {
+        return;
+    };
+    if !meta.is_dir() || meta.read_only() {
+        return;
+    }
+    let home = maxos_rt::abi::paths::DEFAULT_USER_HOME;
+    for sub in ["", "Desktop", "Documents", "Downloads", "Pictures", "Music"] {
+        let path = if sub.is_empty() {
+            String::from(home)
+        } else {
+            alloc::format!("{home}/{sub}")
+        };
+        let _ = maxos_rt::fs::create_dir_all(&path);
+    }
+}
+
 fn main() {
     let args: Vec<&str> = process::args().collect();
     let console = process::take_startup_handle_of_type(obj::CONSOLE);
@@ -359,6 +377,7 @@ fn main() {
         run_tests(root, &dev, filter, sshd_manager(&args));
     }
     apply_net_conf(&args, root);
+    ensure_user_home();
     if let Some(prog) = value(&args, "run").filter(|p| !p.is_empty()) {
         match dev.lend(Command::new(prog)).spawn().and_then(|p| p.wait()) {
             Ok(code) => println!("init: {} exited with {}", prog, code),

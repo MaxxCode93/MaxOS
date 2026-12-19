@@ -18,7 +18,8 @@ pub const HOME: &str = maxos_rt::abi::paths::DEFAULT_USER_HOME;
 pub const THIS_PC: &str = "this-pc:";
 
 /// Folders created in a new home folder (and shown as favourites).
-pub const STANDARD: [(&str, Icon); 4] = [
+pub const STANDARD: [(&str, Icon); 5] = [
+    ("Desktop", Icon::Folder),
     ("Documents", Icon::FileText),
     ("Downloads", Icon::Download),
     ("Pictures", Icon::Image),
@@ -166,8 +167,10 @@ impl Places {
             let path = if open {
                 if is_data {
                     String::from(maxos_rt::abi::paths::DATA_DIR)
-                } else {
+                } else if maxos_rt::abi::paths::STORAGE_DIR == "/" {
                     format!("/{}", d.dev_name())
+                } else {
+                    format!("{}/{}", maxos_rt::abi::paths::STORAGE_DIR, d.dev_name())
                 }
             } else {
                 String::new()
