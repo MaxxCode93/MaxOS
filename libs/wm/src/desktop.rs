@@ -48,7 +48,7 @@ impl DesktopIcons {
                 label,
                 icon,
                 command,
-                rect: Rect::ZERO,
+                rect: Rect::new(0, 0, 0, 0),
             })
             .collect();
         self.selected = None;
@@ -141,7 +141,7 @@ impl DesktopIcons {
         icons: &mut IconCache,
     ) {
         let icon_sz = look.px(32);
-        let st_shadow = TextStyle::new(look.ui.fonts.ui, look.pxf(12.0), Color::argb(140, 0, 0, 0));
+        let st_shadow = TextStyle::new(look.ui.fonts.ui, look.pxf(12.0), Color::rgba(0, 0, 0, 140));
         let fg = Color::rgb(250, 252, 255);
         let st_fg = TextStyle::new(look.ui.fonts.ui, look.pxf(12.0), fg);
 
@@ -162,7 +162,7 @@ impl DesktopIcons {
             icons.draw_centered(c, it.icon, icon_r, icon_sz, fg);
 
             let max_w = (it.rect.w - look.px(8)) as f32;
-            let tw = measure(g, &st_fg, &it.label).min(max_w);
+            let tw = measure(&st_fg, &it.label).min(max_w);
             let tx = it.rect.x + (it.rect.w - tw as i32) / 2;
             let ty = it.rect.y + look.px(68);
             draw_text_elided(c, g, &st_shadow, Point::new(tx, ty + 1), &it.label, max_w);

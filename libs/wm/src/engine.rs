@@ -9,6 +9,7 @@ use maxos_proto::{Event, Request};
 use maxos_ui::{Fonts, IconCache, Scale};
 
 use crate::cursor::{CursorImage, CursorKind, CursorSet};
+use crate::desktop::DesktopIcons;
 use crate::keymap::{Keyboard, Layout};
 use crate::look::{wallpaper, Look};
 use crate::shell::{wrap_body, Center, ClockFace, Launcher, Menu, NotifEntry, Panel, Switcher, Toast, Toasts, HISTORY_MAX};
@@ -115,6 +116,7 @@ pub struct Engine {
     pub(crate) status: Status,
     pub(crate) wall_offset: Option<i64>,
     pub(crate) clock_face: ClockFace,
+    pub(crate) desktop: DesktopIcons,
     pub(crate) panel: Panel,
     pub(crate) launcher: Launcher,
     pub(crate) menu: Menu,
@@ -255,6 +257,7 @@ impl Engine {
             status: Status::default(),
             wall_offset: None,
             clock_face: ClockFace::Uptime(0),
+            desktop: DesktopIcons::new(),
             panel: Panel::new(screen, scale),
             launcher: Launcher::new(),
             menu: Menu::new(),
@@ -291,6 +294,14 @@ impl Engine {
     /// The area windows maximize into (the screen minus the panel).
     pub fn work_area(&self) -> Rect {
         Rect::new(0, 0, self.screen.w, self.screen.h - self.look.panel_reserve())
+    }
+
+    /// Replaces the desktop background icons and damages their old/new rects.
+    pub fn set_desktop_icons(&mut self, entries: Vec<(String, maxos_ui::Icon, String)>) {
+        let dirty = self.desktop.set_items(entries, self.work_area(), self.look.s.percent() as i32);
+        for r in dirty {
+            self.damage.add(r);
+        }
     }
 
     /// The UI scale.
@@ -364,6 +375,7 @@ impl Engine {
             self.configure(i, true);
         }
         self.relayout_panel();
+        self.desktop.relayout(self.work_area(), self.look.s.percent() as i32);
         self.damage_all();
         self.refresh_pointer();
         self.broadcast_settings();
@@ -435,6 +447,7 @@ impl Engine {
         }
         self.relayout_panel();
         self.pointer = Point::new(self.pointer.x.min(size.w - 1), self.pointer.y.min(size.h - 1));
+        self.desktop.relayout(self.work_area(), self.look.s.percent() as i32);
         self.damage_all();
         self.broadcast_settings();
     }
