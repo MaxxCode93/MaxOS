@@ -30,6 +30,8 @@ pub(crate) enum Grab {
     Ctl { win: u32, ctl: Ctl },
     /// A shell item is held (activated on release over the same item).
     Shell(crate::input::ShellTarget),
+    /// Dragging a desktop icon across the grid or onto a folder.
+    DesktopIcon { idx: usize, start: Point, cur: Point, moved: bool },
 }
 
 /// Per-client state.
@@ -299,7 +301,7 @@ impl Engine {
     }
 
     /// Replaces the desktop background icons and damages their old/new rects.
-    pub fn set_desktop_icons(&mut self, entries: Vec<(String, maxos_ui::Icon, String, Option<String>)>) {
+    pub fn set_desktop_icons(&mut self, entries: Vec<crate::desktop::DesktopEntry>) {
         let dirty = self.desktop.set_items(entries, self.work_area(), self.look.s.percent() as i32);
         for r in dirty {
             self.damage.add(r);

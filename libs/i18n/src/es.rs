@@ -387,6 +387,7 @@ pub static ES: &[(&str, &str)] = &[
     ("Paste a public key: ssh-ed25519 AAAA\u{2026} name", "Pega una clave pública: ssh-ed25519 AAAA\u{2026} nombre"),
     ("Pick one", "Elige uno"),
     ("Pictures", "Imágenes"),
+    ("Pin to desktop", "Fijar al escritorio"),
     ("Plus", "Más"),
     ("Policy", "Política"),
     ("Port", "Puerto"),

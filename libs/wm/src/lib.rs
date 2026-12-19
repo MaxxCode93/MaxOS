@@ -158,6 +158,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 pub use cursor::{CursorImage, CursorKind, CursorSet};
+pub use desktop::{DesktopEntry, DesktopItemKind};
 pub use engine::{Engine, Stats, WindowInfo};
 pub use keymap::{KeyEvent, Keyboard, Layout};
 pub use maxos_i18n::Lang;
@@ -360,6 +361,34 @@ pub enum HostAction {
     },
     /// Refresh the desktop icons from `/Data/Users/Max/Desktop`.
     DesktopRefresh,
+    /// Persist desktop grid cell positions `(id, col, row)`.
+    DesktopSaveLayout {
+        /// `(entry_id, col, row)` pairs.
+        positions: alloc::vec::Vec<(String, i32, i32)>,
+    },
+    /// Rename a desktop item (updates `name=` inside `.link` or renames the file/folder).
+    DesktopRename {
+        /// Absolute path inside `/Data/Users/Max/Desktop`.
+        path: String,
+        /// New display/file name.
+        new_name: String,
+    },
+    /// Move a desktop file or folder into another desktop folder.
+    DesktopMoveToFolder {
+        /// Source file or folder path inside `/Data/Users/Max/Desktop`.
+        src: String,
+        /// Destination folder path inside `/Data/Users/Max/Desktop`.
+        dst_dir: String,
+    },
+    /// Create a `.link` shortcut on the user's Desktop for a launcher app.
+    DesktopPinApp {
+        /// Display name.
+        name: String,
+        /// Command to launch.
+        command: String,
+        /// Icon name (`Icon::name()`).
+        icon: String,
+    },
     /// Power the machine off.
     PowerOff,
     /// Reboot.

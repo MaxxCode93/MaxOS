@@ -39,6 +39,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use maxos_gfx::{Canvas, Font, Size};
+use maxos_i18n::tr;
 use maxos_proto::Request;
 use maxos_rt::abi::{WaitItem, limits, obj, signals};
 use maxos_rt::display::{self, Display, Framebuffer};
@@ -49,7 +50,10 @@ use maxos_rt::service::{self, Listener};
 use maxos_rt::sysinfo::{self, Timer};
 use maxos_rt::time::Instant;
 use maxos_rt::{Error, Handle, println};
-use maxos_wm::{Battery, Config, Engine, HostAction, Icon, Notification, Status, Urgency};
+use maxos_wm::{
+    Battery, Config, DesktopEntry, DesktopItemKind, Engine, HostAction, Icon, Notification, Status,
+    Urgency,
+};
 
 use clients::{Buffer, Client, Memory};
 use options::Options;
@@ -183,14 +187,62 @@ fn desktop_stamp() -> Option<(u64, u64)> {
         .map(|m| (m.mtime, m.size))
 }
 
-fn build_desktop_icons() -> Vec<(String, Icon, String, Option<String>)> {
+fn load_desktop_positions() -> Vec<(String, (i32, i32))> {
+    let path = alloc::format!("{}/.positions", desktop_dir());
+    let Ok(txt) = maxos_rt::fs::read_to_string(&path) else {
+        return Vec::new();
+    };
     let mut out = Vec::new();
-    out.push((
-        String::from(maxos_i18n::tr("This PC")),
-        Icon::Grid,
-        alloc::format!("{} this-pc:", maxos_rt::abi::paths::BIN_FILES),
-        None,
-    ));
+    for line in txt.lines() {
+        let Some((id, coords)) = line.split_once('=') else { continue };
+        let Some((cs, rs)) = coords.split_once(',') else { continue };
+        if let (Ok(c), Ok(r)) = (cs.trim().parse::<i32>(), rs.trim().parse::<i32>()) {
+            out.push((String::from(id), (c, r)));
+        }
+    }
+    out
+}
+
+fn save_desktop_positions(positions: &[(String, i32, i32)]) {
+    let dir = desktop_dir();
+    let _ = maxos_rt::fs::create_dir_all(&dir);
+    let mut txt = String::new();
+    for (id, c, r) in positions {
+        txt.push_str(&alloc::format!("{id}={c},{r}\n"));
+    }
+    let _ = maxos_rt::fs::write(&alloc::format!("{dir}/.positions"), txt.as_bytes());
+}
+
+fn parse_link(txt: &str) -> (Option<String>, Option<String>, Option<Icon>) {
+    let (mut name, mut cmd, mut icon) = (None, None, None);
+    for line in txt.lines() {
+        let line = line.trim();
+        let Some((k, v)) = line.split_once('=') else { continue };
+        let v = v.trim();
+        match k.trim() {
+            "name" if !v.is_empty() => name = Some(String::from(v)),
+            "command" if !v.is_empty() => cmd = Some(String::from(v)),
+            "icon" => icon = Icon::from_name(v),
+            _ => {}
+        }
+    }
+    (name, cmd, icon)
+}
+
+fn build_desktop_icons() -> Vec<DesktopEntry> {
+    let positions = load_desktop_positions();
+    let cell_for = |id: &str| positions.iter().find(|(k, _)| k == id).map(|(_, p)| *p);
+
+    let mut out = Vec::new();
+    out.push(DesktopEntry {
+        id: String::from("__this_pc__"),
+        label: String::from(tr("This PC")),
+        icon: Icon::Computer,
+        command: alloc::format!("{} this-pc:", maxos_rt::abi::paths::BIN_FILES),
+        path: None,
+        kind: DesktopItemKind::ThisPc,
+        cell: cell_for("__this_pc__"),
+    });
     let dir = desktop_dir();
     if let Ok(rd) = maxos_rt::fs::read_dir(&dir) {
         let mut ents: Vec<(String, bool)> = rd
@@ -204,21 +256,138 @@ fn build_desktop_icons() -> Vec<(String, Icon, String, Option<String>)> {
         ents.sort_by(|a, b| (!a.1, a.0.to_lowercase()).cmp(&(!b.1, b.0.to_lowercase())));
         for (name, is_dir) in ents {
             let full = alloc::format!("{dir}/{name}");
-            let (icon, cmd) = if is_dir {
-                (Icon::Folder, alloc::format!("{} {}", maxos_rt::abi::paths::BIN_FILES, full))
+            let cell = cell_for(&name);
+            if is_dir {
+                out.push(DesktopEntry {
+                    id: name.clone(),
+                    label: name,
+                    icon: Icon::Folder,
+                    command: alloc::format!("{} {}", maxos_rt::abi::paths::BIN_FILES, full),
+                    path: Some(full),
+                    kind: DesktopItemKind::Folder,
+                    cell,
+                });
+            } else if let Some(stem) = name.strip_suffix(".link") {
+                let (lname, lcmd, licon) = maxos_rt::fs::read_to_string(&full)
+                    .map(|t| parse_link(&t))
+                    .unwrap_or((None, None, None));
+                out.push(DesktopEntry {
+                    id: name.clone(),
+                    label: lname.unwrap_or_else(|| String::from(stem)),
+                    icon: licon.unwrap_or(Icon::FileText),
+                    command: lcmd.unwrap_or_default(),
+                    path: Some(full),
+                    kind: DesktopItemKind::Link,
+                    cell,
+                });
             } else {
-                (Icon::FileText, alloc::format!("{} {}", maxos_rt::abi::paths::BIN_EDITOR, full))
-            };
-            out.push((name, icon, cmd, Some(full)));
+                out.push(DesktopEntry {
+                    id: name.clone(),
+                    label: name,
+                    icon: Icon::FileText,
+                    command: alloc::format!("{} {}", maxos_rt::abi::paths::BIN_EDITOR, full),
+                    path: Some(full),
+                    kind: DesktopItemKind::File,
+                    cell,
+                });
+            }
         }
     }
     out
 }
 
+fn rename_desktop_entry(path: &str, new_name: &str) {
+    let dir = desktop_dir();
+    let prefix = alloc::format!("{dir}/");
+    let new_name = new_name.trim();
+    if !path.starts_with(&prefix) || new_name.is_empty() || new_name.contains('/') {
+        return;
+    }
+    if path.ends_with(".link") {
+        let Ok(txt) = maxos_rt::fs::read_to_string(path) else { return };
+        let mut out = String::new();
+        let mut replaced = false;
+        for line in txt.lines() {
+            if line.trim_start().starts_with("name=") {
+                if !replaced {
+                    out.push_str(&alloc::format!("name={new_name}\n"));
+                    replaced = true;
+                }
+            } else {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+        if !replaced {
+            out.push_str(&alloc::format!("name={new_name}\n"));
+        }
+        let _ = maxos_rt::fs::write(path, out.as_bytes());
+        return;
+    }
+    let dst = alloc::format!("{dir}/{new_name}");
+    if maxos_rt::fs::metadata(&dst).is_ok() {
+        return;
+    }
+    if maxos_rt::fs::rename(path, &dst).is_ok()
+        && let Some(old_id) = path.strip_prefix(&prefix)
+    {
+        let mut pos = load_desktop_positions();
+        let mut changed = false;
+        for (id, _) in &mut pos {
+            if id == old_id {
+                *id = String::from(new_name);
+                changed = true;
+            }
+        }
+        if changed {
+            let flat: Vec<(String, i32, i32)> = pos.into_iter().map(|(id, (c, r))| (id, c, r)).collect();
+            save_desktop_positions(&flat);
+        }
+    }
+}
+
+fn move_desktop_to_folder(src: &str, dst_dir: &str) {
+    let prefix = alloc::format!("{}/", desktop_dir());
+    if !src.starts_with(&prefix) || !dst_dir.starts_with(&prefix) || src == dst_dir {
+        return;
+    }
+    let Some(name) = src.rsplit('/').next() else { return };
+    let dst = alloc::format!("{dst_dir}/{name}");
+    if maxos_rt::fs::metadata(&dst).is_err() {
+        let _ = maxos_rt::fs::rename(src, &dst);
+    }
+}
+
+fn pin_app_to_desktop(name: &str, command: &str, icon: &str) {
+    let dir = desktop_dir();
+    let _ = maxos_rt::fs::create_dir_all(&dir);
+    let mut base = String::new();
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == ' ' {
+            base.push(ch);
+        }
+    }
+    let base = base.trim();
+    let base = if base.is_empty() { "app" } else { base };
+    let body = alloc::format!("name={name}\ncommand={command}\nicon={icon}\n");
+    let first = alloc::format!("{dir}/{base}.link");
+    if maxos_rt::fs::metadata(&first).is_err() {
+        let _ = maxos_rt::fs::write(&first, body.as_bytes());
+        return;
+    }
+    for n in 2..100 {
+        let cand = alloc::format!("{dir}/{base} ({n}).link");
+        if maxos_rt::fs::metadata(&cand).is_err() {
+            let _ = maxos_rt::fs::write(&cand, body.as_bytes());
+            return;
+        }
+    }
+}
+
 fn create_desktop_folder() {
     let dir = desktop_dir();
     let _ = maxos_rt::fs::create_dir_all(&dir);
-    let base = maxos_i18n::tr("New folder");
+    let base = tr("New folder");
     let first = alloc::format!("{dir}/{base}");
     if maxos_rt::fs::metadata(&first).is_err() {
         let _ = maxos_rt::fs::create_dir(&first);
@@ -849,6 +1018,25 @@ impl Compositor {
                 }
                 HostAction::DesktopRefresh => {
                     self.refresh_desktop();
+                }
+                HostAction::DesktopSaveLayout { positions } => {
+                    save_desktop_positions(&positions);
+                }
+                HostAction::DesktopRename { path, new_name } => {
+                    rename_desktop_entry(&path, &new_name);
+                    self.refresh_desktop();
+                }
+                HostAction::DesktopMoveToFolder { src, dst_dir } => {
+                    move_desktop_to_folder(&src, &dst_dir);
+                    self.refresh_desktop();
+                }
+                HostAction::DesktopPinApp { name, command, icon } => {
+                    pin_app_to_desktop(&name, &command, &icon);
+                    self.refresh_desktop();
+                    let ic = Icon::from_name(&icon).unwrap_or(Icon::Star);
+                    self.eng.push_notification(
+                        Notification::new(ic, name, tr("Pin to desktop")),
+                    );
                 }
                 HostAction::SettingChanged { setting } => {
                     if matches!(setting, maxos_proto::Setting::Scale(_)) {

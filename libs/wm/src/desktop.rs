@@ -1,6 +1,7 @@
-//! Desktop icons grid and right-click context menu on the wallpaper (behind windows).
+//! Desktop icons grid, drag-and-drop, inline rename, and right-click context menu.
 
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 
 use maxos_gfx::{draw_text, draw_text_elided, measure, Canvas, Color, GlyphCache, Point, Rect, Size, Surface, TextStyle};
@@ -17,19 +18,64 @@ const DM_ROW: i32 = 34;
 const DM_SEP: i32 = 9;
 const DM_PAD: i32 = 6;
 
+/// Kind of item shown on the desktop grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DesktopItemKind {
+    /// Virtual "This PC" entry.
+    ThisPc,
+    /// Directory inside `/Data/Users/Max/Desktop`.
+    Folder,
+    /// Regular file inside `/Data/Users/Max/Desktop`.
+    File,
+    /// `.link` shortcut file inside `/Data/Users/Max/Desktop`.
+    Link,
+}
+
+/// Input descriptor for a desktop icon passed to [`crate::Engine::set_desktop_icons`].
+#[derive(Clone, Debug)]
+pub struct DesktopEntry {
+    /// Stable entry id (file name or `"__this_pc__"`).
+    pub id: String,
+    /// Visible label under the icon.
+    pub label: String,
+    /// Icon glyph.
+    pub icon: Icon,
+    /// Command launched on double-click / Open.
+    pub command: String,
+    /// Path inside `/Data/Users/Max/Desktop` (`None` for virtual items).
+    pub path: Option<String>,
+    /// Item kind.
+    pub kind: DesktopItemKind,
+    /// Saved grid cell `(col, row)`, if any.
+    pub cell: Option<(i32, i32)>,
+}
+
 #[derive(Clone, Debug)]
 pub struct DesktopIcon {
+    pub id: String,
     pub label: String,
     pub icon: Icon,
     pub command: String,
     pub path: Option<String>,
+    pub kind: DesktopItemKind,
+    pub cell: Option<(i32, i32)>,
     pub rect: Rect,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct DesktopDrag {
+    pub idx: usize,
+    pub cursor: Point,
+    pub drop_folder: Option<usize>,
 }
 
 #[derive(Default)]
 pub struct DesktopIcons {
     pub items: Vec<DesktopIcon>,
     pub selected: Option<usize>,
+    pub drag: Option<DesktopDrag>,
+    pub renaming: Option<usize>,
+    pub rename_buf: String,
     last_click: Option<(u64, Point, usize)>,
     work_area: Rect,
     scale: i32,
@@ -42,7 +88,7 @@ impl DesktopIcons {
 
     pub fn set_items(
         &mut self,
-        entries: Vec<(String, Icon, String, Option<String>)>,
+        entries: Vec<DesktopEntry>,
         work_area: Rect,
         scale: i32,
     ) -> Vec<Rect> {
@@ -51,16 +97,22 @@ impl DesktopIcons {
         self.scale = scale.max(100);
         self.items = entries
             .into_iter()
-            .map(|(label, icon, command, path)| DesktopIcon {
-                label,
-                icon,
-                command,
-                path,
+            .map(|e| DesktopIcon {
+                id: e.id,
+                label: e.label,
+                icon: e.icon,
+                command: e.command,
+                path: e.path,
+                kind: e.kind,
+                cell: e.cell,
                 rect: Rect::EMPTY,
             })
             .collect();
         self.selected = None;
         self.last_click = None;
+        self.drag = None;
+        self.renaming = None;
+        self.rename_buf.clear();
         self.layout();
         for it in &self.items {
             dirty.push(it.rect);
@@ -78,27 +130,134 @@ impl DesktopIcons {
         (v * self.scale + 50) / 100
     }
 
-    fn layout(&mut self) {
+    fn grid_metrics(&self) -> (i32, i32, i32, i32, i32, i32) {
         let pad = self.px(16);
         let cell_w = self.px(88);
         let cell_h = self.px(92);
         let gap = self.px(8);
-        let max_y = (self.work_area.bottom() - pad).max(self.work_area.y + cell_h);
+        let avail_w = (self.work_area.w - 2 * pad).max(cell_w);
+        let avail_h = (self.work_area.h - 2 * pad).max(cell_h);
+        let cols = ((avail_w + gap) / (cell_w + gap)).max(1);
+        let rows = ((avail_h + gap) / (cell_h + gap)).max(1);
+        (pad, cell_w, cell_h, gap, cols, rows)
+    }
 
-        let mut x = self.work_area.x + pad;
-        let mut y = self.work_area.y + pad;
-        for it in &mut self.items {
-            if y + cell_h > max_y && y > self.work_area.y + pad {
-                y = self.work_area.y + pad;
-                x += cell_w + gap;
+    pub fn cell_at(&self, p: Point) -> (i32, i32) {
+        let (pad, cell_w, cell_h, gap, cols, rows) = self.grid_metrics();
+        let step_x = (cell_w + gap).max(1);
+        let step_y = (cell_h + gap).max(1);
+        let col = ((p.x - (self.work_area.x + pad)) / step_x).clamp(0, cols - 1);
+        let row = ((p.y - (self.work_area.y + pad)) / step_y).clamp(0, rows - 1);
+        (col, row)
+    }
+
+    fn layout(&mut self) {
+        let (pad, cell_w, cell_h, gap, cols, rows) = self.grid_metrics();
+        let base_x = self.work_area.x + pad;
+        let base_y = self.work_area.y + pad;
+        let total = (cols * rows) as usize;
+        let mut occupied = vec![false; total];
+        let mut placed = vec![false; self.items.len()];
+
+        for (i, it) in self.items.iter_mut().enumerate() {
+            if let Some((c, r)) = it.cell
+                && c >= 0
+                && c < cols
+                && r >= 0
+                && r < rows
+            {
+                let slot = (c * rows + r) as usize;
+                if !occupied[slot] {
+                    occupied[slot] = true;
+                    placed[i] = true;
+                }
             }
-            it.rect = Rect::new(x, y, cell_w, cell_h);
-            y += cell_h + gap;
+        }
+
+        let mut next_slot = 0usize;
+        for (i, it) in self.items.iter_mut().enumerate() {
+            if !placed[i] {
+                while next_slot < total && occupied[next_slot] {
+                    next_slot += 1;
+                }
+                if next_slot < total {
+                    occupied[next_slot] = true;
+                    let c = (next_slot as i32) / rows;
+                    let r = (next_slot as i32) % rows;
+                    it.cell = Some((c, r));
+                } else {
+                    let extra = i as i32;
+                    it.cell = Some((extra / rows, extra % rows));
+                }
+            }
+            let (c, r) = it.cell.unwrap_or((0, 0));
+            it.rect = Rect::new(
+                base_x + c * (cell_w + gap),
+                base_y + r * (cell_h + gap),
+                cell_w,
+                cell_h,
+            );
         }
     }
 
     pub fn hit(&self, p: Point) -> Option<usize> {
         self.items.iter().position(|it| it.rect.contains(p))
+    }
+
+    /// If `dragged_idx` is a file or folder and `p` is over another folder icon, returns that folder's index.
+    pub fn drop_target(&self, p: Point, dragged_idx: usize) -> Option<usize> {
+        let src = self.items.get(dragged_idx)?;
+        if !matches!(src.kind, DesktopItemKind::File | DesktopItemKind::Folder) {
+            return None;
+        }
+        let target = self.hit(p)?;
+        if target != dragged_idx && self.items[target].kind == DesktopItemKind::Folder {
+            Some(target)
+        } else {
+            None
+        }
+    }
+
+    /// Moves `idx` to grid cell `(col, row)`, swapping if another icon occupies it.
+    pub fn move_to_cell(&mut self, idx: usize, col: i32, row: i32) -> Vec<Rect> {
+        let mut dirty = Vec::new();
+        let (_, _, _, _, cols, rows) = self.grid_metrics();
+        let col = col.clamp(0, cols - 1);
+        let row = row.clamp(0, rows - 1);
+        if idx >= self.items.len() {
+            return dirty;
+        }
+        let old_cell = self.items[idx].cell;
+        if old_cell == Some((col, row)) {
+            return dirty;
+        }
+        dirty.push(self.items[idx].rect);
+        if let Some(other) = self.items.iter().position(|it| it.cell == Some((col, row))) {
+            dirty.push(self.items[other].rect);
+            self.items[other].cell = old_cell;
+        }
+        self.items[idx].cell = Some((col, row));
+        self.layout();
+        dirty.push(self.items[idx].rect);
+        for it in &self.items {
+            if it.cell == old_cell {
+                dirty.push(it.rect);
+            }
+        }
+        dirty
+    }
+
+    pub fn positions(&self) -> Vec<(String, i32, i32)> {
+        self.items
+            .iter()
+            .filter_map(|it| it.cell.map(|(c, r)| (it.id.clone(), c, r)))
+            .collect()
+    }
+
+    pub fn drag_rect(&self, cursor: Point) -> Rect {
+        let cell_w = self.px(88);
+        let cell_h = self.px(92);
+        Rect::new(cursor.x - cell_w / 2, cursor.y - cell_h / 2, cell_w, cell_h)
     }
 
     /// Selects `idx` (if `Some`) and returns any damaged rects.
@@ -114,6 +273,41 @@ impl DesktopIcons {
             }
         }
         dirty
+    }
+
+    pub fn start_rename(&mut self, idx: usize) -> Option<Rect> {
+        let it = self.items.get(idx)?;
+        if it.path.is_none() {
+            return None;
+        }
+        self.renaming = Some(idx);
+        self.rename_buf = it.label.clone();
+        self.selected = Some(idx);
+        Some(it.rect)
+    }
+
+    pub fn cancel_rename(&mut self) -> Option<Rect> {
+        let idx = self.renaming.take()?;
+        self.rename_buf.clear();
+        self.items.get(idx).map(|it| it.rect)
+    }
+
+    pub fn commit_rename(&mut self) -> (Option<Rect>, Option<(String, String)>) {
+        let Some(idx) = self.renaming.take() else {
+            return (None, None);
+        };
+        let new_name = self.rename_buf.trim();
+        let req = if !new_name.is_empty()
+            && let Some(it) = self.items.get(idx)
+            && new_name != it.label
+            && let Some(path) = &it.path
+        {
+            Some((path.clone(), String::from(new_name)))
+        } else {
+            None
+        };
+        self.rename_buf.clear();
+        (self.items.get(idx).map(|it| it.rect), req)
     }
 
     /// Handles a primary mouse press on the desktop background.
@@ -155,6 +349,76 @@ impl DesktopIcons {
         (dirty, None)
     }
 
+    fn draw_icon_at(
+        &self,
+        c: &mut Canvas<'_>,
+        it: &DesktopIcon,
+        rect: Rect,
+        selected: bool,
+        drop_target: bool,
+        renaming: bool,
+        look: &Look,
+        g: &mut GlyphCache,
+        icons: &mut IconCache,
+    ) {
+        let icon_sz = look.px(32);
+        let fg = Color::rgb(255, 255, 255);
+        let st_fg = TextStyle::new(look.ui.fonts.ui, look.pxf(12.0), fg);
+        let st_shadow = TextStyle::new(look.ui.fonts.ui, look.pxf(12.0), Color::rgba(0, 0, 0, 190));
+
+        if drop_target {
+            c.fill_rounded_rect(rect, look.ui.radius, look.ui.colors.accent_soft);
+            c.stroke_rounded_rect(rect, look.ui.radius, 1.5, look.ui.colors.accent);
+        } else if selected {
+            c.fill_rounded_rect(rect, look.ui.radius, look.ui.colors.accent_soft);
+            c.stroke_rounded_rect(rect, look.ui.radius, 1.0, look.ui.colors.accent);
+        }
+
+        let icon_r = Rect::new(rect.x, rect.y + look.px(10), rect.w, look.px(42));
+        icons.draw_centered(c, it.icon, icon_r, icon_sz, fg);
+
+        let max_w = (rect.w - look.px(10)) as f32;
+        let ty = rect.y + look.px(68);
+        if renaming {
+            let box_r = Rect::new(
+                rect.x + look.px(3),
+                rect.y + look.px(54),
+                rect.w - look.px(6),
+                look.px(22),
+            );
+            c.fill_rounded_rect(box_r, look.pxf(5.0), look.popup_bg);
+            c.stroke_rounded_rect(box_r, look.pxf(5.0), 1.0, look.ui.colors.accent);
+            let st_edit = TextStyle::new(look.ui.fonts.ui, look.pxf(12.0), look.ui.colors.text);
+            let tw = measure(&st_edit, &self.rename_buf).min((box_r.w - look.px(8)) as f32);
+            let tx = box_r.x + look.px(4);
+            draw_text_elided(
+                c,
+                g,
+                &st_edit,
+                Point::new(tx, box_r.y + look.px(15)),
+                &self.rename_buf,
+                (box_r.w - look.px(8)) as f32,
+            );
+            let cx = (tx + tw as i32 + 1).min(box_r.right() - look.px(4));
+            c.fill_rect(
+                Rect::new(cx, box_r.y + look.px(4), 1, box_r.h - look.px(8)),
+                look.ui.colors.accent,
+            );
+            return;
+        }
+
+        let tw = measure(&st_fg, &it.label).min(max_w);
+        let tx = rect.x + (rect.w - tw as i32) / 2;
+        if !selected && !drop_target {
+            let pill_w = (tw as i32 + look.px(10)).min(rect.w - look.px(4));
+            let pill_x = rect.x + (rect.w - pill_w) / 2;
+            let pill = Rect::new(pill_x, ty - look.px(13), pill_w, look.px(18));
+            c.fill_rounded_rect(pill, look.pxf(5.0), Color::rgba(10, 14, 22, 165));
+        }
+        draw_text_elided(c, g, &st_shadow, Point::new(tx, ty + 1), &it.label, max_w);
+        draw_text_elided(c, g, &st_fg, Point::new(tx, ty), &it.label, max_w);
+    }
+
     pub fn render(
         &self,
         c: &mut Canvas<'_>,
@@ -163,33 +427,32 @@ impl DesktopIcons {
         g: &mut GlyphCache,
         icons: &mut IconCache,
     ) {
-        let icon_sz = look.px(32);
-        let st_shadow = TextStyle::new(look.ui.fonts.ui, look.pxf(12.0), Color::rgba(0, 0, 0, 140));
-        let fg = Color::rgb(250, 252, 255);
-        let st_fg = TextStyle::new(look.ui.fonts.ui, look.pxf(12.0), fg);
-
+        let drop_f = self.drag.and_then(|d| d.drop_folder);
         for (i, it) in self.items.iter().enumerate() {
             if !it.rect.intersects(&clip) {
                 continue;
             }
-            if self.selected == Some(i) {
-                c.fill_rounded_rect(it.rect, look.ui.radius, look.ui.colors.accent_soft);
-                c.stroke_rounded_rect(it.rect, look.ui.radius, 1.0, look.ui.colors.accent);
-            }
-            let icon_r = Rect::new(
-                it.rect.x,
-                it.rect.y + look.px(10),
-                it.rect.w,
-                look.px(42),
+            self.draw_icon_at(
+                c,
+                it,
+                it.rect,
+                self.selected == Some(i),
+                drop_f == Some(i),
+                self.renaming == Some(i),
+                look,
+                g,
+                icons,
             );
-            icons.draw_centered(c, it.icon, icon_r, icon_sz, fg);
-
-            let max_w = (it.rect.w - look.px(8)) as f32;
-            let tw = measure(&st_fg, &it.label).min(max_w);
-            let tx = it.rect.x + (it.rect.w - tw as i32) / 2;
-            let ty = it.rect.y + look.px(68);
-            draw_text_elided(c, g, &st_shadow, Point::new(tx, ty + 1), &it.label, max_w);
-            draw_text_elided(c, g, &st_fg, Point::new(tx, ty), &it.label, max_w);
+        }
+        if let Some(d) = self.drag
+            && let Some(it) = self.items.get(d.idx)
+        {
+            let ghost = self.drag_rect(d.cursor);
+            if ghost.intersects(&clip) {
+                c.fill_rounded_rect(ghost, look.ui.radius, Color::rgba(20, 26, 38, 120));
+                c.stroke_rounded_rect(ghost, look.ui.radius, 1.0, look.ui.colors.accent);
+                self.draw_icon_at(c, it, ghost, false, false, false, look, g, icons);
+            }
         }
     }
 }
@@ -197,6 +460,7 @@ impl DesktopIcons {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DesktopMenuAction {
     Open(usize),
+    Rename(usize),
     Delete(usize),
     NewFolder,
     Terminal,
@@ -257,6 +521,7 @@ impl DesktopMenu {
         if let Some(idx) = target {
             self.items.push(Some(DesktopMenuAction::Open(idx)));
             if deletable {
+                self.items.push(Some(DesktopMenuAction::Rename(idx)));
                 self.items.push(None);
                 self.items.push(Some(DesktopMenuAction::Delete(idx)));
             } else {
@@ -342,6 +607,7 @@ pub(crate) fn render_desktop_menu(
         }
         let (icon, label, danger) = match act {
             DesktopMenuAction::Open(_) => (Icon::Folder, tr("Open"), false),
+            DesktopMenuAction::Rename(_) => (Icon::Edit, tr("Rename"), false),
             DesktopMenuAction::Delete(_) => (Icon::Trash, tr("Delete"), true),
             DesktopMenuAction::NewFolder => (Icon::Plus, tr("New folder"), false),
             DesktopMenuAction::Terminal => (Icon::Terminal, tr("Terminal"), false),
