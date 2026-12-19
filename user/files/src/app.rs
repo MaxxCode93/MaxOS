@@ -2282,6 +2282,10 @@ impl Files {
         let id = self.w.tree;
         let tree = &mut self.tree;
         ui.draw_canvas(id, |d| tree.draw(d));
+        let h = self.tree.content_height();
+        if h > 0 {
+            ui.set_height(id, h);
+        }
     }
 
     fn tree_event(&mut self, ui: &mut Ui<Msg>, e: CanvasEvent) {

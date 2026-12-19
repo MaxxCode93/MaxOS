@@ -122,18 +122,20 @@ pub fn build(ui: &mut Ui<Msg>, w: &mut W, favourites: Places, listing: Listing) 
                         .style(PanelStyle::Sidebar)
                         .bind(&mut w.sidebar)
                         .children(|b| {
-                            section(b, tr("PLACES"));
-                            b.list(favourites)
-                                .row_height(32)
-                                .height(32 * nf)
-                                .transparent()
-                                .on_select(Msg::Place)
-                                .bind(&mut w.favourites);
-                            b.canvas(Color::TRANSPARENT)
-                                .fill()
-                                .focusable()
-                                .bind(&mut w.tree)
-                                .on_event(Msg::Tree);
+                            b.scroll().fill().children(|b| {
+                                section(b, tr("PLACES"));
+                                b.list(favourites)
+                                    .row_height(32)
+                                    .height(32 * nf)
+                                    .transparent()
+                                    .on_select(Msg::Place)
+                                    .bind(&mut w.favourites);
+                                b.canvas(Color::TRANSPARENT)
+                                    .height(260)
+                                    .focusable()
+                                    .bind(&mut w.tree)
+                                    .on_event(Msg::Tree);
+                            });
                         });
                     b.stack().fill().children(|b| {
                         b.list(listing)

@@ -116,6 +116,10 @@ impl Tree {
         self.cache.clear();
     }
 
+    pub fn content_height(&self) -> i32 {
+        self.content_h.max(120)
+    }
+
     pub fn clear_selection(&mut self) {
         self.cur = None;
         self.sel_key.clear();
@@ -467,17 +471,8 @@ impl Tree {
         };
         self.reveal_pending = false;
         self.follow_cur = false;
-        if let Some(i) = target
-            && i < rows.len()
-        {
-            let (top, bottom) = (tops[i], tops[i] + height(rows[i].kind));
-            if top < self.scroll {
-                self.scroll = top;
-            } else if bottom > self.scroll + size.h {
-                self.scroll = bottom - size.h;
-            }
-        }
-        self.scroll = self.scroll.clamp(0, (total - size.h).max(0));
+        let _ = target;
+        self.scroll = 0;
         self.rects.clear();
         for (i, r) in rows.iter().enumerate() {
             let h = height(r.kind);
