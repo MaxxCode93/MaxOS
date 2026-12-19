@@ -1299,7 +1299,6 @@ pub(crate) fn blit_overlay(c: &mut Canvas<'_>, s: &Surface<'_>, at: Point, opaci
 pub(crate) const HISTORY_MAX: usize = 50;
 const C_W: i32 = 380;
 const C_HEAD: i32 = 46;
-const C_DND: i32 = 42;
 const C_ENTRY: i32 = 86; // slot: 78 card + 8 gap between cards
 const C_EMPTY: i32 = 64;
 const C_MAX_LIST: i32 = 5 * C_ENTRY;
@@ -1388,7 +1387,7 @@ impl Center {
     pub fn place(&mut self, panel: Rect, screen: Size, scale: Scale, count: usize) {
         self.s = scale;
         let w = scale.px(C_W).min(screen.w - scale.px(8)).max(scale.px(200));
-        let mut h = scale.px(C_HEAD + C_DND) + self.list_h(count);
+        let mut h = scale.px(C_HEAD) + self.list_h(count);
         let max_h = (panel.y - scale.px(14)).max(scale.px(160));
         h = h.min(max_h);
         let x = (panel.right() - w).clamp(scale.px(4), (screen.w - w - scale.px(4)).max(scale.px(4)));
@@ -1398,7 +1397,7 @@ impl Center {
     }
 
     fn list_rect(&self) -> Rect {
-        let top = self.s.px(C_HEAD + C_DND);
+        let top = self.s.px(C_HEAD);
         Rect::new(0, top, self.rect.w, (self.rect.h - top).max(0))
     }
 
@@ -1406,8 +1405,10 @@ impl Center {
         Rect::new(self.rect.w - self.s.px(8 + 92), self.s.px(8), self.s.px(92), self.s.px(30))
     }
 
-    fn dnd_rect(&self) -> Rect {
-        Rect::new(self.s.px(6), self.s.px(C_HEAD), self.rect.w - self.s.px(12), self.s.px(C_DND))
+    /// Do-not-disturb moon chip in the header, left of "Clear all": a round
+    /// toggle, deliberately unlike the notification cards below it.
+    fn moon_rect(&self) -> Rect {
+        Rect::new(self.rect.w - self.s.px(8 + 92 + 8 + 34), self.s.px(6), self.s.px(34), self.s.px(34))
     }
 
     /// Card rect of entry `i` (the 8px gap between cards is not clickable).
@@ -1437,7 +1438,7 @@ impl Center {
         if !entries.is_empty() && self.clear_rect().contains(l) {
             return Some(CenterHit::ClearAll);
         }
-        if self.dnd_rect().contains(l) {
+        if self.moon_rect().contains(l) {
             return Some(CenterHit::Dnd);
         }
         if self.list_rect().contains(l) {
@@ -1460,17 +1461,43 @@ pub(crate) fn render_center(ct: &mut Center, st: &CenterState<'_>, look: &Look, 
     let colors = look.ui.colors;
     let (hover, scroll, scale) = (ct.hover, ct.scroll, ct.s);
     let clear_r = ct.clear_rect();
-    let dnd_r = ct.dnd_rect();
+    let moon_r = ct.moon_rect();
     let list_r = ct.list_rect();
     let mut c = ct.cache.canvas();
     c.clear(Color::TRANSPARENT);
     let (px, pxf) = (|v: i32| look.px(v), |v: f32| look.pxf(v));
     let full = Rect::new(0, 0, size.w, size.h);
     c.fill_rounded_rect(full, pxf(14.0), look.popup_bg);
+    // Header: title, do-not-disturb moon chip, Clear all. With DND on the
+    // whole header turns nocturnal (indigo tint + stars) so the state reads
+    // without any label; the chip itself fills like a night sky.
+    if st.dnd {
+        let tint = if look.dark { Color::rgba(96, 108, 220, 46) } else { Color::rgba(58, 66, 140, 30) };
+        c.fill_rounded_rect(Rect::new(0, 0, size.w, px(C_HEAD)), pxf(14.0), tint);
+        c.fill_rect(Rect::new(0, px(C_HEAD) - px(14), size.w, px(14)), tint);
+        for (dx, dy, r) in [(158, 13, 1.6), (146, 26, 1.2), (170, 30, 1.1)] {
+            c.fill_circle((size.w - px(dx)) as f32, pxf(dy as f32), pxf(r), Color::WHITE.fade(170));
+        }
+    }
     c.stroke_rounded_rect(full, pxf(14.0), look.line as f32, look.popup_border);
-    // Header: title + Clear all.
     let s = style(look, 15.0, colors.text);
     draw_text(&mut c, g, &s, Point::new(px(16), baseline(&s, 0, px(C_HEAD))), tr("Notifications"));
+    // Moon chip: quiet outline when off, filled night disc when on.
+    let moon_hover = hover == Some(CenterHit::Dnd);
+    let (mcx, mcy) = ((moon_r.x + moon_r.w / 2) as f32, (moon_r.y + moon_r.h / 2) as f32);
+    if st.dnd {
+        c.fill_circle(mcx, mcy, pxf(17.0), Color::hex(if moon_hover { 0x4A5396 } else { 0x3B4378 }));
+        c.stroke_rounded_rect(moon_r, pxf(17.0), look.line as f32, colors.accent.fade(160));
+        icons.draw_centered(&mut c, Icon::Moon, moon_r, px(18), Color::WHITE);
+        c.fill_circle(mcx + pxf(9.0), mcy - pxf(9.0), pxf(1.8), Color::WHITE);
+        c.fill_circle(mcx + pxf(12.0), mcy - pxf(3.0), pxf(1.1), Color::WHITE.fade(190));
+    } else {
+        if moon_hover {
+            c.fill_circle(mcx, mcy, pxf(17.0), look.btn_hover);
+        }
+        c.stroke_rounded_rect(moon_r, pxf(17.0), look.line as f32, if moon_hover { colors.border_strong } else { look.border });
+        icons.draw_centered(&mut c, Icon::Moon, moon_r, px(18), if moon_hover { colors.text } else { colors.text_dim });
+    }
     if !st.entries.is_empty() {
         if hover == Some(CenterHit::ClearAll) {
             c.fill_rounded_rect(clear_r, pxf(9.0), look.btn_hover);
@@ -1478,20 +1505,6 @@ pub(crate) fn render_center(ct: &mut Center, st: &CenterState<'_>, look: &Look, 
         text_centered(&mut c, g, &style(look, 13.0, colors.accent), clear_r, tr("Clear all"));
     }
     c.fill_rect(Rect::new(px(16), px(C_HEAD) - look.line, size.w - px(32), look.line), look.border);
-    // Do-not-disturb row as its own soft card, set apart from the list.
-    let dnd_card = dnd_r.inset(px(4), px(3));
-    c.fill_rounded_rect(dnd_card, pxf(11.0), if hover == Some(CenterHit::Dnd) { look.btn_press } else { look.btn_hover });
-    c.stroke_rounded_rect(dnd_card, pxf(11.0), look.line as f32, look.border);
-    icons.draw_centered(&mut c, Icon::Moon, Rect::new(dnd_r.x + px(10), dnd_r.y, px(18), dnd_r.h), px(18), colors.text_dim);
-    let s = style(look, 14.0, colors.text);
-    draw_text(&mut c, g, &s, Point::new(dnd_r.x + px(40), baseline(&s, dnd_r.y, dnd_r.h)), tr("Do not disturb"));
-    let (tw, th) = (px(32), px(18));
-    let t = Rect::new(dnd_r.right() - px(10) - tw, dnd_r.y + (dnd_r.h - th) / 2, tw, th);
-    let half = th / 2;
-    c.fill_rounded_rect(t, th as f32 * 0.5, if st.dnd { colors.accent } else { colors.border_strong });
-    let kx = if st.dnd { t.right() - half } else { t.x + half };
-    c.fill_circle(kx as f32, t.y as f32 + th as f32 * 0.5, pxf(7.0), Color::WHITE);
-    c.fill_rect(Rect::new(px(16), list_r.y - look.line, size.w - px(32), look.line), look.border);
     // History, newest first, clipped to the list viewport.
     if st.entries.is_empty() {
         text_centered(&mut c, g, &style(look, 13.5, colors.text_dim), list_r, tr("No notifications"));
@@ -1511,7 +1524,8 @@ pub(crate) fn render_center(ct: &mut Center, st: &CenterState<'_>, look: &Look, 
             c.fill_rounded_rect(Rect::new(r.x + px(5), r.y + px(12), px(3), r.h - px(24)), pxf(1.5), colors.danger);
         }
         // Header row: app icon + name left, time right, unread dot by the time.
-        icons.draw_centered(&mut c, e.icon, Rect::new(r.x + px(14), r.y + px(5), px(18), px(18)), px(18), colors.accent);
+        let asleep = st.dnd && !e.critical;
+        icons.draw_centered(&mut c, e.icon, Rect::new(r.x + px(14), r.y + px(5), px(18), px(18)), px(18), if asleep { colors.text_disabled } else { colors.accent });
         let time = e.time_text(st.clock_24h);
         let ts = style(look, 11.5, colors.text_dim);
         let tw2 = measure(&ts, time.as_str()) as i32;
@@ -1521,7 +1535,7 @@ pub(crate) fn render_center(ct: &mut Center, st: &CenterState<'_>, look: &Look, 
         }
         let s = style(look, 12.0, colors.text_dim);
         draw_text_elided(&mut c, g, &s, Point::new(r.x + px(40), baseline(&s, r.y + px(5), px(18))), &e.app, (r.w - px(40) - tw2 - px(34)) as f32);
-        let s = style(look, 14.0, colors.text);
+        let s = style(look, 14.0, if asleep { colors.text_dim } else { colors.text });
         draw_text_elided(&mut c, g, &s, Point::new(r.x + px(14), baseline(&s, r.y + px(24), px(18))), &e.title, (r.w - px(28)) as f32);
         let s = style(look, 12.5, colors.text_dim);
         let mut y = r.y + px(43);
@@ -1673,12 +1687,13 @@ mod tests {
         assert_eq!(ct.rect.right(), panel.rect.right());
         assert_eq!(ct.rect.bottom(), panel.rect.y - 10);
         assert_eq!(ct.list_rect().h, 5 * C_ENTRY);
-        // Header/DND/entry hits; outside is None.
+        // Header moon chip / clear / entry hits; outside is None. The list
+        // starts right under the header (no DND row in it any more).
         let (ox, oy) = (ct.rect.x, ct.rect.y);
         let at = move |x: i32, y: i32| Point::new(ox + x, oy + y);
         assert_eq!(ct.hit(at(ct.rect.w - 20, 20), &entries), Some(CenterHit::ClearAll));
-        assert_eq!(ct.hit(at(60, C_HEAD + 20), &entries), Some(CenterHit::Dnd));
-        assert_eq!(ct.hit(at(60, C_HEAD + C_DND + 20), &entries), Some(CenterHit::Entry(1)));
+        assert_eq!(ct.hit(at(ct.rect.w - 125, 23), &entries), Some(CenterHit::Dnd));
+        assert_eq!(ct.hit(at(60, C_HEAD + 20), &entries), Some(CenterHit::Entry(1)));
         assert_eq!(ct.hit(Point::new(10, 10), &entries), None);
         // Scroll clamps to the overflow; empty center has no clear/entry hits.
         ct.scroll = 10_000;
@@ -1688,6 +1703,9 @@ mod tests {
         assert_eq!(ct.scroll, 0);
         let p = Point::new(ct.rect.x + ct.rect.w - 20, ct.rect.y + 20);
         assert_eq!(ct.hit(p, &[]), Some(CenterHit::Inside));
+        // The moon chip still toggles with an empty history.
+        let p = Point::new(ct.rect.x + ct.rect.w - 125, ct.rect.y + 23);
+        assert_eq!(ct.hit(p, &[]), Some(CenterHit::Dnd));
         // Arrival time formatting.
         assert_eq!(entry(1, false).time_text(true).as_str(), "14:32");
         assert_eq!(entry(1, false).time_text(false).as_str(), "2:32 PM");
