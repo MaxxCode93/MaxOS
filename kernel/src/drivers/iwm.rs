@@ -28,18 +28,23 @@ const CSR_GPIO_IN: usize = 0x018;
 const CSR_RESET: usize = 0x020;
 const CSR_GP_CNTRL: usize = 0x024;
 const CSR_HW_REV: usize = 0x028;
+const CSR_HW_RF_ID: usize = 0x09c;
 
 const HW_IF_CONFIG_NIC_READY: u32 = 1 << 22;
 const GP_CNTRL_HW_RF_KILL_SW: u32 = 1 << 27;
+/// `CSR_HW_REV` type field (bits 15..4) of the 7265D silicon. The 7265 and
+/// 7265D share PCI IDs; this type, not the step bits, selects the firmware.
+const HW_REV_TYPE_7265D: u32 = 0x210;
 
-/// W0: look, do not touch. Identifies the exact stepping (which decides the
-/// firmware file: D-step takes `iwlwifi-7265D-*.ucode`, earlier steps take
-/// `iwlwifi-7265-*.ucode`) and whether the hardware RF-kill switch is asserted.
+/// W0: look, do not touch. Identifies the silicon type (which decides the
+/// firmware file: type 0x210 is the 7265D and takes `iwlwifi-7265D-*.ucode`,
+/// the plain 7265 takes `iwlwifi-7265-*.ucode`) and whether the hardware
+/// RF-kill switch is asserted.
 fn probe(d: &'static PciDevice) -> Result<(), &'static str> {
     d.claim("iwm").map_err(|_| "already claimed")?;
     d.enable().map_err(|_| "enable failed")?;
     let r = d.map_bar(0).map_err(|_| "BAR0 not usable")?;
-    if r.len() < CSR_HW_REV + 4 {
+    if r.len() < CSR_HW_RF_ID + 4 {
         return Err("BAR0 too small for the CSR block");
     }
 
@@ -69,7 +74,7 @@ fn probe(d: &'static PciDevice) -> Result<(), &'static str> {
         hw_type,
         step_name,
         minor,
-        if step == 3 {
+        if hw_rev & 0xfff0 == HW_REV_TYPE_7265D {
             "iwlwifi-7265D-29.ucode"
         } else {
             "iwlwifi-7265-17.ucode"
@@ -83,12 +88,13 @@ fn probe(d: &'static PciDevice) -> Result<(), &'static str> {
         gp_cntrl & GP_CNTRL_HW_RF_KILL_SW != 0
     );
     info!(
-        "iwm: int {:08x} int_mask {:08x} fh_int {:08x} gpio_in {:08x} reset {:08x}",
+        "iwm: int {:08x} int_mask {:08x} fh_int {:08x} gpio_in {:08x} reset {:08x} rf_id {:08x}",
         r.read32(CSR_INT),
         r.read32(CSR_INT_MASK),
         r.read32(CSR_FH_INT_STATUS),
         r.read32(CSR_GPIO_IN),
-        r.read32(CSR_RESET)
+        r.read32(CSR_RESET),
+        r.read32(CSR_HW_RF_ID)
     );
     info!(
         "iwm: msi cap {} msix vectors {:?} intx {}",
