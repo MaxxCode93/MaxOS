@@ -1035,7 +1035,7 @@ impl Compositor {
                     self.refresh_desktop();
                     let ic = Icon::from_name(&icon).unwrap_or(Icon::Star);
                     self.eng.push_notification(
-                        Notification::new(ic, name, tr("Pin to desktop")),
+                        Notification::new(ic, &name, tr("Pin to desktop")),
                     );
                 }
                 HostAction::SettingChanged { setting } => {
