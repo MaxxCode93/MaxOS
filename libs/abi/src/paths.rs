@@ -38,6 +38,7 @@ pub const DEFAULT_USER_HOME: &str = "/data/Users/Max";
 
 // ---- Core system binaries --------------------------------------------------------------------
 
+pub const BIN_INIT: &str = "/bin/init";
 pub const BIN_GFXDEMO: &str = "/bin/gfxdemo";
 pub const BIN_COMPOSITOR: &str = "/bin/compositor";
 pub const BIN_SSHD: &str = "/bin/sshd";

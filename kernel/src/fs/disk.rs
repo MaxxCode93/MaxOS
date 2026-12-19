@@ -693,7 +693,7 @@ pub fn mount_data() {
             }
         };
         let st = fs.statfs().unwrap_or_default();
-        if super::mount_with("/data", fs.clone(), true).is_err() {
+        if super::mount_with(maxos_abi::paths::DATA_DIR, fs.clone(), true).is_err() {
             return;
         }
         info!(

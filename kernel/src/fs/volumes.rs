@@ -485,7 +485,7 @@ pub fn scan() -> Vec<Volume> {
     }
     // The system volume (`/data`) always comes first; the rest keeps the disks' order (the
     // sort is stable), so every list built from this one starts with it.
-    out.sort_by_key(|v| v.mount_path.as_deref() != Some("/data"));
+    out.sort_by_key(|v| v.mount_path.as_deref() != Some(maxos_abi::paths::DATA_DIR));
     out
 }
 
@@ -540,7 +540,7 @@ pub fn eject_dev(dev: &str) -> KResult<()> {
     let list = scan();
     let v = list.into_iter().find(|v| v.dev == dev).ok_or(Error::NOT_FOUND)?;
     let path = v.mount_path.ok_or(Error::NOT_FOUND)?;
-    if path == "/" || path == "/data" {
+    if path == "/" || path == maxos_abi::paths::DATA_DIR {
         return Err(Error::BUSY);
     }
     let fs = super::unmount(&path)?;
@@ -564,7 +564,7 @@ pub fn format_dev(dev: &str) -> KResult<()> {
 pub fn format_dev_with(dev: &str, fs_kind: u8, label: &str) -> KResult<()> {
     let list = scan();
     let v = list.into_iter().find(|v| v.dev == dev).ok_or(Error::NOT_FOUND)?;
-    if v.hidden || v.mount_path.as_deref() == Some("/data") {
+    if v.hidden || v.mount_path.as_deref() == Some(maxos_abi::paths::DATA_DIR) {
         return Err(Error::ACCESS);
     }
     let confirmed = fs_kind & FORMAT_ERASE_PROTECTED != 0;
@@ -587,7 +587,7 @@ pub fn format_dev_with(dev: &str, fs_kind: u8, label: &str) -> KResult<()> {
         return Err(Error::UNSUPPORTED);
     }
     if let Some(ref p) = v.mount_path {
-        if p == "/" || p == "/data" {
+        if p == "/" || p == maxos_abi::paths::DATA_DIR {
             return Err(Error::BUSY);
         }
         let fs = super::unmount(p)?;
@@ -620,7 +620,7 @@ pub fn set_label_dev(dev: &str, label: &str) -> KResult<()> {
     }
     let was_mounted = v.mount_path.is_some();
     if let Some(ref p) = v.mount_path {
-        if p == "/" || p == "/data" {
+        if p == "/" || p == maxos_abi::paths::DATA_DIR {
             return Err(Error::BUSY);
         }
         let fs = super::unmount(p)?;

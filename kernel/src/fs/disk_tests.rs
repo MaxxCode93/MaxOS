@@ -392,14 +392,14 @@ ktest!(
                     Some(Error::CROSS_DEVICE)
                 );
             }
-            if ops::stat("/bin").is_ok() {
+            if ops::stat(maxos_abi::paths::APPS_DIR).is_ok() {
                 assert_eq!(ops::mkdir("/bin/new").err(), Some(Error::READ_ONLY));
                 assert_eq!(
                     ops::open("/bin/new", vfs::WRITE | vfs::CREATE).err(),
                     Some(Error::READ_ONLY)
                 );
-                assert_eq!(ops::unlink("/bin/init").err(), Some(Error::READ_ONLY));
-                let s = ops::statfs("/bin").unwrap();
+                assert_eq!(ops::unlink(maxos_abi::paths::BIN_INIT).err(), Some(Error::READ_ONLY));
+                let s = ops::statfs(maxos_abi::paths::APPS_DIR).unwrap();
                 assert!(s.flags & vfs::FLAG_READ_ONLY != 0);
                 assert_ne!(s.fs_id, ops::statfs("/ktest-disk").unwrap().fs_id);
             }
@@ -429,11 +429,11 @@ ktest!(
 
 ktest!(
     fn diskfs_data_mount() {
-        let Ok(r) = super::resolve("/data") else {
+        let Ok(r) = super::resolve(maxos_abi::paths::DATA_DIR) else {
             kprint!("  no /data, skipped\n");
             return;
         };
-        let st = ops::statfs("/data").unwrap();
+        let st = ops::statfs(maxos_abi::paths::DATA_DIR).unwrap();
         assert!(st.total_blocks > 0);
         assert_eq!(r.node.kind(), vfs::KIND_DIR);
         // A file through the File object, then a sync.

@@ -747,7 +747,7 @@ pub fn start_init() {
         crate::object::input_queue::RIGHTS,
     ));
     match spawn::spawn(spawn::Request {
-        path: "/bin/init",
+        path: maxos_abi::paths::BIN_INIT,
         args: &blob,
         handles,
         name: None,
