@@ -1468,7 +1468,7 @@ impl Files {
                             self.info(
                                 ui,
                                 &tr_fmt("Couldn\u{2019}t start: {0}", &[errors::reason(e).as_str()]),
-                                Tone::Error,
+                                Tone::Danger,
                             );
                             break;
                         }
@@ -1488,7 +1488,7 @@ impl Files {
                         self.info(
                             ui,
                             &tr_fmt("Couldn\u{2019}t start: {0}", &[errors::reason(e).as_str()]),
-                            Tone::Error,
+                            Tone::Danger,
                         );
                         break;
                     }
@@ -1503,7 +1503,7 @@ impl Files {
                     self.info(
                         ui,
                         &tr_fmt("Couldn\u{2019}t start: {0}", &[errors::reason(e).as_str()]),
-                        Tone::Error,
+                        Tone::Danger,
                     );
                 }
                 self.start_load(ui, true, Vec::new());
