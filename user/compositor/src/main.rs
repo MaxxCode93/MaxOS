@@ -196,7 +196,10 @@ fn build_desktop_icons() -> Vec<(String, Icon, String, Option<String>)> {
         let mut ents: Vec<(String, bool)> = rd
             .flatten()
             .filter(|e| !e.name.starts_with('.'))
-            .map(|e| (e.name, e.is_dir()))
+            .map(|e| {
+                let is_dir = e.is_dir();
+                (e.name, is_dir)
+            })
             .collect();
         ents.sort_by(|a, b| (!a.1, a.0.to_lowercase()).cmp(&(!b.1, b.0.to_lowercase())));
         for (name, is_dir) in ents {
