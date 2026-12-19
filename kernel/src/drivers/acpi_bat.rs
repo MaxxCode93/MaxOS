@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 
 use crate::mm::addr::PhysAddr;
 use crate::sync::SpinLock;
-use crate::{info, warn};
+use crate::info;
 
 const MAX_TABLE_LEN: usize = 4 * 1024 * 1024;
 const MAX_DEPTH: usize = 16;
@@ -121,7 +121,7 @@ fn checksum_ok(b: &[u8]) -> bool {
 }
 
 unsafe fn phys_slice<'a>(pa: u64, len: usize) -> &'a [u8] {
-    let va = PhysAddr::new(pa as usize).as_virt().as_ptr::<u8>();
+    let va = PhysAddr::new(pa as usize).to_virt().as_ptr::<u8>();
     // SAFETY: caller validated ACPI physical address and bounded length inside direct-mapped ACPI memory.
     unsafe { core::slice::from_raw_parts(va, len) }
 }

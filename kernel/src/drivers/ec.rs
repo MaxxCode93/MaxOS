@@ -109,7 +109,7 @@ mod imp {
     }
 
     pub fn battery() -> Option<Battery> {
-        if let Some(b) = super::acpi_bat::battery() {
+        if let Some(b) = crate::drivers::acpi_bat::battery() {
             return Some(b);
         }
         let _g = LOCK.lock();
@@ -141,7 +141,7 @@ mod imp {
     }
 
     pub fn init() {
-        super::acpi_bat::init();
+        crate::drivers::acpi_bat::init();
         if !bootargs::has("ectest") {
             return;
         }
