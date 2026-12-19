@@ -77,16 +77,14 @@
   - **D2 (`984fc03`, `7c0ecf9`, `b136438`):** menú contextual con clic derecho en el fondo (`Nueva carpeta`, `Terminal`, `Actualizar`, `Ajustes`) y sobre iconos (`Abrir`, `Eliminar`, `Actualizar`), más recarga automática por `(mtime, size)` de `Desktop/`.
   - **D3:** nuevo icono `Icon::Computer` para `Este equipo`, pastilla semitransparente para legibilidad del texto sobre cualquier fondo, arrastrar y soltar iconos en la cuadrícula con guardado en `.positions`, mover archivos/carpetas al soltarlos sobre una carpeta, renombrar inline (`Renombrar` en el menú contextual), soporte de accesos directos `.link` y fijar apps al escritorio con clic derecho en el lanzador.
 
-- **Papelera (`Trash`) en `Archivos` (Paso T1) ✅:**
-  - Añadido `TRASH_DIR` (`/Data/Users/Max/.Trash`) en `libs/abi/src/paths.rs` y módulo compartido `libs/app/src/trash.rs` (mover a papelera guardando `origin=` en `.meta/`, restaurar, borrado permanente y vaciar papelera).
-  - Integrada `Papelera` en `LUGARES` de `Archivos`, envío a papelera al eliminar en `/Data`, y menú contextual **Restaurar** / **Vaciar papelera** dentro de `.Trash`.
+- **Papelera (`Trash`) en `Archivos` y Escritorio (Pasos T1–T3) ✅:**
+  - **T1 (`6128443..a1ec33c`):** `TRASH_DIR` (`/Data/Users/Max/.Trash`), módulo compartido `libs/app/src/trash.rs`, `Papelera` en `LUGARES` de `Archivos`, envío a papelera al eliminar en `/Data`, **Restaurar** / **Vaciar papelera** y soporte de `this-pc:` / `TRASH_DIR` como argumento inicial.
+  - **T2–T3:** icono **Papelera** en el Escritorio (con punto indicador cuando tiene elementos), apertura en `Archivos`, menú contextual (**Abrir** / **Vaciar papelera**), envío a `.Trash/` al eliminar o arrastrar iconos sobre la Papelera, y recarga automática por `(mtime, size)` de `.Trash/`.
 
 ---
 
 ## 6. Siguiente paso (activo)
-1. **Papelera en el Escritorio (Pasos T2–T3):**
-   - **Paso T2:** icono de Papelera en el Escritorio (vacía/llena), apertura en `Archivos` y menú contextual (**Abrir** / **Vaciar papelera**).
-   - **Paso T3:** eliminar desde el Escritorio moviendo a `.Trash`, arrastrar iconos sobre la Papelera y recarga automática por `mtime` de `.Trash/`.
+1. **Validación en QEMU / hardware real de la Papelera (T1–T3) y Escritorio (D1–D3)**, y definir siguiente bloque (p. ej. integración `Archivos` ↔ Escritorio o pruebas en hardware real por USB).
 
 ---
 

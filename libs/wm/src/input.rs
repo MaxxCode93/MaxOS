@@ -5,7 +5,7 @@ use maxos_gfx::{Point, Rect};
 use maxos_proto::{Button, Edges, Event, Key, KeyState, Modifiers};
 
 use crate::cursor::CursorKind;
-use crate::desktop::{DesktopDrag, DesktopMenuAction};
+use crate::desktop::{DesktopDrag, DesktopItemKind, DesktopMenuAction};
 use crate::engine::{Engine, Grab};
 use crate::keymap::KeyEvent;
 use crate::look::dist2;
@@ -427,10 +427,10 @@ impl Engine {
                     for r in self.desktop.select(target) {
                         self.damage.add(r);
                     }
-                    let deletable = target
-                        .and_then(|i| self.desktop.items.get(i))
-                        .is_some_and(|it| it.path.is_some());
-                    self.desktop_menu.open_at(p, target, deletable, self.work_area(), self.look.s);
+                    let info = target.and_then(|i| {
+                        self.desktop.items.get(i).map(|it| (i, it.kind, it.badge))
+                    });
+                    self.desktop_menu.open_at(p, info, self.work_area(), self.look.s);
                     self.damage.add(self.desktop_menu.rect.outset(self.overlay_reach()));
                 }
             }
@@ -602,11 +602,15 @@ impl Engine {
                     }
                 }
                 if moved {
-                    if let Some(folder_idx) = self.desktop.drop_target(cur, idx)
+                    if let Some(target_idx) = self.desktop.drop_target(cur, idx)
                         && let Some(src) = self.desktop.items.get(idx).and_then(|it| it.path.clone())
-                        && let Some(dst_dir) = self.desktop.items.get(folder_idx).and_then(|it| it.path.clone())
+                        && let Some(target) = self.desktop.items.get(target_idx)
                     {
-                        self.actions.push_back(HostAction::DesktopMoveToFolder { src, dst_dir });
+                        if target.kind == DesktopItemKind::Trash {
+                            self.actions.push_back(HostAction::DesktopDelete { path: src });
+                        } else if let Some(dst_dir) = target.path.clone() {
+                            self.actions.push_back(HostAction::DesktopMoveToFolder { src, dst_dir });
+                        }
                     } else {
                         let (col, row) = self.desktop.cell_at(cur);
                         let dirty = self.desktop.move_to_cell(idx, col, row);
@@ -856,6 +860,9 @@ impl Engine {
                 if let Some(path) = self.desktop.items.get(idx).and_then(|it| it.path.clone()) {
                     self.actions.push_back(HostAction::DesktopDelete { path });
                 }
+            }
+            DesktopMenuAction::EmptyTrash => {
+                self.actions.push_back(HostAction::DesktopEmptyTrash);
             }
             DesktopMenuAction::NewFolder => {
                 self.actions.push_back(HostAction::DesktopNewFolder);

@@ -175,6 +175,7 @@ struct Compositor {
     /// Last logged window list and launcher / switcher state (`wmlog`).
     wm_seen: (Vec<maxos_wm::WindowInfo>, bool, bool),
     desktop_stamp: Option<(u64, u64)>,
+    trash_stamp: Option<(u64, u64)>,
 }
 
 fn desktop_dir() -> String {
@@ -183,6 +184,12 @@ fn desktop_dir() -> String {
 
 fn desktop_stamp() -> Option<(u64, u64)> {
     maxos_rt::fs::metadata(&desktop_dir())
+        .ok()
+        .map(|m| (m.mtime, m.size))
+}
+
+fn trash_stamp() -> Option<(u64, u64)> {
+    maxos_rt::fs::metadata(maxos_rt::abi::paths::TRASH_DIR)
         .ok()
         .map(|m| (m.mtime, m.size))
 }
@@ -242,6 +249,21 @@ fn build_desktop_icons() -> Vec<DesktopEntry> {
         path: None,
         kind: DesktopItemKind::ThisPc,
         cell: cell_for("__this_pc__"),
+        badge: false,
+    });
+    out.push(DesktopEntry {
+        id: String::from("__trash__"),
+        label: String::from(tr("Trash")),
+        icon: Icon::Trash,
+        command: alloc::format!(
+            "{} {}",
+            maxos_rt::abi::paths::BIN_FILES,
+            maxos_rt::abi::paths::TRASH_DIR
+        ),
+        path: None,
+        kind: DesktopItemKind::Trash,
+        cell: cell_for("__trash__"),
+        badge: maxos_app::trash::count() > 0,
     });
     let dir = desktop_dir();
     if let Ok(rd) = maxos_rt::fs::read_dir(&dir) {
@@ -266,6 +288,7 @@ fn build_desktop_icons() -> Vec<DesktopEntry> {
                     path: Some(full),
                     kind: DesktopItemKind::Folder,
                     cell,
+                    badge: false,
                 });
             } else if let Some(stem) = name.strip_suffix(".link") {
                 let (lname, lcmd, licon) = maxos_rt::fs::read_to_string(&full)
@@ -279,6 +302,7 @@ fn build_desktop_icons() -> Vec<DesktopEntry> {
                     path: Some(full),
                     kind: DesktopItemKind::Link,
                     cell,
+                    badge: false,
                 });
             } else {
                 out.push(DesktopEntry {
@@ -289,6 +313,7 @@ fn build_desktop_icons() -> Vec<DesktopEntry> {
                     path: Some(full),
                     kind: DesktopItemKind::File,
                     cell,
+                    badge: false,
                 });
             }
         }
@@ -405,6 +430,10 @@ fn create_desktop_folder() {
 fn delete_desktop_entry(path: &str) {
     let prefix = alloc::format!("{}/", desktop_dir());
     if !path.starts_with(&prefix) {
+        return;
+    }
+    if maxos_app::trash::is_trashable(path) {
+        let _ = maxos_app::trash::move_to_trash(path);
         return;
     }
     if let Ok(meta) = maxos_rt::fs::metadata(path) {
@@ -584,6 +613,7 @@ fn main() -> i32 {
         start_ns,
         wm_seen: (Vec::new(), false, false),
         desktop_stamp: desktop_stamp(),
+        trash_stamp: trash_stamp(),
     };
     c.setup_cursor();
     c.run()
@@ -672,7 +702,8 @@ impl Compositor {
             }
             self.next_status = now + STATUS_PERIOD_MS;
             let st = desktop_stamp();
-            if st != self.desktop_stamp {
+            let ts = trash_stamp();
+            if st != self.desktop_stamp || ts != self.trash_stamp {
                 self.refresh_desktop();
             }
         }
@@ -975,6 +1006,7 @@ impl Compositor {
 
     fn refresh_desktop(&mut self) {
         self.desktop_stamp = desktop_stamp();
+        self.trash_stamp = trash_stamp();
         self.eng.set_desktop_icons(build_desktop_icons());
     }
 
@@ -1014,6 +1046,10 @@ impl Compositor {
                 }
                 HostAction::DesktopDelete { path } => {
                     delete_desktop_entry(&path);
+                    self.refresh_desktop();
+                }
+                HostAction::DesktopEmptyTrash => {
+                    let _ = maxos_app::trash::empty();
                     self.refresh_desktop();
                 }
                 HostAction::DesktopRefresh => {

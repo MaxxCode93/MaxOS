@@ -23,6 +23,8 @@ const DM_PAD: i32 = 6;
 pub enum DesktopItemKind {
     /// Virtual "This PC" entry.
     ThisPc,
+    /// Virtual "Trash" entry.
+    Trash,
     /// Directory inside `/Data/Users/Max/Desktop`.
     Folder,
     /// Regular file inside `/Data/Users/Max/Desktop`.
@@ -48,6 +50,8 @@ pub struct DesktopEntry {
     pub kind: DesktopItemKind,
     /// Saved grid cell `(col, row)`, if any.
     pub cell: Option<(i32, i32)>,
+    /// Optional status dot (e.g. non-empty Trash).
+    pub badge: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -59,6 +63,7 @@ pub struct DesktopIcon {
     pub path: Option<String>,
     pub kind: DesktopItemKind,
     pub cell: Option<(i32, i32)>,
+    pub badge: bool,
     pub rect: Rect,
 }
 
@@ -105,6 +110,7 @@ impl DesktopIcons {
                 path: e.path,
                 kind: e.kind,
                 cell: e.cell,
+                badge: e.badge,
                 rect: Rect::EMPTY,
             })
             .collect();
@@ -204,17 +210,28 @@ impl DesktopIcons {
         self.items.iter().position(|it| it.rect.contains(p))
     }
 
-    /// If `dragged_idx` is a file or folder and `p` is over another folder icon, returns that folder's index.
+    /// If `dragged_idx` can be dropped on the icon at `p` (a folder or Trash), returns that target's index.
     pub fn drop_target(&self, p: Point, dragged_idx: usize) -> Option<usize> {
         let src = self.items.get(dragged_idx)?;
-        if !matches!(src.kind, DesktopItemKind::File | DesktopItemKind::Folder) {
+        let target = self.hit(p)?;
+        if target == dragged_idx {
             return None;
         }
-        let target = self.hit(p)?;
-        if target != dragged_idx && self.items[target].kind == DesktopItemKind::Folder {
-            Some(target)
-        } else {
-            None
+        match self.items[target].kind {
+            DesktopItemKind::Folder
+                if matches!(src.kind, DesktopItemKind::File | DesktopItemKind::Folder) =>
+            {
+                Some(target)
+            }
+            DesktopItemKind::Trash
+                if matches!(
+                    src.kind,
+                    DesktopItemKind::File | DesktopItemKind::Folder | DesktopItemKind::Link
+                ) =>
+            {
+                Some(target)
+            }
+            _ => None,
         }
     }
 
@@ -376,6 +393,16 @@ impl DesktopIcons {
 
         let icon_r = Rect::new(rect.x, rect.y + look.px(10), rect.w, look.px(42));
         icons.draw_centered(c, it.icon, icon_r, icon_sz, fg);
+        if it.badge {
+            let dot_sz = look.px(8);
+            let dot_r = Rect::new(
+                rect.x + rect.w / 2 + look.px(10),
+                rect.y + look.px(12),
+                dot_sz,
+                dot_sz,
+            );
+            c.fill_rounded_rect(dot_r, dot_sz as f32 / 2.0, look.ui.colors.accent);
+        }
 
         let max_w = (rect.w - look.px(10)) as f32;
         let ty = rect.y + look.px(68);
@@ -462,6 +489,7 @@ pub(crate) enum DesktopMenuAction {
     Open(usize),
     Rename(usize),
     Delete(usize),
+    EmptyTrash,
     NewFolder,
     Terminal,
     Refresh,
@@ -511,21 +539,31 @@ impl DesktopMenu {
     pub fn open_at(
         &mut self,
         p: Point,
-        target: Option<usize>,
-        deletable: bool,
+        target: Option<(usize, DesktopItemKind, bool)>,
         work_area: Rect,
         scale: Scale,
     ) {
         self.s = scale;
         self.items.clear();
-        if let Some(idx) = target {
+        if let Some((idx, kind, has_badge)) = target {
             self.items.push(Some(DesktopMenuAction::Open(idx)));
-            if deletable {
-                self.items.push(Some(DesktopMenuAction::Rename(idx)));
-                self.items.push(None);
-                self.items.push(Some(DesktopMenuAction::Delete(idx)));
-            } else {
-                self.items.push(Some(DesktopMenuAction::Refresh));
+            match kind {
+                DesktopItemKind::Trash => {
+                    if has_badge {
+                        self.items.push(None);
+                        self.items.push(Some(DesktopMenuAction::EmptyTrash));
+                    } else {
+                        self.items.push(Some(DesktopMenuAction::Refresh));
+                    }
+                }
+                DesktopItemKind::ThisPc => {
+                    self.items.push(Some(DesktopMenuAction::Refresh));
+                }
+                DesktopItemKind::Folder | DesktopItemKind::File | DesktopItemKind::Link => {
+                    self.items.push(Some(DesktopMenuAction::Rename(idx)));
+                    self.items.push(None);
+                    self.items.push(Some(DesktopMenuAction::Delete(idx)));
+                }
             }
         } else {
             self.items.push(Some(DesktopMenuAction::NewFolder));
@@ -609,6 +647,7 @@ pub(crate) fn render_desktop_menu(
             DesktopMenuAction::Open(_) => (Icon::Folder, tr("Open"), false),
             DesktopMenuAction::Rename(_) => (Icon::Edit, tr("Rename"), false),
             DesktopMenuAction::Delete(_) => (Icon::Trash, tr("Delete"), true),
+            DesktopMenuAction::EmptyTrash => (Icon::Trash, tr("Empty trash"), true),
             DesktopMenuAction::NewFolder => (Icon::Plus, tr("New folder"), false),
             DesktopMenuAction::Terminal => (Icon::Terminal, tr("Terminal"), false),
             DesktopMenuAction::Refresh => (Icon::Refresh, tr("Refresh"), false),

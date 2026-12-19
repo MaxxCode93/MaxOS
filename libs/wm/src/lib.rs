@@ -354,11 +354,13 @@ pub enum HostAction {
     },
     /// Create a new folder on the user's Desktop and refresh desktop icons.
     DesktopNewFolder,
-    /// Delete a file or folder on the user's Desktop and refresh desktop icons.
+    /// Delete a file or folder on the user's Desktop (moves to Trash) and refresh desktop icons.
     DesktopDelete {
         /// Absolute path inside `/Data/Users/Max/Desktop`.
         path: String,
     },
+    /// Empty the user's Trash (`/Data/Users/Max/.Trash`) and refresh desktop icons.
+    DesktopEmptyTrash,
     /// Refresh the desktop icons from `/Data/Users/Max/Desktop`.
     DesktopRefresh,
     /// Persist desktop grid cell positions `(id, col, row)`.
