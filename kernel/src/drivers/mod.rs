@@ -27,6 +27,7 @@ pub mod xhci;
 pub mod block;
 pub mod display;
 pub mod e1000;
+pub mod ec;
 pub mod iwm;
 pub mod entropy;
 pub mod fw_cfg;

@@ -843,8 +843,18 @@ fn sys_info(topic: u64, buf: u64, len: u64) -> SysResult {
             Ok(threads.len() as u64)
         }
         info::BATTERY => {
-            // No battery driver yet (EC/ACPI is a later phase): report absent.
-            put_info(buf as u64, len as u64, &maxos_abi::BatteryInfo::default())
+            // EC readout (Dec. 198); absent on machines without one.
+            let info = match crate::drivers::ec::battery() {
+                Some(b) => maxos_abi::BatteryInfo {
+                    present: 1,
+                    percent: b.percent,
+                    charging: b.charging as u32,
+                    ac_connected: b.ac as u32,
+                    _reserved: [0; 4],
+                },
+                None => maxos_abi::BatteryInfo::default(),
+            };
+            put_info(buf as u64, len as u64, &info)
         }
         info::CMDLINE => {
             let s = crate::bootargs::get().as_bytes();
