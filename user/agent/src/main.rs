@@ -214,7 +214,7 @@ fn stamp() -> (String, String) {
 }
 
 fn programs() -> String {
-    let mut v: Vec<String> = fs::read_dir("/bin")
+    let mut v: Vec<String> = fs::read_dir(maxos_rt::abi::paths::APPS_DIR)
         .map(|rd| {
             rd.flatten()
                 .map(|e| e.name)
@@ -367,7 +367,7 @@ fn main() -> i32 {
     let root = args
         .workspace
         .clone()
-        .unwrap_or_else(|| String::from("/data"));
+        .unwrap_or_else(|| String::from(maxos_rt::abi::paths::DATA_DIR));
     let root = maxos_agent::workspace::normalize(&root);
     if !fs::metadata(&root).is_ok_and(|m| m.is_dir()) {
         ui.error(&format!(
@@ -380,7 +380,7 @@ fn main() -> i32 {
     let system = prompt::system(&root, &programs(), agents_md.as_deref());
 
     // The session log.
-    if fs::exists("/data") {
+    if fs::exists(maxos_rt::abi::paths::DATA_DIR) {
         let (file_stamp, started) = stamp();
         let _ = fs::create_dir_all(session::DIR);
         let (path, new) = match log_path {

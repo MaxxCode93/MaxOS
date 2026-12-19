@@ -49,6 +49,7 @@ pub const BIN_FILES: &str = "/bin/files";
 pub const BIN_SETTINGS: &str = "/bin/settings";
 pub const BIN_EDITOR: &str = "/bin/editor";
 pub const BIN_AGENT: &str = "/bin/agent";
+pub const BIN_ABOUT: &str = "/bin/about";
 
 // ---- Configuration files ---------------------------------------------------------------------
 
@@ -63,8 +64,14 @@ pub const AGENT_CONF: &str = "/data/etc/agent.conf";
 pub const USER_SSL_CERTS_DIR: &str = "/data/etc/ssl/certs";
 pub const AGENT_SESSIONS_DIR: &str = "/data/agent/sessions";
 
+pub const SSH_DIR: &str = "/data/etc/ssh";
+pub const SSH_AUTHORIZED_KEYS: &str = "/data/etc/ssh/authorized_keys";
+pub const SSH_HOST_KEY: &str = "/data/etc/ssh/host_ed25519_key";
+pub const SSH_HOST_KEY_PUB: &str = "/data/etc/ssh/host_ed25519_key.pub";
+
 // ---- Fonts -----------------------------------------------------------------------------------
 
 pub const FONT_UI: &str = "/fonts/Lato-Regular.ttf";
 pub const FONT_UI_LIGHT: &str = "/fonts/Lato-Light.ttf";
 pub const FONT_MONO: &str = "/fonts/SourceCodePro-Regular.ttf";
+pub const FONT_MONO_BOLD: &str = "/fonts/SourceCodePro-Bold.ttf";

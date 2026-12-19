@@ -210,7 +210,7 @@ fn write_logged(text: &str, last: &mut Option<Error>) -> Result<(), Error> {
 }
 
 fn write_atomic(text: &str) -> Result<(), Error> {
-    if !fs::exists("/data") {
+    if !fs::exists(maxos_rt::abi::paths::DATA_DIR) {
         return Err(Error::NOT_FOUND);
     }
     // Durable now rather than at the next background commit: we are off the frame loop, and

@@ -480,7 +480,7 @@ impl SettingsApp {
         // `/data` must be its own filesystem: the system image has no such directory, but
         // compare the ids anyway so a stray directory never reads as a disk.
         let root = fs::statfs("/").ok().map(|s| s.fs_id);
-        let data = fs::statfs("/data").ok().filter(|s| Some(s.fs_id) != root);
+        let data = fs::statfs(maxos_rt::abi::paths::DATA_DIR).ok().filter(|s| Some(s.fs_id) != root);
         ui.set_visible(ids.disk_box, data.is_some());
         ui.set_visible(ids.nodisk_box, data.is_none());
         let Some(st) = data else { return };
@@ -523,7 +523,7 @@ impl SettingsApp {
     }
 }
 
-const PREFS: &str = "/data/etc/desktop.conf";
+const PREFS: &str = maxos_rt::abi::paths::DESKTOP_CONF;
 
 /// A number as text, for the `{N}` holes of `tr_fmt`.
 fn num(n: impl core::fmt::Display) -> String {
@@ -642,7 +642,7 @@ impl App for SettingsApp {
             }
             Msg::Remote(m) => self.remote.update(ui, &mut self.dialogs, m),
             Msg::Dialog(m) => self.dialogs.update(ui, m),
-            Msg::OpenAbout => match Command::new("/bin/about").spawn() {
+            Msg::OpenAbout => match Command::new(maxos_rt::abi::paths::BIN_ABOUT).spawn() {
                 Ok(_) => {}
                 Err(e) => maxos_rt::println!("settings: cannot start /bin/about: {:?}", e),
             },

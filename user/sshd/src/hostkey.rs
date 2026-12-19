@@ -15,9 +15,9 @@ use maxos_rt::random::OsRng;
 use maxos_ssh::HostKey;
 use maxos_ssh::keys::openssh_line;
 
-pub const DIR: &str = "/data/etc/ssh";
-pub const PATH: &str = "/data/etc/ssh/host_ed25519_key";
-pub const PUB_PATH: &str = "/data/etc/ssh/host_ed25519_key.pub";
+pub const DIR: &str = maxos_rt::abi::paths::SSH_DIR;
+pub const PATH: &str = maxos_rt::abi::paths::SSH_HOST_KEY;
+pub const PUB_PATH: &str = maxos_rt::abi::paths::SSH_HOST_KEY_PUB;
 
 /// The host key, created if missing. The caller has checked that randomness is available.
 /// Errors: the message and its `initctl` reason code.

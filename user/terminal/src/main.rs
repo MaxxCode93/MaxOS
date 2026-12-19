@@ -654,11 +654,11 @@ fn load(path: &str) -> Option<Font<'static>> {
 
 fn main() -> i32 {
     let start_ms = maxos_rt::time::Instant::now().as_nanos() / 1_000_000;
-    let Some(regular) = load("/fonts/SourceCodePro-Regular.ttf") else {
-        println!("terminal: cannot load /fonts/SourceCodePro-Regular.ttf");
+    let Some(regular) = load(maxos_rt::abi::paths::FONT_MONO) else {
+        println!("terminal: cannot load {}", maxos_rt::abi::paths::FONT_MONO);
         return 1;
     };
-    let bold = load("/fonts/SourceCodePro-Bold.ttf");
+    let bold = load(maxos_rt::abi::paths::FONT_MONO_BOLD);
     let (cols, rows) = (80, 24);
     let term = Terminal::with_fonts(cols, rows, Config::default(), regular, bold);
     let px = term.pixel_size_for(cols, rows);
@@ -666,13 +666,13 @@ fn main() -> i32 {
     let args: Vec<&str> = process::args().skip(1).collect();
     let (path, rest) = match args.split_first() {
         Some((p, r)) => (*p, r),
-        None => ("/bin/sh", &[][..]),
+        None => (maxos_rt::abi::paths::BIN_SHELL, &[][..]),
     };
     // A bare name is a program in /bin.
     let path = if path.starts_with('/') {
         String::from(path)
     } else {
-        format!("/bin/{path}")
+        format!("{}/{path}", maxos_rt::abi::paths::APPS_DIR)
     };
     // A `TERM=dumb` inherited from the serial console's shell does not describe this one.
     let cmd = Command::new(&path)

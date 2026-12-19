@@ -379,10 +379,10 @@ fn main() -> i32 {
     };
     let fonts = match (|| -> Result<Fonts, String> {
         Ok(Fonts {
-            regular: load_font("/fonts/Lato-Regular.ttf")?,
-            light: load_font("/fonts/Lato-Light.ttf")?,
-            mono: load_font("/fonts/SourceCodePro-Regular.ttf")?,
-            mono_bold: load_font("/fonts/SourceCodePro-Bold.ttf")?,
+            regular: load_font(maxos_rt::abi::paths::FONT_UI)?,
+            light: load_font(maxos_rt::abi::paths::FONT_UI_LIGHT)?,
+            mono: load_font(maxos_rt::abi::paths::FONT_MONO)?,
+            mono_bold: load_font(maxos_rt::abi::paths::FONT_MONO_BOLD)?,
         })
     })() {
         Ok(f) => f,

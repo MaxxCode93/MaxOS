@@ -46,7 +46,7 @@ pub fn capture(
     max: usize,
     input: &mut In,
 ) -> Result<Captured, String> {
-    let cmd = Command::new("/bin/sh")
+    let cmd = Command::new(maxos_rt::abi::paths::BIN_SHELL)
         .arg("-c")
         .arg(line)
         .current_dir(cwd)
