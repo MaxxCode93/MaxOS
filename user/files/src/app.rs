@@ -2637,7 +2637,11 @@ impl Files {
             let data = fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir());
             self.pc.reload(data);
             self.rebuild_sidebar(ui, true);
-            path = format!("/{}", dev);
+            path = if maxos_rt::abi::paths::STORAGE_DIR == "/" {
+                format!("/{dev}")
+            } else {
+                format!("{}/{dev}", maxos_rt::abi::paths::STORAGE_DIR)
+            };
         }
         self.go(ui, path, true, Vec::new());
         ui.focus(self.w.list);
