@@ -1033,7 +1033,7 @@ pub(crate) fn render_switcher(s: &mut Switcher, wins: &[Window], look: &Look, g:
 pub(crate) const TOAST_W: i32 = 350;
 pub(crate) const TOAST_GAP: i32 = 10;
 pub(crate) const TOAST_MAX: usize = 3;
-pub(crate) const TOAST_MS: u64 = 5000;
+pub(crate) const TOAST_MS: u64 = 10_000;
 pub(crate) const T_ANIM_MS: u32 = 140;
 
 pub(crate) struct Toast {
