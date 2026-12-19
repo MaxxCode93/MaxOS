@@ -1,4 +1,5 @@
 [package]
+autoexamples = false
 name = "maxos-wm"
 version.workspace = true
 edition.workspace = true
@@ -8,3 +9,15 @@ maxos-gfx = { workspace = true }
 maxos-ui = { workspace = true }
 maxos-proto = { workspace = true }
 maxos-i18n = { workspace = true }
+
+[[example]]
+name = "demo"
+path = "examples/demo.rs"
+
+[[example]]
+name = "profile"
+path = "examples/profile.rs"
+
+[[example]]
+name = "wm-bench"
+path = "examples/bench.rs"

@@ -493,12 +493,20 @@ pub(crate) fn render_panel(p: &mut Panel, st: &PanelState<'_>, look: &Look, g: &
         c.fill_rounded_rect(bell, pxf(11.0), bg);
     }
     let bell_col = if st.dnd { colors.text_disabled } else if st.unread > 0 { colors.text } else { colors.text_dim };
+    if st.dnd {
+        // Soft disc behind the muted bell so the state reads at panel size.
+        c.fill_circle((bell.x + bell.w / 2) as f32, (bell.y + bell.h / 2) as f32, pxf(13.0), look.btn_hover);
+    }
     icons.draw_centered(&mut c, Icon::Bell, bell, px(18), bell_col);
     if st.dnd {
-        // Slash across the bell.
-        let (x0, y0) = (bell.x + px(9), bell.y + px(9));
-        for d in 0..px(20) {
-            c.fill_rect(Rect::new(x0 + d, y0 + d, px(2).max(1), px(2).max(1)), colors.danger);
+        // Clean diagonal slash, top-right to bottom-left, with a popup-bg
+        // halo so it cuts through the bell strokes instead of muddying them.
+        let (cx, cy, r) = (bell.x + bell.w / 2, bell.y + bell.h / 2, px(8));
+        for d in -r..=r {
+            c.fill_rect(Rect::new(cx + d - px(2), cy - d - px(2), px(4).max(2), px(4).max(2)), look.popup_bg);
+        }
+        for d in -r..=r {
+            c.fill_rect(Rect::new(cx + d - px(1), cy - d - px(1), px(2).max(1), px(2).max(1)), colors.danger);
         }
     }
     if st.unread > 0 {
@@ -1292,7 +1300,7 @@ pub(crate) const HISTORY_MAX: usize = 50;
 const C_W: i32 = 380;
 const C_HEAD: i32 = 46;
 const C_DND: i32 = 42;
-const C_ENTRY: i32 = 78;
+const C_ENTRY: i32 = 86; // slot: 78 card + 8 gap between cards
 const C_EMPTY: i32 = 64;
 const C_MAX_LIST: i32 = 5 * C_ENTRY;
 
@@ -1402,9 +1410,15 @@ impl Center {
         Rect::new(self.s.px(6), self.s.px(C_HEAD), self.rect.w - self.s.px(12), self.s.px(C_DND))
     }
 
+    /// Card rect of entry `i` (the 8px gap between cards is not clickable).
     fn entry_rect(&self, i: usize) -> Rect {
         let l = self.list_rect();
-        Rect::new(self.s.px(6), l.y + i as i32 * self.s.px(C_ENTRY) - self.scroll, self.rect.w - self.s.px(12), self.s.px(C_ENTRY))
+        Rect::new(
+            self.s.px(10),
+            l.y + i as i32 * self.s.px(C_ENTRY) + self.s.px(4) - self.scroll,
+            self.rect.w - self.s.px(20),
+            self.s.px(C_ENTRY - 8),
+        )
     }
 
     pub fn max_scroll(&self, count: usize) -> i32 {
@@ -1463,10 +1477,11 @@ pub(crate) fn render_center(ct: &mut Center, st: &CenterState<'_>, look: &Look, 
         }
         text_centered(&mut c, g, &style(look, 13.0, colors.accent), clear_r, tr("Clear all"));
     }
-    // Do-not-disturb row with a miniature switch (like the quick menu's).
-    if hover == Some(CenterHit::Dnd) {
-        c.fill_rounded_rect(dnd_r, pxf(9.0), look.btn_hover);
-    }
+    c.fill_rect(Rect::new(px(16), px(C_HEAD) - look.line, size.w - px(32), look.line), look.border);
+    // Do-not-disturb row as its own soft card, set apart from the list.
+    let dnd_card = dnd_r.inset(px(4), px(3));
+    c.fill_rounded_rect(dnd_card, pxf(11.0), if hover == Some(CenterHit::Dnd) { look.btn_press } else { look.btn_hover });
+    c.stroke_rounded_rect(dnd_card, pxf(11.0), look.line as f32, look.border);
     icons.draw_centered(&mut c, Icon::Moon, Rect::new(dnd_r.x + px(10), dnd_r.y, px(18), dnd_r.h), px(18), colors.text_dim);
     let s = style(look, 14.0, colors.text);
     draw_text(&mut c, g, &s, Point::new(dnd_r.x + px(40), baseline(&s, dnd_r.y, dnd_r.h)), tr("Do not disturb"));
@@ -1484,36 +1499,35 @@ pub(crate) fn render_center(ct: &mut Center, st: &CenterState<'_>, look: &Look, 
     }
     c.set_clip(list_r);
     for (i, e) in st.entries.iter().enumerate() {
-        let r = Rect::new(px(6), list_r.y + i as i32 * px(C_ENTRY) - scroll, size.w - px(12), px(C_ENTRY));
+        // Card inside its slot: soft fill + hairline, 8px of air between cards.
+        let r = Rect::new(px(10), list_r.y + i as i32 * px(C_ENTRY) + px(4) - scroll, size.w - px(20), px(C_ENTRY - 8));
         if !r.intersects(&list_r) {
             continue;
         }
-        if hover == Some(CenterHit::Entry(e.id)) {
-            c.fill_rounded_rect(r.inset(px(2), px(2)), pxf(10.0), look.btn_hover);
-        }
+        let hovered = hover == Some(CenterHit::Entry(e.id));
+        c.fill_rounded_rect(r, pxf(12.0), if hovered { look.btn_press } else { look.btn_hover });
+        c.stroke_rounded_rect(r, pxf(12.0), look.line as f32, if hovered { look.popup_border } else { look.border });
         if e.critical {
-            c.fill_rounded_rect(Rect::new(r.x + px(4), r.y + px(10), px(3), r.h - px(20)), pxf(1.5), colors.danger);
+            c.fill_rounded_rect(Rect::new(r.x + px(5), r.y + px(12), px(3), r.h - px(24)), pxf(1.5), colors.danger);
         }
-        if !e.read {
-            c.fill_circle((r.x + px(12)) as f32, (r.y + px(16)) as f32, pxf(3.5), colors.accent);
-        }
-        icons.draw_centered(&mut c, e.icon, Rect::new(r.x + px(20), r.y + px(6), px(18), px(18)), px(18), colors.accent);
+        // Header row: app icon + name left, time right, unread dot by the time.
+        icons.draw_centered(&mut c, e.icon, Rect::new(r.x + px(14), r.y + px(5), px(18), px(18)), px(18), colors.accent);
         let time = e.time_text(st.clock_24h);
         let ts = style(look, 11.5, colors.text_dim);
         let tw2 = measure(&ts, time.as_str()) as i32;
-        draw_text(&mut c, g, &ts, Point::new(r.right() - px(12) - tw2, baseline(&ts, r.y + px(6), px(18))), time.as_str());
-        let s = style(look, 12.0, colors.text_dim);
-        draw_text_elided(&mut c, g, &s, Point::new(r.x + px(46), baseline(&s, r.y + px(6), px(18))), &e.app, (r.w - px(46) - tw2 - px(24)) as f32);
-        let s = style(look, 14.0, colors.text);
-        draw_text_elided(&mut c, g, &s, Point::new(r.x + px(20), baseline(&s, r.y + px(26), px(20))), &e.title, (r.w - px(40)) as f32);
-        let s = style(look, 12.5, colors.text_dim);
-        let mut y = r.y + px(48);
-        for line in e.lines.iter().take(2) {
-            draw_text_elided(&mut c, g, &s, Point::new(r.x + px(20), baseline(&s, y, px(16))), line, (r.w - px(40)) as f32);
-            y += px(16);
+        draw_text(&mut c, g, &ts, Point::new(r.right() - px(14) - tw2, baseline(&ts, r.y + px(5), px(18))), time.as_str());
+        if !e.read {
+            c.fill_circle((r.right() - px(20) - tw2) as f32, (r.y + px(14)) as f32, pxf(3.5), colors.accent);
         }
-        if i + 1 < st.entries.len() {
-            c.fill_rect(Rect::new(r.x + px(20), r.bottom() - look.line, r.w - px(40), look.line), look.border);
+        let s = style(look, 12.0, colors.text_dim);
+        draw_text_elided(&mut c, g, &s, Point::new(r.x + px(40), baseline(&s, r.y + px(5), px(18))), &e.app, (r.w - px(40) - tw2 - px(34)) as f32);
+        let s = style(look, 14.0, colors.text);
+        draw_text_elided(&mut c, g, &s, Point::new(r.x + px(14), baseline(&s, r.y + px(24), px(18))), &e.title, (r.w - px(28)) as f32);
+        let s = style(look, 12.5, colors.text_dim);
+        let mut y = r.y + px(43);
+        for line in e.lines.iter().take(2) {
+            draw_text_elided(&mut c, g, &s, Point::new(r.x + px(14), baseline(&s, y, px(15))), line, (r.w - px(28)) as f32);
+            y += px(15);
         }
     }
     c.reset_clip();
@@ -1660,7 +1674,8 @@ mod tests {
         assert_eq!(ct.rect.bottom(), panel.rect.y - 10);
         assert_eq!(ct.list_rect().h, 5 * C_ENTRY);
         // Header/DND/entry hits; outside is None.
-        let at = |x: i32, y: i32| Point::new(ct.rect.x + x, ct.rect.y + y);
+        let (ox, oy) = (ct.rect.x, ct.rect.y);
+        let at = move |x: i32, y: i32| Point::new(ox + x, oy + y);
         assert_eq!(ct.hit(at(ct.rect.w - 20, 20), &entries), Some(CenterHit::ClearAll));
         assert_eq!(ct.hit(at(60, C_HEAD + 20), &entries), Some(CenterHit::Dnd));
         assert_eq!(ct.hit(at(60, C_HEAD + C_DND + 20), &entries), Some(CenterHit::Entry(1)));
@@ -1671,7 +1686,8 @@ mod tests {
         assert_eq!(ct.scroll, 3 * C_ENTRY);
         ct.place(panel.rect, Size::new(1280, 800), Scale::ONE, 0);
         assert_eq!(ct.scroll, 0);
-        assert_eq!(ct.hit(at(ct.rect.w - 20, 20), &[]), Some(CenterHit::Inside));
+        let p = Point::new(ct.rect.x + ct.rect.w - 20, ct.rect.y + 20);
+        assert_eq!(ct.hit(p, &[]), Some(CenterHit::Inside));
         // Arrival time formatting.
         assert_eq!(entry(1, false).time_text(true).as_str(), "14:32");
         assert_eq!(entry(1, false).time_text(false).as_str(), "2:32 PM");

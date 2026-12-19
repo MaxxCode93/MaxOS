@@ -191,6 +191,7 @@ pub struct AppEntry {
     /// Display name.
     pub name: String,
     /// Icon.
+    /// App icon shown in the toast header.
     pub icon: Icon,
     /// What the host runs ([`HostAction::Launch`]), e.g. a path in the initramfs.
     pub command: String,
@@ -229,7 +230,9 @@ pub struct Status {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Urgency {
     #[default]
+    /// Expires after the timeout; hidden under fullscreen and do-not-disturb.
     Normal,
+    /// Stays until closed; shows over fullscreen and do-not-disturb.
     Critical,
 }
 
@@ -237,27 +240,36 @@ pub enum Urgency {
 /// by apps through the compositor protocol; shown with [`Engine::push_notification`].
 #[derive(Clone, Debug)]
 pub struct Notification {
+    /// App icon shown in the toast header.
     pub icon: Icon,
+    /// App name shown in the toast header.
     pub app: String,
+    /// Toast title (one line, elided).
     pub title: String,
+    /// Toast body (wrapped, up to three lines).
     pub body: String,
+    /// Normal or critical (see [`Urgency`]).
     pub urgency: Urgency,
     /// Expiry in ms (0 = default; critical toasts never expire).
     pub timeout_ms: u32,
 }
 
 impl Notification {
+    /// A normal-urgency notification with no body and the default timeout.
     pub fn new(icon: Icon, app: &str, title: &str) -> Notification {
         Notification { icon, app: String::from(app), title: String::from(title), body: String::new(), urgency: Urgency::Normal, timeout_ms: 0 }
     }
+    /// Set the body text.
     pub fn body(mut self, body: &str) -> Notification {
         self.body = String::from(body);
         self
     }
+    /// Set the urgency.
     pub fn urgency(mut self, urgency: Urgency) -> Notification {
         self.urgency = urgency;
         self
     }
+    /// Set the expiry in ms (0 = default; critical never expires).
     pub fn timeout_ms(mut self, timeout_ms: u32) -> Notification {
         self.timeout_ms = timeout_ms;
         self
