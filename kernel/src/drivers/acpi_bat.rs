@@ -9,6 +9,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU32, Ordering};
 
 use crate::mm::addr::PhysAddr;
 use crate::sync::SpinLock;
@@ -356,7 +357,7 @@ fn parse_const_data(d: &[u8], p: &mut usize) -> Option<Val> {
         0x11 => {
             // BufferOp: PkgLength + BufferSize + bytes
             let (plen, pb) = aml_pkglen(d, *p)?;
-            let end = (*p + pb + plen).min(d.len());
+            let end = (*p + plen).min(d.len());
             let mut q = *p + pb;
             let sz = parse_const_data(d, &mut q).map(|v| v.as_u64() as usize).unwrap_or(0);
             let avail = end.saturating_sub(q);
@@ -371,7 +372,7 @@ fn parse_const_data(d: &[u8], p: &mut usize) -> Option<Val> {
         0x12 => {
             // PackageOp: PkgLength + NumElements + elements
             let (plen, pb) = aml_pkglen(d, *p)?;
-            let end = (*p + pb + plen).min(d.len());
+            let end = (*p + plen).min(d.len());
             let mut q = *p + pb;
             let num = *d.get(q)? as usize;
             q += 1;
@@ -479,7 +480,7 @@ fn scan_aml(
                 // ScopeOp
                 p += 1;
                 let Some((plen, pb)) = aml_pkglen(d, p) else { break };
-                let block_end = (p + pb + plen).min(end);
+                let block_end = (p + plen).min(end);
                 let mut q = p + pb;
                 if let Some(np) = read_namestring(d, &mut q) {
                     let new_scope = join_scope(scope, &np);
@@ -491,7 +492,7 @@ fn scan_aml(
                 // MethodOp
                 p += 1;
                 let Some((plen, pb)) = aml_pkglen(d, p) else { break };
-                let block_end = (p + pb + plen).min(end);
+                let block_end = (p + plen).min(end);
                 let mut q = p + pb;
                 if let Some(np) = read_namestring(d, &mut q)
                     && q < block_end
@@ -543,7 +544,7 @@ fn scan_aml(
                         // DeviceOp / ProcessorOp / ThermalZoneOp
                         p += 2;
                         let Some((plen, pb)) = aml_pkglen(d, p) else { break };
-                        let block_end = (p + pb + plen).min(end);
+                        let block_end = (p + plen).min(end);
                         let mut q = p + pb;
                         if let Some(np) = read_namestring(d, &mut q) {
                             if ext == 0x83 {
@@ -577,7 +578,7 @@ fn scan_aml(
                         // FieldOp
                         p += 2;
                         let Some((plen, pb)) = aml_pkglen(d, p) else { break };
-                        let block_end = (p + pb + plen).min(end);
+                        let block_end = (p + plen).min(end);
                         let mut q = p + pb;
                         if let Some(np) = read_namestring(d, &mut q)
                             && q < block_end
@@ -593,7 +594,7 @@ fn scan_aml(
                         // IndexFieldOp
                         p += 2;
                         let Some((plen, pb)) = aml_pkglen(d, p) else { break };
-                        let block_end = (p + pb + plen).min(end);
+                        let block_end = (p + plen).min(end);
                         let mut q = p + pb;
                         if let Some(idx_np) = read_namestring(d, &mut q)
                             && let Some(dat_np) = read_namestring(d, &mut q)
@@ -676,6 +677,8 @@ struct Eval<'a> {
     args: [Val; 7],
     scope: String,
     depth: usize,
+    /// Mutable scratch copies of `Name` objects (method-local or global packages/buffers).
+    names: Vec<(String, Val)>,
 }
 
 #[derive(Clone)]
@@ -684,6 +687,11 @@ enum Target {
     Local(usize),
     Arg(usize),
     Field(String),
+    /// Method-local `Name(...)` (key = its single segment) or a global package/buffer copied
+    /// into the method's scratch space (key = full path), so `Store(x, Index(PKG, n))` works.
+    Named(String),
+    /// `Index(base, n)` used as a store target.
+    Elem(alloc::boxed::Box<Target>, usize),
 }
 
 enum Flow {
@@ -759,7 +767,71 @@ impl<'a> Eval<'a> {
             Target::None | Target::Field(_) => {}
             Target::Local(i) if i < 8 => self.locals[i] = v,
             Target::Arg(i) if i < 7 => self.args[i] = v,
+            Target::Named(n) => {
+                if let Some(slot) = self.names.iter_mut().find(|(k, _)| *k == n) {
+                    slot.1 = v;
+                }
+            }
+            Target::Elem(base, idx) => {
+                if let Some(slot) = self.target_slot(&base) {
+                    match slot {
+                        Val::Pkg(pk) => {
+                            if let Some(e) = pk.get_mut(idx) {
+                                *e = v;
+                            }
+                        }
+                        Val::Buf(b) => {
+                            if let Some(e) = b.get_mut(idx) {
+                                *e = v.as_u64() as u8;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
             _ => {}
+        }
+    }
+
+    fn target_slot(&mut self, t: &Target) -> Option<&mut Val> {
+        match t {
+            Target::Local(i) if *i < 8 => Some(&mut self.locals[*i]),
+            Target::Arg(i) if *i < 7 => Some(&mut self.args[*i]),
+            Target::Named(n) => self.names.iter_mut().find(|(k, _)| k == n).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    /// A package/buffer operand of `Index` as a store base.
+    fn eval_ref(&mut self, d: &[u8], p: &mut usize) -> Target {
+        let Some(&b) = d.get(*p) else { return Target::None };
+        match b {
+            0x60..=0x67 => {
+                *p += 1;
+                Target::Local((b - 0x60) as usize)
+            }
+            0x68..=0x6E => {
+                *p += 1;
+                Target::Arg((b - 0x68) as usize)
+            }
+            _ => {
+                let Some(np) = read_namestring(d, p) else { return Target::None };
+                if np.segs.len() == 1 && !np.rooted && np.up == 0 {
+                    let seg = &np.segs[0];
+                    if self.names.iter().any(|(k, _)| k == seg) {
+                        return Target::Named(seg.clone());
+                    }
+                }
+                if let Some((path, Obj::Const(v))) = self.lookup(&np)
+                    && matches!(v, Val::Pkg(_) | Val::Buf(_))
+                {
+                    if !self.names.iter().any(|(k, _)| *k == path) {
+                        self.names.push((path.clone(), v.clone()));
+                    }
+                    return Target::Named(path);
+                }
+                Target::None
+            }
         }
     }
 
@@ -778,11 +850,28 @@ impl<'a> Eval<'a> {
                 *p += 1;
                 Target::Arg((b - 0x68) as usize)
             }
+            0x88 => {
+                // Index(base, n, result) used as a target: store into the element.
+                *p += 1;
+                let base = self.eval_ref(d, p);
+                let idx = self.eval_expr(d, p, d.len()).as_u64() as usize;
+                let _ = self.eval_target(d, p);
+                match base {
+                    Target::None => Target::None,
+                    b => Target::Elem(alloc::boxed::Box::new(b), idx),
+                }
+            }
             _ => {
-                if let Some(np) = read_namestring(d, p)
-                    && let Some((path, Obj::Field(_))) = self.lookup(&np)
-                {
-                    return Target::Field(path);
+                if let Some(np) = read_namestring(d, p) {
+                    if np.segs.len() == 1 && !np.rooted && np.up == 0 {
+                        let seg = &np.segs[0];
+                        if self.names.iter().any(|(k, _)| k == seg) {
+                            return Target::Named(seg.clone());
+                        }
+                    }
+                    if let Some((path, Obj::Field(_))) = self.lookup(&np) {
+                        return Target::Field(path);
+                    }
                 }
                 Target::None
             }
@@ -833,7 +922,7 @@ impl<'a> Eval<'a> {
             }
             0x11 => {
                 let Some((plen, pb)) = aml_pkglen(d, *p) else { return Val::Uninit };
-                let bend = (*p + pb + plen).min(end);
+                let bend = (*p + plen).min(end);
                 *p += pb;
                 let sz = self.eval_expr(d, p, bend).as_u64() as usize;
                 let avail = bend.saturating_sub(*p);
@@ -847,7 +936,7 @@ impl<'a> Eval<'a> {
             }
             0x12 | 0x13 => {
                 let Some((plen, pb)) = aml_pkglen(d, *p) else { return Val::Uninit };
-                let pend = (*p + pb + plen).min(end);
+                let pend = (*p + plen).min(end);
                 *p += pb;
                 let num = if op == 0x12 {
                     d.get(*p).copied().unwrap_or(0) as usize
@@ -1006,6 +1095,10 @@ impl<'a> Eval<'a> {
                     _ => 0,
                 })
             }
+            0x83 => {
+                // DerefOf: values are copied, so the element already is the value.
+                self.eval_expr(d, p, end)
+            }
             0x88 => {
                 // Index
                 let obj = self.eval_expr(d, p, end);
@@ -1078,9 +1171,21 @@ impl<'a> Eval<'a> {
             _ => {
                 // Might be a NameString (reference to Const, Field, or Method call)
                 *p -= 1;
-                if let Some(np) = read_namestring(d, p)
-                    && let Some((path, obj)) = self.lookup(&np)
+                let np = read_namestring(d, p);
+                if let Some(np) = &np
+                    && np.segs.len() == 1
+                    && !np.rooted
+                    && np.up == 0
+                    && let Some((_, v)) = self.names.iter().find(|(k, _)| *k == np.segs[0])
                 {
+                    return v.clone();
+                }
+                if let Some(np) = &np
+                    && let Some((path, obj)) = self.lookup(np)
+                {
+                    if let Some((_, v)) = self.names.iter().find(|(k, _)| *k == path) {
+                        return v.clone();
+                    }
                     match obj {
                         Obj::Const(v) => v.clone(),
                         Obj::Field(f) => Val::Int(self.read_field(f)),
@@ -1107,6 +1212,20 @@ impl<'a> Eval<'a> {
             let op = d[p];
             match op {
                 0xA3 => p += 1, // Noop
+                0x08 => {
+                    // Method-local Name(NAME, value)
+                    p += 1;
+                    let Some(np) = read_namestring(d, &mut p) else { break };
+                    let v = self.eval_expr(d, &mut p, end);
+                    if np.segs.len() == 1 {
+                        let seg = np.segs[0].clone();
+                        if let Some(slot) = self.names.iter_mut().find(|(k, _)| *k == seg) {
+                            slot.1 = v;
+                        } else {
+                            self.names.push((seg, v));
+                        }
+                    }
+                }
                 0xA5 => return Flow::Break,
                 0x9F => return Flow::Continue,
                 0xA4 => {
@@ -1119,7 +1238,7 @@ impl<'a> Eval<'a> {
                     // IfOp
                     p += 1;
                     let Some((plen, pb)) = aml_pkglen(d, p) else { break };
-                    let if_end = (p + pb + plen).min(end);
+                    let if_end = (p + plen).min(end);
                     p += pb;
                     let cond = self.eval_expr(d, &mut p, if_end).as_u64() != 0;
                     let mut flow = Flow::None;
@@ -1130,7 +1249,7 @@ impl<'a> Eval<'a> {
                     if p < end && d[p] == 0xA1 {
                         p += 1;
                         let Some((elen, eb)) = aml_pkglen(d, p) else { break };
-                        let else_end = (p + eb + elen).min(end);
+                        let else_end = (p + elen).min(end);
                         if !cond {
                             flow = self.exec_block(d, p + eb, else_end);
                         }
@@ -1144,7 +1263,7 @@ impl<'a> Eval<'a> {
                     // WhileOp
                     p += 1;
                     let Some((plen, pb)) = aml_pkglen(d, p) else { break };
-                    let wend = (p + pb + plen).min(end);
+                    let wend = (p + plen).min(end);
                     let cond_start = p + pb;
                     for _ in 0..256 {
                         if self.steps >= MAX_STEPS {
@@ -1212,6 +1331,7 @@ fn eval_method(
         args,
         scope: String::from(parent_scope(path)),
         depth,
+        names: Vec::new(),
     };
     let d = &st.tables[m.table];
     match ev.exec_block(d, m.start, m.end) {
@@ -1231,11 +1351,13 @@ fn eval_device_method(st: &AcpiState, dev: &str, name: &str) -> Option<Val> {
 
 pub fn init() {
     let Some(rsdp_pa) = crate::dtb::get().chosen().and_then(|c| c.prop_u64("acpi,rsdp")) else {
+        info!("acpi: no acpi,rsdp in /chosen (battery via ACPI unavailable)");
         return;
     };
     // SAFETY: RSDP is a 36-byte firmware structure at `rsdp_pa` passed by the EFI loader.
     let rsdp = unsafe { phys_slice(rsdp_pa, 36) };
     if &rsdp[..8] != b"RSD PTR " || !checksum_ok(&rsdp[..20]) {
+        info!("acpi: bad RSDP at {:#x}", rsdp_pa);
         return;
     }
     let xsdt_pa = if rsdp[15] >= 2 && checksum_ok(rsdp) {
@@ -1244,6 +1366,7 @@ pub fn init() {
         le32(rsdp, 16) as u64
     };
     let Some(xsdt) = copy_sdt(xsdt_pa) else {
+        info!("acpi: cannot read the XSDT/RSDT at {:#x}", xsdt_pa);
         return;
     };
     let is_xsdt = &xsdt[..4] == b"XSDT";
@@ -1280,6 +1403,7 @@ pub fn init() {
         tables.insert(0, dsdt);
     }
     if tables.is_empty() {
+        info!("acpi: no DSDT/SSDT found");
         return;
     }
 
@@ -1318,14 +1442,17 @@ pub fn init() {
         }
     }
     let (ec_data, ec_cmd) = ec_ports.unwrap_or((0x62, 0x66));
-    if !batteries.is_empty() {
-        info!(
-            "acpi: {} battery device(s), {} AC, EC ports {:#x}/{:#x}",
-            batteries.len(),
-            ac_adapters.len(),
-            ec_data,
-            ec_cmd
-        );
+    info!(
+        "acpi: {} table(s), {} ns object(s), {} battery device(s), {} AC, EC ports {:#x}/{:#x}",
+        tables.len(),
+        ns.len(),
+        batteries.len(),
+        ac_adapters.len(),
+        ec_data,
+        ec_cmd
+    );
+    for dev in &batteries {
+        info!("acpi: battery device {}", dev);
     }
 
     *STATE.lock() = Some(AcpiState {
@@ -1338,70 +1465,70 @@ pub fn init() {
     });
 }
 
-pub fn battery() -> Option<super::ec::Battery> {
-    let guard = STATE.lock();
-    let st = guard.as_ref()?;
-    if st.batteries.is_empty() {
-        return None;
-    }
-    if crate::arch::cpu::inb(st.ec_cmd) == 0xFF {
-        return None;
+/// Diagnostic lines (raw `_STA`/`_BST`/`_BIF`/`_BIX`) are printed for the first few polls only.
+static DIAG_LEFT: AtomicU32 = AtomicU32::new(4);
+
+/// 0xFFFF_FFFF means "unknown" in `_BST`/`_BIF`/`_BIX`.
+fn cap_u64(v: &Val) -> u64 {
+    let n = v.as_u64();
+    if n == 0xFFFF_FFFF { 0 } else { n }
+}
+
+fn sat16(v: u64) -> u16 {
+    v.min(u16::MAX as u64) as u16
+}
+
+/// Reads one battery device; `None` unless the numbers are plausible (so a half-working AML
+/// evaluation falls through to the direct EC reader instead of showing garbage).
+fn read_dev(st: &AcpiState, dev: &str, diag: bool) -> Option<super::ec::Battery> {
+    let bst_v = eval_device_method(st, dev, "_BST");
+    let bif_v = eval_device_method(st, dev, "_BIF");
+    let bix_v = eval_device_method(st, dev, "_BIX");
+    if diag {
+        info!(
+            "acpi: {} _STA {:?} _BST {:?} _BIF {:?} _BIX {:?}",
+            dev,
+            eval_device_method(st, dev, "_STA"),
+            bst_v,
+            bif_v,
+            bix_v
+        );
     }
 
-    let mut chosen: Option<&str> = None;
-    for dev in &st.batteries {
-        if let Some(sta) = eval_device_method(st, dev, "_STA") {
-            let v = sta.as_u64();
-            if v & 0x10 != 0 {
-                chosen = Some(dev.as_str());
-                break;
-            }
-        } else {
-            chosen = Some(dev.as_str());
-            break;
-        }
-    }
-    let dev = chosen?;
-
-    let Val::Pkg(bst) = eval_device_method(st, dev, "_BST")? else {
+    let Some(Val::Pkg(bst)) = bst_v else {
         return None;
     };
     if bst.len() < 4 {
         return None;
     }
     let state = bst[0].as_u64() as u8 & 0x07;
-    let rate = bst[1].as_u64().min(u16::MAX as u64) as u16;
+    let rate_raw = bst[1].as_u64();
     let remaining_raw = bst[2].as_u64();
-    let voltage = bst[3].as_u64().min(u16::MAX as u64) as u16;
+    let voltage_raw = bst[3].as_u64();
     if remaining_raw == 0xFFFF_FFFF {
         return None;
     }
-    let remaining = remaining_raw.min(u16::MAX as u64) as u16;
 
-    let (design, full) = if let Some(Val::Pkg(bif)) = eval_device_method(st, dev, "_BIF")
+    let (mut design_raw, mut full_raw) = (0u64, 0u64);
+    if let Some(Val::Pkg(bif)) = &bif_v
         && bif.len() >= 3
     {
-        (
-            bif[1].as_u64().min(u16::MAX as u64) as u16,
-            bif[2].as_u64().min(u16::MAX as u64) as u16,
-        )
-    } else if let Some(Val::Pkg(bix)) = eval_device_method(st, dev, "_BIX")
+        design_raw = cap_u64(&bif[1]);
+        full_raw = cap_u64(&bif[2]);
+    }
+    if design_raw == 0 && full_raw == 0
+        && let Some(Val::Pkg(bix)) = &bix_v
         && bix.len() >= 4
     {
-        (
-            bix[2].as_u64().min(u16::MAX as u64) as u16,
-            bix[3].as_u64().min(u16::MAX as u64) as u16,
-        )
-    } else {
-        (0, 0)
-    };
+        design_raw = cap_u64(&bix[2]);
+        full_raw = cap_u64(&bix[3]);
+    }
 
-    let denom = if full > 0 { full } else { design };
-    let percent = if denom > 0 {
-        (remaining as u32 * 100 / denom as u32).min(100)
-    } else {
-        0
-    };
+    let denom = if full_raw > 0 { full_raw } else { design_raw };
+    if denom == 0 || remaining_raw > denom.saturating_add(denom / 4) {
+        return None;
+    }
+    let percent = ((remaining_raw * 100) / denom).min(100) as u32;
     let charging = state & 0x02 != 0;
     let ac = st
         .ac_adapters
@@ -1415,11 +1542,29 @@ pub fn battery() -> Option<super::ec::Battery> {
         percent,
         charging,
         state,
-        rate,
-        remaining,
-        full,
-        design,
-        voltage,
+        rate: sat16(if rate_raw == 0xFFFF_FFFF { 0 } else { rate_raw }),
+        remaining: sat16(remaining_raw),
+        full: sat16(full_raw),
+        design: sat16(design_raw),
+        voltage: sat16(if voltage_raw == 0xFFFF_FFFF { 0 } else { voltage_raw }),
         rel_percent: percent as u8,
     })
+}
+
+pub fn battery() -> Option<super::ec::Battery> {
+    let guard = STATE.lock();
+    let st = guard.as_ref()?;
+    if st.batteries.is_empty() {
+        return None;
+    }
+    if crate::arch::cpu::inb(st.ec_cmd) == 0xFF {
+        return None;
+    }
+    // Serialized by `STATE`'s lock, so the load/sub pair cannot race.
+    let diag = DIAG_LEFT.load(Ordering::Relaxed) > 0 && {
+        DIAG_LEFT.fetch_sub(1, Ordering::Relaxed);
+        true
+    };
+    // No `_STA` gate: a wrong `_STA` must not hide a battery whose `_BST` reads sensibly.
+    st.batteries.iter().find_map(|dev| read_dev(st, dev, diag))
 }

@@ -30,6 +30,7 @@ mod imp {
     use crate::arch::cpu::{inb, outb};
     use crate::sync::SpinLock;
     use crate::{bootargs, info, warn};
+    use core::sync::atomic::{AtomicU8, Ordering};
 
     const DATA: u16 = 0x62;
     const CMD: u16 = 0x66;
@@ -108,15 +109,43 @@ mod imp {
         read_byte_at(data, cmd, off)
     }
 
+    /// Which source answered last (0 = none yet, 1 = ACPI/AML, 2 = direct EC offsets, 3 = nothing),
+    /// so the log shows the path once per change instead of every poll.
+    static LAST_SRC: AtomicU8 = AtomicU8::new(0);
+
+    fn note_source(src: u8) {
+        if LAST_SRC.swap(src, Ordering::Relaxed) != src {
+            match src {
+                1 => {
+                    info!("ec: battery read through ACPI/AML");
+                }
+                2 => {
+                    info!("ec: battery read through direct EC offsets (ACPI gave nothing usable)");
+                }
+                _ => {
+                    warn!("ec: no battery found (ACPI and direct EC offsets both failed)");
+                }
+            }
+        }
+    }
+
     pub fn battery() -> Option<Battery> {
+        // `acpi_bat::battery()` only answers with plausible numbers; otherwise use the direct
+        // EC offsets (Dec. 198) rather than showing nothing.
         if let Some(b) = crate::drivers::acpi_bat::battery() {
+            note_source(1);
             return Some(b);
         }
         let _g = LOCK.lock();
-        let ecps = read_byte(ECPS)?;
+        let Some(ecps) = read_byte(ECPS) else {
+            note_source(3);
+            return None;
+        };
         if ecps & 0x02 == 0 {
+            note_source(3);
             return None; // no battery (or no EC answering like one)
         }
+        note_source(2);
         let state = read_byte(B1ST)? & 0x07;
         let full = read_u16(B1FC)?;
         let remaining = read_u16(B1RC)?;

@@ -88,9 +88,12 @@
 ---
 
 ## 6. Siguiente paso (activo)
-1. **Batería y porcentaje real genérico (cualquier PC/portátil x86_64) — en curso:**
-   - Implementada la base en `boot/efi/src/main.rs` (`acpi,rsdp` en `/chosen`), `kernel/src/drivers/acpi_bat.rs` (tablas `RSDP`→`XSDT`/`RSDT`→`FACP`/`ECDT`/`DSDT`/`SSDT`, parser de namespace AML y evaluador acotado para `_STA`, `_BIF`/`_BIX`, `_BST`, `_PSR`) y conexión en `kernel/src/drivers/ec.rs`.
-   - **Pendiente:** compilar en WSL y probar con `ectest` en QEMU / portátil real para ajustar cualquier opcode AML específico de fabricante que falte.
+1. **Batería y porcentaje real genérico (cualquier PC/portátil x86_64) — corrección pendiente de probar en el portátil:**
+   - Base en `boot/efi/src/main.rs` (`acpi,rsdp` en `/chosen`), `kernel/src/drivers/acpi_bat.rs` (tablas → namespace AML → evaluador acotado de `_STA`, `_BIF`/`_BIX`, `_BST`, `_PSR`) y `kernel/src/drivers/ec.rs`.
+   - **Causa de que no se viera en el portátil:** el parser AML calculaba mal el final de cada bloque (`PkgLength` ya incluye sus propios bytes: era `p + pb + plen`, ahora `p + plen`), así que se perdían los dispositivos vecinos (`BAT0`, `AC`, `EC`) y se corrompía el opcode siguiente a cada `Package`/`Buffer`.
+   - **Corrección:** `PkgLength` bien calculado; el intérprete admite `Name` locales de método, `Store(x, Index(PKG, n))`, `DerefOf`; ya no depende de `_STA`; `_BIX` si `_BIF` viene a cero; porcentaje con valores sin recortar; solo se acepta una lectura ACPI verosímil y, si no, se usa la lectura directa del EC (offsets de la DSDT del portátil). `init` y las primeras lecturas dejan líneas `acpi:` / `ec:`.
+   - 3 tests de host (`bst_bif_with_local_names_and_index_stores`, `zeros_are_rejected`, `adjacent_devices_are_all_found`) pasaron con un `_BST`/`_BIF` ensamblados a mano.
+   - **Pendiente:** compilar en WSL y probar en el portátil con `"debug ps2"` y `usblog`; si sigue sin verse, mirar las líneas `acpi:` (dispositivos hallados, `_STA`/`_BST`/`_BIF` crudos) y `ec: battery read through ...`.
 2. **Validación en QEMU / hardware real** de la integración `Archivos` ↔ Escritorio y atajos Windows (`18ef9ba`).
 
 ---
