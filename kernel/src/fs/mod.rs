@@ -667,8 +667,8 @@ impl Node for VirtualDirNode {
     fn lookup(&self, _name: &str) -> KResult<Arc<dyn Node>> {
         Err(Error::NOT_FOUND)
     }
-    fn readdir(&self, _cookie: u64, _out: &mut [DirEntry]) -> KResult<usize> {
-        Ok(0)
+    fn readdir(&self, _cookie: u64, _out: &mut [DirEntry]) -> KResult<(usize, u64)> {
+        Ok((0, 0))
     }
 }
 
