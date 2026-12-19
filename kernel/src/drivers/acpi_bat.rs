@@ -670,6 +670,35 @@ fn hid_matches(val: &Val, target: &str) -> bool {
     }
 }
 
+/// Validate only VirtualBox's documented battery IndexField, not arbitrary AML I/O.
+/// The caller holds STATE's lock across the index/data pair.
+fn vbox_battery_index(st: &AcpiState, f: &FieldDef) -> Option<u32> {
+    if !st.tables.iter().any(|t| t.len() >= 16 && &t[..4] == b"DSDT" && &t[10..16] == b"VBOX  ") {
+        return None;
+    }
+    let (idx, dat) = f.index_reg.as_ref()?;
+    if !st.batteries.iter().any(|dev| {
+        idx == &alloc::format!("{dev}.IDX0") && dat == &alloc::format!("{dev}.DAT0")
+    }) || f.access_bits != 32 || f.bit_len != 32 || f.bit_off % 32 != 0 || f.bit_off > 14 * 32 {
+        return None;
+    }
+    let (Some(Obj::Field(index)), Some(Obj::Field(data))) = (st.ns.get(idx), st.ns.get(dat)) else {
+        return None;
+    };
+    if index.index_reg.is_some() || data.index_reg.is_some()
+        || index.region != data.region || index.bit_off != 0 || data.bit_off != 32
+        || index.bit_len != 32 || data.bit_len != 32
+        || index.access_bits != 32 || data.access_bits != 32
+    {
+        return None;
+    }
+    let Some(Obj::Region(region)) = st.ns.get(&index.region) else { return None };
+    if region.space != 1 || region.offset != 0x4040 || region.len != 8 {
+        return None;
+    }
+    Some(f.bit_off / 8)
+}
+
 struct Eval<'a> {
     st: &'a AcpiState,
     steps: usize,
@@ -719,8 +748,14 @@ impl<'a> Eval<'a> {
         let byte_count = ((bit_shift + f.bit_len + 7) / 8).min(8) as usize;
 
         let mut raw = 0u64;
-        if let Some((_idx_p, _dat_p)) = &f.index_reg {
-            return 0;
+        if f.index_reg.is_some() {
+            let Some(offset) = vbox_battery_index(self.st, f) else { return 0 };
+            // VirtualBox detects byte-offset indexing when BAT0._STA's offset (52) is
+            // selected. Select it first even when _BST is evaluated before _STA, then
+            // use the requested byte offset. Both operations are serialized by STATE.
+            crate::arch::cpu::outl(0x4040, 13 * 4);
+            crate::arch::cpu::outl(0x4040, offset);
+            return crate::arch::cpu::inl(0x4044) as u64;
         }
         let Some(Obj::Region(reg)) = self.st.ns.get(&f.region) else {
             return 0;
@@ -1580,6 +1615,47 @@ pub fn battery() -> Option<super::ec::Battery> {
 #[cfg(feature = "selftest")]
 mod battery_tests {
     use super::*;
+
+    crate::ktest!(
+        fn acpi_vbox_battery_index_validation() {
+            let mut dsdt = alloc::vec![0; 36];
+            dsdt[..4].copy_from_slice(b"DSDT");
+            dsdt[10..16].copy_from_slice(b"VBOX  ");
+            let dev = String::from("\\_SB_.PCI0.BAT0");
+            let idx = alloc::format!("{dev}.IDX0");
+            let dat = alloc::format!("{dev}.DAT0");
+            let region = alloc::format!("{dev}.CBAT");
+            let mut ns = BTreeMap::new();
+            ns.insert(region.clone(), Obj::Region(OpRegion { space: 1, offset: 0x4040, len: 8 }));
+            ns.insert(idx.clone(), Obj::Field(FieldDef {
+                region: region.clone(), index_reg: None, bit_off: 0, bit_len: 32, access_bits: 32,
+            }));
+            ns.insert(dat.clone(), Obj::Field(FieldDef {
+                region, index_reg: None, bit_off: 32, bit_len: 32, access_bits: 32,
+            }));
+            let mut st = AcpiState {
+                tables: alloc::vec![dsdt], ns, ec_data: 0x62, ec_cmd: 0x66,
+                batteries: alloc::vec![dev], ac_adapters: Vec::new(),
+            };
+            let mut field = FieldDef {
+                region: String::new(), index_reg: Some((idx, dat)),
+                bit_off: 13 * 32, bit_len: 32, access_bits: 32,
+            };
+            assert_eq!(vbox_battery_index(&st, &field), Some(52));
+            field.bit_off = 6 * 32;
+            assert_eq!(vbox_battery_index(&st, &field), Some(24));
+            field.bit_off = 15 * 32;
+            assert_eq!(vbox_battery_index(&st, &field), None);
+            field.bit_off = 1;
+            assert_eq!(vbox_battery_index(&st, &field), None);
+            field.bit_off = 0;
+            field.bit_len = 8;
+            assert_eq!(vbox_battery_index(&st, &field), None);
+            field.bit_len = 32;
+            st.tables[0][10] = b'X';
+            assert_eq!(vbox_battery_index(&st, &field), None);
+        }
+    );
 
     crate::ktest!(
         fn acpi_battery_without_ec() {
