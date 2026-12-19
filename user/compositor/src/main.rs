@@ -427,6 +427,20 @@ fn create_desktop_folder() {
     }
 }
 
+fn delete_desktop_permanent(path: &str) {
+    let prefix = alloc::format!("{}/", desktop_dir());
+    if !path.starts_with(&prefix) {
+        return;
+    }
+    if let Ok(meta) = maxos_rt::fs::metadata(path) {
+        if meta.is_dir() {
+            let _ = maxos_rt::fs::remove_dir_all(path);
+        } else {
+            let _ = maxos_rt::fs::remove_file(path);
+        }
+    }
+}
+
 fn delete_desktop_entry(path: &str) {
     let prefix = alloc::format!("{}/", desktop_dir());
     if !path.starts_with(&prefix) {
@@ -436,11 +450,70 @@ fn delete_desktop_entry(path: &str) {
         let _ = maxos_app::trash::move_to_trash(path);
         return;
     }
-    if let Ok(meta) = maxos_rt::fs::metadata(path) {
-        if meta.is_dir() {
-            let _ = maxos_rt::fs::remove_dir_all(path);
-        } else {
-            let _ = maxos_rt::fs::remove_file(path);
+    delete_desktop_permanent(path);
+}
+
+fn copy_tree(src: &str, dst: &str) {
+    let Ok(meta) = maxos_rt::fs::metadata(src) else { return };
+    if meta.is_dir() {
+        if maxos_rt::fs::create_dir_all(dst).is_err() {
+            return;
+        }
+        if let Ok(rd) = maxos_rt::fs::read_dir(src) {
+            for e in rd.flatten() {
+                copy_tree(
+                    &alloc::format!("{src}/{}", e.name),
+                    &alloc::format!("{dst}/{}", e.name),
+                );
+            }
+        }
+    } else {
+        let _ = maxos_rt::fs::copy(src, dst);
+    }
+}
+
+fn unique_desktop_dest(name: &str) -> String {
+    let dir = desktop_dir();
+    let first = alloc::format!("{dir}/{name}");
+    if maxos_rt::fs::metadata(&first).is_err() {
+        return first;
+    }
+    let (stem, ext) = if !name.starts_with('.') {
+        match name.rfind('.') {
+            Some(i) if i > 0 => (&name[..i], &name[i..]),
+            _ => (name, ""),
+        }
+    } else {
+        (name, "")
+    };
+    for n in 2..100 {
+        let cand = alloc::format!("{dir}/{stem} ({n}){ext}");
+        if maxos_rt::fs::metadata(&cand).is_err() {
+            return cand;
+        }
+    }
+    alloc::format!("{dir}/{name}_copy")
+}
+
+fn paste_to_desktop(paths: &[String], cut: bool) {
+    let dir = desktop_dir();
+    let _ = maxos_rt::fs::create_dir_all(&dir);
+    for src in paths {
+        let Ok(meta) = maxos_rt::fs::metadata(src) else { continue };
+        let Some(name) = src.rsplit('/').next().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let dst = unique_desktop_dest(name);
+        if cut && maxos_rt::fs::rename(src, &dst).is_ok() {
+            continue;
+        }
+        copy_tree(src, &dst);
+        if cut && maxos_rt::fs::metadata(&dst).is_ok() {
+            if meta.is_dir() {
+                let _ = maxos_rt::fs::remove_dir_all(src);
+            } else {
+                let _ = maxos_rt::fs::remove_file(src);
+            }
         }
     }
 }
@@ -1048,8 +1121,16 @@ impl Compositor {
                     delete_desktop_entry(&path);
                     self.refresh_desktop();
                 }
+                HostAction::DesktopDeletePermanent { path } => {
+                    delete_desktop_permanent(&path);
+                    self.refresh_desktop();
+                }
                 HostAction::DesktopEmptyTrash => {
                     let _ = maxos_app::trash::empty();
+                    self.refresh_desktop();
+                }
+                HostAction::DesktopPaste { paths, cut } => {
+                    paste_to_desktop(&paths, cut);
                     self.refresh_desktop();
                 }
                 HostAction::DesktopRefresh => {

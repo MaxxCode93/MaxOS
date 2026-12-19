@@ -81,10 +81,14 @@
   - **T1 (`6128443..a1ec33c`):** `TRASH_DIR` (`/Data/Users/Max/.Trash`), módulo compartido `libs/app/src/trash.rs`, `Papelera` en `LUGARES` de `Archivos`, envío a papelera al eliminar en `/Data`, **Restaurar** / **Vaciar papelera** y soporte de `this-pc:` / `TRASH_DIR` como argumento inicial.
   - **T2–T3:** icono **Papelera** en el Escritorio (con punto indicador cuando tiene elementos), apertura en `Archivos`, menú contextual (**Abrir** / **Vaciar papelera**), envío a `.Trash/` al eliminar o arrastrar iconos sobre la Papelera, y recarga automática por `(mtime, size)` de `.Trash/`.
 
+- **Integración `Archivos` ↔ Escritorio y atajos Windows ✅:**
+  - En `Archivos`: opción **Enviar al escritorio** (crea acceso directo `.link`), `Shift+Delete` (borrado permanente directo) y `Alt+D` (barra de direcciones).
+  - En Escritorio (`libs/wm` + `user/compositor`): navegación con flechas, `Enter`, `F2`, `F5`, `Delete`, `Shift+Delete`, `Ctrl+Shift+N`, `Ctrl+C`/`Ctrl+X`/`Ctrl+V` y **Pegar** en el menú contextual del fondo (compatible con el portapapeles de `Archivos`).
+
 ---
 
 ## 6. Siguiente paso (activo)
-1. **Validación en QEMU / hardware real de la Papelera (T1–T3) y Escritorio (D1–D3)**, y definir siguiente bloque (p. ej. integración `Archivos` ↔ Escritorio o pruebas en hardware real por USB).
+1. **Validación en QEMU / hardware real** de la integración `Archivos` ↔ Escritorio y atajos Windows, y definir el siguiente hito (p. ej. asociación de tipos de archivo al abrir, auditoría `rust-skills` o prueba USB en el portátil).
 
 ---
 

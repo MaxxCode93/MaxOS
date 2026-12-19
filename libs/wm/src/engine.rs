@@ -131,6 +131,7 @@ pub struct Engine {
     /// Do-not-disturb: normal toasts go straight to history, critical still show.
     pub(crate) dnd: bool,
     pub(crate) clipboard: String,
+    pub(crate) desktop_cut: bool,
 
     pub(crate) now: u64,
     /// Panel visibility at the last frame (it hides under a top fullscreen window).
@@ -271,6 +272,7 @@ impl Engine {
             center: Center::new(),
             dnd: false,
             clipboard: String::new(),
+            desktop_cut: false,
             now: 0,
             panel_was_hidden: false,
             damage: Region::new(),

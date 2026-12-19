@@ -292,6 +292,39 @@ impl DesktopIcons {
         dirty
     }
 
+    /// Moves selection with arrow keys `(dx, dy)` and returns damaged rects.
+    pub fn nav(&mut self, dx: i32, dy: i32) -> Vec<Rect> {
+        if self.items.is_empty() {
+            return Vec::new();
+        }
+        let Some(cur) = self.selected else {
+            return self.select(Some(0));
+        };
+        let (cx, cy) = self.items[cur].cell.unwrap_or((0, 0));
+        let mut best: Option<(i32, usize)> = None;
+        for (i, it) in self.items.iter().enumerate() {
+            if i == cur {
+                continue;
+            }
+            let (ix, iy) = it.cell.unwrap_or((0, 0));
+            let ok = (dx == 0 || (ix - cx) * dx > 0) && (dy == 0 || (iy - cy) * dy > 0);
+            if !ok {
+                continue;
+            }
+            let primary = if dx != 0 { (ix - cx).abs() } else { (iy - cy).abs() };
+            let secondary = if dx != 0 { (iy - cy).abs() } else { (ix - cx).abs() };
+            let score = primary * 100 + secondary;
+            if best.is_none_or(|(b, _)| score < b) {
+                best = Some((score, i));
+            }
+        }
+        if let Some((_, next)) = best {
+            self.select(Some(next))
+        } else {
+            Vec::new()
+        }
+    }
+
     pub fn start_rename(&mut self, idx: usize) -> Option<Rect> {
         let it = self.items.get(idx)?;
         if it.path.is_none() {
@@ -491,6 +524,7 @@ pub(crate) enum DesktopMenuAction {
     Delete(usize),
     EmptyTrash,
     NewFolder,
+    Paste,
     Terminal,
     Refresh,
     Settings,
@@ -540,6 +574,7 @@ impl DesktopMenu {
         &mut self,
         p: Point,
         target: Option<(usize, DesktopItemKind, bool)>,
+        can_paste: bool,
         work_area: Rect,
         scale: Scale,
     ) {
@@ -567,6 +602,9 @@ impl DesktopMenu {
             }
         } else {
             self.items.push(Some(DesktopMenuAction::NewFolder));
+            if can_paste {
+                self.items.push(Some(DesktopMenuAction::Paste));
+            }
             self.items.push(Some(DesktopMenuAction::Terminal));
             self.items.push(None);
             self.items.push(Some(DesktopMenuAction::Refresh));
@@ -649,6 +687,7 @@ pub(crate) fn render_desktop_menu(
             DesktopMenuAction::Delete(_) => (Icon::Trash, tr("Delete"), true),
             DesktopMenuAction::EmptyTrash => (Icon::Trash, tr("Empty trash"), true),
             DesktopMenuAction::NewFolder => (Icon::Plus, tr("New folder"), false),
+            DesktopMenuAction::Paste => (Icon::Copy, tr("Paste"), false),
             DesktopMenuAction::Terminal => (Icon::Terminal, tr("Terminal"), false),
             DesktopMenuAction::Refresh => (Icon::Refresh, tr("Refresh"), false),
             DesktopMenuAction::Settings => (Icon::Settings, tr("Settings"), false),

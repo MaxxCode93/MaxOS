@@ -52,6 +52,7 @@ pub enum Cmd {
     Cut,
     Paste,
     Duplicate,
+    SendToDesktop,
     SelectAll,
     CopyPath,
     QuickLook,
@@ -1260,6 +1261,9 @@ impl Files {
                 .enabled(one),
             MenuItem::separator(),
             MenuItem::new(tr("Copy Path"), Msg::Cmd(Cmd::CopyPath)),
+            MenuItem::new(tr("Send to desktop"), Msg::Cmd(Cmd::SendToDesktop))
+                .icon(Icon::Computer)
+                .enabled(one),
             MenuItem::new(tr("Properties"), Msg::Cmd(Cmd::Properties))
                 .icon(Icon::Info)
                 .shortcut("Alt+Enter"),
@@ -1513,6 +1517,32 @@ impl Files {
                 }
                 self.start_load(ui, true, Vec::new());
             }
+            Cmd::SendToDesktop => {
+                let sel = self.selection(ui);
+                let Some(s) = sel.first() else { return };
+                let desktop = join(HOME, "Desktop");
+                let _ = fs::create_dir_all(&desktop);
+                let full = join(&self.cwd, &s.name);
+                let (icon, cmd) = if s.is_dir {
+                    ("folder", format!("{} {}", maxos_rt::abi::paths::BIN_FILES, full))
+                } else {
+                    ("file-text", format!("{} {}", EDITOR, full))
+                };
+                let body = format!("name={}\ncommand={}\nicon={}\n", s.name, cmd, icon);
+                let mut dst = join(&desktop, &format!("{}.link", s.name));
+                if fs::metadata(&dst).is_ok() {
+                    for n in 2..100 {
+                        let cand = join(&desktop, &format!("{} ({n}).link", s.name));
+                        if fs::metadata(&cand).is_err() {
+                            dst = cand;
+                            break;
+                        }
+                    }
+                }
+                if fs::write(&dst, body.as_bytes()).is_ok() {
+                    ui.set_text(self.w.status, tr("Send to desktop"));
+                }
+            }
             Cmd::Copy | Cmd::Cut => {
                 let sel = self.selection(ui);
                 if sel.is_empty() || (c == Cmd::Cut && self.read_only(ui)) {
@@ -1532,6 +1562,7 @@ impl Files {
                     .join("\n");
                 ui.request(Request::SetClipboard(text));
                 let n = items.len();
+                let _ = n;
                 self.clip = Some(Clip {
                     mode: if c == Cmd::Copy {
                         Mode::Copy
@@ -2476,6 +2507,19 @@ impl Files {
                 _ => {}
             },
             Key::Delete if plain => self.command(ui, Cmd::Delete),
+            Key::Delete if m.shift && !m.ctrl && !m.alt => {
+                let sel = self.selection(ui);
+                if !sel.is_empty() && !self.read_only(ui) && !self.busy(ui) {
+                    self.delete_dialog(ui, sel);
+                }
+            }
+            Key::Char('d') if m.alt && !m.ctrl => {
+                ui.set_visible(self.w.crumbs, false);
+                ui.set_visible(self.w.path, true);
+                ui.focus(self.w.path);
+                let n = ui.text(self.w.path).len();
+                ui.select_text(self.w.path, 0..n);
+            }
             Key::Char(' ') if plain && in_list && matches!(self.dialog, Dialog::None) => {
                 self.quick_look(ui);
             }

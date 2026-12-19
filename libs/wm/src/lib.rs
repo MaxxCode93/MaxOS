@@ -359,8 +359,20 @@ pub enum HostAction {
         /// Absolute path inside `/Data/Users/Max/Desktop`.
         path: String,
     },
+    /// Permanently delete a file or folder on the user's Desktop (`Shift+Delete`).
+    DesktopDeletePermanent {
+        /// Absolute path inside `/Data/Users/Max/Desktop`.
+        path: String,
+    },
     /// Empty the user's Trash (`/Data/Users/Max/.Trash`) and refresh desktop icons.
     DesktopEmptyTrash,
+    /// Paste (copy or move) files/folders from the clipboard onto the user's Desktop.
+    DesktopPaste {
+        /// Source paths (one per clipboard line).
+        paths: alloc::vec::Vec<String>,
+        /// True for Cut (`Ctrl+X`), false for Copy (`Ctrl+C`).
+        cut: bool,
+    },
     /// Refresh the desktop icons from `/Data/Users/Max/Desktop`.
     DesktopRefresh,
     /// Persist desktop grid cell positions `(id, col, row)`.

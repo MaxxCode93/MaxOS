@@ -411,6 +411,7 @@ impl Engine {
         match hit {
             Hit::Switcher(_) | Hit::Menu(None) | Hit::DesktopMenu(None) | Hit::Center(CenterHit::Inside) | Hit::Launcher(LauncherHit::Inside) => {}
             Hit::Desktop => {
+                self.set_focus(None);
                 if left {
                     let hit_idx = self.desktop.hit(p);
                     let (dirty, cmd) = self.desktop.press(self.now, p);
@@ -430,7 +431,8 @@ impl Engine {
                     let info = target.and_then(|i| {
                         self.desktop.items.get(i).map(|it| (i, it.kind, it.badge))
                     });
-                    self.desktop_menu.open_at(p, info, self.work_area(), self.look.s);
+                    let can_paste = self.clipboard.lines().any(|l| l.trim().starts_with('/'));
+                    self.desktop_menu.open_at(p, info, can_paste, self.work_area(), self.look.s);
                     self.damage.add(self.desktop_menu.rect.outset(self.overlay_reach()));
                 }
             }
@@ -652,6 +654,20 @@ impl Engine {
         self.grab = Grab::DesktopIcon { idx, start, cur: p, moved };
     }
 
+    fn paste_desktop(&mut self) {
+        let paths: alloc::vec::Vec<alloc::string::String> = self
+            .clipboard
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with('/'))
+            .map(alloc::string::String::from)
+            .collect();
+        if !paths.is_empty() {
+            let cut = core::mem::take(&mut self.desktop_cut);
+            self.actions.push_back(HostAction::DesktopPaste { paths, cut });
+        }
+    }
+
     fn commit_desktop_rename(&mut self) {
         let (dirty, req) = self.desktop.commit_rename();
         if let Some(r) = dirty {
@@ -867,6 +883,9 @@ impl Engine {
             DesktopMenuAction::NewFolder => {
                 self.actions.push_back(HostAction::DesktopNewFolder);
             }
+            DesktopMenuAction::Paste => {
+                self.paste_desktop();
+            }
             DesktopMenuAction::Terminal => {
                 self.actions.push_back(HostAction::Launch {
                     command: alloc::string::String::from(maxos_abi::paths::BIN_TERMINAL),
@@ -1045,6 +1064,92 @@ impl Engine {
                 self.consume(ev.code);
             }
             return;
+        }
+        if pressed
+            && !modifier
+            && self.focus.is_none()
+            && !self.menu.open
+            && !self.desktop_menu.open
+            && !self.launcher_active()
+            && !self.center.open
+            && !self.switcher.open
+        {
+            let ctrl = ev.mods.has(Modifiers::CTRL);
+            let shift = ev.mods.has(Modifiers::SHIFT);
+            let alt = ev.mods.has(Modifiers::ALT);
+            let plain = !ctrl && !shift && !alt;
+            let mut handled = true;
+            match ev.key {
+                Key::Left if plain => {
+                    for r in self.desktop.nav(-1, 0) {
+                        self.damage.add(r);
+                    }
+                }
+                Key::Right if plain => {
+                    for r in self.desktop.nav(1, 0) {
+                        self.damage.add(r);
+                    }
+                }
+                Key::Up if plain => {
+                    for r in self.desktop.nav(0, -1) {
+                        self.damage.add(r);
+                    }
+                }
+                Key::Down if plain => {
+                    for r in self.desktop.nav(0, 1) {
+                        self.damage.add(r);
+                    }
+                }
+                Key::Enter if plain => {
+                    if let Some(cmd) = self.desktop.selected.and_then(|i| self.desktop.items.get(i)).map(|it| it.command.clone()) {
+                        self.actions.push_back(HostAction::Launch { command: cmd });
+                    }
+                }
+                Key::F(2) if plain => {
+                    if let Some(idx) = self.desktop.selected
+                        && let Some(r) = self.desktop.start_rename(idx)
+                    {
+                        self.damage.add(r);
+                    }
+                }
+                Key::F(5) if plain => {
+                    self.actions.push_back(HostAction::DesktopRefresh);
+                }
+                Key::Delete if !ctrl && !alt => {
+                    if let Some(path) = self.desktop.selected.and_then(|i| self.desktop.items.get(i)).and_then(|it| it.path.clone()) {
+                        if shift {
+                            self.actions.push_back(HostAction::DesktopDeletePermanent { path });
+                        } else {
+                            self.actions.push_back(HostAction::DesktopDelete { path });
+                        }
+                    }
+                }
+                Key::Char('n') if ctrl && shift && !alt => {
+                    self.actions.push_back(HostAction::DesktopNewFolder);
+                }
+                Key::Char('c') if ctrl && !shift && !alt => {
+                    if let Some(path) = self.desktop.selected.and_then(|i| self.desktop.items.get(i)).and_then(|it| it.path.clone()) {
+                        self.clipboard = path;
+                        self.desktop_cut = false;
+                    }
+                }
+                Key::Char('x') if ctrl && !shift && !alt => {
+                    if let Some(path) = self.desktop.selected.and_then(|i| self.desktop.items.get(i)).and_then(|it| it.path.clone()) {
+                        self.clipboard = path;
+                        self.desktop_cut = true;
+                    }
+                }
+                Key::Char('v') if ctrl && !shift && !alt => {
+                    self.paste_desktop();
+                }
+                _ => handled = false,
+            }
+            if handled {
+                if ev.state == KeyState::Pressed {
+                    self.consume(ev.code);
+                }
+                return;
+            }
         }
         let Some(i) = self.focus.and_then(|f| self.idx(f)) else { return };
         let (c, cid) = (self.wins[i].client, self.wins[i].cid);

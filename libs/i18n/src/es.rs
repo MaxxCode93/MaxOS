@@ -480,6 +480,7 @@ pub static ES: &[(&str, &str)] = &[
     ("Select a file.", "Selecciona un archivo."),
     ("Select a process to see its details and threads.", "Selecciona un proceso para ver sus detalles e hilos."),
     ("Select all", "Seleccionar todo"),
+    ("Send to desktop", "Enviar al escritorio"),
     ("September", "septiembre"),
     ("Sessions already open with it stay open: turn Remote Login off and on to close them.", "Las sesiones ya abiertas con ella siguen abiertas: desactiva y vuelve a activar el acceso remoto para cerrarlas."),
     ("Set by the boot argument sshd={0}, which wins over this page for this start. Changes here are saved for starts without it.", "Definido por el argumento de arranque sshd={0}, que prevalece sobre esta página en este arranque. Los cambios aquí se guardan para los arranques sin él."),
