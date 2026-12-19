@@ -677,19 +677,20 @@ fn dump_prt(fadt: &[u8]) -> Option<[[u32; 4]; 32]> {
 }
 
 /// What ACPI tells us: the MADT (APIC layout) and the MCFG (PCI ECAM, only logged for now).
-fn probe_acpi() -> (Option<acpi::Madt>, Vec<acpi::EcamRange>, Option<[[u32; 4]; 32]>) {
+fn probe_acpi() -> (Option<acpi::Madt>, Vec<acpi::EcamRange>, Option<[[u32; 4]; 32]>, Option<u64>) {
     let mut madt = None;
     let mut ecam = Vec::new();
     let mut prt: Option<[[u32; 4]; 32]> = None;
-    let Some(rsdp) = config_table(&efi::ACPI_20_TABLE_GUID) else {
+    let Some(rsdp_ptr) = config_table(&efi::ACPI_20_TABLE_GUID) else {
         Msg::new("ACPI: no RSDP in the configuration table, using default APIC addresses").line();
-        return (madt, ecam, prt);
+        return (madt, ecam, prt, None);
     };
+    let rsdp_pa = rsdp_ptr as u64;
     // SAFETY: an ACPI 2.0 RSDP is 36 bytes, firmware memory.
-    let rsdp = unsafe { core::slice::from_raw_parts(rsdp as *const u8, 36) };
+    let rsdp = unsafe { core::slice::from_raw_parts(rsdp_ptr as *const u8, 36) };
     let Some(xsdt) = acpi::rsdp_xsdt(rsdp).and_then(acpi_table) else {
         Msg::new("ACPI: no usable XSDT, using default APIC addresses").line();
-        return (madt, ecam, prt);
+        return (madt, ecam, prt, Some(rsdp_pa));
     };
     for pa in acpi::xsdt_entries(xsdt) {
         let Some(t) = acpi_table(pa) else { continue };
@@ -703,7 +704,7 @@ fn probe_acpi() -> (Option<acpi::Madt>, Vec<acpi::EcamRange>, Option<[[u32; 4]; 
             }
         }
     }
-    (madt, ecam, prt)
+    (madt, ecam, prt, Some(rsdp_pa))
 }
 
 // ---- x86_64 specifics: boot page tables, TSC, the jump -------------------------------------------
@@ -862,7 +863,7 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
         .line();
 
     // The device tree: built here from ACPI (the kernel never parses ACPI).
-    let (madt, ecam, prt) = probe_acpi();
+    let (madt, ecam, prt, rsdp_pa) = probe_acpi();
     if let Some(m) = &madt {
         Msg::new("ACPI MADT: ")
             .d(m.cpus.len() as u64)
@@ -883,6 +884,11 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
             .line();
     }
     let mut tree = maxos_efi::x86_tree_pci(madt.as_ref(), &ecam, prt.as_ref());
+    if let Some(pa) = rsdp_pa {
+        tree.root
+            .child_or_insert("chosen")
+            .set_prop("acpi,rsdp", &pa.to_be_bytes());
+    }
 
     let fb = framebuffer(&bootargs);
 

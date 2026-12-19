@@ -51,45 +51,50 @@ mod imp {
     /// Serializes EC transactions (the compositor polls every 2 s).
     static LOCK: SpinLock<()> = SpinLock::new(());
 
-    fn wait_ibf_clear() -> bool {
+    fn wait_ibf_clear(cmd: u16) -> bool {
         for _ in 0..100_000 {
-            if inb(CMD) & STATUS_IBF == 0 {
+            if inb(cmd) & STATUS_IBF == 0 {
                 return true;
             }
         }
         false
     }
 
-    fn wait_obf_set() -> bool {
+    fn wait_obf_set(cmd: u16) -> bool {
         for _ in 0..100_000 {
-            if inb(CMD) & STATUS_OBF != 0 {
+            if inb(cmd) & STATUS_OBF != 0 {
                 return true;
             }
         }
         false
+    }
+
+    /// Read one EC byte at explicit `(data, cmd)` ports. Caller holds `LOCK`.
+    pub(crate) fn read_byte_at(data: u16, cmd: u16, off: u8) -> Option<u8> {
+        if inb(cmd) == 0xff {
+            return None; // no EC on this machine
+        }
+        // Drain any stale output byte (e.g. an EC query event).
+        if inb(cmd) & STATUS_OBF != 0 {
+            let _ = inb(data);
+        }
+        if !wait_ibf_clear(cmd) {
+            return None;
+        }
+        outb(cmd, EC_READ);
+        if !wait_ibf_clear(cmd) {
+            return None;
+        }
+        outb(data, off);
+        if !wait_obf_set(cmd) {
+            return None;
+        }
+        Some(inb(data))
     }
 
     /// Read one EC byte. Caller holds `LOCK`.
     fn read_byte(off: u8) -> Option<u8> {
-        if inb(CMD) == 0xff {
-            return None; // no EC on this machine
-        }
-        // Drain any stale output byte (e.g. an EC query event).
-        if inb(CMD) & STATUS_OBF != 0 {
-            let _ = inb(DATA);
-        }
-        if !wait_ibf_clear() {
-            return None;
-        }
-        outb(CMD, EC_READ);
-        if !wait_ibf_clear() {
-            return None;
-        }
-        outb(DATA, off);
-        if !wait_obf_set() {
-            return None;
-        }
-        Some(inb(DATA))
+        read_byte_at(DATA, CMD, off)
     }
 
     fn read_u16(off: u8) -> Option<u16> {
@@ -98,7 +103,15 @@ mod imp {
         Some(lo | (hi << 8))
     }
 
+    pub fn ec_read_raw(data: u16, cmd: u16, off: u8) -> Option<u8> {
+        let _g = LOCK.lock();
+        read_byte_at(data, cmd, off)
+    }
+
     pub fn battery() -> Option<Battery> {
+        if let Some(b) = super::acpi_bat::battery() {
+            return Some(b);
+        }
         let _g = LOCK.lock();
         let ecps = read_byte(ECPS)?;
         if ecps & 0x02 == 0 {
@@ -128,6 +141,7 @@ mod imp {
     }
 
     pub fn init() {
+        super::acpi_bat::init();
         if !bootargs::has("ectest") {
             return;
         }
@@ -152,7 +166,7 @@ mod imp {
 }
 
 #[cfg(target_arch = "x86_64")]
-pub use imp::{battery, init};
+pub use imp::{battery, ec_read_raw, init};
 
 #[cfg(not(target_arch = "x86_64"))]
 pub fn init() {}

@@ -88,8 +88,9 @@
 ---
 
 ## 6. Siguiente paso (activo)
-1. **Batería y porcentaje real genérico (cualquier PC/portátil x86_64):**
-   - Implementar lectura ACPI/EC genérica de batería (`PNP0C0A` Control Method Battery / `_STA`, `_BIF`/`_BIX`, `_BST` + EC `0x62/0x66`) para que `sysinfo::battery()` muestre el porcentaje y estado de carga reales en el panel en cualquier portátil donde corra MaxOS (no específico de un solo modelo).
+1. **Batería y porcentaje real genérico (cualquier PC/portátil x86_64) — en curso:**
+   - Implementada la base en `boot/efi/src/main.rs` (`acpi,rsdp` en `/chosen`), `kernel/src/drivers/acpi_bat.rs` (tablas `RSDP`→`XSDT`/`RSDT`→`FACP`/`ECDT`/`DSDT`/`SSDT`, parser de namespace AML y evaluador acotado para `_STA`, `_BIF`/`_BIX`, `_BST`, `_PSR`) y conexión en `kernel/src/drivers/ec.rs`.
+   - **Pendiente:** compilar en WSL y probar con `ectest` en QEMU / portátil real para ajustar cualquier opcode AML específico de fabricante que falte.
 2. **Validación en QEMU / hardware real** de la integración `Archivos` ↔ Escritorio y atajos Windows (`18ef9ba`).
 
 ---
