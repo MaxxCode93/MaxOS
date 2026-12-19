@@ -402,8 +402,7 @@ impl Files {
                     }
                 }
             }
-            None if home => String::from(HOME),
-            None => String::from("/"),
+            None => String::from(THIS_PC),
         };
         f.go(ui, target, false, Vec::new());
         if let Some(n) = note {
@@ -2265,13 +2264,17 @@ impl Files {
         self.sidebar_select(ui);
     }
 
-    /// Highlights the current folder: its favourite, and its row in the tree (unfolding it).
+    /// Highlights the current folder: its favourite, or its row in the tree.
     fn sidebar_select(&mut self, ui: &mut Ui<Msg>) {
         let k = ui
             .list_model::<Places>(self.w.favourites)
             .and_then(|p| p.index_of(&self.cwd));
         ui.set_selected(self.w.favourites, k);
-        self.tree.reveal(&self.cwd);
+        if k.is_some() {
+            self.tree.clear_selection();
+        } else {
+            self.tree.reveal(&self.cwd);
+        }
         self.draw_tree(ui);
     }
 

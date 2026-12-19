@@ -234,6 +234,7 @@ impl Places {
 /// disk (they are paths); only the label is translated.
 pub fn label(name: &str) -> &str {
     match name {
+        "Desktop" => tr("Desktop"),
         "Documents" => tr("Documents"),
         "Downloads" => tr("Downloads"),
         "Pictures" => tr("Pictures"),
