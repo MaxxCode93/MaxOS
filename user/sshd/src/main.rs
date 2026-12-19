@@ -70,7 +70,7 @@ use conn::Conn;
 
 maxos_rt::entry!(main);
 
-pub const AUTHORIZED_KEYS: &str = "/data/etc/ssh/authorized_keys";
+pub const AUTHORIZED_KEYS: &str = maxos_rt::abi::paths::SSH_AUTHORIZED_KEYS;
 const MAX_CONNECTIONS: usize = 6;
 const MAX_UNAUTHENTICATED: usize = 3;
 /// Connections accepted per loop turn: a flood cannot keep the loop from serving the

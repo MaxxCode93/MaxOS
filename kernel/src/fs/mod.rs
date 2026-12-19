@@ -655,7 +655,38 @@ pub fn dirent(name: &str, kind: u32, size: u64, mtime: u64) -> DirEntry {
     e
 }
 
-/// Mounts the system image at `/` and the data disk at `/data` (`LATE_INIT` stage `proc`).
+struct VirtualDirNode;
+
+impl Node for VirtualDirNode {
+    fn kind(&self) -> u32 {
+        vfs::KIND_DIR
+    }
+    fn size(&self) -> u64 {
+        0
+    }
+    fn lookup(&self, _name: &str) -> KResult<Arc<dyn Node>> {
+        Err(Error::NOT_FOUND)
+    }
+    fn readdir(&self, _cookie: u64, _out: &mut [DirEntry]) -> KResult<(usize, u64)> {
+        Ok((0, 0))
+    }
+}
+
+struct VirtualDirFs(&'static str);
+
+impl FileSystem for VirtualDirFs {
+    fn root(&self) -> Arc<dyn Node> {
+        Arc::new(VirtualDirNode)
+    }
+    fn name(&self) -> &str {
+        self.0
+    }
+    fn read_only(&self) -> bool {
+        true
+    }
+}
+
+/// Mounts the system image at `/`, the storage root at `/Storage` and the data disk at `/data`.
 pub fn init() {
     match initrd::InitrdFs::from_boot() {
         Ok(Some(fs)) => {
@@ -663,6 +694,9 @@ pub fn init() {
         }
         Ok(None) => warn!("fs: no system image (QEMU -initrd); userspace unavailable"),
         Err(e) => warn!("fs: invalid system image: {}", e),
+    }
+    if maxos_abi::paths::STORAGE_DIR != "/" {
+        let _ = mount(maxos_abi::paths::STORAGE_DIR, Arc::new(VirtualDirFs("storage")));
     }
     console::init();
     disk::mount_data();

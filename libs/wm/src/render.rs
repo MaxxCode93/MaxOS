@@ -2,9 +2,11 @@
 //! (wallpaper, windows with shadows, snap preview, panel, overlays, software cursor),
 //! skipping everything hidden under an opaque window.
 
-use maxos_gfx::{blend_over, mul_alpha, BlitMode, Canvas, Color, Filter, Point, Rect, Region, ShadowCache, Surface};
+use maxos_gfx::{blend_over, mul_alpha, BlitMode, Canvas, Color, Filter, GlyphCache, Point, Rect, Region, ShadowCache, Surface};
+use maxos_ui::IconCache;
 
 use crate::cursor::CursorImage;
+use crate::desktop::{render_desktop_menu, DesktopIcons, DesktopMenu};
 use crate::engine::Engine;
 use crate::look::{
     ease_out, progress, subtract, Look, PANEL_RADIUS, SHADOW_BLUR_FOCUS, SHADOW_BLUR_IDLE, SHADOW_OFF_FOCUS, SHADOW_OFF_IDLE,
@@ -21,6 +23,8 @@ pub(crate) const OVERLAY_REACH: i32 = 48;
 struct Ctx<'a> {
     look: &'a Look,
     shadows: &'a mut ShadowCache,
+    glyphs: &'a mut GlyphCache,
+    icons: &'a mut IconCache,
     corner: &'a [u8],
     corner_r: i32,
     now: u64,
@@ -30,6 +34,8 @@ struct Ctx<'a> {
 struct Scene<'a> {
     wins: &'a [Window],
     wallpaper: &'a Surface<'static>,
+    desktop: &'a DesktopIcons,
+    desktop_menu: &'a DesktopMenu,
     panel: &'a Panel,
     panel_hidden: bool,
     launcher: &'a Launcher,
@@ -145,6 +151,7 @@ fn paint(c: &mut Canvas<'_>, ctx: &mut Ctx<'_>, s: &Scene<'_>, r: Rect, start: O
     c.set_clip(r);
     if start.is_none() {
         c.blit(&s.wallpaper.view(), r, r.origin(), BlitMode::Copy);
+        s.desktop.render(c, r, ctx.look, ctx.glyphs, ctx.icons);
     }
     for w in &s.wins[start.unwrap_or(0)..] {
         if !w.drawn() {
@@ -190,6 +197,10 @@ fn paint(c: &mut Canvas<'_>, ctx: &mut Ctx<'_>, s: &Scene<'_>, r: Rect, start: O
     if s.menu.open && s.menu.rect.outset(reach).intersects(&r) {
         c.draw_shadow(ctx.shadows.get(pxf(14.0), px(24)), s.menu.rect.translate(0, px(6)), look.popup_shadow);
         blit_overlay(c, &s.menu.cache, s.menu.rect.origin(), 255);
+    }
+    if s.desktop_menu.open && s.desktop_menu.rect.outset(reach).intersects(&r) {
+        c.draw_shadow(ctx.shadows.get(pxf(14.0), px(24)), s.desktop_menu.rect.translate(0, px(6)), look.popup_shadow);
+        blit_overlay(c, &s.desktop_menu.cache, s.desktop_menu.rect.origin(), 255);
     }
     for t in &s.toasts.visible {
         if s.panel_hidden && !t.critical {
@@ -315,6 +326,9 @@ impl Engine {
             let st = MenuState { dark: look.dark, layout: self.kbd.layout(), reduce_motion: self.reduce_motion };
             render_menu(&mut self.menu, &st, &look, &mut self.glyphs, &mut self.icons);
         }
+        if self.desktop_menu.open && self.desktop_menu.dirty {
+            render_desktop_menu(&mut self.desktop_menu, &look, &mut self.glyphs, &mut self.icons);
+        }
         if self.switcher.open && (self.switcher.dirty || self.switcher.thumbs_dirty || !self.switcher.part.is_empty()) {
             render_switcher(&mut self.switcher, &self.wins, &look, &mut self.glyphs, &mut self.icons);
         }
@@ -343,6 +357,8 @@ impl Engine {
         let scene = Scene {
             wins: &self.wins,
             wallpaper: &self.wallpaper,
+            desktop: &self.desktop,
+            desktop_menu: &self.desktop_menu,
             panel: &self.panel,
             panel_hidden,
             launcher: &self.launcher,
@@ -356,6 +372,8 @@ impl Engine {
         let mut ctx = Ctx {
             look: &self.look,
             shadows: &mut self.shadows,
+            glyphs: &mut self.glyphs,
+            icons: &mut self.icons,
             corner: &self.corner,
             corner_r: self.corner_r,
             now: self.now,

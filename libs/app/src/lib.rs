@@ -201,6 +201,7 @@ pub mod convert;
 pub mod dialogs;
 pub mod notify;
 pub mod format;
+pub mod trash;
 mod run;
 
 pub use conn::{Connection, Window, WindowOptions};
@@ -227,9 +228,9 @@ static FONTS: Once<Option<Fonts>> = Once::new();
 pub fn fonts() -> Result<Fonts> {
     let f = FONTS.get_or_init(|| {
         Some(Fonts {
-            ui: load_font("/fonts/Lato-Regular.ttf").ok()?,
-            light: load_font("/fonts/Lato-Light.ttf").ok()?,
-            mono: load_font("/fonts/SourceCodePro-Regular.ttf").ok()?,
+            ui: load_font(maxos_rt::abi::paths::FONT_UI).ok()?,
+            light: load_font(maxos_rt::abi::paths::FONT_UI_LIGHT).ok()?,
+            mono: load_font(maxos_rt::abi::paths::FONT_MONO).ok()?,
         })
     });
     f.ok_or(Error::NOT_FOUND)

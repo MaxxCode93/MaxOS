@@ -564,7 +564,7 @@ fn winsize(s: maxos_ssh::WinSize) -> WinSize {
 /// streams with `TERM=dumb`, like the serial console's output.
 fn start(id: u32, srv: &mut Server<OsRng>, chans: &mut [Option<Chan>], ch: u32) {
     let pty = srv.channel_pty(ch).cloned();
-    let mut cmd = Command::new("/bin/sh").name("sh");
+    let mut cmd = Command::new(maxos_rt::abi::paths::BIN_SHELL).name("sh");
     if let Some(c) = srv.channel_command(ch) {
         cmd = cmd.arg("-c").arg(c);
     }

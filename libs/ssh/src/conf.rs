@@ -15,7 +15,7 @@
 
 use core::fmt;
 
-pub const PATH: &str = "/data/etc/sshd.conf";
+pub const PATH: &str = maxos_abi::paths::SSHD_CONF;
 pub const DEFAULT_PORT: u16 = 22;
 /// Largest settings file read.
 pub const MAX_LEN: usize = 4096;

@@ -1230,7 +1230,7 @@ impl Editor {
             Msg::Menu => self.menu(ui),
             Msg::New => self.guard(ui, After::New),
             Msg::NewWindow => {
-                if let Err(e) = maxos_rt::process::Command::new("/bin/editor").spawn() {
+                if let Err(e) = maxos_rt::process::Command::new(maxos_rt::abi::paths::BIN_EDITOR).spawn() {
                     self.say(ui, &tr_fmt("Cannot start a new window: {0}", &[format!("{e:?}").as_str()]));
                 }
             }

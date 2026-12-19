@@ -318,15 +318,18 @@ fn ceil_i(x: f32) -> i32 {
 
 static LAST_DIR: Mutex<Option<String>> = Mutex::new(None);
 
-/// Home: `/data/home` (created on first use when `/data` is writable), else `/data`, else `/`.
+/// Home: `DEFAULT_USER_HOME` (created on first use when `DATA_DIR` is writable), else `DATA_DIR`, else `/`.
 pub fn home_dir() -> String {
-    if fs::metadata("/data/home").is_ok_and(|m| m.is_dir())
-        || fs::create_dir_all("/data/home").is_ok()
+    let home = maxos_rt::abi::paths::DEFAULT_USER_HOME;
+    let data = maxos_rt::abi::paths::DATA_DIR;
+    if fs::metadata(home).is_ok_and(|m| m.is_dir())
+        || (fs::metadata(data).is_ok_and(|m| m.is_dir() && !m.read_only())
+            && fs::create_dir_all(home).is_ok())
     {
-        return String::from("/data/home");
+        return String::from(home);
     }
-    if fs::metadata("/data").is_ok_and(|m| m.is_dir()) {
-        String::from("/data")
+    if fs::metadata(data).is_ok_and(|m| m.is_dir()) {
+        String::from(data)
     } else {
         String::from("/")
     }
@@ -344,8 +347,8 @@ fn place_table() -> [(&'static str, Icon); 3] {
 fn place_path(i: usize) -> String {
     match i {
         0 => home_dir(),
-        1 => String::from("/data"),
-        _ => String::from("/"),
+        1 => String::from(maxos_rt::abi::paths::DATA_DIR),
+        _ => String::from(maxos_rt::abi::paths::SYSTEM_DIR),
     }
 }
 

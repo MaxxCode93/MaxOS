@@ -15,6 +15,7 @@ pub struct W {
     pub back: WidgetId,
     pub forward: WidgetId,
     pub up: WidgetId,
+    pub crumbs: WidgetId,
     pub path: WidgetId,
     pub search: WidgetId,
     pub new_folder: WidgetId,
@@ -73,11 +74,17 @@ pub fn build(ui: &mut Ui<Msg>, w: &mut W, favourites: Places, listing: Listing) 
                             .tooltip(tr("Enclosing folder (Alt+Up)"))
                             .on_click(Msg::Up)
                             .bind(&mut w.up);
-                        b.text_field("")
-                            .fill()
-                            .min_width(80)
-                            .on_submit(Msg::PathSubmit)
-                            .bind(&mut w.path);
+                        b.stack().fill().min_width(80).height(32).children(|b| {
+                            b.canvas(Color::TRANSPARENT)
+                                .fill()
+                                .bind(&mut w.crumbs)
+                                .on_event(Msg::Crumbs);
+                            b.text_field("")
+                                .fill()
+                                .visible(false)
+                                .on_submit(Msg::PathSubmit)
+                                .bind(&mut w.path);
+                        });
                         b.text_field("")
                             .placeholder(tr("Filter"))
                             .width(168)
@@ -122,18 +129,20 @@ pub fn build(ui: &mut Ui<Msg>, w: &mut W, favourites: Places, listing: Listing) 
                         .style(PanelStyle::Sidebar)
                         .bind(&mut w.sidebar)
                         .children(|b| {
-                            section(b, tr("PLACES"));
-                            b.list(favourites)
-                                .row_height(32)
-                                .height(32 * nf)
-                                .transparent()
-                                .on_select(Msg::Place)
-                                .bind(&mut w.favourites);
-                            b.canvas(Color::TRANSPARENT)
-                                .fill()
-                                .focusable()
-                                .bind(&mut w.tree)
-                                .on_event(Msg::Tree);
+                            b.scroll().fill().children(|b| {
+                                section(b, tr("PLACES"));
+                                b.list(favourites)
+                                    .row_height(32)
+                                    .height(32 * nf)
+                                    .transparent()
+                                    .on_select(Msg::Place)
+                                    .bind(&mut w.favourites);
+                                b.canvas(Color::TRANSPARENT)
+                                    .height(260)
+                                    .focusable()
+                                    .bind(&mut w.tree)
+                                    .on_event(Msg::Tree);
+                            });
                         });
                     b.stack().fill().children(|b| {
                         b.list(listing)

@@ -48,9 +48,9 @@ pub use maxos_tls::Error as ProtocolError;
 pub use maxos_tls::x509::CertError;
 
 /// The system trust store file (in the read-only image).
-pub const ROOTS_FILE: &str = "/etc/ssl/roots.bin";
+pub const ROOTS_FILE: &str = crate::abi::paths::SSL_ROOTS;
 /// The user's extra trust anchors (PEM files).
-pub const USER_ROOTS_DIR: &str = "/data/etc/ssl/certs";
+pub const USER_ROOTS_DIR: &str = crate::abi::paths::USER_SSL_CERTS_DIR;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TlsError {

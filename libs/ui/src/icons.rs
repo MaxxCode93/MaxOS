@@ -77,6 +77,7 @@ pub enum Icon {
     Network,
     Battery,
     Bell,
+    Computer,
 }
 
 impl Icon {
@@ -135,6 +136,7 @@ impl Icon {
         Icon::Network,
         Icon::Battery,
         Icon::Bell,
+        Icon::Computer,
     ];
 
     /// Stable lower-case names (kebab-case of the variant), parallel to [`Icon::ALL`]: used
@@ -193,6 +195,7 @@ impl Icon {
         "network",
         "battery",
         "bell",
+        "computer",
     ];
 
     /// The icon's stable name, e.g. `"file-text"` for [`Icon::FileText`].
@@ -713,6 +716,16 @@ pub fn icon_ops(icon: Icon, ops: &mut Vec<IconOp>) {
             let mut f = p();
             f.rounded_rect(4.5, 9.5, 7.0, 5.0, 1.2);
             ops.push(IconOp::Fill(f));
+        }
+        Computer => {
+            let mut m = p();
+            m.rounded_rect(3.0, 4.0, 18.0, 12.0, 2.0);
+            m.move_to(12.0, 16.0).line_to(12.0, 19.5);
+            m.move_to(7.5, 19.5).line_to(16.5, 19.5);
+            stroke(ops, m);
+            let mut bar = p();
+            bar.move_to(3.5, 13.0).line_to(20.5, 13.0);
+            ops.push(IconOp::Stroke(bar, 1.2));
         }
     }
 }

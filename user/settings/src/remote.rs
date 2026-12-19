@@ -50,8 +50,8 @@ use maxos_ui::*;
 use crate::Msg;
 use crate::pages::page;
 
-pub const AUTHORIZED_KEYS: &str = "/data/etc/ssh/authorized_keys";
-pub const HOST_KEY_PUB: &str = "/data/etc/ssh/host_ed25519_key.pub";
+pub const AUTHORIZED_KEYS: &str = maxos_rt::abi::paths::SSH_AUTHORIZED_KEYS;
+pub const HOST_KEY_PUB: &str = maxos_rt::abi::paths::SSH_HOST_KEY_PUB;
 /// How long the page waits for init's first snapshot before saying it is not managed here.
 pub const CONNECT_DEADLINE_MS: u64 = 2000;
 /// Largest public key file read from the file chooser.
@@ -912,7 +912,7 @@ impl RemotePage {
             .map_err(|e| format!("{}: {}", conf::PATH, e))
             .and_then(|out| {
                 fs::write_atomic(conf::PATH, out.as_bytes()).map_err(|e| {
-                    if e == Error::NOT_FOUND || !fs::exists("/data") {
+                    if e == Error::NOT_FOUND || !fs::exists(maxos_rt::abi::paths::DATA_DIR) {
                         String::from(tr("There is no /data disk to save the setting on."))
                     } else {
                         tr_fmt("{0} cannot be written ({1}).", &[conf::PATH, maxos_app::dialogs::describe(e)])
@@ -1295,7 +1295,7 @@ fn read_keys() -> KeysFile {
 }
 
 fn write_keys(bytes: &[u8]) -> Result<(), &'static str> {
-    if !fs::exists("/data") {
+    if !fs::exists(maxos_rt::abi::paths::DATA_DIR) {
         return Err(tr("There is no /data disk to save the key on."));
     }
     fs::write_atomic(AUTHORIZED_KEYS, bytes).map_err(|_| tr("authorized_keys cannot be written."))

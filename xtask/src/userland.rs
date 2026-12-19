@@ -154,7 +154,20 @@ fn collect_assets(dir: &Path, rel: &str, out: &mut Vec<(String, Vec<u8>)>) -> Re
             collect_assets(&e.path(), &path, out)?;
         } else {
             let data = std::fs::read(e.path()).map_err(|err| format!("{path}: {err}"))?;
-            out.push((path, data));
+            let mapped = if let Some(rest) = path.strip_prefix("etc/") {
+                format!(
+                    "{}/{rest}",
+                    maxos_abi::paths::SYSTEM_CONFIG_DIR.trim_start_matches('/')
+                )
+            } else if let Some(rest) = path.strip_prefix("fonts/") {
+                format!(
+                    "{}/{rest}",
+                    maxos_abi::paths::FONTS_DIR.trim_start_matches('/')
+                )
+            } else {
+                path
+            };
+            out.push((mapped, data));
         }
     }
     Ok(())
@@ -200,7 +213,10 @@ pub fn build_for(root: &Path, release: bool, target: &str) -> Result<PathBuf, St
             let elf = std::fs::read(bin_dir.join(p)).map_err(|e| format!("{p}: {e}"))?;
             let stripped = strip_elf(&elf).map_err(|e| format!("{p}: {e}"))?;
             sizes.push(format!("{p} {} KiB", stripped.len().div_ceil(1024)));
-            files.push((format!("bin/{p}"), stripped));
+            files.push((
+                format!("{}/{p}", maxos_abi::paths::APPS_DIR.trim_start_matches('/')),
+                stripped,
+            ));
         }
         eprintln!("xtask: user programs: {}", sizes.join(", "));
     }
@@ -211,11 +227,15 @@ pub fn build_for(root: &Path, release: bool, target: &str) -> Result<PathBuf, St
         "roots.txt"
     });
     if let Some(roots) = crate::tlsserve::image_roots(root, &list)? {
-        files.push(("etc/ssl/roots.bin".into(), roots));
+        files.push((
+            maxos_abi::paths::SSL_ROOTS.trim_start_matches('/').into(),
+            roots,
+        ));
     }
     if crate::selftest() {
         // The TLS test servers' names, so that no test query leaves for the host's DNS.
-        if let Some((_, hosts)) = files.iter_mut().find(|(n, _)| n == "etc/hosts") {
+        let hosts_rel = maxos_abi::paths::HOSTS_CONF.trim_start_matches('/');
+        if let Some((_, hosts)) = files.iter_mut().find(|(n, _)| n == hosts_rel) {
             hosts.extend_from_slice(crate::tlsserve::TEST_HOSTS.as_bytes());
         }
     }

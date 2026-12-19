@@ -31,11 +31,11 @@ use crate::tree::{TAct, Tree};
 use crate::errors;
 use crate::jobs::{self, Job, LoadState, SizeState, Waker};
 use crate::ops::{self, OpKind, OpState};
-use crate::places::{self, HOME, Places, THIS_PC};
+use crate::places::{self, HOME, Places, THIS_PC, TRASH_DIR};
 use crate::view::{self, SIDEBAR_W, W};
 
 /// The text editor, by convention: `/bin/editor <path>`.
-const EDITOR: &str = "/bin/editor";
+const EDITOR: &str = maxos_rt::abi::paths::BIN_EDITOR;
 
 /// Commands from menus, toolbar buttons and shortcuts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,16 +46,20 @@ pub enum Cmd {
     NewFile,
     Rename,
     Delete,
+    Restore,
+    EmptyTrash,
     Copy,
     Cut,
     Paste,
     Duplicate,
+    SendToDesktop,
     SelectAll,
     CopyPath,
     QuickLook,
     Properties,
     FolderProperties,
     ToggleHidden,
+    ToggleSystem,
 }
 
 #[derive(Clone)]
@@ -105,6 +109,7 @@ pub enum Msg {
     PcFormatErase(Option<usize>),
     /// The folder tree of the sidebar (V3d), and a place picked from the context menu.
     Tree(CanvasEvent),
+    Crumbs(CanvasEvent),
     GoPath(String),
 }
 
@@ -281,6 +286,10 @@ pub struct Files {
     dir_cache: DirCache,
     /// The sidebar folder tree (V3d).
     tree: Tree,
+    /// Clickable breadcrumb segments for the address bar.
+    crumb_items: Vec<(String, String)>,
+    crumb_rects: Vec<(Rect, String)>,
+    crumb_hover: Option<usize>,
 }
 
 fn now_ms() -> u64 {
@@ -292,12 +301,51 @@ fn quoted(s: &str) -> String {
 }
 
 /// The name shown for a folder (title, messages).
+const FILES_PREFS_NAME: &str = ".files.conf";
+
+fn load_files_prefs() -> (bool, bool) {
+    let path = format!("{}/{FILES_PREFS_NAME}", maxos_rt::abi::paths::DEFAULT_USER_HOME);
+    let Ok(text) = fs::read_to_string(&path) else {
+        return (false, false);
+    };
+    let mut hidden = false;
+    let mut system = false;
+    for line in text.lines() {
+        if let Some((k, v)) = line.trim().split_once('=') {
+            let on = matches!(v.trim(), "1" | "true" | "yes");
+            match k.trim() {
+                "show_hidden" => hidden = on,
+                "show_system" => system = on,
+                _ => {}
+            }
+        }
+    }
+    (hidden, system)
+}
+
+fn save_files_prefs(hidden: bool, system: bool) {
+    let home = maxos_rt::abi::paths::DEFAULT_USER_HOME;
+    if !fs::metadata(home).is_ok_and(|m| m.is_dir() && !m.read_only()) {
+        return;
+    }
+    let path = format!("{home}/{FILES_PREFS_NAME}");
+    let body = format!(
+        "show_hidden={}\nshow_system={}\n",
+        u8::from(hidden),
+        u8::from(system)
+    );
+    let _ = fs::write_atomic(&path, body);
+}
+
 fn display_name(path: &str) -> &str {
     match path {
         "/" => tr("System"),
-        "/data" => tr("Data disk"),
+        p if p == maxos_rt::abi::paths::SYSTEM_DIR => tr("System"),
+        p if p == maxos_rt::abi::paths::APPS_DIR => tr("Programs"),
+        p if p == maxos_rt::abi::paths::DATA_DIR => tr("Data disk"),
         HOME => tr("Home"),
         THIS_PC => tr("This PC"),
+        p if p == TRASH_DIR => tr("Trash"),
         p => file_name(p),
     }
 }
@@ -324,7 +372,7 @@ impl Files {
     pub fn new(ui: &mut Ui<Msg>, cx: &Context<Msg>, start: Option<String>, home: bool) -> Files {
         let (rx, waker) = jobs::wake_channel().expect("files: wake channel");
         let clock = Clock::new(maxos_rt::time::wall_clock_ns().unwrap_or(0), tz_minutes());
-        let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+        let data = fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir());
         let mut w = W::default();
         view::build(
             ui,
@@ -333,6 +381,11 @@ impl Files {
             Listing::new(clock),
         );
         let _ = data;
+        let (pref_hidden, pref_system) = load_files_prefs();
+        let mut pc = Pc::default();
+        pc.set_show_hidden(pref_hidden);
+        let mut tree = Tree::default();
+        tree.set_show_system(pref_system);
         let mut f = Files {
             cx: cx.clone(),
             w,
@@ -355,11 +408,15 @@ impl Files {
             clock,
             quit_after_op: false,
             loaded_at: 0,
-            pc: Pc::default(),
+            pc,
             pending_format: None,
             dir_cache: DirCache::default(),
-            tree: Tree::default(),
+            tree,
+            crumb_items: Vec::new(),
+            crumb_rects: Vec::new(),
+            crumb_hover: None,
         };
+        f.model_mut(ui).set_show_hidden(pref_hidden);
         if cx
             .watch(&f.rx, maxos_rt::abi::signals::READABLE, |_| Msg::Wake)
             .is_err()
@@ -377,6 +434,11 @@ impl Files {
         ui.set_list_sort(f.w.list, arrow);
         let mut note = None;
         let target = match start {
+            Some(p) if p == THIS_PC => String::from(THIS_PC),
+            Some(p) if p == TRASH_DIR => {
+                let _ = fs::create_dir_all(TRASH_DIR);
+                String::from(TRASH_DIR)
+            }
             Some(p) => {
                 // A relative path is taken from the working directory, like every
                 // command-line program does (`files home` typed in `/data`).
@@ -402,8 +464,7 @@ impl Files {
                     }
                 }
             }
-            None if home => String::from(HOME),
-            None => String::from("/"),
+            None => String::from(THIS_PC),
         };
         f.go(ui, target, false, Vec::new());
         if let Some(n) = note {
@@ -499,16 +560,207 @@ impl Files {
         self.chrome(ui);
     }
 
+    /// Breadcrumb segments `(label, target_path)` for `cwd`.
+    fn breadcrumb_items(&self, cwd: &str) -> Vec<(String, String)> {
+        let mut out = vec![(String::from(tr("This PC")), String::from(THIS_PC))];
+        if cwd == THIS_PC {
+            return out;
+        }
+        if cwd == TRASH_DIR {
+            out.push((String::from(tr("Trash")), String::from(TRASH_DIR)));
+            return out;
+        }
+        let mut best: Option<(&str, &str)> = None;
+        for c in &self.pc.cards {
+            if !c.path.is_empty()
+                && is_within(cwd, &c.path)
+                && best.is_none_or(|(p, _)| c.path.len() > p.len())
+            {
+                best = Some((c.path.as_str(), c.name.as_str()));
+            }
+        }
+        let (base, label) = if let Some((mount, name)) = best {
+            (mount, name)
+        } else if is_within(cwd, maxos_rt::abi::paths::SYSTEM_DIR) {
+            (maxos_rt::abi::paths::SYSTEM_DIR, tr("System"))
+        } else if is_within(cwd, maxos_rt::abi::paths::APPS_DIR) {
+            (maxos_rt::abi::paths::APPS_DIR, tr("Programs"))
+        } else {
+            return vec![(String::from(cwd), String::from(cwd))];
+        };
+        out.push((String::from(label), String::from(base)));
+        let rest = cwd[base.len()..].trim_start_matches('/');
+        let mut cur = String::from(base);
+        for comp in rest.split('/').filter(|s| !s.is_empty()) {
+            cur = join(&cur, comp);
+            out.push((String::from(comp), cur.clone()));
+        }
+        out
+    }
+
+    fn draw_crumbs(&mut self, ui: &mut Ui<Msg>) {
+        let id = self.w.crumbs;
+        let items = self.crumb_items.clone();
+        let hover = self.crumb_hover;
+        let mut rects: Vec<(Rect, String)> = Vec::with_capacity(items.len());
+        ui.draw_canvas(id, |d| {
+            let t = *d.theme;
+            let size = d.size();
+            if size.w <= 0 || size.h <= 0 {
+                return;
+            }
+            d.canvas.fill_rounded_rect(
+                Rect::new(0, 0, size.w, size.h),
+                t.radius,
+                t.colors.surface,
+            );
+            d.canvas.stroke_rounded_rect(
+                Rect::new(0, 0, size.w, size.h),
+                t.radius,
+                1.0,
+                t.colors.border,
+            );
+            let mut x = t.px(10);
+            let y = size.h / 2 + t.px(5);
+            for (i, (label, path)) in items.iter().enumerate() {
+                if i > 0 {
+                    let sep_w = d.text(TextRole::Small, Point::new(x, y), " \u{203A} ", t.colors.text_dim);
+                    x += sep_w as i32;
+                }
+                let is_last = i + 1 == items.len();
+                let color = if hover == Some(i) {
+                    t.colors.accent
+                } else if is_last {
+                    t.colors.text
+                } else {
+                    t.colors.text_dim
+                };
+                let w = d.text(TextRole::Small, Point::new(x, y), label, color) as i32;
+                rects.push((Rect::new(x, 0, w.max(1), size.h), path.clone()));
+                x += w;
+            }
+        });
+        self.crumb_rects = rects;
+    }
+
+    fn crumbs_event(&mut self, ui: &mut Ui<Msg>, e: CanvasEvent) {
+        match e {
+            CanvasEvent::PointerMove { pos, .. } => {
+                let h = self.crumb_rects.iter().position(|(r, _)| r.contains(pos));
+                if h != self.crumb_hover {
+                    self.crumb_hover = h;
+                    self.draw_crumbs(ui);
+                }
+            }
+            CanvasEvent::PointerLeave => {
+                if self.crumb_hover.take().is_some() {
+                    self.draw_crumbs(ui);
+                }
+            }
+            CanvasEvent::PointerDown { pos, button: MouseButton::Left, .. } => {
+                if let Some((_, target)) = self.crumb_rects.iter().find(|(r, _)| r.contains(pos)) {
+                    let target = target.clone();
+                    if target != self.cwd {
+                        self.go(ui, target, true, Vec::new());
+                    }
+                } else {
+                    ui.set_visible(self.w.crumbs, false);
+                    ui.set_visible(self.w.path, true);
+                    ui.focus(self.w.path);
+                    let n = ui.text(self.w.path).len();
+                    ui.select_text(self.w.path, 0..n);
+                }
+            }
+            CanvasEvent::Resized(_) => self.draw_crumbs(ui),
+            _ => {}
+        }
+    }
+
+    /// Windows-style friendly path for the address bar (`Este equipo › Unidad › carpeta`).
+    fn display_path(&self, cwd: &str) -> String {
+        if cwd == THIS_PC {
+            return String::from(tr("This PC"));
+        }
+        let mut best: Option<(&str, &str)> = None;
+        for c in &self.pc.cards {
+            if !c.path.is_empty()
+                && is_within(cwd, &c.path)
+                && best.is_none_or(|(p, _)| c.path.len() > p.len())
+            {
+                best = Some((c.path.as_str(), c.name.as_str()));
+            }
+        }
+        if let Some((mount, name)) = best {
+            let rest = cwd[mount.len()..].trim_start_matches('/');
+            if rest.is_empty() {
+                return format!("{} \u{203A} {name}", tr("This PC"));
+            }
+            let tail = rest.replace('/', " \u{203A} ");
+            return format!("{} \u{203A} {name} \u{203A} {tail}", tr("This PC"));
+        }
+        if is_within(cwd, maxos_rt::abi::paths::SYSTEM_DIR) {
+            let rest = cwd[maxos_rt::abi::paths::SYSTEM_DIR.len()..].trim_start_matches('/');
+            if rest.is_empty() {
+                return format!("{} \u{203A} {}", tr("This PC"), tr("System"));
+            }
+            return format!(
+                "{} \u{203A} {} \u{203A} {}",
+                tr("This PC"),
+                tr("System"),
+                rest.replace('/', " \u{203A} ")
+            );
+        }
+        if is_within(cwd, maxos_rt::abi::paths::APPS_DIR) {
+            let rest = cwd[maxos_rt::abi::paths::APPS_DIR.len()..].trim_start_matches('/');
+            if rest.is_empty() {
+                return format!("{} \u{203A} {}", tr("This PC"), tr("Programs"));
+            }
+            return format!(
+                "{} \u{203A} {} \u{203A} {}",
+                tr("This PC"),
+                tr("Programs"),
+                rest.replace('/', " \u{203A} ")
+            );
+        }
+        String::from(cwd)
+    }
+
+    /// Parent folder, or `This PC` when already at the root of a drive/system folder.
+    fn parent_or_pc(&self, cwd: &str) -> Option<String> {
+        if cwd == THIS_PC {
+            return None;
+        }
+        if cwd == "/"
+            || cwd == maxos_rt::abi::paths::DATA_DIR
+            || cwd == maxos_rt::abi::paths::SYSTEM_DIR
+            || cwd == maxos_rt::abi::paths::APPS_DIR
+            || self.pc.cards.iter().any(|c| c.path == cwd)
+        {
+            return Some(String::from(THIS_PC));
+        }
+        let storage = maxos_rt::abi::paths::STORAGE_DIR;
+        if storage != "/" && is_within(cwd, storage) {
+            let rest = cwd[storage.len()..].trim_start_matches('/');
+            if !rest.contains('/') {
+                return Some(String::from(THIS_PC));
+            }
+        }
+        parent(cwd).map(String::from)
+    }
+
     /// Path field, title, buttons, sidebar highlight, volume info.
     fn chrome(&mut self, ui: &mut Ui<Msg>) {
-        ui.set_text(
-            self.w.path,
-            if self.cwd == THIS_PC { tr("This PC") } else { self.cwd.as_str() },
-        );
+        let shown = self.display_path(&self.cwd);
+        ui.set_text(self.w.path, &shown);
+        ui.set_visible(self.w.path, false);
+        ui.set_visible(self.w.crumbs, true);
+        self.crumb_items = self.breadcrumb_items(&self.cwd);
+        self.crumb_hover = None;
+        self.draw_crumbs(ui);
         ui.set_title(&tr_fmt("Files \u{2014} {0}", &[display_name(&self.cwd)]));
         ui.set_enabled(self.w.back, self.history.can_back());
         ui.set_enabled(self.w.forward, self.history.can_forward());
-        ui.set_enabled(self.w.up, self.cwd != THIS_PC && parent(&self.cwd).is_some());
+        ui.set_enabled(self.w.up, self.cwd != THIS_PC);
         self.sidebar_select(ui);
         self.volume(ui);
     }
@@ -591,6 +843,9 @@ impl Files {
             l.sort = old.sort;
             l.show_hidden = old.show_hidden;
             ui.set_list_model(self.w.list, l);
+        }
+        if self.cwd == TRASH_DIR {
+            let _ = fs::create_dir_all(TRASH_DIR);
         }
         let stamp = dir_stamp(&self.cwd);
         self.stamp = stamp;
@@ -957,6 +1212,22 @@ impl Files {
         let one = sel.len() == 1;
         let dir = one && sel[0].is_dir;
         let rw = !self.ro;
+        if maxos_app::trash::is_in_trash(&self.cwd) {
+            let items = vec![
+                MenuItem::new(tr("Restore"), Msg::Cmd(Cmd::Restore))
+                    .icon(Icon::Refresh)
+                    .enabled(!sel.is_empty()),
+                MenuItem::separator(),
+                MenuItem::new(tr("Delete\u{2026}"), Msg::Cmd(Cmd::Delete))
+                    .icon(Icon::Trash)
+                    .danger()
+                    .shortcut("Del")
+                    .enabled(rw && !sel.is_empty()),
+            ];
+            let at = ui.pointer().unwrap_or_default();
+            ui.popup_menu(at, items, None);
+            return;
+        }
         let mut items = vec![
             MenuItem::new(tr("Open"), Msg::Cmd(Cmd::Open))
                 .icon(Icon::Folder)
@@ -990,6 +1261,9 @@ impl Files {
                 .enabled(one),
             MenuItem::separator(),
             MenuItem::new(tr("Copy Path"), Msg::Cmd(Cmd::CopyPath)),
+            MenuItem::new(tr("Send to desktop"), Msg::Cmd(Cmd::SendToDesktop))
+                .icon(Icon::Computer)
+                .enabled(one),
             MenuItem::new(tr("Properties"), Msg::Cmd(Cmd::Properties))
                 .icon(Icon::Info)
                 .shortcut("Alt+Enter"),
@@ -1006,6 +1280,20 @@ impl Files {
 
     fn folder_menu(&mut self, ui: &mut Ui<Msg>, at: Point) {
         let rw = !self.ro;
+        if self.cwd == TRASH_DIR {
+            let items = vec![
+                MenuItem::new(tr("Empty trash"), Msg::Cmd(Cmd::EmptyTrash))
+                    .icon(Icon::Trash)
+                    .danger()
+                    .enabled(rw && maxos_app::trash::count() > 0),
+                MenuItem::separator(),
+                MenuItem::new(tr("Refresh"), Msg::Refresh)
+                    .icon(Icon::Refresh)
+                    .shortcut("F5"),
+            ];
+            ui.popup_menu(at, items, None);
+            return;
+        }
         let hidden = self.model(ui).show_hidden;
         let items = vec![
             MenuItem::new(tr("New Folder\u{2026}"), Msg::Cmd(Cmd::NewFolder))
@@ -1031,6 +1319,15 @@ impl Files {
             )
             .icon(Icon::Eye)
             .shortcut("Ctrl+H"),
+            MenuItem::new(
+                if self.tree.show_system() {
+                    tr("Hide System Files")
+                } else {
+                    tr("Show System Files")
+                },
+                Msg::Cmd(Cmd::ToggleSystem),
+            )
+            .icon(Icon::Cpu),
             MenuItem::new(tr("Refresh"), Msg::Refresh)
                 .icon(Icon::Refresh)
                 .shortcut("F5"),
@@ -1069,7 +1366,7 @@ impl Files {
                     .enabled(p.available),
             );
         }
-        let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+        let data = fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir());
         for pl in Places::this_pc()
             .0
             .iter()
@@ -1101,7 +1398,7 @@ impl Files {
 
     fn read_only(&mut self, ui: &mut Ui<Msg>) -> bool {
         if self.ro {
-            let what = if self.cwd == "/" || !is_within(&self.cwd, "/data") {
+            let what = if self.cwd == "/" || !is_within(&self.cwd, maxos_rt::abi::paths::DATA_DIR) {
                 tr("the read-only system image")
             } else {
                 tr("a read-only disk")
@@ -1171,7 +1468,80 @@ impl Files {
                 if sel.is_empty() || self.read_only(ui) || self.busy(ui) {
                     return;
                 }
+                if !maxos_app::trash::is_in_trash(&self.cwd)
+                    && sel.iter().all(|s| maxos_app::trash::is_trashable(&join(&self.cwd, &s.name)))
+                {
+                    for s in &sel {
+                        let p = join(&self.cwd, &s.name);
+                        if let Err(e) = maxos_app::trash::move_to_trash(&p) {
+                            self.info(
+                                ui,
+                                &tr_fmt("Couldn\u{2019}t start: {0}", &[errors::reason(e).as_str()]),
+                                true,
+                            );
+                            break;
+                        }
+                    }
+                    self.start_load(ui, true, Vec::new());
+                    return;
+                }
                 self.delete_dialog(ui, sel);
+            }
+            Cmd::Restore => {
+                if self.cwd != TRASH_DIR {
+                    return;
+                }
+                let sel = self.selection(ui);
+                for s in &sel {
+                    if let Err(e) = maxos_app::trash::restore(&s.name) {
+                        self.info(
+                            ui,
+                            &tr_fmt("Couldn\u{2019}t start: {0}", &[errors::reason(e).as_str()]),
+                            true,
+                        );
+                        break;
+                    }
+                }
+                self.start_load(ui, true, Vec::new());
+            }
+            Cmd::EmptyTrash => {
+                if self.cwd != TRASH_DIR || self.read_only(ui) {
+                    return;
+                }
+                if let Err(e) = maxos_app::trash::empty() {
+                    self.info(
+                        ui,
+                        &tr_fmt("Couldn\u{2019}t start: {0}", &[errors::reason(e).as_str()]),
+                        true,
+                    );
+                }
+                self.start_load(ui, true, Vec::new());
+            }
+            Cmd::SendToDesktop => {
+                let sel = self.selection(ui);
+                let Some(s) = sel.first() else { return };
+                let desktop = join(HOME, "Desktop");
+                let _ = fs::create_dir_all(&desktop);
+                let full = join(&self.cwd, &s.name);
+                let (icon, cmd) = if s.is_dir {
+                    ("folder", format!("{} {}", maxos_rt::abi::paths::BIN_FILES, full))
+                } else {
+                    ("file-text", format!("{} {}", EDITOR, full))
+                };
+                let body = format!("name={}\ncommand={}\nicon={}\n", s.name, cmd, icon);
+                let mut dst = join(&desktop, &format!("{}.link", s.name));
+                if fs::metadata(&dst).is_ok() {
+                    for n in 2..100 {
+                        let cand = join(&desktop, &format!("{} ({n}).link", s.name));
+                        if fs::metadata(&cand).is_err() {
+                            dst = cand;
+                            break;
+                        }
+                    }
+                }
+                if fs::write(&dst, body.as_bytes()).is_ok() {
+                    ui.set_text(self.w.status, tr("Send to desktop"));
+                }
             }
             Cmd::Copy | Cmd::Cut => {
                 let sel = self.selection(ui);
@@ -1192,6 +1562,7 @@ impl Files {
                     .join("\n");
                 ui.request(Request::SetClipboard(text));
                 let n = items.len();
+                let _ = n;
                 self.clip = Some(Clip {
                     mode: if c == Cmd::Copy {
                         Mode::Copy
@@ -1257,11 +1628,26 @@ impl Files {
             Cmd::FolderProperties => self.props_dialog(ui, Vec::new()),
             Cmd::ToggleHidden => {
                 let keep = self.selected_names(ui);
-                let m = self.model_mut(ui);
-                let on = !m.show_hidden;
-                m.set_show_hidden(on);
-                self.select_names(ui, &keep);
+                let on = !self.model_mut(ui).show_hidden;
+                self.model_mut(ui).set_show_hidden(on);
+                self.pc.set_show_hidden(on);
+                if self.cwd == THIS_PC {
+                    let data = fs::metadata(maxos_rt::abi::paths::DATA_DIR)
+                        .is_ok_and(|m| m.is_dir());
+                    self.pc.reload(data);
+                    self.draw_pc(ui);
+                } else {
+                    self.select_names(ui, &keep);
+                }
+                save_files_prefs(on, self.tree.show_system());
                 self.status(ui);
+            }
+            Cmd::ToggleSystem => {
+                let on = !self.tree.show_system();
+                self.tree.set_show_system(on);
+                self.tree.clear_cache();
+                self.sidebar_select(ui);
+                save_files_prefs(self.model(ui).show_hidden, on);
             }
         }
     }
@@ -1653,6 +2039,15 @@ impl Files {
         };
         ui.focus(self.w.list);
         if k != Some(0) {
+            return;
+        }
+        if self.cwd == TRASH_DIR {
+            for (path, _) in &items {
+                if let Some(id) = path.rsplit('/').next() {
+                    let _ = maxos_app::trash::delete_permanently(id);
+                }
+            }
+            self.start_load(ui, true, Vec::new());
             return;
         }
         let n = items.len();
@@ -2098,6 +2493,8 @@ impl Files {
                 ('h', false) => self.command(ui, Cmd::ToggleHidden),
                 ('n', true) => self.command(ui, Cmd::NewFolder),
                 ('l', false) => {
+                    ui.set_visible(self.w.crumbs, false);
+                    ui.set_visible(self.w.path, true);
                     ui.focus(self.w.path);
                     let n = ui.text(self.w.path).len();
                     ui.select_text(self.w.path, 0..n);
@@ -2110,6 +2507,19 @@ impl Files {
                 _ => {}
             },
             Key::Delete if plain => self.command(ui, Cmd::Delete),
+            Key::Delete if m.shift && !m.ctrl && !m.alt => {
+                let sel = self.selection(ui);
+                if !sel.is_empty() && !self.read_only(ui) && !self.busy(ui) {
+                    self.delete_dialog(ui, sel);
+                }
+            }
+            Key::Char('d') if m.alt && !m.ctrl => {
+                ui.set_visible(self.w.crumbs, false);
+                ui.set_visible(self.w.path, true);
+                ui.focus(self.w.path);
+                let n = ui.text(self.w.path).len();
+                ui.select_text(self.w.path, 0..n);
+            }
             Key::Char(' ') if plain && in_list && matches!(self.dialog, Dialog::None) => {
                 self.quick_look(ui);
             }
@@ -2124,7 +2534,11 @@ impl Files {
             Key::Right if m.alt => self.update(ui, Msg::Forward),
             Key::Enter if m.alt => self.command(ui, Cmd::Properties),
             Key::Escape => {
-                if !ui.text(self.w.search).is_empty() {
+                if ui.is_visible(self.w.path) {
+                    ui.set_visible(self.w.path, false);
+                    ui.set_visible(self.w.crumbs, true);
+                    ui.focus(if self.cwd == THIS_PC { self.w.pc } else { self.w.list });
+                } else if !ui.text(self.w.search).is_empty() {
                     ui.set_text(self.w.search, "");
                     self.filter(ui);
                     ui.focus(self.w.list);
@@ -2174,6 +2588,12 @@ impl Files {
 
     fn path_submit(&mut self, ui: &mut Ui<Msg>) {
         let input = String::from(ui.text(self.w.path));
+        ui.set_visible(self.w.path, false);
+        ui.set_visible(self.w.crumbs, true);
+        if input.trim() == self.display_path(&self.cwd) {
+            ui.focus(if self.cwd == THIS_PC { self.w.pc } else { self.w.list });
+            return;
+        }
         if input.trim() == tr("This PC") || input.trim() == THIS_PC {
             self.go(ui, String::from(THIS_PC), true, Vec::new());
             ui.focus(self.w.pc);
@@ -2259,19 +2679,23 @@ impl Files {
 impl Files {
     /// Reads the drives again and redraws the sidebar tree (`_force` is kept for the callers).
     fn rebuild_sidebar(&mut self, ui: &mut Ui<Msg>, _force: bool) {
-        let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+        let data = fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir());
         self.tree.set_disks(Places::disks(data));
         self.tree.clear_cache();
         self.sidebar_select(ui);
     }
 
-    /// Highlights the current folder: its favourite, and its row in the tree (unfolding it).
+    /// Highlights the current folder: its favourite, or its row in the tree.
     fn sidebar_select(&mut self, ui: &mut Ui<Msg>) {
         let k = ui
             .list_model::<Places>(self.w.favourites)
             .and_then(|p| p.index_of(&self.cwd));
         ui.set_selected(self.w.favourites, k);
-        self.tree.reveal(&self.cwd);
+        if k.is_some() {
+            self.tree.clear_selection();
+        } else {
+            self.tree.reveal(&self.cwd);
+        }
         self.draw_tree(ui);
     }
 
@@ -2279,6 +2703,10 @@ impl Files {
         let id = self.w.tree;
         let tree = &mut self.tree;
         ui.draw_canvas(id, |d| tree.draw(d));
+        let h = self.tree.content_height();
+        if h > 0 {
+            ui.set_height(id, h);
+        }
     }
 
     fn tree_event(&mut self, ui: &mut Ui<Msg>, e: CanvasEvent) {
@@ -2296,7 +2724,7 @@ impl Files {
             TAct::Menu(dev) => {
                 self.draw_tree(ui);
                 if self.pc.cards.is_empty() {
-                    let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+                    let data = fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir());
                     self.pc.reload(data);
                 }
                 if let Some(k) = self.pc.cards.iter().position(|c| c.dev == dev) {
@@ -2329,7 +2757,7 @@ impl Files {
 
     /// Shows the drive cards (reading the volumes again) over the file list.
     fn show_pc(&mut self, ui: &mut Ui<Msg>) {
-        let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+        let data = fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir());
         self.pc.reload(data);
         self.rebuild_sidebar(ui, false);
         ui.set_visible(self.w.pc, true);
@@ -2377,7 +2805,7 @@ impl Files {
     /// A drive of the sidebar that is not mounted was picked: mount it (read-only if it is
     /// protected) and open it, or say why it cannot be opened (`pc_open` does both).
     fn open_drive(&mut self, ui: &mut Ui<Msg>, dev: String) {
-        let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+        let data = fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir());
         self.pc.reload(data);
         match self.pc.cards.iter().position(|c| c.dev == dev) {
             Some(k) => self.pc_open(ui, k),
@@ -2403,10 +2831,14 @@ impl Files {
                 self.info(ui, &tr_fmt("Could not mount {0}.", &[dev.as_str()]), true);
                 return;
             }
-            let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+            let data = fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir());
             self.pc.reload(data);
             self.rebuild_sidebar(ui, true);
-            path = format!("/{}", dev);
+            path = if maxos_rt::abi::paths::STORAGE_DIR == "/" {
+                format!("/{dev}")
+            } else {
+                format!("{}/{dev}", maxos_rt::abi::paths::STORAGE_DIR)
+            };
         }
         self.go(ui, path, true, Vec::new());
         ui.focus(self.w.list);
@@ -2424,7 +2856,7 @@ impl Files {
             self.info(ui, &tr_fmt("Could not mount {0}.", &[dev.as_str()]), true);
             return;
         }
-        let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+        let data = fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir());
         self.pc.reload(data);
         self.rebuild_sidebar(ui, true);
         if self.cwd == THIS_PC {
@@ -2449,7 +2881,7 @@ impl Files {
             self.info(ui, &tr_fmt("Could not eject {0}.", &[dev.as_str()]), true);
             return;
         }
-        let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+        let data = fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir());
         self.pc.reload(data);
         self.rebuild_sidebar(ui, true);
         if self.cwd == THIS_PC {
@@ -2499,7 +2931,7 @@ impl Files {
             let _ = fs::set_volume_label(&dev, &new_name);
         }
         self.close_dialog(ui);
-        let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+        let data = fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir());
         self.pc.reload(data);
         self.rebuild_sidebar(ui, true);
         if self.cwd == THIS_PC {
@@ -2659,7 +3091,7 @@ impl Files {
             }
         }
         let _ = places::save_drive_name(&dev, &label);
-        let data = fs::metadata("/data").is_ok_and(|m| m.is_dir());
+        let data = fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir());
         self.pc.reload(data);
         self.rebuild_sidebar(ui, true);
         if self.cwd == THIS_PC {
@@ -2789,6 +3221,14 @@ impl App for Files {
     type Msg = Msg;
 
     fn update(&mut self, ui: &mut Ui<Msg>, msg: Msg) {
+        if !matches!(msg, Msg::PathSubmit)
+            && ui.is_visible(self.w.path)
+            && ui.focused() != Some(self.w.path)
+        {
+            ui.set_visible(self.w.path, false);
+            ui.set_visible(self.w.crumbs, true);
+            self.draw_crumbs(ui);
+        }
         match msg {
             Msg::Back => {
                 if let Some(p) = self.history.back(&self.cwd) {
@@ -2804,11 +3244,13 @@ impl App for Files {
             Msg::Up => {
                 if let Some(p) = archive::parent_path(&self.cwd) {
                     self.go(ui, p, true, Vec::new());
-                } else if self.cwd != THIS_PC
-                    && let Some(p) = parent(&self.cwd).map(String::from)
-                {
-                    let from = String::from(file_name(&self.cwd));
-                    self.go(ui, p, true, vec![from]);
+                } else if let Some(p) = self.parent_or_pc(&self.cwd) {
+                    let from = if p == THIS_PC {
+                        Vec::new()
+                    } else {
+                        vec![String::from(file_name(&self.cwd))]
+                    };
+                    self.go(ui, p, true, from);
                 }
             }
             Msg::Refresh => {
@@ -2825,6 +3267,7 @@ impl App for Files {
             Msg::Filter => self.filter(ui),
             Msg::Place(k) => self.place(ui, self.w.favourites, k),
             Msg::Tree(e) => self.tree_event(ui, e),
+            Msg::Crumbs(e) => self.crumbs_event(ui, e),
             Msg::GoPath(p) => self.go_place(ui, p, true),
             Msg::Pc(e) => self.pc_event(ui, e),
             Msg::PcOpen(k) => self.pc_open(ui, k),
@@ -2870,7 +3313,7 @@ impl App for Files {
                 self.poll_props(ui);
             }
             Msg::Cmd(c) => {
-                if self.cwd != THIS_PC {
+                if self.cwd != THIS_PC || matches!(c, Cmd::ToggleHidden | Cmd::ToggleSystem) {
                     self.command(ui, c);
                 }
             }

@@ -73,11 +73,11 @@ struct Session {
 static SESSIONS: &[Session] = &[
     Session {
         flag: "ugfx",
-        program: "/bin/gfxdemo",
+        program: maxos_rt::abi::paths::BIN_GFXDEMO,
     },
     Session {
         flag: "desktop",
-        program: "/bin/compositor",
+        program: maxos_rt::abi::paths::BIN_COMPOSITOR,
     },
 ];
 
@@ -88,7 +88,7 @@ const _: () = assert!(CONSOLE_ROOT_RIGHTS & rights::SECRETS == 0);
 
 /// Session started when no flag of [`SESSIONS`] is given (`nogui` and the kernel's own
 /// `gfxdemo` suppress it).
-const DEFAULT_SESSION: Option<&str> = Some("/bin/compositor");
+const DEFAULT_SESSION: Option<&str> = Some(maxos_rt::abi::paths::BIN_COMPOSITOR);
 
 /// A session restarted this many times within [`RESTART_WINDOW`] is given up.
 const MAX_RESTARTS: u32 = 3;
@@ -180,7 +180,7 @@ fn apply_net_conf(args: &[&str], root: &Option<Handle>) {
 fn sshd_manager(args: &[&str]) -> Option<Manager> {
     let boot = value(args, "sshd");
     let program = Program {
-        path: "/bin/sshd".into(),
+        path: maxos_rt::abi::paths::BIN_SSHD.into(),
         args: Vec::new(),
         boot: boot.map(Into::into),
     };
@@ -195,7 +195,7 @@ fn sshd_manager(args: &[&str]) -> Option<Manager> {
 
 fn run_tests(root: &Option<Handle>, dev: &Devices, filter: &str, mut mgr: Option<Manager>) -> ! {
     let t0 = Instant::now();
-    let mut cmd = Command::new("/bin/tests");
+    let mut cmd = Command::new(maxos_rt::abi::paths::BIN_TESTS);
     if !filter.is_empty() {
         cmd = cmd.arg(filter);
     }
@@ -337,6 +337,24 @@ impl Running {
     }
 }
 
+fn ensure_user_home() {
+    let Ok(meta) = maxos_rt::fs::metadata(maxos_rt::abi::paths::DATA_DIR) else {
+        return;
+    };
+    if !meta.is_dir() || meta.read_only() {
+        return;
+    }
+    let home = maxos_rt::abi::paths::DEFAULT_USER_HOME;
+    for sub in ["", "Desktop", "Documents", "Downloads", "Pictures", "Music"] {
+        let path = if sub.is_empty() {
+            alloc::string::String::from(home)
+        } else {
+            alloc::format!("{home}/{sub}")
+        };
+        let _ = maxos_rt::fs::create_dir_all(&path);
+    }
+}
+
 fn main() {
     let args: Vec<&str> = process::args().collect();
     let console = process::take_startup_handle_of_type(obj::CONSOLE);
@@ -359,6 +377,7 @@ fn main() {
         run_tests(root, &dev, filter, sshd_manager(&args));
     }
     apply_net_conf(&args, root);
+    ensure_user_home();
     if let Some(prog) = value(&args, "run").filter(|p| !p.is_empty()) {
         match dev.lend(Command::new(prog)).spawn().and_then(|p| p.wait()) {
             Ok(code) => println!("init: {} exited with {}", prog, code),
@@ -386,15 +405,15 @@ fn main() {
     }
     // After the desktop: sshd if it may have something to do (see the module docs).
     if let Some(m) = sshd.as_mut()
-        && (value(&args, "sshd").is_some() || maxos_rt::fs::exists("/data/etc/sshd.conf"))
+        && (value(&args, "sshd").is_some() || maxos_rt::fs::exists(maxos_rt::abi::paths::SSHD_CONF))
     {
         m.start();
     }
 
     let shell = match console {
-        Some(c) if maxos_rt::fs::stat("/bin/sh").is_ok() => {
+        Some(c) if maxos_rt::fs::stat(maxos_rt::abi::paths::BIN_SHELL).is_ok() => {
             let out = c.duplicate(rights::SAME);
-            let mut cmd = Command::new("/bin/sh").handle(c);
+            let mut cmd = Command::new(maxos_rt::abi::paths::BIN_SHELL).handle(c);
             if let Ok(o) = out {
                 cmd = cmd.handle(o);
             }

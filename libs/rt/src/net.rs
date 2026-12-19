@@ -768,7 +768,7 @@ pub fn load_conf() -> core::result::Result<Option<conf::NetConf>, ConfError> {
 
 /// Saves `c` (atomically and durably). `NOT_FOUND`: no `/data` volume.
 pub fn save_conf(c: &conf::NetConf) -> Result<()> {
-    if !crate::fs::exists("/data") {
+    if !crate::fs::exists(crate::abi::paths::DATA_DIR) {
         return Err(Error::NOT_FOUND);
     }
     crate::fs::write_atomic(conf::PATH, conf::to_text(c))
@@ -858,7 +858,7 @@ impl Resolver {
             });
         }
         if self.use_hosts
-            && let Ok(h) = crate::fs::read_to_string("/etc/hosts")
+            && let Ok(h) = crate::fs::read_to_string(crate::abi::paths::HOSTS_CONF)
             && let Some(a) = dns::hosts_lookup(&h, host)
         {
             return Ok(Lookup {

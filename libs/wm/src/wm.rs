@@ -635,6 +635,13 @@ impl Engine {
         }
     }
 
+    pub(crate) fn close_desktop_menu(&mut self) {
+        if self.desktop_menu.open {
+            self.desktop_menu.open = false;
+            self.damage.add(self.desktop_menu.rect.outset(self.overlay_reach()));
+        }
+    }
+
     pub(crate) fn open_switcher(&mut self) {
         let order: Vec<u32> = self
             .mru

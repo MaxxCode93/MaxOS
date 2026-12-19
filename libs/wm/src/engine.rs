@@ -9,6 +9,7 @@ use maxos_proto::{Event, Request};
 use maxos_ui::{Fonts, IconCache, Scale};
 
 use crate::cursor::{CursorImage, CursorKind, CursorSet};
+use crate::desktop::{DesktopIcons, DesktopMenu};
 use crate::keymap::{Keyboard, Layout};
 use crate::look::{wallpaper, Look};
 use crate::shell::{wrap_body, Center, ClockFace, Launcher, Menu, NotifEntry, Panel, Switcher, Toast, Toasts, HISTORY_MAX};
@@ -29,6 +30,8 @@ pub(crate) enum Grab {
     Ctl { win: u32, ctl: Ctl },
     /// A shell item is held (activated on release over the same item).
     Shell(crate::input::ShellTarget),
+    /// Dragging a desktop icon across the grid or onto a folder.
+    DesktopIcon { idx: usize, start: Point, cur: Point, moved: bool },
 }
 
 /// Per-client state.
@@ -115,6 +118,8 @@ pub struct Engine {
     pub(crate) status: Status,
     pub(crate) wall_offset: Option<i64>,
     pub(crate) clock_face: ClockFace,
+    pub(crate) desktop: DesktopIcons,
+    pub(crate) desktop_menu: DesktopMenu,
     pub(crate) panel: Panel,
     pub(crate) launcher: Launcher,
     pub(crate) menu: Menu,
@@ -126,6 +131,7 @@ pub struct Engine {
     /// Do-not-disturb: normal toasts go straight to history, critical still show.
     pub(crate) dnd: bool,
     pub(crate) clipboard: String,
+    pub(crate) desktop_cut: bool,
 
     pub(crate) now: u64,
     /// Panel visibility at the last frame (it hides under a top fullscreen window).
@@ -255,6 +261,8 @@ impl Engine {
             status: Status::default(),
             wall_offset: None,
             clock_face: ClockFace::Uptime(0),
+            desktop: DesktopIcons::new(),
+            desktop_menu: DesktopMenu::new(),
             panel: Panel::new(screen, scale),
             launcher: Launcher::new(),
             menu: Menu::new(),
@@ -264,6 +272,7 @@ impl Engine {
             center: Center::new(),
             dnd: false,
             clipboard: String::new(),
+            desktop_cut: false,
             now: 0,
             panel_was_hidden: false,
             damage: Region::new(),
@@ -291,6 +300,14 @@ impl Engine {
     /// The area windows maximize into (the screen minus the panel).
     pub fn work_area(&self) -> Rect {
         Rect::new(0, 0, self.screen.w, self.screen.h - self.look.panel_reserve())
+    }
+
+    /// Replaces the desktop background icons and damages their old/new rects.
+    pub fn set_desktop_icons(&mut self, entries: Vec<crate::desktop::DesktopEntry>) {
+        let dirty = self.desktop.set_items(entries, self.work_area(), self.look.s.percent() as i32);
+        for r in dirty {
+            self.damage.add(r);
+        }
     }
 
     /// The UI scale.
@@ -321,6 +338,8 @@ impl Engine {
         self.launcher.dirty = true;
         self.menu.open = false;
         self.menu.dirty = true;
+        self.desktop_menu.open = false;
+        self.desktop_menu.dirty = true;
         self.center.open = false;
         self.center.dirty = true;
         self.switcher.open = false;
@@ -364,6 +383,7 @@ impl Engine {
             self.configure(i, true);
         }
         self.relayout_panel();
+        self.desktop.relayout(self.work_area(), self.look.s.percent() as i32);
         self.damage_all();
         self.refresh_pointer();
         self.broadcast_settings();
@@ -416,6 +436,7 @@ impl Engine {
         self.launcher.place(self.panel.rect, self.look.s);
         self.launcher.dirty = true;
         self.menu.open = false;
+        self.desktop_menu.open = false;
         self.center.open = false;
         self.switcher.open = false;
         self.toasts.layout(self.panel.rect, self.look.s);
@@ -435,6 +456,7 @@ impl Engine {
         }
         self.relayout_panel();
         self.pointer = Point::new(self.pointer.x.min(size.w - 1), self.pointer.y.min(size.h - 1));
+        self.desktop.relayout(self.work_area(), self.look.s.percent() as i32);
         self.damage_all();
         self.broadcast_settings();
     }
@@ -556,6 +578,7 @@ impl Engine {
         self.panel.dirty = true;
         self.launcher.dirty = true;
         self.menu.dirty = true;
+        self.desktop_menu.dirty = true;
         self.center.dirty = true;
         self.switcher.dirty = true;
         self.damage_all();

@@ -30,6 +30,7 @@ mod imp {
     use crate::arch::cpu::{inb, outb};
     use crate::sync::SpinLock;
     use crate::{bootargs, info, warn};
+    use core::sync::atomic::{AtomicU8, Ordering};
 
     const DATA: u16 = 0x62;
     const CMD: u16 = 0x66;
@@ -51,45 +52,50 @@ mod imp {
     /// Serializes EC transactions (the compositor polls every 2 s).
     static LOCK: SpinLock<()> = SpinLock::new(());
 
-    fn wait_ibf_clear() -> bool {
+    fn wait_ibf_clear(cmd: u16) -> bool {
         for _ in 0..100_000 {
-            if inb(CMD) & STATUS_IBF == 0 {
+            if inb(cmd) & STATUS_IBF == 0 {
                 return true;
             }
         }
         false
     }
 
-    fn wait_obf_set() -> bool {
+    fn wait_obf_set(cmd: u16) -> bool {
         for _ in 0..100_000 {
-            if inb(CMD) & STATUS_OBF != 0 {
+            if inb(cmd) & STATUS_OBF != 0 {
                 return true;
             }
         }
         false
+    }
+
+    /// Read one EC byte at explicit `(data, cmd)` ports. Caller holds `LOCK`.
+    pub(crate) fn read_byte_at(data: u16, cmd: u16, off: u8) -> Option<u8> {
+        if inb(cmd) == 0xff {
+            return None; // no EC on this machine
+        }
+        // Drain any stale output byte (e.g. an EC query event).
+        if inb(cmd) & STATUS_OBF != 0 {
+            let _ = inb(data);
+        }
+        if !wait_ibf_clear(cmd) {
+            return None;
+        }
+        outb(cmd, EC_READ);
+        if !wait_ibf_clear(cmd) {
+            return None;
+        }
+        outb(data, off);
+        if !wait_obf_set(cmd) {
+            return None;
+        }
+        Some(inb(data))
     }
 
     /// Read one EC byte. Caller holds `LOCK`.
     fn read_byte(off: u8) -> Option<u8> {
-        if inb(CMD) == 0xff {
-            return None; // no EC on this machine
-        }
-        // Drain any stale output byte (e.g. an EC query event).
-        if inb(CMD) & STATUS_OBF != 0 {
-            let _ = inb(DATA);
-        }
-        if !wait_ibf_clear() {
-            return None;
-        }
-        outb(CMD, EC_READ);
-        if !wait_ibf_clear() {
-            return None;
-        }
-        outb(DATA, off);
-        if !wait_obf_set() {
-            return None;
-        }
-        Some(inb(DATA))
+        read_byte_at(DATA, CMD, off)
     }
 
     fn read_u16(off: u8) -> Option<u16> {
@@ -98,12 +104,48 @@ mod imp {
         Some(lo | (hi << 8))
     }
 
-    pub fn battery() -> Option<Battery> {
+    pub fn ec_read_raw(data: u16, cmd: u16, off: u8) -> Option<u8> {
         let _g = LOCK.lock();
-        let ecps = read_byte(ECPS)?;
+        read_byte_at(data, cmd, off)
+    }
+
+    /// Which source answered last (0 = none yet, 1 = ACPI/AML, 2 = direct EC offsets, 3 = nothing),
+    /// so the log shows the path once per change instead of every poll.
+    static LAST_SRC: AtomicU8 = AtomicU8::new(0);
+
+    fn note_source(src: u8) {
+        if LAST_SRC.swap(src, Ordering::Relaxed) != src {
+            match src {
+                1 => {
+                    info!("ec: battery read through ACPI/AML");
+                }
+                2 => {
+                    info!("ec: battery read through direct EC offsets (ACPI gave nothing usable)");
+                }
+                _ => {
+                    warn!("ec: no battery found (ACPI and direct EC offsets both failed)");
+                }
+            }
+        }
+    }
+
+    pub fn battery() -> Option<Battery> {
+        // `acpi_bat::battery()` only answers with plausible numbers; otherwise use the direct
+        // EC offsets (Dec. 198) rather than showing nothing.
+        if let Some(b) = crate::drivers::acpi_bat::battery() {
+            note_source(1);
+            return Some(b);
+        }
+        let _g = LOCK.lock();
+        let Some(ecps) = read_byte(ECPS) else {
+            note_source(3);
+            return None;
+        };
         if ecps & 0x02 == 0 {
+            note_source(3);
             return None; // no battery (or no EC answering like one)
         }
+        note_source(2);
         let state = read_byte(B1ST)? & 0x07;
         let full = read_u16(B1FC)?;
         let remaining = read_u16(B1RC)?;
@@ -128,6 +170,7 @@ mod imp {
     }
 
     pub fn init() {
+        crate::drivers::acpi_bat::init();
         if !bootargs::has("ectest") {
             return;
         }
@@ -152,7 +195,7 @@ mod imp {
 }
 
 #[cfg(target_arch = "x86_64")]
-pub use imp::{battery, init};
+pub use imp::{battery, ec_read_raw, init};
 
 #[cfg(not(target_arch = "x86_64"))]
 pub fn init() {}

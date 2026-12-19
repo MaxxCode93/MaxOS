@@ -86,6 +86,7 @@ pub struct Tree {
     reveal_pending: bool,
     follow_cur: bool,
     init: bool,
+    show_system: bool,
 }
 
 /// Is `path` equal to or inside `dir`?
@@ -116,6 +117,23 @@ impl Tree {
         self.cache.clear();
     }
 
+    pub fn show_system(&self) -> bool {
+        self.show_system
+    }
+
+    pub fn set_show_system(&mut self, on: bool) {
+        self.show_system = on;
+    }
+
+    pub fn content_height(&self) -> i32 {
+        self.content_h.max(120)
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.cur = None;
+        self.sel_key.clear();
+    }
+
     /// Unfolds the tree down to `cwd` (never folds anything) and marks it as the current one.
     pub fn reveal(&mut self, cwd: &str) {
         self.reveal_pending = true;
@@ -131,8 +149,18 @@ impl Tree {
                 cand.push((format!("pc>{name}"), path.clone(), true));
             }
         }
-        cand.push((String::from("sys>/"), String::from("/"), false));
-        cand.push((String::from("sys>/bin"), String::from("/bin"), false));
+        if self.show_system {
+            cand.push((
+                format!("sys>{}", maxos_rt::abi::paths::SYSTEM_DIR),
+                String::from(maxos_rt::abi::paths::SYSTEM_DIR),
+                false,
+            ));
+            cand.push((
+                format!("sys>{}", maxos_rt::abi::paths::APPS_DIR),
+                String::from(maxos_rt::abi::paths::APPS_DIR),
+                false,
+            ));
+        }
         let mut best: Option<(String, String, bool)> = None;
         for c in cand {
             if within(cwd, &c.1) && best.as_ref().is_none_or(|b| c.1.len() > b.1.len()) {
@@ -175,9 +203,9 @@ impl Tree {
         v
     }
 
-    /// May `path` have sub-folders? (Unknown counts as yes until it has been read.)
-    fn has_kids(&self, path: &str) -> bool {
-        self.cache.get(path).is_none_or(|v| !v.is_empty())
+    /// Does `path` have at least one visible sub-folder? Cached per directory.
+    fn has_kids(&mut self, path: &str) -> bool {
+        !self.children(path).is_empty()
     }
 
     /// Adds the rows of the folders under `path`; returns how many there are.
@@ -191,6 +219,7 @@ impl Tree {
             let k = format!("{key}>{name}");
             let open = self.expanded.contains(&k);
             let idx = rows.len();
+            let kids = if depth < MAX_DEPTH { self.has_kids(&p) } else { false };
             rows.push(TRow {
                 key: k.clone(),
                 name: name.clone(),
@@ -199,8 +228,8 @@ impl Tree {
                 icon: Icon::Folder,
                 depth,
                 avail: true,
-                expandable: self.has_kids(&p),
-                expanded: open,
+                expandable: kids,
+                expanded: open && kids,
                 kind: ITEM,
             });
             if open && self.walk(rows, &p, &k, depth + 1) == 0 {
@@ -250,40 +279,42 @@ impl Tree {
                 }
             }
         }
-        rows.push(sep());
-        rows.push(TRow {
-            key: String::new(),
-            name: String::from(tr("SYSTEM")),
-            path: String::new(),
-            dev: String::new(),
-            icon: Icon::Folder,
-            depth: 0,
-            avail: true,
-            expandable: false,
-            expanded: false,
-            kind: HEAD,
-        });
-        for (name, icon, path) in [
-            (tr("System"), Icon::Cpu, "/"),
-            (tr("Programs"), Icon::Terminal, "/bin"),
-        ] {
-            let key = format!("sys>{path}");
-            let open = self.expanded.contains(&key);
-            let idx = rows.len();
+        if self.show_system {
+            rows.push(sep());
             rows.push(TRow {
-                key: key.clone(),
-                name: String::from(name),
-                path: String::from(path),
+                key: String::new(),
+                name: String::from(tr("SYSTEM")),
+                path: String::new(),
                 dev: String::new(),
-                icon,
+                icon: Icon::Folder,
                 depth: 0,
                 avail: true,
-                expandable: self.has_kids(path),
-                expanded: open,
-                kind: ITEM,
+                expandable: false,
+                expanded: false,
+                kind: HEAD,
             });
-            if open && self.walk(&mut rows, path, &key, 1) == 0 {
-                rows[idx].expandable = false;
+            for (name, icon, path) in [
+                (tr("System"), Icon::Cpu, maxos_rt::abi::paths::SYSTEM_DIR),
+                (tr("Programs"), Icon::Terminal, maxos_rt::abi::paths::APPS_DIR),
+            ] {
+                let key = format!("sys>{path}");
+                let open = self.expanded.contains(&key);
+                let expandable = self.has_kids(path);
+                rows.push(TRow {
+                    key: key.clone(),
+                    name: String::from(name),
+                    path: String::from(path),
+                    dev: String::new(),
+                    icon,
+                    depth: 0,
+                    avail: true,
+                    expandable,
+                    expanded: open && expandable,
+                    kind: ITEM,
+                });
+                if open && self.walk(&mut rows, path, &key, 1) == 0 {
+                    // keep collapsed when empty
+                }
             }
         }
         self.rows = rows;
@@ -460,17 +491,8 @@ impl Tree {
         };
         self.reveal_pending = false;
         self.follow_cur = false;
-        if let Some(i) = target
-            && i < rows.len()
-        {
-            let (top, bottom) = (tops[i], tops[i] + height(rows[i].kind));
-            if top < self.scroll {
-                self.scroll = top;
-            } else if bottom > self.scroll + size.h {
-                self.scroll = bottom - size.h;
-            }
-        }
-        self.scroll = self.scroll.clamp(0, (total - size.h).max(0));
+        let _ = target;
+        self.scroll = 0;
         self.rects.clear();
         for (i, r) in rows.iter().enumerate() {
             let h = height(r.kind);

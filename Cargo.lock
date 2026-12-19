@@ -45,7 +45,9 @@ dependencies = [
 name = "compositor"
 version = "0.1.0"
 dependencies = [
+ "maxos-app",
  "maxos-gfx",
+ "maxos-i18n",
  "maxos-proto",
  "maxos-rt",
  "maxos-ui",
@@ -188,6 +190,7 @@ version = "0.1.0"
 name = "maxos-agent"
 version = "0.1.0"
 dependencies = [
+ "maxos-abi",
  "maxos-crypto",
  "maxos-http",
  "maxos-json",
@@ -263,9 +266,16 @@ dependencies = [
 [[package]]
 name = "maxos-http"
 version = "0.1.0"
+dependencies = [
+ "maxos-abi",
+]
 
 [[package]]
 name = "maxos-i18n"
+version = "0.1.0"
+
+[[package]]
+name = "maxos-iwm-fw"
 version = "0.1.0"
 
 [[package]]
@@ -283,6 +293,7 @@ dependencies = [
  "maxos-fat",
  "maxos-fdt",
  "maxos-fs",
+ "maxos-iwm-fw",
  "maxos-net",
  "maxos-ntfs",
 ]
@@ -316,6 +327,7 @@ dependencies = [
 name = "maxos-ssh"
 version = "0.1.0"
 dependencies = [
+ "maxos-abi",
  "maxos-crypto",
  "maxos-ssh",
 ]
@@ -350,6 +362,7 @@ dependencies = [
 name = "maxos-wm"
 version = "0.1.0"
 dependencies = [
+ "maxos-abi",
  "maxos-gfx",
  "maxos-i18n",
  "maxos-proto",

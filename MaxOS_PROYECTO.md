@@ -2,7 +2,7 @@
 
 > **IA que retome esto:** lee este archivo al inicio de cada sesión. Resume el estado, respeta las reglas de trabajo y actualiza las secciones 5 y 6 cuando haya cambios.
 >
-> **Alcance de esta recuperación:** el estado reciente de este documento procede de `main` en el commit `1cd56ee` (consultado el 2026-12-19). En la rama de recuperación basada en `7028165`, ese código todavía no está incorporado: no confundir el estado documentado de `main` con el código presente en la rama. El documento anterior completo se conserva en [`docs/historial/MaxOS_PROYECTO_7028165.md`](docs/historial/MaxOS_PROYECTO_7028165.md). Es histórico: contiene rutas, instrucciones y estados que pueden haber sido sustituidos; contrastar antes de ejecutar.
+> **Alcance de esta recuperación:** el estado reciente de este documento procede de `main` en el commit `1cd56ee` (consultado el 2026-12-19). La rama de recuperación integra ese commit de `main`; para cambios posteriores, comprobar la revisión actual antes de dar por vigente este estado. El documento anterior completo se conserva en [`docs/historial/MaxOS_PROYECTO_7028165.md`](docs/historial/MaxOS_PROYECTO_7028165.md). Es histórico: contiene rutas, instrucciones y estados que pueden haber sido sustituidos; contrastar antes de ejecutar.
 
 ---
 
@@ -92,7 +92,7 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
 
 ## 5. Estado actual (hitos completados ✅)
 
-- **Recuperación documental (2026-12-19):** preservado íntegramente el maestro de `7028165` en `docs/historial/MaxOS_PROYECTO_7028165.md`; recuperadas recetas y advertencias en la sección 3, conservando el estado reciente de `main` en `1cd56ee`. No se ejecutaron pruebas del sistema.
+- **Recuperación documental (2026-12-19):** preservado íntegramente el maestro de `7028165` en `docs/historial/MaxOS_PROYECTO_7028165.md`; recuperadas recetas y advertencias en la sección 3, conservando el estado reciente de `main` en `1cd56ee`. La rama de recuperación integra ese commit de `main`; no se ejecutaron pruebas del sistema.
 - **A17 — VirtualBox (ICH9) ✅:** arranque completo (~390 ms), AHCI, `/Data`, xHCI HID, PS/2, e1000 por GSI 19 vía `_PRT`, compositor.
 - **A18–A20 — Hardware real (portátil Intel i3-1115G4) + USB ✅:** arranque desde USB Kingston hasta el escritorio, PS/2, ratón USB con MSI simple, ep0 FS (`8→64`), hubs USB2 en QEMU y **hot-plug USB en hardware real**; `sda` interno protegido.
 - **A21 — SMP y TLB shootdown ✅:** trampolín AP, `maxcpus=N`, TLB shootdown por lotes de 16 con self-tests y controles negativos en verde (`smptest`).

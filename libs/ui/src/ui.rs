@@ -784,6 +784,13 @@ impl<M: Clone + 'static> Ui<M> {
         }
     }
 
+    /// Updates a widget's fixed height in pixels.
+    pub fn set_height(&mut self, id: WidgetId, h: i32) {
+        if let Some(i) = self.core.index(id) {
+            self.core.set_height(i, h);
+        }
+    }
+
     /// Shows or hides a widget (hidden widgets take no space).
     pub fn set_visible(&mut self, id: WidgetId, on: bool) {
         if let Some(i) = self.core.index(id) {

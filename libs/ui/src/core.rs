@@ -229,6 +229,15 @@ impl Core {
         true
     }
 
+    pub fn set_height(&mut self, i: usize, h: i32) {
+        if self.nodes[i].lp.height == Some(h) {
+            return;
+        }
+        self.nodes[i].lp.height = Some(h);
+        self.nodes[i].flags |= flag::FRESH;
+        self.mark_dirty_up(i);
+    }
+
     pub fn set_visible(&mut self, i: usize, on: bool) {
         if self.nodes[i].has(flag::VISIBLE) == on {
             return;

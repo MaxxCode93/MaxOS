@@ -215,6 +215,7 @@ impl Engine {
                     t.truncate(cut);
                 }
                 self.clipboard = t;
+                self.desktop_cut = false;
             }
             Request::GetClipboard => {
                 let text = self.clipboard.clone();

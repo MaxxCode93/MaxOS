@@ -1130,11 +1130,11 @@ impl Shell {
                 size,
             };
             let r = if st.builtin {
-                job.start("/bin/sh", &["--builtin"]).map_err(Fail::Spawn)
+                job.start(maxos_rt::abi::paths::BIN_SHELL, &["--builtin"]).map_err(Fail::Spawn)
             } else if name.contains('/') {
                 job.launch(&env::absolute(name), name)
             } else {
-                let path = format!("/bin/{name}");
+                let path = format!("{}/{name}", maxos_rt::abi::paths::APPS_DIR);
                 job.launch(&path, &path)
             };
             match r {
@@ -1277,7 +1277,7 @@ impl Launch<'_> {
                 };
                 r.map_err(|e| Fail::Interpreter(String::from(i), e))
             }
-            Script::Shell => self.start("/bin/sh", &[as_named]).map_err(Fail::Spawn),
+            Script::Shell => self.start(maxos_rt::abi::paths::BIN_SHELL, &[as_named]).map_err(Fail::Spawn),
             Script::BadLine => Err(Fail::BadLine),
             Script::Binary => Err(Fail::Spawn(Error::BAD_ELF)),
         }

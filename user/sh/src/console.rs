@@ -29,7 +29,7 @@ const SIZE: WinSize = WinSize {
 };
 
 pub fn relay(mut console: Stream, mut out: Stream, root: Option<Handle>) -> i32 {
-    let cmd = Command::new("/bin/sh").env("TERM", "dumb");
+    let cmd = Command::new(maxos_rt::abi::paths::BIN_SHELL).env("TERM", "dumb");
     let mut s = match Session::spawn_with(cmd, Some(SIZE), root.into_iter().collect()) {
         Ok(s) => s,
         Err(e) => {

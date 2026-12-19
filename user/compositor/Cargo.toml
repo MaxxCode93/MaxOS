@@ -12,5 +12,7 @@ bench = false
 maxos-rt = { workspace = true }
 maxos-gfx = { workspace = true }
 maxos-ui = { workspace = true }
+maxos-i18n = { workspace = true }
+maxos-app = { workspace = true }
 maxos-proto = { workspace = true }
 maxos-wm = { workspace = true }

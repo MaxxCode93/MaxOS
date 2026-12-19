@@ -76,7 +76,7 @@ fn volume_info(v: &fs::volumes::Volume) -> VolumeInfo {
     if v.removable {
         out.flags |= VolumeInfo::FLAG_REMOVABLE;
     }
-    if v.mount_path.as_deref() == Some("/data") {
+    if v.mount_path.as_deref() == Some(maxos_abi::paths::DATA_DIR) {
         out.flags |= VolumeInfo::FLAG_DATA;
     }
     copy_str(&mut out.dev, &v.dev);

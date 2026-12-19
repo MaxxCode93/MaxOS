@@ -5,6 +5,7 @@ use maxos_gfx::{Point, Rect};
 use maxos_proto::{Button, Edges, Event, Key, KeyState, Modifiers};
 
 use crate::cursor::CursorKind;
+use crate::desktop::{DesktopDrag, DesktopItemKind, DesktopMenuAction};
 use crate::engine::{Engine, Grab};
 use crate::keymap::KeyEvent;
 use crate::look::dist2;
@@ -18,6 +19,7 @@ pub(crate) enum ShellTarget {
     Panel(PanelHit),
     Launcher(LauncherHit),
     Menu(usize),
+    DesktopMenu(usize),
     Switcher(usize),
     /// A notification toast: (id, on its close X).
     Toast(u64, bool),
@@ -29,6 +31,7 @@ pub(crate) enum ShellTarget {
 pub(crate) enum Hit {
     Switcher(Option<usize>),
     Menu(Option<usize>),
+    DesktopMenu(Option<usize>),
     Center(CenterHit),
     Toast(u64, bool),
     Launcher(LauncherHit),
@@ -79,6 +82,9 @@ impl Engine {
         }
         if let Some(h) = self.menu.hit(p) {
             return Hit::Menu(h);
+        }
+        if let Some(h) = self.desktop_menu.hit(p) {
+            return Hit::DesktopMenu(h);
         }
         if let Some(h) = self.center.hit(p, &self.history) {
             return Hit::Center(h);
@@ -184,6 +190,15 @@ impl Engine {
             self.menu.dirty = true;
             self.damage.add(self.menu.rect);
         }
+        let dmh = match hit {
+            Hit::DesktopMenu(h) => h,
+            _ => None,
+        };
+        if self.desktop_menu.hover != dmh {
+            self.desktop_menu.hover = dmh;
+            self.desktop_menu.dirty = true;
+            self.damage.add(self.desktop_menu.rect);
+        }
         let ch = match hit {
             Hit::Center(h) => Some(h),
             _ => None,
@@ -284,6 +299,7 @@ impl Engine {
         match self.grab {
             Grab::Move { .. } => self.drag_move(),
             Grab::Resize { .. } => self.drag_resize(),
+            Grab::DesktopIcon { .. } => self.drag_desktop_icon(),
             Grab::Client { win } => {
                 if let Some(i) = self.idx(win) {
                     let o = self.content_origin(i);
@@ -353,6 +369,9 @@ impl Engine {
         let p = self.pointer;
         let hit = self.hit(p);
         let left = button == Button::Left;
+        if self.desktop.renaming.is_some() {
+            self.commit_desktop_rename();
+        }
         if self.switcher.open {
             if let Hit::Switcher(Some(k)) = hit {
                 self.switcher.sel = k;
@@ -378,13 +397,51 @@ impl Engine {
                 return;
             }
         }
+        if self.desktop_menu.open && !matches!(hit, Hit::DesktopMenu(_)) {
+            self.close_desktop_menu();
+            if !(button == Button::Right && matches!(hit, Hit::Desktop)) {
+                self.refresh_pointer();
+                return;
+            }
+        }
         if self.launcher_active() && !matches!(hit, Hit::Launcher(_) | Hit::Menu(_) | Hit::Toast(..) | Hit::Center(_)) {
             self.close_launcher();
             return;
         }
         match hit {
-            Hit::Switcher(_) | Hit::Menu(None) | Hit::Center(CenterHit::Inside) | Hit::Launcher(LauncherHit::Inside) | Hit::Desktop => {}
+            Hit::Switcher(_) | Hit::Menu(None) | Hit::DesktopMenu(None) | Hit::Center(CenterHit::Inside) | Hit::Launcher(LauncherHit::Inside) => {}
+            Hit::Desktop => {
+                self.set_focus(None);
+                if left {
+                    let hit_idx = self.desktop.hit(p);
+                    let (dirty, cmd) = self.desktop.press(self.now, p);
+                    for r in dirty {
+                        self.damage.add(r);
+                    }
+                    if let Some(command) = cmd {
+                        self.actions.push_back(HostAction::Launch { command });
+                    } else if let Some(idx) = hit_idx {
+                        self.grab = Grab::DesktopIcon { idx, start: p, cur: p, moved: false };
+                    }
+                } else if button == Button::Right {
+                    let target = self.desktop.hit(p);
+                    for r in self.desktop.select(target) {
+                        self.damage.add(r);
+                    }
+                    let info = target.and_then(|i| {
+                        self.desktop.items.get(i).map(|it| (i, it.kind, it.badge))
+                    });
+                    let can_paste = self.clipboard.lines().any(|l| l.trim().starts_with('/'));
+                    self.desktop_menu.open_at(p, info, can_paste, self.work_area(), self.look.s);
+                    self.damage.add(self.desktop_menu.rect.outset(self.overlay_reach()));
+                }
+            }
             Hit::Menu(Some(i)) => self.grab = Grab::Shell(ShellTarget::Menu(i)),
+            Hit::DesktopMenu(Some(i)) => {
+                if left {
+                    self.grab = Grab::Shell(ShellTarget::DesktopMenu(i));
+                }
+            }
             Hit::Center(h) => {
                 if left {
                     self.grab = Grab::Shell(ShellTarget::Center(h));
@@ -398,6 +455,17 @@ impl Engine {
             Hit::Launcher(h) => {
                 if left {
                     self.grab = Grab::Shell(ShellTarget::Launcher(h));
+                } else if button == Button::Right
+                    && let LauncherHit::App(k) = h
+                    && let Some(&app) = self.launcher.matches.get(k)
+                    && let Some(a) = self.apps.get(app)
+                {
+                    self.actions.push_back(HostAction::DesktopPinApp {
+                        name: a.name.clone(),
+                        command: a.command.clone(),
+                        icon: alloc::string::String::from(a.icon.name()),
+                    });
+                    self.close_launcher();
                 }
             }
             Hit::Panel(h) => {
@@ -516,6 +584,7 @@ impl Engine {
                     Hit::Panel(h) => Some(ShellTarget::Panel(h)),
                     Hit::Launcher(h) => Some(ShellTarget::Launcher(h)),
                     Hit::Menu(Some(i)) => Some(ShellTarget::Menu(i)),
+                    Hit::DesktopMenu(Some(i)) => Some(ShellTarget::DesktopMenu(i)),
                     Hit::Switcher(Some(k)) => Some(ShellTarget::Switcher(k)),
                     Hit::Toast(id, close) => Some(ShellTarget::Toast(id, close)),
                     Hit::Center(h) => Some(ShellTarget::Center(h)),
@@ -526,7 +595,86 @@ impl Engine {
                 }
                 self.hover();
             }
+            Grab::DesktopIcon { idx, cur, moved, .. } if button == Button::Left => {
+                self.grab = Grab::None;
+                if let Some(d) = self.desktop.drag.take() {
+                    self.damage.add(self.desktop.drag_rect(d.cursor));
+                    if let Some(f) = d.drop_folder.and_then(|k| self.desktop.items.get(k)) {
+                        self.damage.add(f.rect);
+                    }
+                }
+                if moved {
+                    if let Some(target_idx) = self.desktop.drop_target(cur, idx)
+                        && let Some(src) = self.desktop.items.get(idx).and_then(|it| it.path.clone())
+                        && let Some(target) = self.desktop.items.get(target_idx)
+                    {
+                        if target.kind == DesktopItemKind::Trash {
+                            self.actions.push_back(HostAction::DesktopDelete { path: src });
+                        } else if let Some(dst_dir) = target.path.clone() {
+                            self.actions.push_back(HostAction::DesktopMoveToFolder { src, dst_dir });
+                        }
+                    } else {
+                        let (col, row) = self.desktop.cell_at(cur);
+                        let dirty = self.desktop.move_to_cell(idx, col, row);
+                        if !dirty.is_empty() {
+                            for r in dirty {
+                                self.damage.add(r);
+                            }
+                            self.actions.push_back(HostAction::DesktopSaveLayout {
+                                positions: self.desktop.positions(),
+                            });
+                        }
+                    }
+                }
+                self.hover();
+            }
             _ => {}
+        }
+    }
+
+    fn drag_desktop_icon(&mut self) {
+        let Grab::DesktopIcon { idx, start, cur, mut moved } = self.grab else { return };
+        let p = self.pointer;
+        let slop = self.look.px(DOUBLE_CLICK_DIST) as i64;
+        if !moved && dist2(start, p) > slop * slop {
+            moved = true;
+        }
+        if moved {
+            self.damage.add(self.desktop.drag_rect(cur));
+            if let Some(old_f) = self.desktop.drag.and_then(|d| d.drop_folder).and_then(|k| self.desktop.items.get(k)) {
+                self.damage.add(old_f.rect);
+            }
+            let drop_folder = self.desktop.drop_target(p, idx);
+            if let Some(new_f) = drop_folder.and_then(|k| self.desktop.items.get(k)) {
+                self.damage.add(new_f.rect);
+            }
+            self.desktop.drag = Some(DesktopDrag { idx, cursor: p, drop_folder });
+            self.damage.add(self.desktop.drag_rect(p));
+        }
+        self.grab = Grab::DesktopIcon { idx, start, cur: p, moved };
+    }
+
+    fn paste_desktop(&mut self) {
+        let paths: alloc::vec::Vec<alloc::string::String> = self
+            .clipboard
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with('/'))
+            .map(alloc::string::String::from)
+            .collect();
+        if !paths.is_empty() {
+            let cut = core::mem::take(&mut self.desktop_cut);
+            self.actions.push_back(HostAction::DesktopPaste { paths, cut });
+        }
+    }
+
+    fn commit_desktop_rename(&mut self) {
+        let (dirty, req) = self.desktop.commit_rename();
+        if let Some(r) = dirty {
+            self.damage.add(r);
+        }
+        if let Some((path, new_name)) = req {
+            self.actions.push_back(HostAction::DesktopRename { path, new_name });
         }
     }
 
@@ -687,6 +835,7 @@ impl Engine {
             }
             ShellTarget::Launcher(LauncherHit::Inside) => {}
             ShellTarget::Menu(i) => self.menu_activate(i),
+            ShellTarget::DesktopMenu(i) => self.desktop_menu_activate(i),
             ShellTarget::Switcher(k) => {
                 self.switcher.sel = k;
                 self.close_switcher(true);
@@ -706,6 +855,51 @@ impl Engine {
                 self.actions.push_back(HostAction::Launch { command: a.command.clone() });
             }
         self.close_launcher();
+    }
+
+    fn desktop_menu_activate(&mut self, i: usize) {
+        let act = self.desktop_menu.action(i);
+        self.close_desktop_menu();
+        let Some(act) = act else { return };
+        match act {
+            DesktopMenuAction::Open(idx) => {
+                if let Some(it) = self.desktop.items.get(idx) {
+                    self.actions.push_back(HostAction::Launch { command: it.command.clone() });
+                }
+            }
+            DesktopMenuAction::Rename(idx) => {
+                if let Some(r) = self.desktop.start_rename(idx) {
+                    self.damage.add(r);
+                }
+            }
+            DesktopMenuAction::Delete(idx) => {
+                if let Some(path) = self.desktop.items.get(idx).and_then(|it| it.path.clone()) {
+                    self.actions.push_back(HostAction::DesktopDelete { path });
+                }
+            }
+            DesktopMenuAction::EmptyTrash => {
+                self.actions.push_back(HostAction::DesktopEmptyTrash);
+            }
+            DesktopMenuAction::NewFolder => {
+                self.actions.push_back(HostAction::DesktopNewFolder);
+            }
+            DesktopMenuAction::Paste => {
+                self.paste_desktop();
+            }
+            DesktopMenuAction::Terminal => {
+                self.actions.push_back(HostAction::Launch {
+                    command: alloc::string::String::from(maxos_abi::paths::BIN_TERMINAL),
+                });
+            }
+            DesktopMenuAction::Refresh => {
+                self.actions.push_back(HostAction::DesktopRefresh);
+            }
+            DesktopMenuAction::Settings => {
+                self.actions.push_back(HostAction::Launch {
+                    command: alloc::string::String::from(maxos_abi::paths::BIN_SETTINGS),
+                });
+            }
+        }
     }
 
     fn menu_activate(&mut self, i: usize) {
@@ -837,6 +1031,126 @@ impl Engine {
             }
             return;
         }
+        if pressed && !modifier && self.desktop.renaming.is_some() {
+            match ev.key {
+                Key::Escape => {
+                    if let Some(r) = self.desktop.cancel_rename() {
+                        self.damage.add(r);
+                    }
+                }
+                Key::Enter => {
+                    self.commit_desktop_rename();
+                }
+                Key::Backspace => {
+                    self.desktop.rename_buf.pop();
+                    if let Some(r) = self.desktop.renaming.and_then(|k| self.desktop.items.get(k)).map(|it| it.rect) {
+                        self.damage.add(r);
+                    }
+                }
+                _ => {
+                    if let Some(ch) = ev.text
+                        && !ch.is_control()
+                        && ch != '/'
+                        && self.desktop.rename_buf.len() < 48
+                    {
+                        self.desktop.rename_buf.push(ch);
+                        if let Some(r) = self.desktop.renaming.and_then(|k| self.desktop.items.get(k)).map(|it| it.rect) {
+                            self.damage.add(r);
+                        }
+                    }
+                }
+            }
+            if ev.state == KeyState::Pressed {
+                self.consume(ev.code);
+            }
+            return;
+        }
+        if pressed
+            && !modifier
+            && self.focus.is_none()
+            && !self.menu.open
+            && !self.desktop_menu.open
+            && !self.launcher_active()
+            && !self.center.open
+            && !self.switcher.open
+        {
+            let ctrl = ev.mods.has(Modifiers::CTRL);
+            let shift = ev.mods.has(Modifiers::SHIFT);
+            let alt = ev.mods.has(Modifiers::ALT);
+            let plain = !ctrl && !shift && !alt;
+            let mut handled = true;
+            match ev.key {
+                Key::Left if plain => {
+                    for r in self.desktop.nav(-1, 0) {
+                        self.damage.add(r);
+                    }
+                }
+                Key::Right if plain => {
+                    for r in self.desktop.nav(1, 0) {
+                        self.damage.add(r);
+                    }
+                }
+                Key::Up if plain => {
+                    for r in self.desktop.nav(0, -1) {
+                        self.damage.add(r);
+                    }
+                }
+                Key::Down if plain => {
+                    for r in self.desktop.nav(0, 1) {
+                        self.damage.add(r);
+                    }
+                }
+                Key::Enter if plain => {
+                    if let Some(cmd) = self.desktop.selected.and_then(|i| self.desktop.items.get(i)).map(|it| it.command.clone()) {
+                        self.actions.push_back(HostAction::Launch { command: cmd });
+                    }
+                }
+                Key::F(2) if plain => {
+                    if let Some(idx) = self.desktop.selected
+                        && let Some(r) = self.desktop.start_rename(idx)
+                    {
+                        self.damage.add(r);
+                    }
+                }
+                Key::F(5) if plain => {
+                    self.actions.push_back(HostAction::DesktopRefresh);
+                }
+                Key::Delete if !ctrl && !alt => {
+                    if let Some(path) = self.desktop.selected.and_then(|i| self.desktop.items.get(i)).and_then(|it| it.path.clone()) {
+                        if shift {
+                            self.actions.push_back(HostAction::DesktopDeletePermanent { path });
+                        } else {
+                            self.actions.push_back(HostAction::DesktopDelete { path });
+                        }
+                    }
+                }
+                Key::Char('n') if ctrl && shift && !alt => {
+                    self.actions.push_back(HostAction::DesktopNewFolder);
+                }
+                Key::Char('c') if ctrl && !shift && !alt => {
+                    if let Some(path) = self.desktop.selected.and_then(|i| self.desktop.items.get(i)).and_then(|it| it.path.clone()) {
+                        self.clipboard = path;
+                        self.desktop_cut = false;
+                    }
+                }
+                Key::Char('x') if ctrl && !shift && !alt => {
+                    if let Some(path) = self.desktop.selected.and_then(|i| self.desktop.items.get(i)).and_then(|it| it.path.clone()) {
+                        self.clipboard = path;
+                        self.desktop_cut = true;
+                    }
+                }
+                Key::Char('v') if ctrl && !shift && !alt => {
+                    self.paste_desktop();
+                }
+                _ => handled = false,
+            }
+            if handled {
+                if ev.state == KeyState::Pressed {
+                    self.consume(ev.code);
+                }
+                return;
+            }
+        }
         let Some(i) = self.focus.and_then(|f| self.idx(f)) else { return };
         let (c, cid) = (self.wins[i].client, self.wins[i].cid);
         self.send(c, Event::Key { window: cid, key: ev.key, mods: ev.mods, state: ev.state, text: ev.text });
@@ -896,11 +1210,13 @@ impl Engine {
                 }
                 true
             }
-            Key::Escape if self.launcher_active() || self.menu.open || self.center.open => {
+            Key::Escape if self.launcher_active() || self.menu.open || self.desktop_menu.open || self.center.open => {
                 if self.center.open {
                     self.close_center();
                 } else if self.menu.open {
                     self.close_menu();
+                } else if self.desktop_menu.open {
+                    self.close_desktop_menu();
                 } else {
                     self.close_launcher();
                 }

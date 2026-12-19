@@ -7,7 +7,7 @@ use maxos_rt::println;
 use maxos_wm::AppEntry;
 
 /// Where the launcher's app list lives in the system image.
-pub const APPS_CONF: &str = "/etc/apps.conf";
+pub const APPS_CONF: &str = maxos_rt::abi::paths::APPS_CONF;
 
 /// Desktop options. Unknown tokens are ignored (init forwards the whole kernel command line).
 /// The desktop *settings* tokens (`kbd=`, `theme=`, `tz=`, `hosttz=`, `reducemotion`,

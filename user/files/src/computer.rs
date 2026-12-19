@@ -60,6 +60,7 @@ pub enum Act {
 pub struct Pc {
     pub cards: Vec<Card>,
     hidden: usize,
+    show_hidden: bool,
     sel: Option<usize>,
     hover: Option<usize>,
     /// Card rectangles of the last draw (canvas pixels).
@@ -93,6 +94,10 @@ pub fn fit(role: TextRole, t: &Theme, s: &str, max: i32) -> String {
 }
 
 impl Pc {
+    pub fn set_show_hidden(&mut self, on: bool) {
+        self.show_hidden = on;
+    }
+
     /// Reads the volumes again (`data`: the data disk is attached).
     pub fn reload(&mut self, data: bool) {
         let list = fs::volumes().unwrap_or_default();
@@ -100,7 +105,7 @@ impl Pc {
         let mut cards: Vec<Card> = Vec::new();
         self.hidden = 0;
         for v in &list {
-            if v.hidden() {
+            if !self.show_hidden && v.hidden() {
                 self.hidden += 1;
                 continue;
             }
@@ -174,22 +179,17 @@ impl Pc {
                 detail: parts.join(" \u{b7} "),
                 path: if v.state == 0 {
                     if is_data {
-                        String::from("/data")
-                    } else {
+                        String::from(maxos_rt::abi::paths::DATA_DIR)
+                    } else if maxos_rt::abi::paths::STORAGE_DIR == "/" {
                         format!("/{}", v.dev_name())
+                    } else {
+                        format!("{}/{}", maxos_rt::abi::paths::STORAGE_DIR, v.dev_name())
                     }
                 } else {
                     String::new()
                 },
                 open,
             });
-        }
-        // Two drives with the same name: tell them apart by device.
-        let names: Vec<String> = cards.iter().map(|c| c.name.clone()).collect();
-        for c in cards.iter_mut() {
-            if names.iter().filter(|n| **n == c.name).count() > 1 {
-                c.name = format!("{} ({})", c.name, c.dev);
-            }
         }
         // Internal drives first, removable ones after; the system drive leads its group.
         cards.sort_by_key(|c| (c.removable, !c.is_data));
