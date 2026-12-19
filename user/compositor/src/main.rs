@@ -35,6 +35,7 @@ mod options;
 mod prefs;
 
 use alloc::boxed::Box;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use maxos_gfx::{Canvas, Font, Size};
