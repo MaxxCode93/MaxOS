@@ -554,3 +554,20 @@ fn notification_history_badge_and_dnd() {
     r.eng.push_notification(Notification::new(Icon::Info, "Test", "normal again"));
     assert_eq!(r.eng.notification_count(), shown + 2);
 }
+
+#[test]
+fn opening_center_dismisses_toasts() {
+    let mut r = Raw::new();
+    r.eng.push_notification(Notification::new(Icon::Info, "Test", "one"));
+    r.eng.push_notification(Notification::new(Icon::Warning, "Test", "two").urgency(Urgency::Critical));
+    assert_eq!(r.eng.notification_count(), 2);
+    assert_eq!(r.eng.unread_notifications(), 2);
+    // Click the bell (between clock and power on the 1280x800 panel).
+    r.click(1205, 768);
+    assert!(r.eng.center_open());
+    // Visible toasts (critical included) and the queue are gone at once;
+    // the history keeps both and the badge clears.
+    assert_eq!(r.eng.notification_count(), 0);
+    assert_eq!(r.eng.unread_notifications(), 0);
+    assert_eq!(r.eng.notification_history_len(), 2);
+}

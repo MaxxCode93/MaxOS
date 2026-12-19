@@ -824,6 +824,7 @@ impl Engine {
     pub(crate) fn open_center(&mut self) {
         self.close_menu();
         self.close_launcher();
+        self.dismiss_all_toasts();
         self.center.open = true;
         self.center.hover = None;
         self.center.scroll = 0;
@@ -835,6 +836,42 @@ impl Engine {
         self.damage.add(self.center.rect.outset(self.overlay_reach()));
         self.dirty_panel();
         self.refresh_pointer();
+    }
+
+    /// Opening the center dismisses every toast at once (author's call): the
+    /// user is looking at the center, so visible toasts — critical ones too —
+    /// vanish immediately instead of lingering beside it, and the queue is
+    /// dropped without ever showing. They stay in the history (already
+    /// recorded on arrival). Owners get one `NotificationClosed` with
+    /// `NOTIF_DISMISSED` each; a toast already in its exit animation was
+    /// reported when it started closing, so it is not reported twice.
+    fn dismiss_all_toasts(&mut self) {
+        if self.toasts.visible.is_empty() && self.toasts.queue.is_empty() {
+            return;
+        }
+        // Damage the stack's area before clearing so it repaints away.
+        self.damage_toasts();
+        let mut owners: Vec<(ClientId, u32)> = Vec::new();
+        for t in self.toasts.visible.drain(..) {
+            if t.closing.is_none()
+                && let Some(owner) = t.owner
+            {
+                owners.push(owner);
+            }
+        }
+        for t in self.toasts.queue.drain(..) {
+            if let Some(owner) = t.owner {
+                owners.push(owner);
+            }
+        }
+        for (client, nid) in owners {
+            if nid != 0 && self.clients.iter().any(|c| c.id == client && c.notified) {
+                self.send(
+                    client,
+                    maxos_proto::Event::NotificationClosed { id: nid, reason: maxos_proto::NOTIF_DISMISSED },
+                );
+            }
+        }
     }
 
     pub(crate) fn close_center(&mut self) {
