@@ -40,7 +40,7 @@ const HW_REV_TYPE_7265D: u32 = 0x210;
 /// Intel firmware for the 7265D, embedded by the author's decision (Dec. 195).
 /// Redistributable binary, unmodified; see `firmware/LICENCE.iwlwifi-firmware`.
 /// Version 29.9ef079ed.0, from linux-firmware `intel/iwlwifi/`.
-static FW_7265D: &[u8] = include_bytes!("../firmware/iwlwifi-7265D-29.ucode");
+static FW_7265D: &[u8] = include_bytes!("../../firmware/iwlwifi-7265D-29.ucode");
 
 /// W0: look, do not touch. Identifies the silicon type (which decides the
 /// firmware file: type 0x210 is the 7265D and takes `iwlwifi-7265D-*.ucode`,
