@@ -143,6 +143,7 @@ extern crate std;
 pub mod apps;
 mod clients;
 mod cursor;
+mod desktop;
 mod engine;
 mod input;
 pub mod keymap;

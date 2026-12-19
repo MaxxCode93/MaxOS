@@ -2,9 +2,11 @@
 //! (wallpaper, windows with shadows, snap preview, panel, overlays, software cursor),
 //! skipping everything hidden under an opaque window.
 
-use maxos_gfx::{blend_over, mul_alpha, BlitMode, Canvas, Color, Filter, Point, Rect, Region, ShadowCache, Surface};
+use maxos_gfx::{blend_over, mul_alpha, BlitMode, Canvas, Color, Filter, GlyphCache, Point, Rect, Region, ShadowCache, Surface};
+use maxos_ui::IconCache;
 
 use crate::cursor::CursorImage;
+use crate::desktop::DesktopIcons;
 use crate::engine::Engine;
 use crate::look::{
     ease_out, progress, subtract, Look, PANEL_RADIUS, SHADOW_BLUR_FOCUS, SHADOW_BLUR_IDLE, SHADOW_OFF_FOCUS, SHADOW_OFF_IDLE,
@@ -21,6 +23,8 @@ pub(crate) const OVERLAY_REACH: i32 = 48;
 struct Ctx<'a> {
     look: &'a Look,
     shadows: &'a mut ShadowCache,
+    glyphs: &'a mut GlyphCache,
+    icons: &'a mut IconCache,
     corner: &'a [u8],
     corner_r: i32,
     now: u64,
@@ -30,6 +34,7 @@ struct Ctx<'a> {
 struct Scene<'a> {
     wins: &'a [Window],
     wallpaper: &'a Surface<'static>,
+    desktop: &'a DesktopIcons,
     panel: &'a Panel,
     panel_hidden: bool,
     launcher: &'a Launcher,
@@ -145,6 +150,7 @@ fn paint(c: &mut Canvas<'_>, ctx: &mut Ctx<'_>, s: &Scene<'_>, r: Rect, start: O
     c.set_clip(r);
     if start.is_none() {
         c.blit(&s.wallpaper.view(), r, r.origin(), BlitMode::Copy);
+        s.desktop.render(c, r, ctx.look, ctx.glyphs, ctx.icons);
     }
     for w in &s.wins[start.unwrap_or(0)..] {
         if !w.drawn() {
@@ -343,6 +349,7 @@ impl Engine {
         let scene = Scene {
             wins: &self.wins,
             wallpaper: &self.wallpaper,
+            desktop: &self.desktop,
             panel: &self.panel,
             panel_hidden,
             launcher: &self.launcher,
@@ -356,6 +363,8 @@ impl Engine {
         let mut ctx = Ctx {
             look: &self.look,
             shadows: &mut self.shadows,
+            glyphs: &mut self.glyphs,
+            icons: &mut self.icons,
             corner: &self.corner,
             corner_r: self.corner_r,
             now: self.now,

@@ -383,7 +383,18 @@ impl Engine {
             return;
         }
         match hit {
-            Hit::Switcher(_) | Hit::Menu(None) | Hit::Center(CenterHit::Inside) | Hit::Launcher(LauncherHit::Inside) | Hit::Desktop => {}
+            Hit::Switcher(_) | Hit::Menu(None) | Hit::Center(CenterHit::Inside) | Hit::Launcher(LauncherHit::Inside) => {}
+            Hit::Desktop => {
+                if left {
+                    let (dirty, cmd) = self.desktop.press(self.now, p);
+                    for r in dirty {
+                        self.damage.add(r);
+                    }
+                    if let Some(command) = cmd {
+                        self.actions.push_back(HostAction::Launch { command });
+                    }
+                }
+            }
             Hit::Menu(Some(i)) => self.grab = Grab::Shell(ShellTarget::Menu(i)),
             Hit::Center(h) => {
                 if left {

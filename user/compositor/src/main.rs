@@ -171,6 +171,34 @@ struct Compositor {
     wm_seen: (Vec<maxos_wm::WindowInfo>, bool, bool),
 }
 
+fn build_desktop_icons() -> Vec<(String, Icon, String)> {
+    let mut out = Vec::new();
+    out.push((
+        String::from(maxos_i18n::tr("This PC")),
+        Icon::Grid,
+        alloc::format!("{} this-pc:", maxos_rt::abi::paths::BIN_FILES),
+    ));
+    let dir = alloc::format!("{}/Desktop", maxos_rt::abi::paths::DEFAULT_USER_HOME);
+    if let Ok(rd) = maxos_rt::fs::read_dir(&dir) {
+        let mut ents: Vec<(String, bool)> = rd
+            .flatten()
+            .filter(|e| !e.name.starts_with('.'))
+            .map(|e| (e.name, e.is_dir()))
+            .collect();
+        ents.sort_by(|a, b| (!a.1, a.0.to_lowercase()).cmp(&(!b.1, b.0.to_lowercase())));
+        for (name, is_dir) in ents {
+            let full = alloc::format!("{dir}/{name}");
+            let (icon, cmd) = if is_dir {
+                (Icon::Folder, alloc::format!("{} {}", maxos_rt::abi::paths::BIN_FILES, full))
+            } else {
+                (Icon::FileText, alloc::format!("{} {}", maxos_rt::abi::paths::BIN_EDITOR, full))
+            };
+            out.push((name, icon, cmd));
+        }
+    }
+    out
+}
+
 fn main() -> i32 {
     let start_ns = Instant::now().as_nanos();
     let mut opts = Options::parse(process::args().skip(1));
@@ -265,6 +293,7 @@ fn main() -> i32 {
     };
     let napps = cfg.apps.len();
     let mut eng = Engine::new(cfg, fonts);
+    eng.set_desktop_icons(build_desktop_icons());
     if opts.fake_notify {
         eng.push_notification(Notification::new(Icon::Settings, "MaxOS", "Copia terminada").body("3 archivos copiados a Descargas."));
         eng.push_notification(
