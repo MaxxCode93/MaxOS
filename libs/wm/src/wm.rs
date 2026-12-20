@@ -584,6 +584,7 @@ impl Engine {
         self.close_menu();
         self.close_center();
         self.close_net_flyout();
+        self.close_cal();
         self.launcher.open = true;
         self.launcher.query.clear();
         self.launcher.sel = 0;
@@ -619,6 +620,7 @@ impl Engine {
     pub(crate) fn open_menu(&mut self, anchor: Rect) {
         self.close_center();
         self.close_net_flyout();
+        self.close_cal();
         self.menu.open = true;
         self.menu.hover = None;
         self.menu.sel = None;
@@ -673,6 +675,7 @@ impl Engine {
         self.close_menu();
         self.close_center();
         self.close_net_flyout();
+        self.close_cal();
         let focused_first = self.focus.is_some() && order.first() == self.focus.as_ref();
         self.switcher.sel = if order.len() > 1 && focused_first { 1 } else { 0 };
         self.switcher.order = order;

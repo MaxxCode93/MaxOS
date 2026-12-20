@@ -855,7 +855,7 @@ impl Compositor {
                 .ok()
                 .map(|ns| (ns / 1_000_000) as i64 + self.eng.timezone() as i64 * 60_000);
             self.eng.set_wall_clock(now, local);
-            self.next_clock_sync = now + 60_000;
+            self.next_clock_sync = now + if self.eng.cal_open() { 1_000 } else { 10_000 };
         }
         if now >= self.next_status && self.eng.panel_visible() {
             if let Some(mut s) = self.sampler.sample() {

@@ -12,9 +12,10 @@ use crate::look::{
     ease_out, progress, subtract, Look, PANEL_RADIUS, SHADOW_BLUR_FOCUS, SHADOW_BLUR_IDLE, SHADOW_OFF_FOCUS, SHADOW_OFF_IDLE,
 };
 use crate::shell::{
-    blit_overlay, render_center, render_launcher, render_menu, render_network_flyout, render_network_tooltip, render_panel,
-    render_switcher, render_toast, Center, CenterState, Launcher, Menu, MenuState, NetworkFlyout, NetworkTooltip, Panel,
-    PanelState, Switcher, Toasts, L_ANIM_MS, T_ANIM_MS,
+    blit_overlay, render_calendar_flyout, render_center, render_launcher, render_menu, render_network_flyout,
+    render_network_tooltip, render_panel, render_switcher, render_toast, CalendarFlyout, CalendarState, Center,
+    CenterState, Launcher, Menu, MenuState, NetworkFlyout, NetworkTooltip, Panel, PanelState, Switcher, Toasts,
+    L_ANIM_MS, T_ANIM_MS,
 };
 use crate::window::{content_of, Window};
 
@@ -46,6 +47,7 @@ struct Scene<'a> {
     center: &'a Center,
     net_flyout: &'a NetworkFlyout,
     net_tooltip: &'a NetworkTooltip,
+    cal: &'a CalendarFlyout,
     switcher: &'a Switcher,
     snap: Option<Rect>,
     cursor: Option<(&'a CursorImage, Point)>,
@@ -251,6 +253,10 @@ fn paint(c: &mut Canvas<'_>, ctx: &mut Ctx<'_>, s: &Scene<'_>, r: Rect, start: O
         c.draw_shadow(ctx.shadows.get(pxf(14.0), px(24)), s.net_flyout.rect.translate(0, px(6)), look.popup_shadow);
         blit_overlay(c, &s.net_flyout.cache, s.net_flyout.rect.origin(), 255);
     }
+    if s.cal.open && s.cal.rect.outset(reach).intersects(&r) {
+        c.draw_shadow(ctx.shadows.get(pxf(14.0), px(24)), s.cal.rect.translate(0, px(6)), look.popup_shadow);
+        blit_overlay(c, &s.cal.cache, s.cal.rect.origin(), 255);
+    }
     if s.net_tooltip.open && s.net_tooltip.rect.outset(reach).intersects(&r) {
         c.draw_shadow(ctx.shadows.get(pxf(10.0), px(16)), s.net_tooltip.rect.translate(0, px(4)), look.popup_shadow);
         blit_overlay(c, &s.net_tooltip.cache, s.net_tooltip.rect.origin(), 255);
@@ -342,6 +348,7 @@ impl Engine {
                 dnd: self.dnd,
                 center_open: self.center.open,
                 net_flyout_open: self.net_flyout.open,
+                cal_open: self.cal.open,
             };
             render_panel(
                 &mut self.panel,
@@ -387,6 +394,15 @@ impl Engine {
             let (nf, glyphs, icons) = (&mut self.net_flyout, &mut self.glyphs, &mut self.icons);
             render_network_flyout(nf, &net, &look, glyphs, icons);
         }
+        if self.cal.open && self.cal.dirty {
+            let st = CalendarState {
+                local_secs: self.local_secs(),
+                uptime_secs: self.now / 1000,
+                clock_24h: self.clock_24h,
+            };
+            let (cf, glyphs, icons) = (&mut self.cal, &mut self.glyphs, &mut self.icons);
+            render_calendar_flyout(cf, &st, &look, glyphs, icons);
+        }
         if self.net_tooltip.open && self.net_tooltip.dirty {
             let net = self.status.network;
             let (tt, glyphs) = (&mut self.net_tooltip, &mut self.glyphs);
@@ -421,6 +437,7 @@ impl Engine {
             center: &self.center,
             net_flyout: &self.net_flyout,
             net_tooltip: &self.net_tooltip,
+            cal: &self.cal,
             switcher: &self.switcher,
             snap: self.snap.map(|(_, r)| r),
             cursor,

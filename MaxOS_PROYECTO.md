@@ -188,6 +188,11 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
   - `user/compositor/src/main.rs`: muestreo en vivo con `maxos_rt::net::interface()` y `grant()` por binario para conservar `NET_ADMIN` al abrir `/Apps/settings --page 2`.
   - `user/settings/src/network.rs`, `libs/i18n/src/es.rs`: `Icon::Ethernet` (`eth0 · DHCP`/`Manual`), tarjeta de estado Wi-Fi y catálogo ES verificado (`maxos-ui`, `maxos-wm`, `maxos-i18n` en verde).
 
+- **Reloj y calendario estilo Windows + cambio manual de fecha y hora — implementado ✅:**
+  - `kernel/src/drivers/rtc.rs`, `kernel/src/syscall/gfx.rs`, `libs/abi/src/lib.rs`, `libs/rt/src/sys.rs`, `time.rs`: syscall `CLOCK_SET_WALL` (`121`) + `set_wall_clock_ns` y `DateTime::to_unix_ns` para ajustar el reloj del sistema en vivo.
+  - `libs/wm/src/shell.rs`, `engine.rs`, `render.rs`, `input.rs`, `wm.rs`: `PanelHit::Clock` clickeable con `CalendarFlyout` (reloj en vivo con segundos, fecha completa, cuadrícula mensual `L M X J V S D`, botones `‹` / `›` / `Hoy` y botón `Ajustes de fecha y hora` → `/Apps/settings --page 5`).
+  - `user/compositor/src/main.rs`, `user/settings/src/pages.rs`, `main.rs`, `libs/i18n/src/es.rs`: sincronización de reloj cada 1 s con el calendario abierto y tarjeta **Cambiar fecha y hora manualmente** (`AAAA-MM-DD`, `HH:MM:SS`, `Actual`, `Aplicar`) en Ajustes → Fecha y hora.
+
 ---
 
 ## 6. Siguiente paso (activo)

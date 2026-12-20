@@ -12,7 +12,7 @@ use crate::cursor::{CursorImage, CursorKind, CursorSet};
 use crate::desktop::{DesktopConfirm, DesktopIcons, DesktopMenu};
 use crate::keymap::{Keyboard, Layout};
 use crate::look::{wallpaper_style, Look};
-use crate::shell::{wrap_body, Center, ClockFace, Launcher, Menu, NetworkFlyout, NetworkTab, NetworkTooltip, NotifEntry, Panel, Switcher, Toast, Toasts, HISTORY_MAX};
+use crate::shell::{wrap_body, CalendarFlyout, Center, ClockFace, Launcher, Menu, NetworkFlyout, NetworkTab, NetworkTooltip, NotifEntry, Panel, Switcher, Toast, Toasts, HISTORY_MAX};
 use crate::window::{Ctl, Window};
 use crate::{AppEntry, ClientId, ClientMemory, Config, HostAction, Notification, Status, Urgency};
 
@@ -138,6 +138,8 @@ pub struct Engine {
     pub(crate) center: Center,
     pub(crate) net_flyout: NetworkFlyout,
     pub(crate) net_tooltip: NetworkTooltip,
+    pub(crate) cal: CalendarFlyout,
+    pub(crate) cal_last_sec: u64,
     /// Do-not-disturb: normal toasts go straight to history, critical still show.
     pub(crate) dnd: bool,
     pub(crate) clipboard: String,
@@ -300,6 +302,8 @@ impl Engine {
             center: Center::new(),
             net_flyout: NetworkFlyout::new(),
             net_tooltip: NetworkTooltip::new(),
+            cal: CalendarFlyout::new(),
+            cal_last_sec: 0,
             dnd: false,
             clipboard: String::new(),
             desktop_cut: false,
@@ -378,6 +382,8 @@ impl Engine {
         self.net_flyout.dirty = true;
         self.net_tooltip.open = false;
         self.net_tooltip.dirty = true;
+        self.cal.open = false;
+        self.cal.dirty = true;
         self.switcher.open = false;
         self.toasts.layout(self.panel.rect, scale);
         for t in &mut self.toasts.visible {
@@ -477,6 +483,7 @@ impl Engine {
         self.center.open = false;
         self.net_flyout.open = false;
         self.net_tooltip.open = false;
+        self.cal.open = false;
         self.switcher.open = false;
         self.toasts.layout(self.panel.rect, self.look.s);
         for i in 0..self.wins.len() {
@@ -522,6 +529,7 @@ impl Engine {
         self.center.dirty = true;
         self.net_flyout.dirty = true;
         self.net_tooltip.dirty = true;
+        self.cal.dirty = true;
         self.switcher.dirty = true;
         let ids: Vec<ClientId> = self.clients.iter().filter(|c| c.greeted).map(|c| c.id).collect();
         for c in ids {
@@ -1082,6 +1090,7 @@ impl Engine {
         self.close_launcher();
         self.close_menu();
         self.close_center();
+        self.close_cal();
         self.close_desktop_menu();
         self.close_net_tooltip();
         self.net_flyout.open = true;
@@ -1144,6 +1153,47 @@ impl Engine {
             }
         } else {
             self.close_net_tooltip();
+        }
+    }
+
+    /// Returns true when the calendar flyout is open.
+    pub fn cal_open(&self) -> bool {
+        self.cal.open
+    }
+
+    pub(crate) fn local_secs(&self) -> Option<i64> {
+        self.wall_offset.map(|off| (self.now as i64 + off).div_euclid(1000))
+    }
+
+    pub(crate) fn toggle_cal(&mut self) {
+        if self.cal.open {
+            self.close_cal();
+            return;
+        }
+        self.close_launcher();
+        self.close_menu();
+        self.close_center();
+        self.close_net_flyout();
+        self.close_desktop_menu();
+        self.close_net_tooltip();
+        self.cal.open = true;
+        self.cal.hover = None;
+        self.cal.pressed = None;
+        self.cal.jump_to_today(self.local_secs());
+        self.cal.dirty = true;
+        self.cal.place(self.panel.rect, self.screen, self.look.s);
+        self.cal_last_sec = self.now / 1000;
+        self.damage.add(self.cal.rect.outset(self.overlay_reach()));
+        self.dirty_panel_item(crate::shell::PanelHit::Clock);
+    }
+
+    pub(crate) fn close_cal(&mut self) {
+        if self.cal.open {
+            self.cal.open = false;
+            self.cal.hover = None;
+            self.cal.pressed = None;
+            self.damage.add(self.cal.rect.outset(self.overlay_reach()));
+            self.dirty_panel_item(crate::shell::PanelHit::Clock);
         }
     }
 
@@ -1425,6 +1475,14 @@ impl Engine {
             }
         }
         self.update_clock(self.now);
+        if self.cal.open {
+            let sec = self.now / 1000;
+            if sec != self.cal_last_sec {
+                self.cal_last_sec = sec;
+                self.cal.dirty = true;
+                self.damage.add(self.cal.rect.outset(self.overlay_reach()));
+            }
+        }
         // Expire toasts: start their exit animation (step_anims removes them) and
         // report NOTIF_EXPIRED to protocol owners.
         let now = self.now;

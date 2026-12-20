@@ -37,6 +37,9 @@ pub struct Ids {
     pub offset: WidgetId,
     pub offset_value: WidgetId,
     pub clock24: WidgetId,
+    pub dt_date: WidgetId,
+    pub dt_time: WidgetId,
+    pub dt_status: WidgetId,
     pub volumes: WidgetId,
     pub disk_box: WidgetId,
     pub nodisk_box: WidgetId,
@@ -462,6 +465,36 @@ fn date_time(b: &mut Builder<'_, Msg>, ids: &mut Ids, s: &Settings) -> WidgetId 
                             .bind(&mut ids.clock24);
                     },
                 );
+            });
+            b.card().spacing(8).children(|b| {
+                b.heading(tr("Set date and time manually"));
+                b.caption(tr("Adjust the system clock using your current time zone."))
+                    .wrap();
+                setting_row(b, tr("Date"), tr("Format: YYYY-MM-DD"), |b| {
+                    b.text_field("")
+                        .placeholder("2026-12-20")
+                        .width(160)
+                        .on_submit(Msg::ApplyDateTime)
+                        .bind(&mut ids.dt_date);
+                });
+                b.separator();
+                setting_row(b, tr("Time"), tr("Format: HH:MM:SS (24-hour)"), |b| {
+                    b.text_field("")
+                        .placeholder("14:30:00")
+                        .width(160)
+                        .on_submit(Msg::ApplyDateTime)
+                        .bind(&mut ids.dt_time);
+                });
+                b.separator();
+                b.row()
+                    .spacing(10)
+                    .min_height(38)
+                    .align_items(Align::Center)
+                    .children(|b| {
+                        b.label("").small().dim().wrap().fill().bind(&mut ids.dt_status);
+                        b.button(tr("Current")).on_click(Msg::FillDateTime);
+                        b.button(tr("Apply")).primary().on_click(Msg::ApplyDateTime);
+                    });
             });
         },
     )

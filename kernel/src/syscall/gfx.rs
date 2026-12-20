@@ -41,6 +41,7 @@ pub fn call(nr: u64, a: &[u64; 6]) -> SysResult {
         sys::INPUT_DEVICES => input_devices(hv(a[0])?, a[1], a[2]),
         sys::INPUT_INFO => input_info(hv(a[0])?, a[1], a[2]),
         sys::CLOCK_WALL => rtc::wall_ns().ok_or(Error::UNSUPPORTED),
+        sys::CLOCK_SET_WALL => rtc::set_wall_ns(a[0]).map(|()| 0),
         _ => Err(Error::NOSYS),
     }
 }

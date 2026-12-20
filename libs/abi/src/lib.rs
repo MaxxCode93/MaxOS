@@ -353,6 +353,9 @@ pub mod sys {
     /// the RTC (second resolution, interpolated with the monotonic clock). Errors:
     /// `UNSUPPORTED` (no RTC).
     pub const CLOCK_WALL: u64 = 120;
+    /// `clock_set_wall(unix_ns) -> 0`. Sets the wall-clock time (UTC) in nanoseconds since the
+    /// Unix epoch. Errors: `INVALID`, `UNSUPPORTED`.
+    pub const CLOCK_SET_WALL: u64 = 121;
 
     /// Numbers up to here are reserved for more display/input/clock calls (`NOSYS` today).
     pub const RESERVED_DISPLAY_INPUT_LAST: u64 = 127;

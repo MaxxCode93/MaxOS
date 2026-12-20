@@ -85,6 +85,8 @@ pub enum Msg {
     Zone(usize),
     Offset(f32),
     Clock24(bool),
+    FillDateTime,
+    ApplyDateTime,
     Refresh,
     OpenAbout,
     AboutLogo(CanvasEvent),
@@ -193,6 +195,7 @@ impl SettingsApp {
         if want && !self.ticking {
             self.ticking = true;
             self.tick_gen = self.tick_gen.wrapping_add(1);
+            self.fill_date_time(ui);
             self.tick(ui);
         } else if !want && self.ticking {
             // A pending tick of the old generation is ignored when it fires.
@@ -648,6 +651,8 @@ impl App for SettingsApp {
                 }
             }
             Msg::Clock24(on) => self.set(Setting::Clock24h(on)),
+            Msg::FillDateTime => self.fill_date_time(ui),
+            Msg::ApplyDateTime => self.apply_date_time(ui),
             Msg::Refresh => self.refresh_storage(ui),
             Msg::Resolution(i) => {
                 if let Some(&m) = self.modes.get(i)
@@ -686,6 +691,85 @@ impl App for SettingsApp {
             Msg::AboutLogo(_) => {}
         }
     }
+}
+
+impl SettingsApp {
+    fn fill_date_time(&self, ui: &mut Ui<Msg>) {
+        let Ok(ns) = maxos_rt::time::wall_clock_ns() else { return };
+        let t = clock::local(ns, self.settings.tz_minutes);
+        let ds = alloc::format!("{:04}-{:02}-{:02}", t.year, t.month, t.day);
+        let ts = alloc::format!("{:02}:{:02}:{:02}", t.hour, t.minute, t.second);
+        ui.set_text(self.ids.dt_date, &ds);
+        ui.set_text(self.ids.dt_time, &ts);
+        ui.set_text(self.ids.dt_status, "");
+    }
+
+    fn apply_date_time(&mut self, ui: &mut Ui<Msg>) {
+        let d_raw = ui.text(self.ids.dt_date);
+        let t_raw = ui.text(self.ids.dt_time);
+        let Some((year, month, day)) = parse_ymd(d_raw.trim()) else {
+            ui.set_text(self.ids.dt_status, tr("Invalid date: use YYYY-MM-DD."));
+            return;
+        };
+        let Some((hour, minute, second)) = parse_hms(t_raw.trim()) else {
+            ui.set_text(self.ids.dt_status, tr("Invalid time: use HH:MM:SS."));
+            return;
+        };
+        let local_dt = maxos_rt::time::DateTime {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+            nanosecond: 0,
+            weekday: 0,
+        };
+        let Some(local_ns) = local_dt.to_unix_ns() else {
+            ui.set_text(self.ids.dt_status, tr("Date or time is out of range."));
+            return;
+        };
+        let tz_ns = self.settings.tz_minutes as i64 * 60_000_000_000;
+        let utc_ns = local_ns as i128 - tz_ns as i128;
+        if utc_ns < 0 || utc_ns > i64::MAX as i128 {
+            ui.set_text(self.ids.dt_status, tr("Date or time is out of range."));
+            return;
+        }
+        match maxos_rt::time::set_wall_clock_ns(utc_ns as u64) {
+            Ok(()) => {
+                ui.set_text(self.ids.dt_status, tr("Date and time updated."));
+                self.tick(ui);
+            }
+            Err(_) => {
+                ui.set_text(self.ids.dt_status, tr("Could not update the system clock."));
+            }
+        }
+    }
+}
+
+fn parse_ymd(s: &str) -> Option<(u32, u32, u32)> {
+    let mut it = s.split('-');
+    let y = it.next()?.parse::<u32>().ok()?;
+    let m = it.next()?.parse::<u32>().ok()?;
+    let d = it.next()?.parse::<u32>().ok()?;
+    if it.next().is_some() {
+        return None;
+    }
+    Some((y, m, d))
+}
+
+fn parse_hms(s: &str) -> Option<(u32, u32, u32)> {
+    let mut it = s.split(':');
+    let h = it.next()?.parse::<u32>().ok()?;
+    let m = it.next()?.parse::<u32>().ok()?;
+    let sec = match it.next() {
+        Some(v) => v.parse::<u32>().ok()?,
+        None => 0,
+    };
+    if it.next().is_some() {
+        return None;
+    }
+    Some((h, m, sec))
 }
 
 fn main() -> i32 {

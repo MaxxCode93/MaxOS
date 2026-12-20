@@ -697,6 +697,10 @@ pub fn clock_wall() -> Result<u64> {
     ret(raw(sys::CLOCK_WALL, 0, 0, 0, 0, 0, 0))
 }
 
+pub fn clock_set_wall(unix_ns: u64) -> Result<u64> {
+    ret(raw(sys::CLOCK_SET_WALL, unix_ns, 0, 0, 0, 0, 0))
+}
+
 #[cold]
 fn unreachable_exit() -> ! {
     // The kernel never returns from an exit; if it somehow did, stop here.

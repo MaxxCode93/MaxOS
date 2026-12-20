@@ -365,6 +365,7 @@ pub(crate) struct PanelState<'a> {
     pub dnd: bool,
     pub center_open: bool,
     pub net_flyout_open: bool,
+    pub cal_open: bool,
 }
 
 /// Re-renders the panel cache: all of it when `p.dirty` (or resized), else only `p.part`
@@ -572,7 +573,7 @@ pub(crate) fn render_panel(
         text_centered(&mut c, g, &style(look, 12.5, colors.text), tr, txt.as_str());
     }
     // Clock.
-    if let Some(bg) = bg_for(PanelHit::Clock, false) {
+    if let Some(bg) = bg_for(PanelHit::Clock, st.cal_open) {
         c.fill_rounded_rect(cr, pxf(10.0), bg);
     }
     let (l1, l2) = st.clock.lines();
@@ -2155,6 +2156,367 @@ pub(crate) fn render_network_flyout(
     draw_text(&mut c, g, &set_s, Point::new(sx + px(24), baseline(&set_s, set_r.y, set_r.h)), label);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Calendar & clock flyout
+
+const CF_W: i32 = 324;
+const CF_HEAD: i32 = 66;
+const CF_MONTH_H: i32 = 38;
+const CF_WD_H: i32 = 24;
+const CF_CELL_W: i32 = 42;
+const CF_CELL_H: i32 = 30;
+const CF_FOOT: i32 = 46;
+const CF_GAP: i32 = 10;
+
+pub(crate) fn days_in_month(y: i32, m: u32) -> u32 {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+            if leap { 29 } else { 28 }
+        }
+        _ => 30,
+    }
+}
+
+pub(crate) fn days_from_civil(y: i32, m: u32, d: u32) -> i64 {
+    let y = y as i64 - i64::from(m <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let m = m as i64;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Clickable regions inside [`CalendarFlyout`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CalendarHit {
+    PrevMonth,
+    NextMonth,
+    Today,
+    Settings,
+    Inside,
+}
+
+/// Live clock + monthly calendar flyout anchored above the panel's right edge.
+pub(crate) struct CalendarFlyout {
+    pub open: bool,
+    pub view_year: i32,
+    pub view_month: u32,
+    pub rect: Rect,
+    pub cache: Surface<'static>,
+    pub dirty: bool,
+    pub hover: Option<CalendarHit>,
+    pub pressed: Option<CalendarHit>,
+    pub s: Scale,
+}
+
+pub(crate) struct CalendarState {
+    /// Local Unix time in seconds (`None` when no RTC is available).
+    pub local_secs: Option<i64>,
+    /// Monotonic uptime in seconds (fallback when no RTC).
+    pub uptime_secs: u64,
+    pub clock_24h: bool,
+}
+
+impl CalendarFlyout {
+    pub fn new() -> CalendarFlyout {
+        CalendarFlyout {
+            open: false,
+            view_year: 2026,
+            view_month: 1,
+            rect: Rect::EMPTY,
+            cache: Surface::new(0, 0),
+            dirty: true,
+            hover: None,
+            pressed: None,
+            s: Scale::ONE,
+        }
+    }
+
+    pub fn jump_to_today(&mut self, local_secs: Option<i64>) {
+        if let Some(secs) = local_secs {
+            let (y, m, _) = civil(secs.div_euclid(86_400));
+            self.view_year = y as i32;
+            self.view_month = m;
+        }
+    }
+
+    pub fn step_month(&mut self, delta: i32) {
+        let idx = self.view_year * 12 + (self.view_month as i32 - 1) + delta;
+        self.view_year = idx.div_euclid(12);
+        self.view_month = (idx.rem_euclid(12) + 1) as u32;
+        self.dirty = true;
+    }
+
+    pub fn place(&mut self, panel: Rect, screen: Size, s: Scale) {
+        self.s = s;
+        let w = s.px(CF_W).min(panel.w);
+        let h = s.px(CF_HEAD + CF_MONTH_H + CF_WD_H + 6 * CF_CELL_H + 14 + CF_FOOT);
+        let x = panel.right() - w;
+        let y = (panel.y - s.px(CF_GAP) - h).max(s.px(CF_GAP));
+        let _ = screen;
+        let r = Rect::new(x, y, w, h);
+        if r != self.rect {
+            self.rect = r;
+            self.dirty = true;
+        }
+    }
+
+    fn next_rect(&self) -> Rect {
+        let b = self.s.px(28);
+        let y = self.s.px(CF_HEAD) + (self.s.px(CF_MONTH_H) - b) / 2;
+        Rect::new(self.rect.w - self.s.px(16) - b, y, b, b)
+    }
+
+    fn prev_rect(&self) -> Rect {
+        let n = self.next_rect();
+        Rect::new(n.x - self.s.px(4) - n.w, n.y, n.w, n.h)
+    }
+
+    fn today_rect(&self) -> Rect {
+        let p = self.prev_rect();
+        let w = self.s.px(52);
+        Rect::new(p.x - self.s.px(8) - w, p.y, w, p.h)
+    }
+
+    fn settings_rect(&self) -> Rect {
+        let m = self.s.px(12);
+        let bh = self.s.px(32);
+        let fy = self.rect.h - self.s.px(CF_FOOT);
+        Rect::new(m, fy + (self.s.px(CF_FOOT) - bh) / 2, self.rect.w - 2 * m, bh)
+    }
+
+    pub fn hit(&self, p: Point) -> Option<CalendarHit> {
+        if !self.open || !self.rect.contains(p) {
+            return None;
+        }
+        let l = Point::new(p.x - self.rect.x, p.y - self.rect.y);
+        if self.prev_rect().contains(l) {
+            return Some(CalendarHit::PrevMonth);
+        }
+        if self.next_rect().contains(l) {
+            return Some(CalendarHit::NextMonth);
+        }
+        if self.today_rect().contains(l) {
+            return Some(CalendarHit::Today);
+        }
+        if self.settings_rect().contains(l) {
+            return Some(CalendarHit::Settings);
+        }
+        Some(CalendarHit::Inside)
+    }
+}
+
+fn month_full_name(m: u32) -> &'static str {
+    match m {
+        1 => tr("January"),
+        2 => tr("February"),
+        3 => tr("March"),
+        4 => tr("April"),
+        5 => tr("May"),
+        6 => tr("June"),
+        7 => tr("July"),
+        8 => tr("August"),
+        9 => tr("September"),
+        10 => tr("October"),
+        11 => tr("November"),
+        _ => tr("December"),
+    }
+}
+
+fn weekday_full_name(wd_thu0: i64) -> &'static str {
+    match wd_thu0.rem_euclid(7) {
+        0 => tr("Thursday"),
+        1 => tr("Friday"),
+        2 => tr("Saturday"),
+        3 => tr("Sunday"),
+        4 => tr("Monday"),
+        5 => tr("Tuesday"),
+        _ => tr("Wednesday"),
+    }
+}
+
+pub(crate) fn render_calendar_flyout(
+    cf: &mut CalendarFlyout,
+    st: &CalendarState,
+    look: &Look,
+    g: &mut GlyphCache,
+    icons: &mut IconCache,
+) {
+    cf.dirty = false;
+    let size = cf.rect.size();
+    if size.w <= 0 || size.h <= 0 {
+        return;
+    }
+    if cf.cache.size() != size {
+        cf.cache = Surface::new(size.w, size.h);
+    }
+    let colors = look.ui.colors;
+    let (hover, pressed) = (cf.hover, cf.pressed);
+    let prev_r = cf.prev_rect();
+    let next_r = cf.next_rect();
+    let today_r = cf.today_rect();
+    let set_r = cf.settings_rect();
+    let mut c = cf.cache.canvas();
+    c.clear(Color::TRANSPARENT);
+    let (px, pxf) = (|v: i32| look.px(v), |v: f32| look.pxf(v));
+    let full = Rect::new(0, 0, size.w, size.h);
+    c.fill_rounded_rect(full, pxf(14.0), look.popup_bg);
+    c.stroke_rounded_rect(full, pxf(14.0), look.line as f32, look.popup_border);
+
+    // Header: big live time + full date.
+    let mut time_buf: Buf<24> = Buf::new();
+    let mut date_buf: Buf<48> = Buf::new();
+    let today_ymd = if let Some(secs) = st.local_secs {
+        let days = secs.div_euclid(86_400);
+        let rem = secs.rem_euclid(86_400);
+        let (hh, mm, ss) = (rem / 3600, (rem / 60) % 60, rem % 60);
+        if st.clock_24h {
+            let _ = write!(time_buf, "{:02}:{:02}:{:02}", hh, mm, ss);
+        } else {
+            let h12 = (hh + 11) % 12 + 1;
+            let _ = write!(time_buf, "{}:{:02}:{:02} {}", h12, mm, ss, if hh < 12 { "AM" } else { "PM" });
+        }
+        let (y, m, d) = civil(days);
+        let _ = write!(date_buf, "{}, {} {} {}", weekday_full_name(days), d, month_full_name(m), y);
+        Some((y, m, d))
+    } else {
+        let s = st.uptime_secs;
+        let _ = write!(time_buf, "{}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60);
+        let _ = write!(date_buf, "{}", tr("uptime"));
+        None
+    };
+
+    let ts = style(look, 22.0, colors.text);
+    let ds = style(look, 12.5, colors.text_dim);
+    draw_text(&mut c, g, &ts, Point::new(px(16), baseline(&ts, px(10), px(28))), time_buf.as_str());
+    draw_text_elided(&mut c, g, &ds, Point::new(px(16), baseline(&ds, px(40), px(18))), date_buf.as_str(), (size.w - px(32)) as f32);
+    let head_h = px(CF_HEAD);
+    c.fill_rect(Rect::new(px(16), head_h - look.line, size.w - px(32), look.line), look.border);
+
+    // Month header + Today / Prev / Next controls.
+    let mut m_buf: Buf<32> = Buf::new();
+    let _ = write!(m_buf, "{} {}", month_full_name(cf.view_month), cf.view_year);
+    let ms = style(look, 13.5, colors.text);
+    draw_text_elided(
+        &mut c,
+        g,
+        &ms,
+        Point::new(px(16), baseline(&ms, head_h, px(CF_MONTH_H))),
+        m_buf.as_str(),
+        (today_r.x - px(24)) as f32,
+    );
+
+    let today_bg = if pressed == Some(CalendarHit::Today) {
+        look.btn_press
+    } else if hover == Some(CalendarHit::Today) {
+        look.btn_hover
+    } else {
+        Color::TRANSPARENT
+    };
+    if today_bg != Color::TRANSPARENT {
+        c.fill_rounded_rect(today_r, pxf(7.0), today_bg);
+    }
+    c.stroke_rounded_rect(today_r, pxf(7.0), look.line as f32, look.border);
+    let today_s = style(look, 11.5, if hover == Some(CalendarHit::Today) { colors.accent } else { colors.text_dim });
+    text_centered(&mut c, g, &today_s, today_r, tr("Today"));
+
+    for (hit, r, arrow) in [
+        (CalendarHit::PrevMonth, prev_r, "\u{2039}"),
+        (CalendarHit::NextMonth, next_r, "\u{203a}"),
+    ] {
+        let bg = if pressed == Some(hit) {
+            look.btn_press
+        } else if hover == Some(hit) {
+            look.btn_hover
+        } else {
+            Color::TRANSPARENT
+        };
+        if bg != Color::TRANSPARENT {
+            c.fill_rounded_rect(r, pxf(7.0), bg);
+        }
+        let as_ = style(look, 16.0, if hover == Some(hit) { colors.text } else { colors.text_dim });
+        text_centered(&mut c, g, &as_, r, arrow);
+    }
+
+    // Weekday headers (Monday-first).
+    let grid_x = (size.w - 7 * px(CF_CELL_W)) / 2;
+    let wd_y = head_h + px(CF_MONTH_H);
+    let wds = style(look, 11.5, colors.text_dim);
+    for (col, lbl) in ["L", "M", "X", "J", "V", "S", "D"].iter().enumerate() {
+        let r = Rect::new(grid_x + col as i32 * px(CF_CELL_W), wd_y, px(CF_CELL_W), px(CF_WD_H));
+        text_centered(&mut c, g, &wds, r, lbl);
+    }
+
+    // 6x7 day grid.
+    let first_days = days_from_civil(cf.view_year, cf.view_month, 1);
+    // 1970-01-01 was Thursday (offset 3 from Monday).
+    let first_wd = (first_days + 3).rem_euclid(7) as i32; // 0 = Mon .. 6 = Sun
+    let dim = days_in_month(cf.view_year, cf.view_month) as i32;
+    let prev_idx = cf.view_year * 12 + (cf.view_month as i32 - 1) - 1;
+    let prev_dim = days_in_month(prev_idx.div_euclid(12), (prev_idx.rem_euclid(12) + 1) as u32) as i32;
+    let grid_y = wd_y + px(CF_WD_H);
+
+    for slot in 0..42i32 {
+        let row = slot / 7;
+        let col = slot % 7;
+        let cell = Rect::new(
+            grid_x + col * px(CF_CELL_W) + px(2),
+            grid_y + row * px(CF_CELL_H) + px(1),
+            px(CF_CELL_W - 4),
+            px(CF_CELL_H - 2),
+        );
+        let day_offset = slot - first_wd + 1;
+        let (day_num, in_month) = if day_offset < 1 {
+            (prev_dim + day_offset, false)
+        } else if day_offset > dim {
+            (day_offset - dim, false)
+        } else {
+            (day_offset, true)
+        };
+        let is_today = in_month
+            && today_ymd == Some((cf.view_year as i64, cf.view_month, day_num as u32));
+        if is_today {
+            c.fill_rounded_rect(cell, pxf(8.0), colors.accent);
+        }
+        let mut db: Buf<4> = Buf::new();
+        let _ = write!(db, "{}", day_num);
+        let col_fg = if is_today {
+            colors.on_accent
+        } else if in_month {
+            colors.text
+        } else {
+            colors.text_disabled
+        };
+        let ds = style(look, 12.5, col_fg);
+        text_centered(&mut c, g, &ds, cell, db.as_str());
+    }
+
+    // Footer: Date & time settings button.
+    let foot_y = size.h - px(CF_FOOT);
+    c.fill_rect(Rect::new(px(16), foot_y, size.w - px(32), look.line), look.border);
+    let btn_bg = if pressed == Some(CalendarHit::Settings) {
+        look.btn_press
+    } else if hover == Some(CalendarHit::Settings) {
+        look.btn_hover
+    } else {
+        Color::TRANSPARENT
+    };
+    if btn_bg != Color::TRANSPARENT {
+        c.fill_rounded_rect(set_r, pxf(8.0), btn_bg);
+    }
+    let set_col = if hover == Some(CalendarHit::Settings) { colors.accent } else { colors.text };
+    let set_s = style(look, 13.0, set_col);
+    let label = tr("Date & time settings");
+    let total_w = px(16 + 8) + measure(&set_s, label) as i32;
+    let sx = set_r.x + (set_r.w - total_w) / 2;
+    icons.draw_centered(&mut c, Icon::Clock, Rect::new(sx, set_r.y, px(16), set_r.h), px(16), set_col);
+    draw_text(&mut c, g, &set_s, Point::new(sx + px(24), baseline(&set_s, set_r.y, set_r.h)), label);
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -2383,5 +2745,33 @@ mod tests {
         let (t, s) = network_tooltip_lines(&st);
         assert_eq!(t.as_str(), "Ethernet (eth0)");
         assert!(s.contains("10.0.2.15"));
+    }
+
+    #[test]
+    fn calendar_flyout_navigation_and_hits() {
+        let panel = Panel::new(Size::new(1280, 800), Scale::ONE);
+        let mut cf = CalendarFlyout::new();
+        cf.open = true;
+        cf.view_year = 2026;
+        cf.view_month = 12;
+        cf.place(panel.rect, Size::new(1280, 800), Scale::ONE);
+        assert_eq!(cf.rect.right(), panel.rect.right());
+        assert!(cf.rect.bottom() < panel.rect.y);
+
+        cf.step_month(1);
+        assert_eq!((cf.view_year, cf.view_month), (2027, 1));
+        cf.step_month(-1);
+        assert_eq!((cf.view_year, cf.view_month), (2026, 12));
+
+        let pr = cf.prev_rect();
+        let nr = cf.next_rect();
+        let tr_ = cf.today_rect();
+        let sr = cf.settings_rect();
+        assert_eq!(cf.hit(Point::new(cf.rect.x + pr.x + 4, cf.rect.y + pr.y + 4)), Some(CalendarHit::PrevMonth));
+        assert_eq!(cf.hit(Point::new(cf.rect.x + nr.x + 4, cf.rect.y + nr.y + 4)), Some(CalendarHit::NextMonth));
+        assert_eq!(cf.hit(Point::new(cf.rect.x + tr_.x + 4, cf.rect.y + tr_.y + 4)), Some(CalendarHit::Today));
+        assert_eq!(cf.hit(Point::new(cf.rect.x + sr.x + 4, cf.rect.y + sr.y + 4)), Some(CalendarHit::Settings));
+        assert_eq!(cf.hit(Point::new(cf.rect.x + 12, cf.rect.y + 12)), Some(CalendarHit::Inside));
+        assert_eq!(cf.hit(Point::new(10, 10)), None);
     }
 }

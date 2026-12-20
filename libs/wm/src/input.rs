@@ -9,7 +9,7 @@ use crate::desktop::{DesktopConfirmAction, DesktopDrag, DesktopItemKind, Desktop
 use crate::engine::{Engine, Grab};
 use crate::keymap::KeyEvent;
 use crate::look::dist2;
-use crate::shell::{CenterHit, LauncherHit, Menu, MenuItem, NetworkHit, PanelHit};
+use crate::shell::{CalendarHit, CenterHit, LauncherHit, Menu, MenuItem, NetworkHit, PanelHit};
 use crate::window::{Ctl, Mode, Zone};
 use crate::HostAction;
 
@@ -26,6 +26,7 @@ pub(crate) enum ShellTarget {
     Toast(u64, bool),
     Center(CenterHit),
     NetFlyout(NetworkHit),
+    Calendar(CalendarHit),
 }
 
 /// What is under the pointer.
@@ -37,6 +38,7 @@ pub(crate) enum Hit {
     DesktopConfirm(Option<bool>),
     Center(CenterHit),
     NetFlyout(NetworkHit),
+    Calendar(CalendarHit),
     Toast(u64, bool),
     Launcher(LauncherHit),
     Panel(PanelHit),
@@ -98,6 +100,9 @@ impl Engine {
         }
         if let Some(h) = self.net_flyout.hit(p) {
             return Hit::NetFlyout(h);
+        }
+        if let Some(h) = self.cal.hit(p) {
+            return Hit::Calendar(h);
         }
         // Toasts capture only their own rect; everything else falls through.
         if let Some((id, close)) = self.toasts.hit(p, self.look.s, self.panel_hidden()) {
@@ -236,6 +241,15 @@ impl Engine {
             self.net_flyout.hover = nfh;
             self.net_flyout.dirty = true;
             self.damage.add(self.net_flyout.rect);
+        }
+        let cfh = match hit {
+            Hit::Calendar(h) => Some(h),
+            _ => None,
+        };
+        if self.cal.hover != cfh {
+            self.cal.hover = cfh;
+            self.cal.dirty = true;
+            self.damage.add(self.cal.rect);
         }
         let th = match hit {
             Hit::Toast(id, _) => Some(id),
@@ -426,6 +440,13 @@ impl Engine {
             }
             return;
         }
+        if self.cal.open && !matches!(hit, Hit::Calendar(_)) {
+            self.close_cal();
+            if !matches!(hit, Hit::Launcher(_) | Hit::Toast(..)) {
+                self.refresh_pointer();
+                return;
+            }
+        }
         if self.net_flyout.open && !matches!(hit, Hit::NetFlyout(_)) {
             self.close_net_flyout();
             if !matches!(hit, Hit::Launcher(_) | Hit::Toast(..)) {
@@ -520,6 +541,14 @@ impl Engine {
                     self.net_flyout.dirty = true;
                     self.damage.add(self.net_flyout.rect);
                     self.grab = Grab::Shell(ShellTarget::NetFlyout(h));
+                }
+            }
+            Hit::Calendar(h) => {
+                if left {
+                    self.cal.pressed = Some(h);
+                    self.cal.dirty = true;
+                    self.damage.add(self.cal.rect);
+                    self.grab = Grab::Shell(ShellTarget::Calendar(h));
                 }
             }
             Hit::Toast(id, close) => {
@@ -659,6 +688,10 @@ impl Engine {
                     self.net_flyout.dirty = true;
                     self.damage.add(self.net_flyout.rect);
                 }
+                if self.cal.pressed.take().is_some() {
+                    self.cal.dirty = true;
+                    self.damage.add(self.cal.rect);
+                }
                 let now_t = match self.hit(p) {
                     Hit::Panel(h) => Some(ShellTarget::Panel(h)),
                     Hit::Launcher(h) => Some(ShellTarget::Launcher(h)),
@@ -669,6 +702,7 @@ impl Engine {
                     Hit::Toast(id, close) => Some(ShellTarget::Toast(id, close)),
                     Hit::Center(h) => Some(ShellTarget::Center(h)),
                     Hit::NetFlyout(h) => Some(ShellTarget::NetFlyout(h)),
+                    Hit::Calendar(h) => Some(ShellTarget::Calendar(h)),
                     _ => None,
                 };
                 if now_t == Some(t) {
@@ -956,7 +990,10 @@ impl Engine {
                     self.open_center();
                 }
             }
-            ShellTarget::Panel(PanelHit::Clock | PanelHit::Battery | PanelHit::Status | PanelHit::Bar) => {}
+            ShellTarget::Panel(PanelHit::Clock) => {
+                self.toggle_cal();
+            }
+            ShellTarget::Panel(PanelHit::Battery | PanelHit::Status | PanelHit::Bar) => {}
             ShellTarget::Launcher(LauncherHit::App(k)) => self.launch(k),
             ShellTarget::Launcher(LauncherHit::Power) => {
                 let l = self.launcher.rect;
@@ -988,6 +1025,27 @@ impl Engine {
                 });
             }
             ShellTarget::NetFlyout(NetworkHit::Inside) => {}
+            ShellTarget::Calendar(CalendarHit::PrevMonth) => {
+                self.cal.step_month(-1);
+                self.damage.add(self.cal.rect.outset(self.overlay_reach()));
+            }
+            ShellTarget::Calendar(CalendarHit::NextMonth) => {
+                self.cal.step_month(1);
+                self.damage.add(self.cal.rect.outset(self.overlay_reach()));
+            }
+            ShellTarget::Calendar(CalendarHit::Today) => {
+                let ls = self.local_secs();
+                self.cal.jump_to_today(ls);
+                self.cal.dirty = true;
+                self.damage.add(self.cal.rect.outset(self.overlay_reach()));
+            }
+            ShellTarget::Calendar(CalendarHit::Settings) => {
+                self.close_cal();
+                self.actions.push_back(HostAction::Launch {
+                    command: alloc::string::String::from("/Apps/settings --page 5"),
+                });
+            }
+            ShellTarget::Calendar(CalendarHit::Inside) => {}
         }
     }
 
@@ -1453,8 +1511,10 @@ impl Engine {
                 }
                 true
             }
-            Key::Escape if self.launcher_active() || self.menu.open || self.desktop_menu.open || self.desktop_confirm.open || self.center.open || self.net_flyout.open => {
-                if self.net_flyout.open {
+            Key::Escape if self.launcher_active() || self.menu.open || self.desktop_menu.open || self.desktop_confirm.open || self.center.open || self.net_flyout.open || self.cal.open => {
+                if self.cal.open {
+                    self.close_cal();
+                } else if self.net_flyout.open {
                     self.close_net_flyout();
                 } else if self.center.open {
                     self.close_center();

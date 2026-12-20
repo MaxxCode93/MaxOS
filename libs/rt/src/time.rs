@@ -73,6 +73,11 @@ pub fn wall_clock_ns() -> crate::Result<u64> {
     sys::clock_wall()
 }
 
+/// Sets the system's wall-clock time (UTC nanoseconds since the Unix epoch).
+pub fn set_wall_clock_ns(unix_ns: u64) -> crate::Result<()> {
+    sys::clock_set_wall(unix_ns).map(|_| ())
+}
+
 /// A broken-down UTC date and time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct DateTime {
@@ -133,5 +138,54 @@ impl DateTime {
         [
             "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
         ][(self.month as usize + 11) % 12]
+    }
+
+    /// Converts a valid broken-down UTC date/time to nanoseconds since the Unix epoch.
+    /// Returns `None` if any field is out of range (including invalid day for the month).
+    pub fn to_unix_ns(&self) -> Option<u64> {
+        if self.year < 1970
+            || !(1..=12).contains(&self.month)
+            || !(1..=31).contains(&self.day)
+            || self.hour > 23
+            || self.minute > 59
+            || self.second > 59
+            || self.nanosecond >= 1_000_000_000
+        {
+            return None;
+        }
+        let max_d = days_in_month(self.year, self.month);
+        if self.day > max_d {
+            return None;
+        }
+        // Howard Hinnant's days_from_civil.
+        let y = self.year as i64 - i64::from(self.month <= 2);
+        let era = y.div_euclid(400);
+        let yoe = y - era * 400;
+        let m = self.month as i64;
+        let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + self.day as i64 - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        let days = era * 146_097 + doe - 719_468;
+        if days < 0 {
+            return None;
+        }
+        let secs = days as u64 * 86_400
+            + self.hour as u64 * 3600
+            + self.minute as u64 * 60
+            + self.second as u64;
+        secs.checked_mul(1_000_000_000)?
+            .checked_add(self.nanosecond as u64)
+    }
+}
+
+/// Days in `month` (`1..=12`) of `year` (proleptic Gregorian).
+pub fn days_in_month(year: u32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+            if leap { 29 } else { 28 }
+        }
+        _ => 0,
     }
 }
