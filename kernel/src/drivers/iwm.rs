@@ -129,10 +129,10 @@ fn probe(d: &'static PciDevice) -> Result<(), &'static str> {
         d.msix_vectors(),
         d.intx().is_some()
     );
-    if crate::bootargs::has("iwmtest") && hw_rev & 0xfff0 == HW_REV_TYPE_7265D {
+    if !crate::bootargs::has("noiwm") && hw_rev & 0xfff0 == HW_REV_TYPE_7265D {
         match bring_up(r, hw_rev) {
-            Ok(()) => info!("iwm: W2 bring-up done, device stopped again"),
-            Err(e) => warn!("iwm: W2 bring-up failed: {}", e),
+            Ok(()) => info!("iwm: W2/W3 bring-up done, device stopped again"),
+            Err(e) => warn!("iwm: W2/W3 bring-up failed: {}", e),
         }
     }
     Ok(())
