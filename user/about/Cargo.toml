@@ -9,6 +9,7 @@ test = false
 bench = false
 
 [dependencies]
+maxos-gfx = { workspace = true }
 maxos-i18n = { workspace = true }
 maxos-rt = { workspace = true }
 maxos-ui = { workspace = true }

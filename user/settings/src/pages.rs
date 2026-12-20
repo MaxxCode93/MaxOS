@@ -5,6 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use maxos_app::{Resolution, Settings};
+use maxos_gfx::{Color, Path, Rect};
 use maxos_rt::sysinfo;
 use maxos_i18n::tr;
 use maxos_ui::*;
@@ -45,6 +46,7 @@ pub struct Ids {
     pub looks_like: WidgetId,
     pub scale_note: WidgetId,
     pub display_error: WidgetId,
+    pub about_logo: WidgetId,
     pub net: crate::network::NetIds,
     pub remote: crate::remote::RemoteIds,
 }
@@ -151,7 +153,7 @@ pub fn build(ui: &mut Ui<Msg>, s: &Settings) -> Ids {
                     ids.pages.push(p);
                     let p = storage(b, &mut ids);
                     ids.pages.push(p);
-                    let p = about(b);
+                    let p = about(b, &mut ids);
                     ids.pages.push(p);
                 });
             });
@@ -448,7 +450,41 @@ fn storage(b: &mut Builder<'_, Msg>, ids: &mut Ids) -> WidgetId {
     )
 }
 
-fn about(b: &mut Builder<'_, Msg>) -> WidgetId {
+pub(crate) fn draw_about_logo(ui: &mut Ui<Msg>, id: WidgetId) {
+    ui.draw_canvas(id, |d| {
+        let t = d.theme;
+        let s = d.size();
+        if s.w <= 0 || s.h <= 0 {
+            return;
+        }
+        let r = Rect::new(0, 0, s.w, s.h);
+        let l = t.line();
+        d.canvas.fill_rounded_rect(r, t.radius_large, t.colors.accent_soft);
+        d.canvas.stroke_rounded_rect(r, t.radius_large, l as f32, t.colors.border_strong);
+
+        let side = s.w.min(s.h) as f32 * 0.72;
+        let ox = (s.w as f32 - side) * 0.5;
+        let oy = (s.h as f32 - side) * 0.5;
+        let pt = |gx: f32, gy: f32| (ox + gx * (side / 256.0), oy + gy * (side / 256.0));
+        let mut p = Path::new();
+        let (x0, y0) = pt(52.0, 212.0);
+        let (x1, y1) = pt(52.0, 84.0);
+        let (x2, y2) = pt(128.0, 160.0);
+        let (x3, y3) = pt(204.0, 44.0);
+        let (x4, y4) = pt(204.0, 212.0);
+        p.move_to(x0, y0);
+        p.line_to(x1, y1);
+        p.line_to(x2, y2);
+        p.line_to(x3, y3);
+        p.line_to(x4, y4);
+        d.canvas.stroke_path(&p, (side * (26.0 / 256.0)).max(2.0), t.colors.text);
+        let (nx, ny) = pt(128.0, 160.0);
+        d.canvas.fill_circle(nx, ny, (side * (34.0 / 256.0)).max(3.0), t.colors.accent.fade(60));
+        d.canvas.fill_circle(nx, ny, (side * (22.0 / 256.0)).max(2.2), t.colors.accent);
+    });
+}
+
+fn about(b: &mut Builder<'_, Msg>, ids: &mut Ids) -> WidgetId {
     let si = sysinfo::system().ok();
     let cpus = si.map_or(1, |s| s.cpu_count);
     let mem = si.map_or(0, |s| s.total_ram / (1024 * 1024));
@@ -462,7 +498,11 @@ fn about(b: &mut Builder<'_, Msg>) -> WidgetId {
                     .spacing(16)
                     .align_items(Align::Center)
                     .children(|b| {
-                        b.icon(Icon::Info, 44).tone(Tone::Accent);
+                        b.canvas(Color::TRANSPARENT)
+                            .width(48)
+                            .height(48)
+                            .on_event(Msg::AboutLogo)
+                            .bind(&mut ids.about_logo);
                         b.column().spacing(2).fill().children(|b| {
                             b.title("MaxOS");
                             b.caption(&maxos_i18n::tr_fmt("Version {0} \u{b7} {1}", &[env!("CARGO_PKG_VERSION"), about_platform()]));
@@ -480,7 +520,7 @@ fn about(b: &mut Builder<'_, Msg>) -> WidgetId {
                     ),
                     (tr("Memory"), format!("{} MiB", mem)),
                 ] {
-                    b.row().spacing(16).min_height(28).children(|b| {
+                    b.row().spacing(16).min_height(28).align_items(Align::Center).children(|b| {
                         b.label(k).dim().width(110);
                         b.label(&v).fill();
                     });

@@ -11,6 +11,7 @@ use alloc::format;
 use alloc::string::String;
 
 use maxos_app::{Context, WindowOptions};
+use maxos_gfx::{Color, Path, Rect};
 use maxos_i18n::{tr, tr_fmt};
 use maxos_rt::sysinfo;
 use maxos_ui::*;
@@ -22,10 +23,12 @@ enum Msg {
     Second,
     Copy,
     Close,
+    Logo(CanvasEvent),
 }
 
 struct About {
     cx: Context<Msg>,
+    logo: WidgetId,
     uptime: WidgetId,
     memory: WidgetId,
     procs: WidgetId,
@@ -77,11 +80,45 @@ fn uptime_text(ns: u64) -> String {
 /// A "Label ........ value" row; returns the value label.
 fn row(b: &mut Builder<'_, Msg>, name: &str, value: &str) -> WidgetId {
     let mut id = WidgetId::NONE;
-    b.row().spacing(16).min_height(26).children(|b| {
+    b.row().spacing(16).min_height(26).align_items(Align::Center).children(|b| {
         b.label(name).dim().width(110);
         b.label(value).fill().bind(&mut id);
     });
     id
+}
+
+fn draw_maxos_logo(ui: &mut Ui<Msg>, id: WidgetId) {
+    ui.draw_canvas(id, |d| {
+        let t = d.theme;
+        let s = d.size();
+        if s.w <= 0 || s.h <= 0 {
+            return;
+        }
+        let r = Rect::new(0, 0, s.w, s.h);
+        let l = t.line();
+        d.canvas.fill_rounded_rect(r, t.radius_large, t.colors.accent_soft);
+        d.canvas.stroke_rounded_rect(r, t.radius_large, l as f32, t.colors.border_strong);
+
+        let side = s.w.min(s.h) as f32 * 0.72;
+        let ox = (s.w as f32 - side) * 0.5;
+        let oy = (s.h as f32 - side) * 0.5;
+        let pt = |gx: f32, gy: f32| (ox + gx * (side / 256.0), oy + gy * (side / 256.0));
+        let mut p = Path::new();
+        let (x0, y0) = pt(52.0, 212.0);
+        let (x1, y1) = pt(52.0, 84.0);
+        let (x2, y2) = pt(128.0, 160.0);
+        let (x3, y3) = pt(204.0, 44.0);
+        let (x4, y4) = pt(204.0, 212.0);
+        p.move_to(x0, y0);
+        p.line_to(x1, y1);
+        p.line_to(x2, y2);
+        p.line_to(x3, y3);
+        p.line_to(x4, y4);
+        d.canvas.stroke_path(&p, (side * (26.0 / 256.0)).max(2.0), t.colors.text);
+        let (nx, ny) = pt(128.0, 160.0);
+        d.canvas.fill_circle(nx, ny, (side * (34.0 / 256.0)).max(3.5), t.colors.accent.fade(60));
+        d.canvas.fill_circle(nx, ny, (side * (22.0 / 256.0)).max(2.5), t.colors.accent);
+    });
 }
 
 impl About {
@@ -91,6 +128,7 @@ impl About {
         let cpus = si.map_or(1, |s| s.cpu_count);
         let mut a = About {
             cx: cx.clone(),
+            logo: WidgetId::NONE,
             uptime: WidgetId::NONE,
             memory: WidgetId::NONE,
             procs: WidgetId::NONE,
@@ -104,8 +142,12 @@ impl About {
         ui.build(|b| {
             b.column().fill().children(|b| {
                 b.column().fill().padding(24).spacing(18).children(|b| {
-                    b.row().spacing(16).children(|b| {
-                        b.icon(Icon::Info, 48).tone(Tone::Accent);
+                    b.row().spacing(16).align_items(Align::Center).children(|b| {
+                        b.canvas(Color::TRANSPARENT)
+                            .width(56)
+                            .height(56)
+                            .on_event(Msg::Logo)
+                            .bind(&mut a.logo);
                         b.column().spacing(2).fill().children(|b| {
                             b.title("MaxOS");
                             b.caption(&tr_fmt("Version {0} \u{b7} {1}", &[env!("CARGO_PKG_VERSION"), platform()]));
@@ -200,6 +242,8 @@ impl App for About {
                 ui.request(Request::SetClipboard(self.summary()));
                 ui.set_text(self.status, tr("Copied to the clipboard"));
             }
+            Msg::Logo(CanvasEvent::Resized(_)) => draw_maxos_logo(ui, self.logo),
+            Msg::Logo(_) => {}
             Msg::Close => ui.close(),
         }
     }

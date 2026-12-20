@@ -617,11 +617,11 @@ impl Files {
             d.canvas.stroke_rounded_rect(
                 Rect::new(0, 0, size.w, size.h),
                 t.radius,
-                1.0,
+                t.line() as f32,
                 t.colors.border,
             );
             let mut x = t.px(10);
-            let y = size.h / 2 + t.px(5);
+            let y = TextRole::Small.baseline_in(&t, 0, size.h);
             for (i, (label, path)) in items.iter().enumerate() {
                 if i > 0 {
                     let sep_w = d.text(TextRole::Small, Point::new(x, y), " \u{203A} ", t.colors.text_dim);
@@ -635,8 +635,21 @@ impl Files {
                 } else {
                     t.colors.text_dim
                 };
-                let w = d.text(TextRole::Small, Point::new(x, y), label, color) as i32;
-                rects.push((Rect::new(x, 0, w.max(1), size.h), path.clone()));
+                let w = d.measure(TextRole::Small, label) as i32;
+                let hit_r = Rect::new(x, 0, w.max(1), size.h);
+                if hover == Some(i) {
+                    let pad_x = t.px(4);
+                    let pad_y = t.px(4);
+                    let pill = Rect::new(
+                        (x - pad_x).max(t.px(2)),
+                        pad_y,
+                        (w + 2 * pad_x).min((size.w - x + pad_x - t.px(2)).max(1)),
+                        (size.h - 2 * pad_y).max(1),
+                    );
+                    d.canvas.fill_rounded_rect(pill, t.pxf(5.0), t.colors.hover);
+                }
+                d.text(TextRole::Small, Point::new(x, y), label, color);
+                rects.push((hit_r, path.clone()));
                 x += w;
             }
         });

@@ -148,7 +148,7 @@ struct Monitor {
 
 /// A card with a title and a big value on one line; returns (value label, card content).
 fn card_header(b: &mut Builder<'_, Msg>, title: &str, value: &mut WidgetId) {
-    b.row().spacing(8).children(|b| {
+    b.row().spacing(8).align_items(Align::Center).children(|b| {
         b.heading(title).fill();
         b.label("").role(TextRole::Title).bind(value);
     });
@@ -305,6 +305,7 @@ impl Monitor {
                             b.spacer();
                             b.button(tr("End process"))
                                 .icon(Icon::Close)
+                                .destructive()
                                 .enabled(false)
                                 .on_click(Msg::End)
                                 .tooltip(if m.resource.is_some() {
@@ -319,11 +320,11 @@ impl Monitor {
                             b.list(Table::new())
                                 .columns(vec![
                                     Column::flex(tr("Name"), 1),
-        Column::fixed("PID", 64).right(),
-        Column::fixed(tr("State"), 96),
-        Column::fixed("CPU", 84).right(),
-        Column::fixed(tr("Memory"), 96).right(),
-        Column::fixed(tr("Threads"), 96).right(),
+                                    Column::fixed("PID", 64).right(),
+                                    Column::fixed(tr("State"), 96),
+                                    Column::fixed("CPU", 84).right(),
+                                    Column::fixed(tr("Memory"), 96).right(),
+                                    Column::fixed(tr("Threads"), 96).right(),
                                 ])
                                 .header(true)
                                 .fill()

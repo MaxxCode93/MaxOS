@@ -83,6 +83,7 @@ pub enum Msg {
     Clock24(bool),
     Refresh,
     OpenAbout,
+    AboutLogo(CanvasEvent),
     Resolution(usize),
     Scale(usize),
     Net(network::NetMsg),
@@ -646,6 +647,8 @@ impl App for SettingsApp {
                 Ok(_) => {}
                 Err(e) => maxos_rt::println!("settings: cannot start /bin/about: {:?}", e),
             },
+            Msg::AboutLogo(CanvasEvent::Resized(_)) => pages::draw_about_logo(ui, self.ids.about_logo),
+            Msg::AboutLogo(_) => {}
         }
     }
 }

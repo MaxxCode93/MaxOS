@@ -31,25 +31,25 @@ pub fn draw(
     if r.w < px(40) || r.h < px(30) {
         return;
     }
-    let radius = pxf(10.0);
-    // Wallpaper ("Lagoon" colours of the shell).
+    let radius = pxf(12.0);
+    // Wallpaper (MaxOS Obsidian & Mint / Daylight Mist).
     let stops = if dark {
         [
-            GradientStop::new(0.0, Color::hex(0x0D2830)),
-            GradientStop::new(1.0, Color::hex(0x07141A)),
+            GradientStop::new(0.0, Color::hex(0x0B0F14)),
+            GradientStop::new(1.0, Color::hex(0x101A20)),
         ]
     } else {
         [
-            GradientStop::new(0.0, Color::hex(0xD8EDF0)),
-            GradientStop::new(1.0, Color::hex(0xB9DCD6)),
+            GradientStop::new(0.0, Color::hex(0xECF4F5)),
+            GradientStop::new(1.0, Color::hex(0xCFE4E2)),
         ]
     };
     c.fill_gradient(r, &LinearGradient::vertical(r, &stops));
     c.intersect_clip(r);
     let glow = if dark {
-        Color::rgba(46, 187, 170, 40)
+        Color::rgba(60, 242, 208, 32)
     } else {
-        Color::rgba(255, 255, 255, 120)
+        Color::rgba(255, 255, 255, 130)
     };
     c.fill_ellipse(
         (r.x + r.w * 3 / 4) as f32,
@@ -127,10 +127,11 @@ fn window(c: &mut Canvas<'_>, r: Rect, p: &Palette, front: bool, k: Scale) {
     );
     c.fill_rounded_rect(r, rad, p.bg);
     let title_h = (r.h / 6).clamp(px(7), px(14));
+    let title_bg = if front { p.surface } else { p.chrome };
     let tb = Rect::new(r.x, r.y, r.w, title_h);
-    c.fill_rounded_rect(tb, rad, p.chrome);
+    c.fill_rounded_rect(tb, rad, title_bg);
     let three = px(3);
-    c.fill_rect(Rect::new(r.x, r.y + title_h - three, r.w, three), p.chrome);
+    c.fill_rect(Rect::new(r.x, r.y + title_h - three, r.w, three), title_bg);
     c.fill_rect(Rect::new(r.x, r.y + title_h, r.w, k.line()), p.border);
     c.fill_rounded_rect(
         Rect::new(r.x + px(6), r.y + title_h / 2 - px(1), r.w / 3, three),
