@@ -1679,10 +1679,11 @@ pub(crate) fn render_center(ct: &mut Center, st: &CenterState<'_>, look: &Look, 
 // ---------------------------------------------------------------------------------------------
 // Network tooltip & flyout
 
-const NF_W: i32 = 344;
+const NF_W: i32 = 380;
 const NF_HEAD: i32 = 46;
-const NF_CONN_H: i32 = 136;
-const NF_WIFI_H: i32 = 66;
+const NF_TABS: i32 = 42;
+const NF_CARD_BASE: i32 = 64;
+const NF_ROW_H: i32 = 22;
 const NF_FOOT: i32 = 46;
 const NF_GAP: i32 = 10;
 
@@ -1803,16 +1804,25 @@ pub(crate) fn render_network_tooltip(
     draw_text_elided(&mut c, g, &s2, Point::new(px(10), baseline(&s2, px(24), px(18))), &l2, max_w);
 }
 
+/// Active tab inside [`NetworkFlyout`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NetworkTab {
+    Wifi,
+    Ethernet,
+}
+
 /// Clickable regions inside [`NetworkFlyout`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NetworkHit {
+    Tab(NetworkTab),
     Settings,
     Inside,
 }
 
-/// Windows-style network flyout anchored above the right tray.
+/// Windows-style network flyout anchored above the right tray, with Wi-Fi and Ethernet tabs.
 pub(crate) struct NetworkFlyout {
     pub open: bool,
+    pub tab: NetworkTab,
     pub rect: Rect,
     pub cache: Surface<'static>,
     pub dirty: bool,
@@ -1825,6 +1835,7 @@ impl NetworkFlyout {
     pub fn new() -> NetworkFlyout {
         NetworkFlyout {
             open: false,
+            tab: NetworkTab::Ethernet,
             rect: Rect::EMPTY,
             cache: Surface::new(0, 0),
             dirty: true,
@@ -1834,10 +1845,49 @@ impl NetworkFlyout {
         }
     }
 
-    pub fn place(&mut self, panel: Rect, screen: Size, s: Scale) {
+    pub fn sync_default_tab(&mut self, net: &NetworkStatus) {
+        self.tab = if net.kind == NetworkKind::Wifi || (net.wifi_present && !net.eth_present) {
+            NetworkTab::Wifi
+        } else {
+            NetworkTab::Ethernet
+        };
+    }
+
+    fn detail_row_count(net: &NetworkStatus, tab: NetworkTab) -> i32 {
+        if net.disabled {
+            return 0;
+        }
+        let active_on_tab = match tab {
+            NetworkTab::Ethernet => net.eth_present && net.eth_link_up,
+            NetworkTab::Wifi => net.wifi_present && net.kind == NetworkKind::Wifi,
+        };
+        if !active_on_tab {
+            return 0;
+        }
+        let mut n = 0;
+        if net.has_ip {
+            n += 1;
+        }
+        if net.has_gateway {
+            n += 1;
+        }
+        if net.dns_count > 0 {
+            n += 1;
+        }
+        n
+    }
+
+    fn card_height(&self, net: &NetworkStatus) -> i32 {
+        let rows = Self::detail_row_count(net, self.tab);
+        let logical = if rows > 0 { NF_CARD_BASE + 14 + rows * NF_ROW_H } else { NF_CARD_BASE };
+        self.s.px(logical)
+    }
+
+    pub fn place(&mut self, panel: Rect, screen: Size, s: Scale, net: &NetworkStatus) {
         self.s = s;
         let w = s.px(NF_W).min(panel.w);
-        let h = s.px(NF_HEAD + 12 + NF_CONN_H + 10 + NF_WIFI_H + 12 + NF_FOOT);
+        let card_h = self.card_height(net);
+        let h = s.px(NF_HEAD + NF_TABS + 10) + card_h + s.px(12 + NF_FOOT);
         let x = panel.right() - w;
         let y = (panel.y - s.px(NF_GAP) - h).max(s.px(NF_GAP));
         let _ = screen;
@@ -1846,6 +1896,20 @@ impl NetworkFlyout {
             self.rect = r;
             self.dirty = true;
         }
+    }
+
+    fn tab_rect(&self, tab: NetworkTab) -> Rect {
+        let m = self.s.px(16);
+        let y = self.s.px(NF_HEAD + 8);
+        let h = self.s.px(30);
+        let total_w = self.rect.w - 2 * m;
+        let gap = self.s.px(6);
+        let w = (total_w - gap) / 2;
+        let x = match tab {
+            NetworkTab::Wifi => m,
+            NetworkTab::Ethernet => m + w + gap,
+        };
+        Rect::new(x, y, w, h)
     }
 
     fn settings_rect(&self) -> Rect {
@@ -1860,6 +1924,12 @@ impl NetworkFlyout {
             return None;
         }
         let l = Point::new(p.x - self.rect.x, p.y - self.rect.y);
+        if self.tab_rect(NetworkTab::Wifi).contains(l) {
+            return Some(NetworkHit::Tab(NetworkTab::Wifi));
+        }
+        if self.tab_rect(NetworkTab::Ethernet).contains(l) {
+            return Some(NetworkHit::Tab(NetworkTab::Ethernet));
+        }
         if self.settings_rect().contains(l) {
             return Some(NetworkHit::Settings);
         }
@@ -1883,7 +1953,10 @@ pub(crate) fn render_network_flyout(
         nf.cache = Surface::new(size.w, size.h);
     }
     let colors = look.ui.colors;
-    let (hover, pressed) = (nf.hover, nf.pressed);
+    let (hover, pressed, tab) = (nf.hover, nf.pressed, nf.tab);
+    let wifi_tab_r = nf.tab_rect(NetworkTab::Wifi);
+    let eth_tab_r = nf.tab_rect(NetworkTab::Ethernet);
+    let card_h = nf.card_height(net);
     let set_r = nf.settings_rect();
     let mut c = nf.cache.canvas();
     c.clear(Color::TRANSPARENT);
@@ -1892,7 +1965,7 @@ pub(crate) fn render_network_flyout(
     c.fill_rounded_rect(full, pxf(14.0), look.popup_bg);
     c.stroke_rounded_rect(full, pxf(14.0), look.line as f32, look.popup_border);
 
-    // Header: title + overall status badge.
+    // Header: title + overall status pill.
     let head_h = px(NF_HEAD);
     let title_s = style(look, 15.0, colors.text);
     draw_text(&mut c, g, &title_s, Point::new(px(16), baseline(&title_s, 0, head_h)), tr("Network & Internet"));
@@ -1914,129 +1987,151 @@ pub(crate) fn render_network_flyout(
     text_centered(&mut c, g, &bs, pill, badge_txt);
     c.fill_rect(Rect::new(px(16), head_h - look.line, size.w - px(32), look.line), look.border);
 
-    // Card 1: Active connection (Ethernet / Wi-Fi) + IPv4 / Gateway / DNS.
-    let card_x = px(12);
-    let card_w = size.w - 2 * card_x;
-    let conn_y = head_h + px(12);
-    let conn_r = Rect::new(card_x, conn_y, card_w, px(NF_CONN_H));
-    c.fill_rounded_rect(conn_r, pxf(12.0), look.btn_hover);
-    c.stroke_rounded_rect(conn_r, pxf(12.0), look.line as f32, look.border);
-
-    let active_icon = match net.kind {
-        NetworkKind::Wifi => Icon::Wifi,
-        NetworkKind::Ethernet => Icon::Ethernet,
-        NetworkKind::None => if net.eth_present { Icon::Ethernet } else { Icon::Network },
-    };
-    let active_up = !net.disabled && (net.kind == NetworkKind::Wifi || (net.eth_present && net.eth_link_up));
-    let icon_box = Rect::new(conn_r.x + px(12), conn_r.y + px(12), px(36), px(36));
-    c.fill_rounded_rect(icon_box, pxf(9.0), if active_up { colors.accent_soft } else { look.btn_hover });
-    icons.draw_centered(
-        &mut c,
-        active_icon,
-        icon_box,
-        px(20),
-        if active_up { colors.accent } else { colors.text_disabled },
-    );
-
-    let conn_name = match net.kind {
-        NetworkKind::Wifi => {
-            let ssid = net.wifi_ssid_str();
-            if ssid.is_empty() { String::from(tr("Wi-Fi")) } else { String::from(ssid) }
+    // Segmented tabs: Wi-Fi | Ethernet.
+    for (t, r, icon, label) in [
+        (NetworkTab::Wifi, wifi_tab_r, Icon::Wifi, tr("Wi-Fi")),
+        (NetworkTab::Ethernet, eth_tab_r, Icon::Ethernet, tr("Ethernet")),
+    ] {
+        let active = tab == t;
+        let is_hover = hover == Some(NetworkHit::Tab(t));
+        let is_press = pressed == Some(NetworkHit::Tab(t));
+        let bg = if active {
+            colors.accent_soft
+        } else if is_press {
+            look.btn_press
+        } else if is_hover {
+            look.btn_hover
+        } else {
+            Color::TRANSPARENT
+        };
+        if bg != Color::TRANSPARENT {
+            c.fill_rounded_rect(r, pxf(8.0), bg);
         }
-        NetworkKind::Ethernet => String::from(tr("Ethernet \u{b7} eth0")),
-        NetworkKind::None => {
-            if net.eth_present {
-                String::from(tr("Ethernet \u{b7} eth0"))
-            } else {
-                String::from(tr("No network adapter"))
-            }
-        }
-    };
-    let conn_sub = if net.disabled {
-        tr("Networking is off")
-    } else if !net.eth_present && !net.wifi_present {
-        tr("No network adapter")
-    } else if !active_up {
-        tr("Cable unplugged")
-    } else if net.is_waiting_ip() {
-        tr("Getting IP address\u{2026}")
-    } else if net.has_internet() {
-        tr("Internet access")
-    } else {
-        tr("No Internet access")
-    };
-    let tx = icon_box.right() + px(12);
-    let tw = (conn_r.right() - px(12) - tx) as f32;
-    let ns = style(look, 14.0, colors.text);
-    let ss = style(look, 12.0, if active_up && net.has_internet() { colors.accent } else { colors.text_dim });
-    draw_text_elided(&mut c, g, &ns, Point::new(tx, baseline(&ns, conn_r.y + px(11), px(20))), &conn_name, tw);
-    draw_text_elided(&mut c, g, &ss, Point::new(tx, baseline(&ss, conn_r.y + px(30), px(18))), conn_sub, tw);
-
-    let div_y = conn_r.y + px(56);
-    c.fill_rect(Rect::new(conn_r.x + px(12), div_y, conn_r.w - px(24), look.line), look.border);
-
-    let ip_val = if net.has_ip {
-        let ip = fmt_ipv4(net.ipv4);
-        alloc::format!("{}/{}", ip.as_str(), net.prefix)
-    } else {
-        String::from("\u{2014}")
-    };
-    let gw_val = if net.has_gateway {
-        String::from(fmt_ipv4(net.gateway).as_str())
-    } else {
-        String::from("\u{2014}")
-    };
-    let dns_val = if net.dns_count > 0 {
-        let mut s = String::from(fmt_ipv4(net.dns[0]).as_str());
-        if net.dns_count > 1 {
-            s.push_str(", ");
-            s.push_str(fmt_ipv4(net.dns[1]).as_str());
-        }
-        s
-    } else {
-        String::from("\u{2014}")
-    };
-    let ks = style(look, 12.0, colors.text_dim);
-    let vs = style(look, 12.0, colors.text);
-    for (idx, (k, v)) in [
-        (tr("IPv4"), ip_val.as_str()),
-        (tr("Gateway"), gw_val.as_str()),
-        (tr("DNS"), dns_val.as_str()),
-    ]
-    .iter()
-    .enumerate()
-    {
-        let ry = div_y + px(6) + idx as i32 * px(22);
-        draw_text(&mut c, g, &ks, Point::new(conn_r.x + px(12), baseline(&ks, ry, px(20))), k);
-        let vw = (measure(&vs, v) as i32).min(conn_r.w / 2 + px(20));
-        draw_text_elided(&mut c, g, &vs, Point::new(conn_r.right() - px(12) - vw, baseline(&vs, ry, px(20))), v, vw as f32);
+        c.stroke_rounded_rect(
+            r,
+            pxf(8.0),
+            look.line as f32,
+            if active { colors.accent.fade(150) } else { look.border },
+        );
+        let fg = if active { colors.accent } else if is_hover { colors.text } else { colors.text_dim };
+        let ts = style(look, 12.5, fg);
+        let tw = px(16 + 6) + measure(&ts, label) as i32;
+        let sx = r.x + (r.w - tw) / 2;
+        icons.draw_centered(&mut c, icon, Rect::new(sx, r.y, px(16), r.h), px(15), fg);
+        draw_text(&mut c, g, &ts, Point::new(sx + px(22), baseline(&ts, r.y, r.h)), label);
     }
 
-    // Card 2: Wi-Fi adapter section.
-    let wifi_y = conn_r.bottom() + px(10);
-    let wifi_r = Rect::new(card_x, wifi_y, card_w, px(NF_WIFI_H));
-    c.fill_rounded_rect(wifi_r, pxf(12.0), look.btn_hover);
-    c.stroke_rounded_rect(wifi_r, pxf(12.0), look.line as f32, look.border);
-    let w_icon_box = Rect::new(wifi_r.x + px(12), wifi_r.y + (wifi_r.h - px(32)) / 2, px(32), px(32));
-    c.fill_rounded_rect(w_icon_box, pxf(8.0), if net.wifi_present { colors.accent_soft } else { look.btn_hover });
+    // Tab content card(s).
+    let card_x = px(16);
+    let card_w = size.w - 2 * card_x;
+    let card_y = head_h + px(NF_TABS + 4);
+    let card_r = Rect::new(card_x, card_y, card_w, card_h);
+    c.fill_rounded_rect(card_r, pxf(12.0), look.btn_hover);
+    c.stroke_rounded_rect(card_r, pxf(12.0), look.line as f32, look.border);
+
+    let icon_box = Rect::new(card_r.x + px(14), card_r.y + px(14), px(36), px(36));
+    let tx = icon_box.right() + px(12);
+    let tw = (card_r.right() - px(14) - tx) as f32;
+    let ns = style(look, 14.0, colors.text);
+
+    let (present, up, card_icon, card_title, card_sub, sub_col) = match tab {
+        NetworkTab::Ethernet => {
+            let up = !net.disabled && net.eth_present && net.eth_link_up;
+            let title = if net.eth_present { tr("Ethernet \u{b7} eth0") } else { tr("No Ethernet adapter") };
+            let (sub, col) = if net.disabled {
+                (tr("Networking is off"), colors.text_dim)
+            } else if !net.eth_present {
+                (tr("No wired network card detected."), colors.text_dim)
+            } else if !net.eth_link_up {
+                (tr("Cable unplugged"), colors.text_dim)
+            } else if net.is_waiting_ip() {
+                (tr("Getting IP address\u{2026}"), colors.warning)
+            } else if net.has_internet() {
+                (tr("Internet access"), colors.accent)
+            } else {
+                (tr("No Internet access"), colors.text_dim)
+            };
+            (net.eth_present, up, Icon::Ethernet, String::from(title), String::from(sub), col)
+        }
+        NetworkTab::Wifi => {
+            let up = !net.disabled && net.wifi_present && net.kind == NetworkKind::Wifi;
+            let title = if !net.wifi_present {
+                String::from(tr("No Wi-Fi adapter"))
+            } else if !net.wifi_ssid_str().is_empty() {
+                String::from(net.wifi_ssid_str())
+            } else {
+                String::from(tr("Wi-Fi"))
+            };
+            let (sub, col) = if net.disabled {
+                (tr("Networking is off"), colors.text_dim)
+            } else if !net.wifi_present {
+                (tr("No wireless network card detected."), colors.text_dim)
+            } else if !up {
+                (tr("Ready"), colors.text_dim)
+            } else if net.is_waiting_ip() {
+                (tr("Getting IP address\u{2026}"), colors.warning)
+            } else if net.has_internet() {
+                (tr("Internet access"), colors.accent)
+            } else {
+                (tr("No Internet access"), colors.text_dim)
+            };
+            (net.wifi_present, up, Icon::Wifi, title, String::from(sub), col)
+        }
+    };
+
+    c.fill_rounded_rect(icon_box, pxf(9.0), if up { colors.accent_soft } else { look.popup_bg });
     icons.draw_centered(
         &mut c,
-        Icon::Wifi,
-        w_icon_box,
-        px(18),
-        if net.wifi_present { colors.accent } else { colors.text_disabled },
+        card_icon,
+        icon_box,
+        px(20),
+        if up { colors.accent } else if present { colors.text_dim } else { colors.text_disabled },
     );
-    let wtx = w_icon_box.right() + px(12);
-    let wtw = (wifi_r.right() - px(12) - wtx) as f32;
-    draw_text_elided(&mut c, g, &ns, Point::new(wtx, baseline(&ns, wifi_r.y + px(12), px(20))), tr("Wi-Fi"), wtw);
-    let wifi_sub = if net.wifi_present {
-        let ssid = net.wifi_ssid_str();
-        if ssid.is_empty() { tr("Ready") } else { ssid }
-    } else {
-        tr("No Wi-Fi adapter")
-    };
-    let wss = style(look, 12.0, colors.text_dim);
-    draw_text_elided(&mut c, g, &wss, Point::new(wtx, baseline(&wss, wifi_r.y + px(33), px(18))), wifi_sub, wtw);
+    let ss = style(look, 12.0, sub_col);
+    draw_text_elided(&mut c, g, &ns, Point::new(tx, baseline(&ns, card_r.y + px(13), px(20))), &card_title, tw);
+    draw_text_elided(&mut c, g, &ss, Point::new(tx, baseline(&ss, card_r.y + px(33), px(18))), &card_sub, tw);
+
+    // Detail rows: shown ONLY when there is IP/gateway/DNS on this tab, and never truncated.
+    let rows_n = NetworkFlyout::detail_row_count(net, tab);
+    if rows_n > 0 {
+        let div_y = card_r.y + px(NF_CARD_BASE);
+        c.fill_rect(Rect::new(card_r.x + px(14), div_y, card_r.w - px(28), look.line), look.border);
+
+        let mut rows: Vec<(&'static str, String)> = Vec::new();
+        if net.has_ip {
+            let ip = fmt_ipv4(net.ipv4);
+            rows.push((tr("IPv4"), alloc::format!("{}/{}", ip.as_str(), net.prefix)));
+        }
+        if net.has_gateway {
+            rows.push((tr("Gateway"), String::from(fmt_ipv4(net.gateway).as_str())));
+        }
+        if net.dns_count > 0 {
+            let mut s = String::from(fmt_ipv4(net.dns[0]).as_str());
+            if net.dns_count > 1 {
+                s.push_str(", ");
+                s.push_str(fmt_ipv4(net.dns[1]).as_str());
+            }
+            rows.push((tr("DNS"), s));
+        }
+
+        let ks = style(look, 12.0, colors.text_dim);
+        let vs = style(look, 12.0, colors.text);
+        for (idx, (k, v)) in rows.iter().enumerate() {
+            let ry = div_y + px(7) + idx as i32 * px(NF_ROW_H);
+            let kw = measure(&ks, k) as i32;
+            draw_text(&mut c, g, &ks, Point::new(card_r.x + px(14), baseline(&ks, ry, px(20))), k);
+            let avail = (card_r.w - px(28) - kw - px(12)).max(px(40));
+            let vw = (measure(&vs, v) as i32).min(avail);
+            draw_text_elided(
+                &mut c,
+                g,
+                &vs,
+                Point::new(card_r.right() - px(14) - vw, baseline(&vs, ry, px(20))),
+                v,
+                avail as f32,
+            );
+        }
+    }
 
     // Footer: Network settings button.
     let foot_y = size.h - px(NF_FOOT);
@@ -2237,10 +2332,24 @@ mod tests {
     fn network_flyout_and_tooltip_states() {
         let panel = Panel::new(Size::new(1280, 800), Scale::ONE);
         let mut nf = NetworkFlyout::new();
+        let mut st = NetworkStatus::default();
         nf.open = true;
-        nf.place(panel.rect, Size::new(1280, 800), Scale::ONE);
+        nf.sync_default_tab(&st);
+        nf.place(panel.rect, Size::new(1280, 800), Scale::ONE, &st);
+        let h_no_ip = nf.rect.h;
         assert_eq!(nf.rect.right(), panel.rect.right());
         assert!(nf.rect.bottom() < panel.rect.y);
+
+        let wr = nf.tab_rect(NetworkTab::Wifi);
+        let er = nf.tab_rect(NetworkTab::Ethernet);
+        assert_eq!(
+            nf.hit(Point::new(nf.rect.x + wr.x + 10, nf.rect.y + wr.y + 10)),
+            Some(NetworkHit::Tab(NetworkTab::Wifi))
+        );
+        assert_eq!(
+            nf.hit(Point::new(nf.rect.x + er.x + 10, nf.rect.y + er.y + 10)),
+            Some(NetworkHit::Tab(NetworkTab::Ethernet))
+        );
         let sr = nf.settings_rect();
         assert_eq!(
             nf.hit(Point::new(nf.rect.x + sr.x + 10, nf.rect.y + sr.y + 10)),
@@ -2253,7 +2362,6 @@ mod tests {
         assert_eq!(nf.hit(Point::new(10, 10)), None);
 
         // Tooltip lines for Ethernet with IP, waiting IP, and disconnected.
-        let mut st = NetworkStatus::default();
         let (t, s) = network_tooltip_lines(&st);
         assert_eq!((t.as_str(), s.as_str()), ("Not connected", "No Internet access"));
 
@@ -2268,6 +2376,10 @@ mod tests {
         st.prefix = 24;
         st.has_gateway = true;
         st.gateway = [10, 0, 2, 2];
+        st.dns[0] = [10, 0, 2, 3];
+        st.dns_count = 1;
+        nf.place(panel.rect, Size::new(1280, 800), Scale::ONE, &st);
+        assert!(nf.rect.h > h_no_ip);
         let (t, s) = network_tooltip_lines(&st);
         assert_eq!(t.as_str(), "Ethernet (eth0)");
         assert!(s.contains("10.0.2.15"));

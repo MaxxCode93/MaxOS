@@ -12,7 +12,7 @@ use crate::cursor::{CursorImage, CursorKind, CursorSet};
 use crate::desktop::{DesktopConfirm, DesktopIcons, DesktopMenu};
 use crate::keymap::{Keyboard, Layout};
 use crate::look::{wallpaper_style, Look};
-use crate::shell::{wrap_body, Center, ClockFace, Launcher, Menu, NetworkFlyout, NetworkTooltip, NotifEntry, Panel, Switcher, Toast, Toasts, HISTORY_MAX};
+use crate::shell::{wrap_body, Center, ClockFace, Launcher, Menu, NetworkFlyout, NetworkTab, NetworkTooltip, NotifEntry, Panel, Switcher, Toast, Toasts, HISTORY_MAX};
 use crate::window::{Ctl, Window};
 use crate::{AppEntry, ClientId, ClientMemory, Config, HostAction, Notification, Status, Urgency};
 
@@ -879,7 +879,10 @@ impl Engine {
         if old.network != s.network {
             self.dirty_panel_item(crate::shell::PanelHit::Network);
             if self.net_flyout.open {
+                let old_nf = self.net_flyout.rect;
+                self.net_flyout.place(self.panel.rect, self.screen, self.look.s, &self.status.network);
                 self.net_flyout.dirty = true;
+                self.damage.add(old_nf.outset(self.overlay_reach()));
                 self.damage.add(self.net_flyout.rect.outset(self.overlay_reach()));
             }
             if self.net_tooltip.open {
@@ -1084,10 +1087,23 @@ impl Engine {
         self.net_flyout.open = true;
         self.net_flyout.hover = None;
         self.net_flyout.pressed = None;
+        self.net_flyout.sync_default_tab(&self.status.network);
         self.net_flyout.dirty = true;
-        self.net_flyout.place(self.panel.rect, self.screen, self.look.s);
+        self.net_flyout.place(self.panel.rect, self.screen, self.look.s, &self.status.network);
         self.damage.add(self.net_flyout.rect.outset(self.overlay_reach()));
         self.dirty_panel_item(crate::shell::PanelHit::Network);
+    }
+
+    pub(crate) fn switch_net_tab(&mut self, tab: NetworkTab) {
+        if self.net_flyout.tab == tab {
+            return;
+        }
+        let old = self.net_flyout.rect;
+        self.net_flyout.tab = tab;
+        self.net_flyout.dirty = true;
+        self.net_flyout.place(self.panel.rect, self.screen, self.look.s, &self.status.network);
+        self.damage.add(old.outset(self.overlay_reach()));
+        self.damage.add(self.net_flyout.rect.outset(self.overlay_reach()));
     }
 
     pub(crate) fn close_net_flyout(&mut self) {

@@ -978,6 +978,9 @@ impl Engine {
             ShellTarget::Center(CenterHit::ClearAll) => self.clear_history(),
             ShellTarget::Center(CenterHit::Dnd) => self.toggle_dnd(),
             ShellTarget::Center(CenterHit::Inside) => {}
+            ShellTarget::NetFlyout(NetworkHit::Tab(tab)) => {
+                self.switch_net_tab(tab);
+            }
             ShellTarget::NetFlyout(NetworkHit::Settings) => {
                 self.close_net_flyout();
                 self.actions.push_back(HostAction::Launch {
