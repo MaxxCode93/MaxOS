@@ -20,8 +20,9 @@ pub(crate) struct Look {
     pub line: i32,
     /// How far a window shadow can reach beyond its frame (for damage).
     pub reach: i32,
-    /// Hairline around windows.
+    /// Hairline around windows (idle and focused).
     pub border: Color,
+    pub border_focus: Color,
     pub title_bg: Color,
     pub title_bg_idle: Color,
     pub title_fg: Color,
@@ -43,7 +44,7 @@ pub(crate) struct Look {
 }
 
 pub(crate) const TITLE_H: i32 = 38;
-pub(crate) const RADIUS: i32 = 10;
+pub(crate) const RADIUS: i32 = 12;
 /// Shadow blur of the focused window / other windows, and their vertical offsets.
 pub(crate) const SHADOW_BLUR_FOCUS: i32 = 30;
 pub(crate) const SHADOW_OFF_FOCUS: i32 = 12;
@@ -72,22 +73,23 @@ impl Look {
                 radius,
                 line,
                 reach,
-                border: Color::rgba(120, 215, 205, 44),
-                title_bg: Color::hex(0x141B1F),
-                title_bg_idle: Color::hex(0x0F1418),
+                border: c.border,
+                border_focus: c.border_strong,
+                title_bg: c.surface,
+                title_bg_idle: c.chrome,
                 title_fg: c.text,
-                title_fg_idle: Color::hex(0x748486),
-                title_sep: Color::rgba(0, 0, 0, 110),
+                title_fg_idle: c.text_dim,
+                title_sep: c.border,
                 content_bg: c.bg,
                 shadow_focus: Color::rgba(0, 0, 0, 165),
                 shadow_idle: Color::rgba(0, 0, 0, 110),
-                btn_hover: Color::rgba(60, 242, 208, 24),
-                btn_press: Color::rgba(60, 242, 208, 44),
+                btn_hover: c.hover,
+                btn_press: c.pressed,
                 panel_bg: Color::rgba(15, 21, 26, 224),
                 panel_border: Color::rgba(120, 215, 205, 42),
                 panel_shadow: Color::rgba(0, 0, 0, 125),
-                popup_bg: Color::hex(0x151C21),
-                popup_border: Color::rgba(120, 215, 205, 46),
+                popup_bg: c.surface,
+                popup_border: c.border_strong,
                 popup_shadow: Color::rgba(0, 0, 0, 165),
             }
         } else {
@@ -99,22 +101,23 @@ impl Look {
                 radius,
                 line,
                 reach,
-                border: Color::rgba(20, 80, 82, 42),
-                title_bg: Color::hex(0xF8FBFB),
-                title_bg_idle: Color::hex(0xE9F0F0),
+                border: c.border,
+                border_focus: c.border_strong,
+                title_bg: c.surface,
+                title_bg_idle: c.chrome,
                 title_fg: c.text,
-                title_fg_idle: Color::hex(0x738284),
-                title_sep: Color::rgba(20, 80, 82, 24),
+                title_fg_idle: c.text_dim,
+                title_sep: c.border,
                 content_bg: c.bg,
                 shadow_focus: Color::rgba(8, 36, 40, 110),
                 shadow_idle: Color::rgba(8, 36, 40, 62),
-                btn_hover: Color::rgba(20, 130, 120, 18),
-                btn_press: Color::rgba(20, 130, 120, 34),
+                btn_hover: c.hover,
+                btn_press: c.pressed,
                 panel_bg: Color::rgba(246, 251, 251, 218),
                 panel_border: Color::rgba(20, 90, 92, 34),
                 panel_shadow: Color::rgba(8, 36, 40, 64),
-                popup_bg: Color::hex(0xFAFDFD),
-                popup_border: Color::rgba(20, 90, 92, 38),
+                popup_bg: c.surface,
+                popup_border: c.border_strong,
                 popup_shadow: Color::rgba(8, 36, 40, 92),
             }
         }

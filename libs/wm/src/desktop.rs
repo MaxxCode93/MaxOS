@@ -1107,9 +1107,9 @@ impl DesktopConfirm {
 
     fn buttons(&self) -> (Rect, Rect) {
         let pad = self.px(20);
-        let bh = self.px(34);
+        let bh = self.px(32);
         let bw = self.px(110);
-        let gap = self.px(10);
+        let gap = self.px(8);
         let by = self.rect.h - pad - bh;
         let confirm = Rect::new(self.rect.w - pad - bw, by, bw, bh);
         let cancel = Rect::new(confirm.x - gap - bw, by, bw, bh);
@@ -1155,9 +1155,11 @@ pub(crate) fn render_desktop_confirm(
     let lw = look.line;
     let mut c = dlg.cache.canvas();
     c.clear(Color::TRANSPARENT);
+    let card_r = look.ui.radius_large;
+    let btn_r = look.ui.radius;
     let full = Rect::new(0, 0, size.w, size.h);
-    c.fill_rounded_rect(full, pxf(16.0), look.popup_bg);
-    c.stroke_rounded_rect(full, pxf(16.0), lw as f32, look.popup_border);
+    c.fill_rounded_rect(full, card_r, colors.surface);
+    c.stroke_rounded_rect(full, card_r, lw as f32, look.popup_border);
 
     let (title, body, confirm_label) = match &act {
         DesktopConfirmAction::DeletePermanent { paths, label } => {
@@ -1209,12 +1211,12 @@ pub(crate) fn render_desktop_confirm(
         draw_text_elided(&mut c, g, &bs, Point::new(pad, y), &line, max_bw as f32);
     }
 
-    let cancel_bg = if hover == Some(false) { look.btn_hover } else { colors.surface };
-    c.fill_rounded_rect(cancel_r, pxf(9.0), cancel_bg);
+    let cancel_bg = if hover == Some(false) { colors.control_hover } else { colors.control };
+    c.fill_rounded_rect(cancel_r, btn_r, cancel_bg);
+    c.stroke_rounded_rect(cancel_r, btn_r, lw as f32, colors.border);
     if !focus_confirm {
-        c.stroke_rounded_rect(cancel_r, pxf(9.0), (lw * 2).max(2) as f32, colors.accent);
-    } else {
-        c.stroke_rounded_rect(cancel_r, pxf(9.0), lw as f32, look.border);
+        let ring = cancel_r.outset(lw + px(1));
+        c.stroke_rounded_rect(ring, btn_r + (lw + px(1)) as f32, px(2) as f32, colors.accent);
     }
     let cs = TextStyle::new(look.ui.fonts.ui, pxf(13.5), colors.text);
     let clm = cs.line_metrics();
@@ -1231,15 +1233,16 @@ pub(crate) fn render_desktop_confirm(
     );
 
     let confirm_bg = if hover == Some(true) {
-        colors.danger.lerp(Color::WHITE, 28)
+        colors.danger_hover
     } else {
         colors.danger
     };
-    c.fill_rounded_rect(confirm_r, pxf(9.0), confirm_bg);
+    c.fill_rounded_rect(confirm_r, btn_r, confirm_bg);
     if focus_confirm {
-        c.stroke_rounded_rect(confirm_r, pxf(9.0), (lw * 2).max(2) as f32, colors.text);
+        let ring = confirm_r.outset(lw + px(1));
+        c.stroke_rounded_rect(ring, btn_r + (lw + px(1)) as f32, px(2) as f32, colors.accent);
     }
-    let ds = TextStyle::new(look.ui.fonts.ui, pxf(13.5), Color::WHITE);
+    let ds = TextStyle::new(look.ui.fonts.ui, pxf(13.5), colors.on_danger);
     let dlm = ds.line_metrics();
     let dw = measure(&ds, confirm_label) as i32;
     draw_text(

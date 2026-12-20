@@ -145,7 +145,7 @@ const CORNER: i32 = 18;
 /// Title bar button size.
 pub(crate) const BTN_W: i32 = 34;
 pub(crate) const BTN_H: i32 = 28;
-const BTN_GAP: i32 = 2;
+const BTN_GAP: i32 = 4;
 const BTN_MARGIN: i32 = 6;
 
 impl Window {
@@ -337,12 +337,14 @@ impl Window {
         c.fill_rounded_rect(full, Radii::top(r), bg);
         let px = |v: i32| look.px(v);
         let l = look.line;
+        let border_col = if focused { look.border_focus } else { look.border };
         if d.border > 0 {
             // The frame hairline: a rounded outline taller than the bar, clipped to it.
-            c.stroke_rounded_rect(Rect::new(0, 0, size.w, size.h + 2 * d.radius + 2 * l), Radii::all(r), l as f32, look.border);
+            c.stroke_rounded_rect(Rect::new(0, 0, size.w, size.h + 2 * d.radius + 2 * l), Radii::all(r), l as f32, border_col);
         }
         c.fill_rect(Rect::new(d.border, size.h - l, size.w - 2 * d.border, l), look.title_sep);
         let colors = &look.ui.colors;
+        let ctl_r = look.ui.radius;
         // App badge: the app icon on a soft accent tile.
         let bs = px(24);
         let badge = Rect::new(px(12), (size.h - bs) / 2, bs, bs);
@@ -351,7 +353,7 @@ impl Window {
         } else {
             (Color::rgba(128, 140, 140, 30), look.title_fg_idle)
         };
-        c.fill_rounded_rect(badge, look.pxf(7.0), badge_bg);
+        c.fill_rounded_rect(badge, ctl_r, badge_bg);
         icons.draw_centered(&mut c, icon, badge, px(16), badge_fg);
         // Title.
         let fg = if focused { look.title_fg } else { look.title_fg_idle };
@@ -373,7 +375,7 @@ impl Window {
                     (_, false) => look.btn_hover,
                     (_, true) => look.btn_press,
                 };
-                c.fill_rounded_rect(*rect, look.pxf(7.0), fill);
+                c.fill_rounded_rect(*rect, ctl_r, fill);
                 ic = if *ctl == Ctl::Close { colors.on_danger } else { colors.text };
             }
             match ctl {

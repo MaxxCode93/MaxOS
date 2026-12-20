@@ -49,7 +49,7 @@ struct Scene<'a> {
 }
 
 /// Paints a window's frame and content (no shadow) with its frame's top-left at `at`.
-fn draw_body(c: &mut Canvas<'_>, w: &Window, at: Point, look: &Look, corner: &[u8], corner_r: i32, clip: Rect) {
+fn draw_body(c: &mut Canvas<'_>, w: &Window, at: Point, look: &Look, focused: bool, corner: &[u8], corner_r: i32, clip: Rect) {
     let d = w.decor(look);
     let f = Rect::new(at.x, at.y, w.frame.w, w.frame.h);
     c.set_clip(clip);
@@ -108,7 +108,8 @@ fn draw_body(c: &mut Canvas<'_>, w: &Window, at: Point, look: &Look, corner: &[u
     }
     if d.border > 0 {
         c.set_clip(clip.intersect(&Rect::new(f.x, f.y + d.title, f.w, f.h - d.title)));
-        c.stroke_rounded_rect(f, d.radius as f32, d.border as f32, look.border);
+        let border_col = if focused { look.border_focus } else { look.border };
+        c.stroke_rounded_rect(f, d.radius as f32, d.border as f32, border_col);
         c.set_clip(clip);
     }
 }
@@ -132,8 +133,8 @@ fn draw_window(c: &mut Canvas<'_>, ctx: &mut Ctx<'_>, w: &Window, clip: Rect) {
         return;
     }
     let d = w.decor(ctx.look);
+    let focused = ctx.focus == Some(w.id);
     if w.mode != crate::Mode::Fullscreen {
-        let focused = ctx.focus == Some(w.id);
         let (blur, off, col) = if focused {
             (SHADOW_BLUR_FOCUS, SHADOW_OFF_FOCUS, ctx.look.shadow_focus)
         } else {
@@ -144,7 +145,7 @@ fn draw_window(c: &mut Canvas<'_>, ctx: &mut Ctx<'_>, w: &Window, clip: Rect) {
         let f = w.frame;
         c.draw_shadow_occluded(mask, f.translate(0, off), col, f.inset(d.radius, d.radius));
     }
-    draw_body(c, w, w.frame.origin(), ctx.look, ctx.corner, ctx.corner_r, clip);
+    draw_body(c, w, w.frame.origin(), ctx.look, focused, ctx.corner, ctx.corner_r, clip);
 }
 
 /// Paints `r` starting from window index `start` (`None`: from the wallpaper up).
@@ -203,9 +204,17 @@ fn paint(c: &mut Canvas<'_>, ctx: &mut Ctx<'_>, s: &Scene<'_>, r: Rect, start: O
         c.draw_shadow(ctx.shadows.get(pxf(14.0), px(24)), s.desktop_menu.rect.translate(0, px(6)), look.popup_shadow);
         blit_overlay(c, &s.desktop_menu.cache, s.desktop_menu.rect.origin(), 255);
     }
-    if s.desktop_confirm.open && s.desktop_confirm.rect.outset(reach).intersects(&r) {
-        c.draw_shadow(ctx.shadows.get(pxf(16.0), px(28)), s.desktop_confirm.rect.translate(0, px(8)), look.popup_shadow);
-        blit_overlay(c, &s.desktop_confirm.cache, s.desktop_confirm.rect.origin(), 255);
+    if s.desktop_confirm.open {
+        let scrim = Color::BLACK.fade(if look.dark { 110 } else { 64 });
+        c.fill_rect(r, scrim);
+        if s.desktop_confirm.rect.outset(reach).intersects(&r) {
+            c.draw_shadow(
+                ctx.shadows.get(look.ui.radius_large, px(28)),
+                s.desktop_confirm.rect.translate(0, px(8)),
+                look.popup_shadow,
+            );
+            blit_overlay(c, &s.desktop_confirm.cache, s.desktop_confirm.rect.origin(), 255);
+        }
     }
     for t in &s.toasts.visible {
         if s.panel_hidden && !t.critical {
@@ -294,7 +303,7 @@ impl Engine {
                     let mut c = snap.canvas();
                     c.clear(Color::TRANSPARENT);
                     let b = c.bounds();
-                    draw_body(&mut c, w, Point::ZERO, &look, &self.corner, self.corner_r, b);
+                    draw_body(&mut c, w, Point::ZERO, &look, focused, &self.corner, self.corner_r, b);
                 }
                 w.snap = Some(snap);
                 w.snap_dirty = false;

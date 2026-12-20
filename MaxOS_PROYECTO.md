@@ -161,14 +161,19 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
   - `libs/wm/src/shell.rs`: botón de Inicio con la **mini marca `M` + nodo turquesa de MaxOS** (`draw_mini_maxos_mark`), borde de acento en la ventana activa de la barra de tareas y campo de búsqueda del Lanzador alineado con `colors.input`.
   - `libs/proto/src/lib.rs`: valores por defecto fijos a **idioma español (`es`)**, **teclado latinoamericano (`latam`)** y **zona horaria La Habana (`-300` / UTC-5)**.
 
+- **Ventanas, barras de título, botones de control y diálogos modales unificados (U3) — implementado ✅:**
+  - `libs/wm/src/look.rs`: `RADIUS` unificado a `12 px` (`Theme::radius_large`), `border_focus` (`colors.border_strong`) para ventanas activas y tokens de título/popups derivados directamente de `ui.colors` (`Obsidian & Mint` / `Daylight Mist`).
+  - `libs/wm/src/window.rs` y `libs/wm/src/render.rs`: radios de insignia y botones de control alineados a `8 px` (`ui.radius`), `BTN_GAP` a `4 px`, borde diferenciado entre ventana enfocada y en segundo plano, y velo oscuro (`scrim`) en `DesktopConfirm` idéntico al de `maxos_ui::open_modal`.
+  - `libs/wm/src/desktop.rs` y `libs/wm/src/wm.rs`: `DesktopConfirm` unificado con `maxos_app::dialogs::MessageBox` (tarjeta `radius_large` 12 px, botones `32 px` con radio `8 px`, colores `control`/`danger`/`on_danger` y anillo de foco `accent` de 2 px con separación de 1 px).
+
 ---
 
 ## 6. Siguiente paso (activo)
 0. **Plan de identidad visual propia de MaxOS (U1–U5):**
    - **U1 ✅:** paleta y métricas base en `maxos-ui` (`Obsidian & Mint` / `Daylight Mist`).
    - **U2 ✅:** barra inferior, botón de Inicio con mini marca `M` + nodo turquesa, barra de tareas, Lanzador y defaults (`es`, `latam`, La Habana UTC-5).
-   - **U3 (siguiente):** ventanas, barras de título, botones de control y diálogos modales unificados.
-   - **U4:** pulido de apps clave (`Acerca de MaxOS` con logo vectorial, `Archivos`, `Ajustes`, `Monitor`).
+   - **U3 ✅:** ventanas, barras de título, botones de control y diálogos modales unificados.
+   - **U4 (siguiente):** pulido de apps clave (`Acerca de MaxOS` con logo vectorial, `Archivos`, `Ajustes`, `Monitor`).
    - **U5:** personalización (Fase 4: selector de fondos, color de acento, tamaño de iconos, opciones de barra y aviso si no se pueden guardar ajustes).
 1. **Batería — siguiente validación:** VirtualBox confirmado por el autor, con porcentaje actualizado en tiempo real; verificar ahora en el portátil físico, con y sin cargador, comparando porcentaje y estado con Windows en el mismo equipo. Obtener el log `acpi:` / `ec:` si falla. El resultado de los self-tests `acpi_` no fue comunicado; si se necesita ejecutarlos en WSL con KVM: `cargo xtask x86 --selftest --append "test=acpi_" --cpu host --qemu "-enable-kvm" --run`. Conservar el disco Data existente.
 1. **Batería y porcentaje real genérico (cualquier PC/portátil x86_64) — corrección pendiente de probar en el portátil:**
