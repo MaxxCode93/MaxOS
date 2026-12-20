@@ -8,6 +8,7 @@ use maxos_gfx::{Canvas, GlyphCache, Point, Rect, Region, ShadowCache, Size, Surf
 use maxos_proto::{Event, Request};
 use maxos_ui::{Fonts, IconCache, Scale};
 
+use crate::color_icons::ColorIcons;
 use crate::cursor::{CursorImage, CursorKind, CursorSet};
 use crate::desktop::{DesktopConfirm, DesktopIcons, DesktopMenu};
 use crate::keymap::{Keyboard, Layout};
@@ -123,6 +124,7 @@ pub struct Engine {
     pub(crate) desktop: DesktopIcons,
     pub(crate) desktop_menu: DesktopMenu,
     pub(crate) desktop_confirm: DesktopConfirm,
+    pub(crate) color_icons: ColorIcons,
     pub(crate) panel: Panel,
     pub(crate) launcher: Launcher,
     pub(crate) menu: Menu,
@@ -267,6 +269,7 @@ impl Engine {
             desktop: DesktopIcons::new(),
             desktop_menu: DesktopMenu::new(),
             desktop_confirm: DesktopConfirm::new(),
+            color_icons: ColorIcons::default(),
             panel: Panel::new(screen, scale),
             launcher: Launcher::new(),
             menu: Menu::new(),

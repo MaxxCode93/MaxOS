@@ -142,6 +142,7 @@ extern crate std;
 
 pub mod apps;
 mod clients;
+mod color_icons;
 mod cursor;
 mod desktop;
 mod engine;

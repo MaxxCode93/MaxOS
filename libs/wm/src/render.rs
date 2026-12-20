@@ -325,7 +325,14 @@ impl Engine {
             render_panel(&mut self.panel, &st, &look, &mut self.glyphs, &mut self.icons);
         }
         if self.launcher.open && self.launcher.dirty {
-            render_launcher(&mut self.launcher, &self.apps, &look, &mut self.glyphs, &mut self.icons);
+            render_launcher(
+                &mut self.launcher,
+                &self.apps,
+                &look,
+                &mut self.glyphs,
+                &mut self.icons,
+                &mut self.color_icons,
+            );
         }
         if self.menu.open && self.menu.dirty {
             let st = MenuState { dark: look.dark, layout: self.kbd.layout(), reduce_motion: self.reduce_motion };

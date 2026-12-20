@@ -3,12 +3,16 @@
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 
 use maxos_gfx::{draw_text, draw_text_elided, measure, Canvas, Color, GlyphCache, Point, Rect, Size, Surface, TextStyle};
 use maxos_i18n::{tr, tr_fmt};
 use maxos_ui::{Icon, IconCache, Scale};
 
+use crate::color_icons::ColorIcons;
 use crate::look::Look;
+
+const COLOR_ICON: i32 = 48;
 
 const DOUBLE_CLICK_MS: u64 = 400;
 const DOUBLE_CLICK_DIST: i32 = 6;
@@ -86,6 +90,7 @@ pub struct DesktopIcons {
     last_click: Option<(u64, Point, usize)>,
     work_area: Rect,
     scale: i32,
+    color: RefCell<ColorIcons>,
 }
 
 fn marquee_rect(a: Point, b: Point) -> Rect {
@@ -736,16 +741,18 @@ impl DesktopIcons {
             c.stroke_rounded_rect(rect, look.ui.radius, 1.0, look.ui.colors.accent);
         }
 
-        let icon_r = Rect::new(rect.x, rect.y + look.px(10), rect.w, look.px(42));
-        icons.draw_centered(c, it.icon, icon_r, icon_sz, fg);
+        let csz = look.px(COLOR_ICON);
+        let color_r = Rect::new(rect.x, rect.y + look.px(5), rect.w, csz);
+        let full_trash = it.badge && it.kind == DesktopItemKind::Trash;
+        let colored = self.color.borrow_mut().draw_centered(c, it.icon, full_trash, color_r, csz);
+        if !colored {
+            let icon_r = Rect::new(rect.x, rect.y + look.px(10), rect.w, look.px(42));
+            icons.draw_centered(c, it.icon, icon_r, icon_sz, fg);
+        }
         if it.badge {
             let dot_sz = look.px(8);
-            let dot_r = Rect::new(
-                rect.x + rect.w / 2 + look.px(10),
-                rect.y + look.px(12),
-                dot_sz,
-                dot_sz,
-            );
+            let (dx, dy) = if colored { (look.px(16), look.px(6)) } else { (look.px(10), look.px(12)) };
+            let dot_r = Rect::new(rect.x + rect.w / 2 + dx, rect.y + dy, dot_sz, dot_sz);
             c.fill_rounded_rect(dot_r, dot_sz as f32 / 2.0, look.ui.colors.accent);
         }
 

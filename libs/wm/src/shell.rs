@@ -16,6 +16,7 @@ use maxos_gfx::{
 };
 use maxos_ui::{Icon, IconCache, Scale};
 
+use crate::color_icons::ColorIcons;
 use crate::keymap::Layout;
 use crate::look::{Look, PANEL_H, PANEL_MARGIN};
 use crate::window::Window;
@@ -679,7 +680,14 @@ fn contains_ci(hay: &str, needle: &str) -> bool {
     hs.windows(ns.len()).any(|w| w == ns.as_slice())
 }
 
-pub(crate) fn render_launcher(l: &mut Launcher, apps: &[AppEntry], look: &Look, g: &mut GlyphCache, icons: &mut IconCache) {
+pub(crate) fn render_launcher(
+    l: &mut Launcher,
+    apps: &[AppEntry],
+    look: &Look,
+    g: &mut GlyphCache,
+    icons: &mut IconCache,
+    color_icons: &mut ColorIcons,
+) {
     l.dirty = false;
     let size = l.rect.size();
     if l.cache.size() != size {
@@ -735,11 +743,13 @@ pub(crate) fn render_launcher(l: &mut Launcher, apps: &[AppEntry], look: &Look, 
         } else if hover == Some(LauncherHit::App(k)) {
             c.fill_rounded_rect(cell, pxf(14.0), look.btn_hover);
         }
-        let (bg, fg) = tint(app, look.dark);
         let bs = px(52);
         let badge = Rect::new(cell.x + (cell.w - bs) / 2, cell.y + px(10), bs, bs);
-        c.fill_rounded_rect(badge, pxf(15.0), bg);
-        icons.draw_centered(&mut c, a.icon, badge, px(26), fg);
+        if !color_icons.draw_centered(&mut c, a.icon, false, badge, px(46)) {
+            let (bg, fg) = tint(app, look.dark);
+            c.fill_rounded_rect(badge, pxf(15.0), bg);
+            icons.draw_centered(&mut c, a.icon, badge, px(26), fg);
+        }
         let name = Rect::new(cell.x + i4, badge.bottom() + px(6), cell.w - 2 * i4, px(20));
         text_centered(&mut c, g, &style(look, 13.0, colors.text), name, app_name(&a.name));
     }

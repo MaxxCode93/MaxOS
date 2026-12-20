@@ -141,6 +141,10 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
   - Nuevo fondo propio de MaxOS (`libs/wm/src/look.rs`): base oscura `#0B0F14` enlazada con el splash de arranque + marca geométrica `M` y nodo turquesa `#3CF2D0` con anillo sutil, y paleta clara diurna cuidada (`#ECF4F5` → `#CFE4E2`).
   - Unificados `panel_bg`, `popup_bg`, `title_bg` y bordes turquesa sutiles en temas claro y oscuro, más mejora de contraste en etiquetas seleccionadas en tema claro (`libs/wm/src/desktop.rs`).
 
+- **Iconos a color con volumen (Paso C1) — implementado ✅:**
+  - `libs/wm/src/color_icons.rs`: ilustraciones vectoriales cacheadas en `Surface` premultiplicada (con `Sheen` y sombra en el suelo) para `Computer`, `Folder`, `Trash` (vacía y llena con papeles), `File`/`FileText`, `Image`, `Terminal` y `Settings`, con fallback automático a `IconCache`.
+  - Integrado en el **Escritorio** (`libs/wm/src/desktop.rs`, 48 px a escala 100 %, más detección de `.png`/`.jpg`/`.jpeg`/`.bmp`/`.webp`/`.gif` → `Icon::Image` en `user/compositor/src/main.rs`) y en el **Lanzador** (`libs/wm/src/shell.rs`, 46 px sin fondo plano cuando hay arte a color).
+
 ---
 
 ## 6. Siguiente paso (activo)
