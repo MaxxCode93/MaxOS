@@ -1283,7 +1283,7 @@ impl Files {
             MenuItem::new(tr("Copy Path"), Msg::Cmd(Cmd::CopyPath)),
             MenuItem::new(tr("Send to desktop"), Msg::Cmd(Cmd::SendToDesktop))
                 .icon(Icon::Computer)
-                .enabled(one),
+                .enabled(!archive::is_virtual(&self.cwd)),
             MenuItem::new(tr("Properties"), Msg::Cmd(Cmd::Properties))
                 .icon(Icon::Info)
                 .shortcut("Alt+Enter"),
@@ -1538,29 +1538,82 @@ impl Files {
                 self.start_load(ui, true, Vec::new());
             }
             Cmd::SendToDesktop => {
+                if archive::is_virtual(&self.cwd) || maxos_app::trash::is_in_trash(&self.cwd) {
+                    return;
+                }
                 let sel = self.selection(ui);
-                let Some(s) = sel.first() else { return };
+                if sel.is_empty() {
+                    return;
+                }
                 let desktop = join(HOME, "Desktop");
-                let _ = fs::create_dir_all(&desktop);
-                let full = join(&self.cwd, &s.name);
-                let quoted_full = full.replace('\\', "\\\\").replace('"', "\\\"");
-                let (icon, cmd) = if s.is_dir {
-                    ("folder", format!("{} \"{}\"", maxos_rt::abi::paths::BIN_FILES, quoted_full))
-                } else {
-                    ("file-text", format!("{} \"{}\"", EDITOR, quoted_full))
-                };
-                let body = format!("name={}\ncommand={}\nicon={}\n", s.name, cmd, icon);
-                let mut dst = join(&desktop, &format!("{}.link", s.name));
-                if fs::metadata(&dst).is_ok() {
-                    for n in 2..100 {
-                        let cand = join(&desktop, &format!("{} ({n}).link", s.name));
-                        if fs::metadata(&cand).is_err() {
-                            dst = cand;
-                            break;
+                if let Err(e) = fs::create_dir_all(&desktop) {
+                    self.info(ui, &errors::failed("create", "Desktop", e), true);
+                    return;
+                }
+                let quote = |p: &str| format!("\"{}\"", p.replace('\\', "\\\\").replace('"', "\\\""));
+                let mut sent = 0usize;
+                for s in &sel {
+                    let full = join(&self.cwd, &s.name);
+                    let base = s.name.strip_suffix(".link").unwrap_or(&s.name);
+                    let mut dst = join(&desktop, &format!("{base}.link"));
+                    if fs::metadata(&dst).is_ok() {
+                        for n in 2..100 {
+                            let cand = join(&desktop, &format!("{base} ({n}).link"));
+                            if fs::metadata(&cand).is_err() {
+                                dst = cand;
+                                break;
+                            }
+                        }
+                    }
+                    let body = if !s.is_dir && s.name.ends_with(".link") {
+                        fs::read_to_string(&full).unwrap_or_else(|_| {
+                            format!(
+                                "name={base}\ncommand={} {}\nicon=file-text\n",
+                                EDITOR,
+                                quote(&full)
+                            )
+                        })
+                    } else {
+                        let (icon, cmd) = if s.is_dir {
+                            (
+                                "folder",
+                                format!("{} {}", maxos_rt::abi::paths::BIN_FILES, quote(&full)),
+                            )
+                        } else if archive::is_archive_name(&s.name) {
+                            (
+                                "folder",
+                                format!(
+                                    "{} {}",
+                                    maxos_rt::abi::paths::BIN_FILES,
+                                    quote(&format!("{full}::"))
+                                ),
+                            )
+                        } else {
+                            let ty = kinds::classify(&s.name, false);
+                            let opener = match kinds::get(ty).open {
+                                Opener::Sniff => match sniff(&full) {
+                                    Some(Sniffed::Elf) => Opener::Run,
+                                    _ => Opener::Text,
+                                },
+                                o => o,
+                            };
+                            match opener {
+                                Opener::Image => ("image", format!("{} {}", PRISMA, quote(&full))),
+                                Opener::Run => ("terminal", quote(&full)),
+                                _ => ("file-text", format!("{} {}", EDITOR, quote(&full))),
+                            }
+                        };
+                        format!("name={}\ncommand={}\nicon={}\n", s.name, cmd, icon)
+                    };
+                    match fs::write(&dst, body.as_bytes()) {
+                        Ok(()) => sent += 1,
+                        Err(e) => {
+                            self.info(ui, &errors::failed("create", &dst, e), true);
+                            return;
                         }
                     }
                 }
-                if fs::write(&dst, body.as_bytes()).is_ok() {
+                if sent > 0 {
                     ui.set_text(self.w.status, tr("Send to desktop"));
                 }
             }

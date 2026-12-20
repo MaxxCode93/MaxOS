@@ -86,6 +86,8 @@ pub struct DesktopIcons {
     pub drag: Option<DesktopDrag>,
     pub renaming: Option<usize>,
     pub rename_buf: String,
+    pub rename_cursor: usize,
+    pub rename_sel_all: bool,
     last_click: Option<(u64, Point, usize)>,
     /// `0`: Small, `1`: Medium (default), `2`: Large.
     icon_size_mode: u8,
@@ -162,6 +164,10 @@ impl DesktopIcons {
         self.renaming = prev_renaming_id.and_then(|id| self.items.iter().position(|it| it.id == id));
         if self.renaming.is_none() {
             self.rename_buf.clear();
+            self.rename_cursor = 0;
+            self.rename_sel_all = false;
+        } else {
+            self.rename_cursor = self.rename_cursor.min(self.rename_buf.len());
         }
 
         for it in &self.items {
@@ -614,6 +620,17 @@ impl DesktopIcons {
         }
     }
 
+    pub fn rename_box_rect(&self, idx: usize) -> Option<Rect> {
+        let it = self.items.get(idx)?;
+        let (_, _, _, _, _, b_y) = self.icon_metrics();
+        Some(Rect::new(
+            it.rect.x + self.px(3),
+            it.rect.y + self.px(b_y),
+            it.rect.w - self.px(6),
+            self.px(22),
+        ))
+    }
+
     pub fn start_rename(&mut self, idx: usize) -> Option<Rect> {
         let it = self.items.get(idx)?;
         if it.path.is_none() {
@@ -621,13 +638,19 @@ impl DesktopIcons {
         }
         self.renaming = Some(idx);
         self.rename_buf = it.label.clone();
+        self.rename_cursor = self.rename_buf.len();
+        self.rename_sel_all = !self.rename_buf.is_empty();
         self.selected = Some(idx);
+        self.selected_set.clear();
+        self.selected_set.push(idx);
         Some(it.rect)
     }
 
     pub fn cancel_rename(&mut self) -> Option<Rect> {
         let idx = self.renaming.take()?;
         self.rename_buf.clear();
+        self.rename_cursor = 0;
+        self.rename_sel_all = false;
         self.items.get(idx).map(|it| it.rect)
     }
 
@@ -646,7 +669,103 @@ impl DesktopIcons {
             None
         };
         self.rename_buf.clear();
+        self.rename_cursor = 0;
+        self.rename_sel_all = false;
         (self.items.get(idx).map(|it| it.rect), req)
+    }
+
+    fn clamp_cursor(&self) -> usize {
+        let mut c = self.rename_cursor.min(self.rename_buf.len());
+        while c > 0 && !self.rename_buf.is_char_boundary(c) {
+            c -= 1;
+        }
+        c
+    }
+
+    pub fn rename_insert(&mut self, ch: char) {
+        if self.rename_sel_all {
+            self.rename_buf.clear();
+            self.rename_cursor = 0;
+            self.rename_sel_all = false;
+        }
+        if self.rename_buf.chars().count() >= 64 {
+            return;
+        }
+        let c = self.clamp_cursor();
+        self.rename_buf.insert(c, ch);
+        self.rename_cursor = c + ch.len_utf8();
+    }
+
+    pub fn rename_backspace(&mut self) {
+        if self.rename_sel_all {
+            self.rename_buf.clear();
+            self.rename_cursor = 0;
+            self.rename_sel_all = false;
+            return;
+        }
+        let c = self.clamp_cursor();
+        if c == 0 {
+            return;
+        }
+        let mut prev = c - 1;
+        while prev > 0 && !self.rename_buf.is_char_boundary(prev) {
+            prev -= 1;
+        }
+        self.rename_buf.remove(prev);
+        self.rename_cursor = prev;
+    }
+
+    pub fn rename_delete(&mut self) {
+        if self.rename_sel_all {
+            self.rename_buf.clear();
+            self.rename_cursor = 0;
+            self.rename_sel_all = false;
+            return;
+        }
+        let c = self.clamp_cursor();
+        if c < self.rename_buf.len() {
+            self.rename_buf.remove(c);
+            self.rename_cursor = c;
+        }
+    }
+
+    pub fn rename_move_left(&mut self) {
+        self.rename_sel_all = false;
+        let mut c = self.clamp_cursor();
+        if c > 0 {
+            c -= 1;
+            while c > 0 && !self.rename_buf.is_char_boundary(c) {
+                c -= 1;
+            }
+        }
+        self.rename_cursor = c;
+    }
+
+    pub fn rename_move_right(&mut self) {
+        self.rename_sel_all = false;
+        let c = self.clamp_cursor();
+        if c < self.rename_buf.len() {
+            let mut next = c + 1;
+            while next < self.rename_buf.len() && !self.rename_buf.is_char_boundary(next) {
+                next += 1;
+            }
+            self.rename_cursor = next;
+        }
+    }
+
+    pub fn rename_home(&mut self) {
+        self.rename_sel_all = false;
+        self.rename_cursor = 0;
+    }
+
+    pub fn rename_end(&mut self) {
+        self.rename_sel_all = false;
+        self.rename_cursor = self.rename_buf.len();
+    }
+
+    pub fn rename_select_all(&mut self) {
+        self.rename_sel_all = !self.rename_buf.is_empty();
+        self.rename_cursor = self.rename_buf.len();
     }
 
     /// Handles a primary mouse press on the desktop background.
@@ -786,21 +905,37 @@ impl DesktopIcons {
             c.fill_rounded_rect(box_r, look.pxf(5.0), look.popup_bg);
             c.stroke_rounded_rect(box_r, look.pxf(5.0), 1.0, look.ui.colors.accent);
             let st_edit = TextStyle::new(look.ui.fonts.ui, look.pxf(12.0), look.ui.colors.text);
-            let tw = measure(&st_edit, &self.rename_buf).min((box_r.w - look.px(8)) as f32);
-            let tx = box_r.x + look.px(4);
-            draw_text_elided(
+            let cur = self.clamp_cursor();
+            let cw = measure(&st_edit, &self.rename_buf[..cur]);
+            let total_w = measure(&st_edit, &self.rename_buf);
+            let avail = (box_r.w - look.px(8)).max(1) as f32;
+            let scroll = (cw - avail + 2.0).max(0.0);
+            let tx = box_r.x + look.px(4) - scroll as i32;
+            let inner = box_r.inset(look.px(3), look.px(2));
+            let saved = c.clip();
+            c.intersect_clip(inner);
+            if self.rename_sel_all && !self.rename_buf.is_empty() {
+                let sel_r = Rect::new(
+                    tx,
+                    box_r.y + look.px(3),
+                    (total_w as i32 + 1).max(1),
+                    box_r.h - look.px(6),
+                );
+                c.fill_rect(sel_r, look.ui.colors.accent_soft);
+            }
+            draw_text(
                 c,
                 g,
                 &st_edit,
                 Point::new(tx, box_r.y + look.px(15)),
                 &self.rename_buf,
-                (box_r.w - look.px(8)) as f32,
             );
-            let cx = (tx + tw as i32 + 1).min(box_r.right() - look.px(4));
+            let cx = (tx + cw as i32 + 1).clamp(inner.x, inner.right() - 1);
             c.fill_rect(
                 Rect::new(cx, box_r.y + look.px(4), 1, box_r.h - look.px(8)),
                 look.ui.colors.accent,
             );
+            c.set_clip(saved);
             return;
         }
 
@@ -1418,5 +1553,60 @@ mod tests {
             assert!(icon_bottom < rename_top, "scale {pct}: icon_bottom {icon_bottom} >= rename_top {rename_top}");
             assert!(pill_bottom <= cell_h, "scale {pct}: pill_bottom {pill_bottom} > cell_h {cell_h}");
         }
+    }
+
+    #[test]
+    fn desktop_inline_rename_editing_and_cursor() {
+        let mut d = DesktopIcons::new();
+        let wa = Rect::new(0, 0, 1280, 750);
+        d.set_items(
+            vec![DesktopEntry {
+                id: String::from("nota.txt"),
+                label: String::from("nota.txt"),
+                icon: Icon::FileText,
+                command: String::from("/Apps/editor /Data/nota.txt"),
+                path: Some(String::from("/Data/Users/Max/Desktop/nota.txt")),
+                kind: DesktopItemKind::File,
+                cell: None,
+                badge: false,
+            }],
+            wa,
+            100,
+        );
+        assert!(d.start_rename(0).is_some());
+        assert!(d.rename_sel_all);
+        assert!(d.rename_box_rect(0).is_some());
+
+        // Typing with select-all replaces the initial text.
+        d.rename_insert('a');
+        d.rename_insert('b');
+        assert_eq!(d.rename_buf, "ab");
+        assert!(!d.rename_sel_all);
+
+        // Cursor movement + mid-string insert + delete + backspace + home/end.
+        d.rename_move_left();
+        d.rename_insert('X');
+        assert_eq!(d.rename_buf, "aXb");
+        d.rename_home();
+        d.rename_delete();
+        assert_eq!(d.rename_buf, "Xb");
+        d.rename_end();
+        d.rename_backspace();
+        assert_eq!(d.rename_buf, "X");
+
+        // Ctrl+A selects all, then typing replaces.
+        d.rename_select_all();
+        assert!(d.rename_sel_all);
+        d.rename_insert('Z');
+        assert_eq!(d.rename_buf, "Z");
+
+        let (_, req) = d.commit_rename();
+        assert_eq!(
+            req,
+            Some((
+                String::from("/Data/Users/Max/Desktop/nota.txt"),
+                String::from("Z"),
+            ))
+        );
     }
 }

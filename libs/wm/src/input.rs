@@ -390,7 +390,16 @@ impl Engine {
         let p = self.pointer;
         let hit = self.hit(p);
         let left = button == Button::Left;
-        if self.desktop.renaming.is_some() {
+        if let Some(idx) = self.desktop.renaming {
+            let in_box = self.desktop.rename_box_rect(idx).is_some_and(|r| r.contains(p));
+            if in_box && left {
+                self.desktop.rename_sel_all = false;
+                self.desktop.rename_cursor = self.desktop.rename_buf.len();
+                if let Some(r) = self.desktop.items.get(idx).map(|it| it.rect) {
+                    self.damage.add(r);
+                }
+                return;
+            }
             self.commit_desktop_rename();
         }
         if self.switcher.open {
@@ -621,6 +630,7 @@ impl Engine {
                     Hit::Launcher(h) => Some(ShellTarget::Launcher(h)),
                     Hit::Menu(Some(i)) => Some(ShellTarget::Menu(i)),
                     Hit::DesktopMenu(Some(i)) => Some(ShellTarget::DesktopMenu(i)),
+                    Hit::DesktopConfirm(Some(confirm)) => Some(ShellTarget::DesktopConfirm(confirm)),
                     Hit::Switcher(Some(k)) => Some(ShellTarget::Switcher(k)),
                     Hit::Toast(id, close) => Some(ShellTarget::Toast(id, close)),
                     Hit::Center(h) => Some(ShellTarget::Center(h)),
@@ -1159,6 +1169,7 @@ impl Engine {
             return;
         }
         if pressed && !modifier && self.desktop.renaming.is_some() {
+            let mut changed = false;
             match ev.key {
                 Key::Escape => {
                     if let Some(r) = self.desktop.cancel_rename() {
@@ -1169,23 +1180,47 @@ impl Engine {
                     self.commit_desktop_rename();
                 }
                 Key::Backspace => {
-                    self.desktop.rename_buf.pop();
-                    if let Some(r) = self.desktop.renaming.and_then(|k| self.desktop.items.get(k)).map(|it| it.rect) {
-                        self.damage.add(r);
-                    }
+                    self.desktop.rename_backspace();
+                    changed = true;
+                }
+                Key::Delete => {
+                    self.desktop.rename_delete();
+                    changed = true;
+                }
+                Key::Left => {
+                    self.desktop.rename_move_left();
+                    changed = true;
+                }
+                Key::Right => {
+                    self.desktop.rename_move_right();
+                    changed = true;
+                }
+                Key::Home => {
+                    self.desktop.rename_home();
+                    changed = true;
+                }
+                Key::End => {
+                    self.desktop.rename_end();
+                    changed = true;
+                }
+                Key::Char('a') if ev.mods.has(Modifiers::CTRL) => {
+                    self.desktop.rename_select_all();
+                    changed = true;
                 }
                 _ => {
                     if let Some(ch) = ev.text
                         && !ch.is_control()
                         && ch != '/'
-                        && self.desktop.rename_buf.len() < 48
                     {
-                        self.desktop.rename_buf.push(ch);
-                        if let Some(r) = self.desktop.renaming.and_then(|k| self.desktop.items.get(k)).map(|it| it.rect) {
-                            self.damage.add(r);
-                        }
+                        self.desktop.rename_insert(ch);
+                        changed = true;
                     }
                 }
+            }
+            if changed
+                && let Some(r) = self.desktop.renaming.and_then(|k| self.desktop.items.get(k)).map(|it| it.rect)
+            {
+                self.damage.add(r);
             }
             if ev.state == KeyState::Pressed {
                 self.consume(ev.code);
