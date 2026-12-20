@@ -32,6 +32,8 @@ pub(crate) enum Grab {
     Shell(crate::input::ShellTarget),
     /// Dragging a desktop icon across the grid or onto a folder.
     DesktopIcon { idx: usize, start: Point, cur: Point, moved: bool },
+    /// Dragging a rubber-band selection rectangle on the desktop background.
+    DesktopMarquee { start: Point, cur: Point },
 }
 
 /// Per-client state.

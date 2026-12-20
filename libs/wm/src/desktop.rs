@@ -78,12 +78,22 @@ pub struct DesktopDrag {
 pub struct DesktopIcons {
     pub items: Vec<DesktopIcon>,
     pub selected: Option<usize>,
+    pub selected_set: Vec<usize>,
+    pub marquee: Option<(Point, Point)>,
     pub drag: Option<DesktopDrag>,
     pub renaming: Option<usize>,
     pub rename_buf: String,
     last_click: Option<(u64, Point, usize)>,
     work_area: Rect,
     scale: i32,
+}
+
+fn marquee_rect(a: Point, b: Point) -> Rect {
+    let x = a.x.min(b.x);
+    let y = a.y.min(b.y);
+    let w = (a.x - b.x).abs().max(1);
+    let h = (a.y - b.y).abs().max(1);
+    Rect::new(x, y, w, h)
 }
 
 impl DesktopIcons {
@@ -98,6 +108,15 @@ impl DesktopIcons {
         scale: i32,
     ) -> Vec<Rect> {
         let mut dirty: Vec<Rect> = self.items.iter().map(|i| i.rect).collect();
+        let prev_primary_id = self.selected.and_then(|i| self.items.get(i)).map(|it| it.id.clone());
+        let prev_selected_ids: Vec<String> = self
+            .selected_set
+            .iter()
+            .filter_map(|&i| self.items.get(i))
+            .map(|it| it.id.clone())
+            .collect();
+        let prev_renaming_id = self.renaming.and_then(|i| self.items.get(i)).map(|it| it.id.clone());
+
         self.work_area = work_area;
         self.scale = scale.max(100);
         self.items = entries
@@ -114,12 +133,28 @@ impl DesktopIcons {
                 rect: Rect::EMPTY,
             })
             .collect();
-        self.selected = None;
         self.last_click = None;
         self.drag = None;
-        self.renaming = None;
-        self.rename_buf.clear();
+        self.marquee = None;
         self.layout();
+
+        self.selected_set = prev_selected_ids
+            .iter()
+            .filter_map(|id| self.items.iter().position(|it| &it.id == id))
+            .collect();
+        self.selected = prev_primary_id
+            .and_then(|id| self.items.iter().position(|it| it.id == id))
+            .or_else(|| self.selected_set.first().copied());
+        if let Some(p) = self.selected
+            && !self.selected_set.contains(&p)
+        {
+            self.selected_set.push(p);
+        }
+        self.renaming = prev_renaming_id.and_then(|id| self.items.iter().position(|it| it.id == id));
+        if self.renaming.is_none() {
+            self.rename_buf.clear();
+        }
+
         for it in &self.items {
             dirty.push(it.rect);
         }
@@ -192,8 +227,9 @@ impl DesktopIcons {
                     let r = (next_slot as i32) % rows;
                     it.cell = Some((c, r));
                 } else {
-                    let extra = i as i32;
-                    it.cell = Some((extra / rows, extra % rows));
+                    // Clamp overflow inside the visible work area so icons never disappear off-screen.
+                    let extra = (i as i32) % total.max(1) as i32;
+                    it.cell = Some(((extra / rows).min(cols - 1), (extra % rows).min(rows - 1)));
                 }
             }
             let (c, r) = it.cell.unwrap_or((0, 0));
@@ -277,17 +313,160 @@ impl DesktopIcons {
         Rect::new(cursor.x - cell_w / 2, cursor.y - cell_h / 2, cell_w, cell_h)
     }
 
-    /// Selects `idx` (if `Some`) and returns any damaged rects.
+    pub fn is_selected(&self, idx: usize) -> bool {
+        self.selected == Some(idx) || self.selected_set.contains(&idx)
+    }
+
+    pub fn selected_paths(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for (i, it) in self.items.iter().enumerate() {
+            if self.is_selected(i)
+                && let Some(p) = &it.path
+            {
+                out.push(p.clone());
+            }
+        }
+        out
+    }
+
+    pub fn selected_items_with_paths(&self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for (i, it) in self.items.iter().enumerate() {
+            if self.is_selected(i)
+                && let Some(p) = &it.path
+            {
+                out.push((p.clone(), it.label.clone()));
+            }
+        }
+        out
+    }
+
+    /// Selects `idx` (if `Some`) and clears any multi-selection, returning damaged rects.
     pub fn select(&mut self, idx: Option<usize>) -> Vec<Rect> {
         let mut dirty = Vec::new();
-        if self.selected != idx {
-            if let Some(old) = self.selected.and_then(|k| self.items.get(k)) {
-                dirty.push(old.rect);
+        for &old in &self.selected_set {
+            if Some(old) != idx
+                && let Some(it) = self.items.get(old)
+            {
+                dirty.push(it.rect);
             }
-            self.selected = idx;
-            if let Some(new_i) = idx.and_then(|k| self.items.get(k)) {
-                dirty.push(new_i.rect);
+        }
+        if let Some(old) = self.selected
+            && Some(old) != idx
+            && !self.selected_set.contains(&old)
+            && let Some(it) = self.items.get(old)
+        {
+            dirty.push(it.rect);
+        }
+        let was_selected = idx.is_some_and(|k| self.is_selected(k));
+        self.selected = idx;
+        self.selected_set.clear();
+        if let Some(k) = idx {
+            self.selected_set.push(k);
+            if !was_selected && let Some(it) = self.items.get(k) {
+                dirty.push(it.rect);
             }
+        }
+        dirty
+    }
+
+    pub fn select_all(&mut self) -> Vec<Rect> {
+        let mut dirty = Vec::new();
+        for i in 0..self.items.len() {
+            if !self.is_selected(i) {
+                dirty.push(self.items[i].rect);
+            }
+        }
+        self.selected_set = (0..self.items.len()).collect();
+        if self.selected.is_none() && !self.items.is_empty() {
+            self.selected = Some(0);
+        }
+        dirty
+    }
+
+    pub fn set_marquee(&mut self, start: Point, cur: Point) -> Vec<Rect> {
+        let mut dirty = Vec::new();
+        if let Some((a, b)) = self.marquee {
+            dirty.push(marquee_rect(a, b).outset(2));
+        }
+        let r = marquee_rect(start, cur);
+        dirty.push(r.outset(2));
+        self.marquee = Some((start, cur));
+
+        let mut new_sel = Vec::new();
+        for (i, it) in self.items.iter().enumerate() {
+            if it.rect.intersects(&r) {
+                new_sel.push(i);
+            }
+        }
+        for i in 0..self.items.len() {
+            let was = self.is_selected(i);
+            let now = new_sel.contains(&i);
+            if was != now {
+                dirty.push(self.items[i].rect);
+            }
+        }
+        self.selected_set = new_sel;
+        self.selected = self.selected_set.first().copied();
+        dirty
+    }
+
+    pub fn clear_marquee(&mut self) -> Vec<Rect> {
+        let mut dirty = Vec::new();
+        if let Some((a, b)) = self.marquee.take() {
+            dirty.push(marquee_rect(a, b).outset(2));
+        }
+        dirty
+    }
+
+    pub fn sort_by_name(&mut self) -> Vec<Rect> {
+        let mut dirty: Vec<Rect> = self.items.iter().map(|i| i.rect).collect();
+        self.items.sort_by(|a, b| {
+            let va = matches!(a.kind, DesktopItemKind::ThisPc | DesktopItemKind::Trash);
+            let vb = matches!(b.kind, DesktopItemKind::ThisPc | DesktopItemKind::Trash);
+            (!va, a.label.to_lowercase()).cmp(&(!vb, b.label.to_lowercase()))
+        });
+        for it in &mut self.items {
+            it.cell = None;
+        }
+        self.selected = None;
+        self.selected_set.clear();
+        self.layout();
+        for it in &self.items {
+            dirty.push(it.rect);
+        }
+        dirty
+    }
+
+    pub fn sort_by_kind(&mut self) -> Vec<Rect> {
+        let mut dirty: Vec<Rect> = self.items.iter().map(|i| i.rect).collect();
+        let rank = |k: DesktopItemKind| match k {
+            DesktopItemKind::ThisPc => 0u8,
+            DesktopItemKind::Trash => 1,
+            DesktopItemKind::Folder => 2,
+            DesktopItemKind::Link => 3,
+            DesktopItemKind::File => 4,
+        };
+        self.items.sort_by(|a, b| {
+            (rank(a.kind), a.label.to_lowercase()).cmp(&(rank(b.kind), b.label.to_lowercase()))
+        });
+        for it in &mut self.items {
+            it.cell = None;
+        }
+        self.selected = None;
+        self.selected_set.clear();
+        self.layout();
+        for it in &self.items {
+            dirty.push(it.rect);
+        }
+        dirty
+    }
+
+    pub fn align_to_grid(&mut self) -> Vec<Rect> {
+        let mut dirty: Vec<Rect> = self.items.iter().map(|i| i.rect).collect();
+        self.layout();
+        for it in &self.items {
+            dirty.push(it.rect);
         }
         dirty
     }
@@ -363,39 +542,83 @@ impl DesktopIcons {
     /// Handles a primary mouse press on the desktop background.
     /// Returns `(damaged_rects, command_to_launch_on_double_click)`.
     pub fn press(&mut self, now: u64, p: Point) -> (Vec<Rect>, Option<String>) {
+        self.press_with_mods(now, p, false, false)
+    }
+
+    pub fn press_with_mods(
+        &mut self,
+        now: u64,
+        p: Point,
+        ctrl: bool,
+        shift: bool,
+    ) -> (Vec<Rect>, Option<String>) {
         let mut dirty = Vec::new();
         let hit = self.hit(p);
-        let prev = self.selected;
 
         if let Some(i) = hit {
             let slop = self.px(DOUBLE_CLICK_DIST) as i64;
-            let double = self.last_click.is_some_and(|(t, q, idx)| {
-                idx == i
-                    && now.saturating_sub(t) <= DOUBLE_CLICK_MS
-                    && {
-                        let dx = (p.x - q.x) as i64;
-                        let dy = (p.y - q.y) as i64;
-                        dx * dx + dy * dy <= slop * slop
-                    }
-            });
+            let double = !ctrl
+                && !shift
+                && self.last_click.is_some_and(|(t, q, idx)| {
+                    idx == i
+                        && now.saturating_sub(t) <= DOUBLE_CLICK_MS
+                        && {
+                            let dx = (p.x - q.x) as i64;
+                            let dy = (p.y - q.y) as i64;
+                            dx * dx + dy * dy <= slop * slop
+                        }
+                });
             if double {
                 self.last_click = None;
                 return (dirty, Some(self.items[i].command.clone()));
             }
             self.last_click = Some((now, p, i));
-            self.selected = Some(i);
-            if prev != Some(i) {
-                if let Some(old) = prev.and_then(|k| self.items.get(k)) {
-                    dirty.push(old.rect);
+            if ctrl {
+                if let Some(pos) = self.selected_set.iter().position(|&k| k == i) {
+                    self.selected_set.remove(pos);
+                    if self.selected == Some(i) {
+                        self.selected = self.selected_set.last().copied();
+                    }
+                } else {
+                    self.selected_set.push(i);
+                    self.selected = Some(i);
                 }
                 dirty.push(self.items[i].rect);
+            } else if shift && let Some(anchor) = self.selected {
+                let (ac, ar) = self.items[anchor].cell.unwrap_or((0, 0));
+                let (tc, tr) = self.items[i].cell.unwrap_or((0, 0));
+                let (c0, c1) = (ac.min(tc), ac.max(tc));
+                let (r0, r1) = (ar.min(tr), ar.max(tr));
+                for (k, it) in self.items.iter().enumerate() {
+                    let was = self.is_selected(k);
+                    let in_box = it
+                        .cell
+                        .is_some_and(|(c, r)| c >= c0 && c <= c1 && r >= r0 && r <= r1);
+                    if was != in_box {
+                        dirty.push(it.rect);
+                    }
+                }
+                self.selected_set = self
+                    .items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, it)| {
+                        it.cell
+                            .is_some_and(|(c, r)| c >= c0 && c <= c1 && r >= r0 && r <= r1)
+                    })
+                    .map(|(k, _)| k)
+                    .collect();
+                if !self.selected_set.contains(&i) {
+                    self.selected_set.push(i);
+                }
+            } else if !(self.is_selected(i) && self.selected_set.len() > 1) {
+                dirty.extend(self.select(Some(i)));
             }
-        } else {
-            self.last_click = None;
-            if let Some(old) = self.selected.take().and_then(|k| self.items.get(k)) {
-                dirty.push(old.rect);
-            }
+            return (dirty, None);
         }
+
+        self.last_click = None;
+        dirty.extend(self.select(None));
         (dirty, None)
     }
 
@@ -496,13 +719,20 @@ impl DesktopIcons {
                 c,
                 it,
                 it.rect,
-                self.selected == Some(i),
+                self.is_selected(i),
                 drop_f == Some(i),
                 self.renaming == Some(i),
                 look,
                 g,
                 icons,
             );
+        }
+        if let Some((a, b)) = self.marquee {
+            let mr = marquee_rect(a, b);
+            if mr.intersects(&clip) {
+                c.fill_rect(mr, look.ui.colors.accent_soft);
+                c.stroke_rounded_rect(mr, 2.0, 1.0, look.ui.colors.accent);
+            }
         }
         if let Some(d) = self.drag
             && let Some(it) = self.items.get(d.idx)
@@ -525,6 +755,9 @@ pub(crate) enum DesktopMenuAction {
     EmptyTrash,
     NewFolder,
     Paste,
+    SortByName,
+    SortByKind,
+    AlignToGrid,
     Terminal,
     Refresh,
     Settings,
@@ -605,8 +838,12 @@ impl DesktopMenu {
             if can_paste {
                 self.items.push(Some(DesktopMenuAction::Paste));
             }
-            self.items.push(Some(DesktopMenuAction::Terminal));
             self.items.push(None);
+            self.items.push(Some(DesktopMenuAction::SortByName));
+            self.items.push(Some(DesktopMenuAction::SortByKind));
+            self.items.push(Some(DesktopMenuAction::AlignToGrid));
+            self.items.push(None);
+            self.items.push(Some(DesktopMenuAction::Terminal));
             self.items.push(Some(DesktopMenuAction::Refresh));
             self.items.push(Some(DesktopMenuAction::Settings));
         }
@@ -688,6 +925,9 @@ pub(crate) fn render_desktop_menu(
             DesktopMenuAction::EmptyTrash => (Icon::Trash, tr("Empty trash"), true),
             DesktopMenuAction::NewFolder => (Icon::Plus, tr("New folder"), false),
             DesktopMenuAction::Paste => (Icon::Copy, tr("Paste"), false),
+            DesktopMenuAction::SortByName => (Icon::FileText, tr("Sort by name"), false),
+            DesktopMenuAction::SortByKind => (Icon::Grid, tr("Sort by type"), false),
+            DesktopMenuAction::AlignToGrid => (Icon::Grid, tr("Align to grid"), false),
             DesktopMenuAction::Terminal => (Icon::Terminal, tr("Terminal"), false),
             DesktopMenuAction::Refresh => (Icon::Refresh, tr("Refresh"), false),
             DesktopMenuAction::Settings => (Icon::Settings, tr("Settings"), false),
@@ -711,7 +951,7 @@ pub(crate) fn render_desktop_menu(
 /// Pending destructive desktop action awaiting user confirmation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DesktopConfirmAction {
-    DeletePermanent { path: String, name: String },
+    DeletePermanent { paths: Vec<String>, label: String },
     EmptyTrash,
 }
 
@@ -815,11 +1055,14 @@ pub(crate) fn render_desktop_confirm(
     c.stroke_rounded_rect(full, pxf(16.0), lw as f32, look.popup_border);
 
     let (title, body, confirm_label) = match &act {
-        DesktopConfirmAction::DeletePermanent { name, .. } => (
-            tr("Delete permanently?"),
-            tr_fmt("Delete \"{0}\" permanently? This cannot be undone.", &[name.as_str()]),
-            tr("Delete"),
-        ),
+        DesktopConfirmAction::DeletePermanent { paths, label } => {
+            let body = if paths.len() <= 1 {
+                tr_fmt("Delete \"{0}\" permanently? This cannot be undone.", &[label.as_str()])
+            } else {
+                tr_fmt("Delete {0} items permanently? This cannot be undone.", &[alloc::format!("{}", paths.len()).as_str()])
+            };
+            (tr("Delete permanently?"), body, tr("Delete"))
+        }
         DesktopConfirmAction::EmptyTrash => (
             tr("Empty trash?"),
             String::from(tr("Permanently delete all items in the Trash? This cannot be undone.")),
@@ -916,8 +1159,8 @@ mod tests {
         let wa = Rect::new(0, 0, 1280, 750);
         dlg.open_for(
             DesktopConfirmAction::DeletePermanent {
-                path: String::from("/Data/Users/Max/Desktop/secret.txt"),
-                name: String::from("secret.txt"),
+                paths: alloc::vec![String::from("/Data/Users/Max/Desktop/secret.txt")],
+                label: String::from("secret.txt"),
             },
             wa,
             Scale::new(100).unwrap(),
@@ -931,5 +1174,94 @@ mod tests {
         assert_eq!(dlg.hit(cancel_pt), Some(Some(false)));
         assert_eq!(dlg.hit(confirm_pt), Some(Some(true)));
         assert_eq!(dlg.hit(outside_pt), None);
+    }
+
+    fn make_entry(id: &str, kind: DesktopItemKind) -> DesktopEntry {
+        DesktopEntry {
+            id: String::from(id),
+            label: String::from(id),
+            icon: Icon::FileText,
+            command: String::from("/Apps/editor"),
+            path: if matches!(kind, DesktopItemKind::ThisPc | DesktopItemKind::Trash) {
+                None
+            } else {
+                Some(alloc::format!("/Data/Users/Max/Desktop/{id}"))
+            },
+            kind,
+            cell: None,
+            badge: false,
+        }
+    }
+
+    #[test]
+    fn set_items_preserves_selection_and_rename() {
+        let mut d = DesktopIcons::new();
+        let wa = Rect::new(0, 0, 1280, 750);
+        d.set_items(
+            vec![
+                make_entry("a.txt", DesktopItemKind::File),
+                make_entry("b.txt", DesktopItemKind::File),
+                make_entry("c.txt", DesktopItemKind::File),
+            ],
+            wa,
+            100,
+        );
+        d.select(Some(1));
+        d.start_rename(1);
+        d.rename_buf = String::from("b_new.txt");
+
+        // Reload with an extra item before b.txt: selection & rename must follow "b.txt" to index 2.
+        d.set_items(
+            vec![
+                make_entry("0.txt", DesktopItemKind::File),
+                make_entry("a.txt", DesktopItemKind::File),
+                make_entry("b.txt", DesktopItemKind::File),
+                make_entry("c.txt", DesktopItemKind::File),
+            ],
+            wa,
+            100,
+        );
+        assert_eq!(d.selected, Some(2));
+        assert!(d.is_selected(2));
+        assert_eq!(d.renaming, Some(2));
+        assert_eq!(d.rename_buf, "b_new.txt");
+    }
+
+    #[test]
+    fn multi_select_ctrl_and_marquee_and_sort() {
+        let mut d = DesktopIcons::new();
+        let wa = Rect::new(0, 0, 1280, 750);
+        d.set_items(
+            vec![
+                make_entry("zeta.txt", DesktopItemKind::File),
+                make_entry("docs", DesktopItemKind::Folder),
+                make_entry("alpha.txt", DesktopItemKind::File),
+            ],
+            wa,
+            100,
+        );
+        let r0 = d.items[0].rect;
+        let r2 = d.items[2].rect;
+        let p0 = Point::new(r0.x + r0.w / 2, r0.y + r0.h / 2);
+        let p2 = Point::new(r2.x + r2.w / 2, r2.y + r2.h / 2);
+        d.press_with_mods(10, p0, false, false);
+        d.press_with_mods(20, p2, true, false);
+        assert!(d.is_selected(0));
+        assert!(!d.is_selected(1));
+        assert!(d.is_selected(2));
+
+        // Marquee covering all three items.
+        let r0 = d.items[0].rect;
+        let r2 = d.items[2].rect;
+        d.set_marquee(Point::new(r0.x - 2, r0.y - 2), Point::new(r2.right() + 2, r2.bottom() + 2));
+        assert_eq!(d.selected_set.len(), 3);
+        d.clear_marquee();
+        assert!(d.marquee.is_none());
+
+        // Sort by kind puts Folder before File.
+        d.sort_by_kind();
+        assert_eq!(d.items[0].id, "docs");
+        assert_eq!(d.items[1].id, "alpha.txt");
+        assert_eq!(d.items[2].id, "zeta.txt");
     }
 }

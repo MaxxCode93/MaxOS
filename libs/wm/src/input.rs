@@ -314,6 +314,13 @@ impl Engine {
             Grab::Move { .. } => self.drag_move(),
             Grab::Resize { .. } => self.drag_resize(),
             Grab::DesktopIcon { .. } => self.drag_desktop_icon(),
+            Grab::DesktopMarquee { start, .. } => {
+                let p = self.pointer;
+                for r in self.desktop.set_marquee(start, p) {
+                    self.damage.add(r);
+                }
+                self.grab = Grab::DesktopMarquee { start, cur: p };
+            }
             Grab::Client { win } => {
                 if let Some(i) = self.idx(win) {
                     let o = self.content_origin(i);
@@ -433,7 +440,10 @@ impl Engine {
                 self.set_focus(None);
                 if left {
                     let hit_idx = self.desktop.hit(p);
-                    let (dirty, cmd) = self.desktop.press(self.now, p);
+                    let mods = self.kbd.mods();
+                    let ctrl = mods.has(Modifiers::CTRL);
+                    let shift = mods.has(Modifiers::SHIFT);
+                    let (dirty, cmd) = self.desktop.press_with_mods(self.now, p, ctrl, shift);
                     for r in dirty {
                         self.damage.add(r);
                     }
@@ -441,6 +451,8 @@ impl Engine {
                         self.actions.push_back(HostAction::Launch { command });
                     } else if let Some(idx) = hit_idx {
                         self.grab = Grab::DesktopIcon { idx, start: p, cur: p, moved: false };
+                    } else if !ctrl && !shift {
+                        self.grab = Grab::DesktopMarquee { start: p, cur: p };
                     }
                 } else if button == Button::Right {
                     let target = self.desktop.hit(p);
@@ -618,6 +630,12 @@ impl Engine {
                     self.shell_activate(t);
                 }
                 self.hover();
+            }
+            Grab::DesktopMarquee { .. } if button == Button::Left => {
+                self.grab = Grab::None;
+                for r in self.desktop.clear_marquee() {
+                    self.damage.add(r);
+                }
             }
             Grab::DesktopIcon { idx, cur, moved, .. } if button == Button::Left => {
                 self.grab = Grab::None;
@@ -914,6 +932,30 @@ impl Engine {
             DesktopMenuAction::Paste => {
                 self.paste_desktop();
             }
+            DesktopMenuAction::SortByName => {
+                for r in self.desktop.sort_by_name() {
+                    self.damage.add(r);
+                }
+                self.actions.push_back(HostAction::DesktopSaveLayout {
+                    positions: self.desktop.positions(),
+                });
+            }
+            DesktopMenuAction::SortByKind => {
+                for r in self.desktop.sort_by_kind() {
+                    self.damage.add(r);
+                }
+                self.actions.push_back(HostAction::DesktopSaveLayout {
+                    positions: self.desktop.positions(),
+                });
+            }
+            DesktopMenuAction::AlignToGrid => {
+                for r in self.desktop.align_to_grid() {
+                    self.damage.add(r);
+                }
+                self.actions.push_back(HostAction::DesktopSaveLayout {
+                    positions: self.desktop.positions(),
+                });
+            }
             DesktopMenuAction::Terminal => {
                 self.actions.push_back(HostAction::Launch {
                     command: alloc::string::String::from(maxos_abi::paths::BIN_TERMINAL),
@@ -937,8 +979,10 @@ impl Engine {
             return;
         }
         match act {
-            Some(DesktopConfirmAction::DeletePermanent { path, .. }) => {
-                self.actions.push_back(HostAction::DesktopDeletePermanent { path });
+            Some(DesktopConfirmAction::DeletePermanent { paths, .. }) => {
+                for path in paths {
+                    self.actions.push_back(HostAction::DesktopDeletePermanent { path });
+                }
             }
             Some(DesktopConfirmAction::EmptyTrash) => {
                 self.actions.push_back(HostAction::DesktopEmptyTrash);
@@ -1181,29 +1225,39 @@ impl Engine {
                     self.actions.push_back(HostAction::DesktopRefresh);
                 }
                 Key::Delete if !ctrl && !alt => {
-                    if let Some(it) = self.desktop.selected.and_then(|i| self.desktop.items.get(i))
-                        && let Some(path) = it.path.clone()
-                    {
+                    let items = self.desktop.selected_items_with_paths();
+                    if !items.is_empty() {
                         if shift {
-                            let name = it.label.clone();
-                            self.open_desktop_confirm(DesktopConfirmAction::DeletePermanent { path, name });
+                            let label = items[0].1.clone();
+                            let paths: alloc::vec::Vec<alloc::string::String> =
+                                items.into_iter().map(|(p, _)| p).collect();
+                            self.open_desktop_confirm(DesktopConfirmAction::DeletePermanent { paths, label });
                         } else {
-                            self.actions.push_back(HostAction::DesktopDelete { path });
+                            for (path, _) in items {
+                                self.actions.push_back(HostAction::DesktopDelete { path });
+                            }
                         }
+                    }
+                }
+                Key::Char('a') if ctrl && !shift && !alt => {
+                    for r in self.desktop.select_all() {
+                        self.damage.add(r);
                     }
                 }
                 Key::Char('n') if ctrl && shift && !alt => {
                     self.actions.push_back(HostAction::DesktopNewFolder);
                 }
                 Key::Char('c') if ctrl && !shift && !alt => {
-                    if let Some(path) = self.desktop.selected.and_then(|i| self.desktop.items.get(i)).and_then(|it| it.path.clone()) {
-                        self.clipboard = path;
+                    let paths = self.desktop.selected_paths();
+                    if !paths.is_empty() {
+                        self.clipboard = paths.join("\n");
                         self.desktop_cut = false;
                     }
                 }
                 Key::Char('x') if ctrl && !shift && !alt => {
-                    if let Some(path) = self.desktop.selected.and_then(|i| self.desktop.items.get(i)).and_then(|it| it.path.clone()) {
-                        self.clipboard = path;
+                    let paths = self.desktop.selected_paths();
+                    if !paths.is_empty() {
+                        self.clipboard = paths.join("\n");
                         self.desktop_cut = true;
                     }
                 }

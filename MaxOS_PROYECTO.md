@@ -132,6 +132,11 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
   - Rutas con espacios: `quote_arg` + `split_command_args` en `launch()` y en «Enviar al escritorio» (`user/files/src/app.rs`).
   - Portapapeles común `Archivos` ↔ Escritorio para `Cut` (`\x1ecut\n` interpretado en `libs/wm/src/clients.rs` sin ensuciar `GetClipboard`) y `libs/app/src/trash.rs` excluyendo solo `.meta`/`.`/`..` y revirtiendo el movimiento si falla `.meta/{id}.info`.
 
+- **Escritorio cómodo (Fase 2) — implementado (pendiente de prueba en QEMU/hardware) ✅:**
+  - `set_items` (`libs/wm/src/desktop.rs`) preserva selección y renombrado inline por `id` durante recargas, y `layout()` limita cualquier desbordamiento dentro del área visible (`work_area`).
+  - Selección múltiple (`Ctrl+clic`, `Shift+clic`, `Ctrl+A` y rectángulo de selección `Grab::DesktopMarquee`) con operaciones por lote (`Delete`, `Shift+Delete` con confirmación de cantidad, `Ctrl+C`, `Ctrl+X`).
+  - Menú contextual del fondo ampliado con **Ordenar por nombre**, **Ordenar por tipo** y **Alinear a la cuadrícula**, guardando `.positions`.
+
 ---
 
 ## 6. Siguiente paso (activo)
