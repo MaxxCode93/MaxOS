@@ -635,7 +635,7 @@ impl Files {
                 } else {
                     t.colors.text_dim
                 };
-                let w = d.measure(TextRole::Small, label) as i32;
+                let w = TextRole::Small.measure(&t, label) as i32;
                 let hit_r = Rect::new(x, 0, w.max(1), size.h);
                 if hover == Some(i) {
                     let pad_x = t.px(4);
