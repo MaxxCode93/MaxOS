@@ -28,6 +28,7 @@ const DEVICE_IDS: [u16; 9] = [
 
 const CTRL: usize = 0x0000;
 const STATUS: usize = 0x0008;
+const CTRL_EXT: usize = 0x0018;
 const ICR: usize = 0x00c0;
 const IMS: usize = 0x00d0;
 const IMC: usize = 0x00d8;
@@ -39,14 +40,23 @@ const RDBAH: usize = 0x2804;
 const RDLEN: usize = 0x2808;
 const RDH: usize = 0x2810;
 const RDT: usize = 0x2818;
+const RXDCTL: usize = 0x2828;
 const TDBAL: usize = 0x3800;
 const TDBAH: usize = 0x3804;
 const TDLEN: usize = 0x3808;
 const TDH: usize = 0x3810;
 const TDT: usize = 0x3818;
+const TXDCTL: usize = 0x3828;
+const RFCTL: usize = 0x5008;
 const MTA: usize = 0x5200;
 const RAL0: usize = 0x5400;
 const RAH0: usize = 0x5404;
+const FWSM: usize = 0x5b54;
+
+const CTRL_EXT_DRV_LOAD: u32 = 1 << 28;
+const XDCTL_ENABLE: u32 = 1 << 25;
+const TXDCTL_GRAN: u32 = 1 << 24;
+const TXDCTL_WTHRESH_1: u32 = 1 << 16;
 
 const CTRL_FD: u32 = 1 << 0;
 const CTRL_LRST: u32 = 1 << 3;
@@ -243,10 +253,34 @@ fn irq(intid: u32, ctx: usize) {
     net::wake();
 }
 
-fn probe(d: &'static PciDevice) -> Result<(), &'static str> {
+fn mac_from_ral_rah(ral: u32, rah: u32) -> [u8; 6] {
+    [
+        ral as u8,
+        (ral >> 8) as u8,
+        (ral >> 16) as u8,
+        (ral >> 24) as u8,
+        rah as u8,
+        (rah >> 8) as u8,
+    ]
+}
+
+fn probe_device(d: &'static PciDevice, is_i219: bool) -> Result<(), &'static str> {
     d.claim("e1000").map_err(|_| "already claimed")?;
     d.enable().map_err(|_| "enable failed")?;
     let r = d.map_bar(0).map_err(|_| "BAR0 not usable")?;
+
+    let pre_ral = r.read32(RAL0);
+    let pre_rah = r.read32(RAH0);
+    if is_i219 {
+        info!(
+            "e1000: i219 pci {} ctrl {:08x} status {:08x} ctrl_ext {:08x} fwsm {:08x}",
+            d.address,
+            r.read32(CTRL),
+            r.read32(STATUS),
+            r.read32(CTRL_EXT),
+            r.read32(FWSM)
+        );
+    }
 
     // Reset, mask everything, bring the link up.
     r.write32(IMC, !0);
@@ -254,20 +288,23 @@ fn probe(d: &'static PciDevice) -> Result<(), &'static str> {
     crate::sched::sleep(Duration::from_millis(20));
     r.write32(IMC, !0);
     r.read32(ICR);
+    if is_i219 {
+        r.write32(CTRL_EXT, r.read32(CTRL_EXT) | CTRL_EXT_DRV_LOAD);
+        r.write32(RFCTL, 0);
+    }
     let ctrl = (r.read32(CTRL) | CTRL_SLU | CTRL_ASDE | CTRL_FD)
         & !(CTRL_LRST | CTRL_ILOS | CTRL_VME | CTRL_PHY_RST);
     r.write32(CTRL, ctrl);
 
-    let ral = r.read32(RAL0);
-    let rah = r.read32(RAH0);
-    let mac = [
-        ral as u8,
-        (ral >> 8) as u8,
-        (ral >> 16) as u8,
-        (ral >> 24) as u8,
-        rah as u8,
-        (rah >> 8) as u8,
-    ];
+    let mut ral = r.read32(RAL0);
+    let mut rah = r.read32(RAH0);
+    let mut mac = mac_from_ral_rah(ral, rah);
+    if is_i219 && (mac == [0; 6] || mac == [0xff; 6]) {
+        ral = pre_ral;
+        rah = pre_rah;
+        r.write32(RAL0, ral);
+        mac = mac_from_ral_rah(ral, rah);
+    }
     if mac == [0; 6] || mac == [0xff; 6] {
         return Err("no MAC address in RAL/RAH");
     }
@@ -300,6 +337,10 @@ fn probe(d: &'static PciDevice) -> Result<(), &'static str> {
     r.write32(TDH, 0);
     r.write32(TDT, 0);
     r.write32(TIPG, 10 | (8 << 10) | (6 << 20));
+    if is_i219 || d.ids.device == 0x10d3 {
+        r.write32(RXDCTL, r.read32(RXDCTL) | XDCTL_ENABLE);
+        r.write32(TXDCTL, XDCTL_ENABLE | TXDCTL_GRAN | TXDCTL_WTHRESH_1);
+    }
 
     let dev: &'static E1000 = Box::leak(Box::new(E1000 {
         r,
@@ -342,7 +383,8 @@ fn probe(d: &'static PciDevice) -> Result<(), &'static str> {
     r.write32(IMS, ICR_LSC | ICR_RXDMT0 | ICR_RXO | ICR_RXT0);
 
     info!(
-        "e1000: pci {} {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}, link {}",
+        "e1000:{} pci {} {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}, link {}",
+        if is_i219 { " i219" } else { "" },
         d.address,
         mac[0],
         mac[1],
@@ -359,48 +401,16 @@ fn probe(d: &'static PciDevice) -> Result<(), &'static str> {
 /// Intel I219 (Tiger Lake PCH), the laptop's wired NIC.
 const I219_TGL: u16 = 0x15fc;
 
-/// Dec. 157, step 1: look, do not touch. No reset, no register writes, no network device.
-fn probe_i219(d: &'static PciDevice) -> Result<(), &'static str> {
-    d.claim("e1000").map_err(|_| "already claimed")?;
-    d.enable().map_err(|_| "enable failed")?;
-    let r = d.map_bar(0).map_err(|_| "BAR0 not usable")?;
-    let status = r.read32(STATUS);
-    let ral = r.read32(RAL0).to_le_bytes();
-    let rah = r.read32(RAH0).to_le_bytes();
-    info!(
-        "e1000: i219 pci {} mac {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} link {}",
-        d.address,
-        ral[0],
-        ral[1],
-        ral[2],
-        ral[3],
-        rah[0],
-        rah[1],
-        if status & STATUS_LU != 0 { "up" } else { "down" }
-    );
-    info!(
-        "e1000: i219 ctrl {:08x} status {:08x} ctrl_ext {:08x} fwsm {:08x} rah {:08x}",
-        r.read32(CTRL),
-        status,
-        r.read32(0x0018),
-        r.read32(0x5b54),
-        u32::from_le_bytes(rah)
-    );
-    Ok(())
-}
-
 pub fn init() {
     for d in pci::devices() {
-        if d.ids.vendor == VENDOR_INTEL && d.ids.device == I219_TGL {
-            if let Err(e) = probe_i219(d) {
-                warn!("e1000: i219 pci {}: {}", d.address, e);
-            }
+        if d.ids.vendor != VENDOR_INTEL {
             continue;
         }
-        if d.ids.vendor != VENDOR_INTEL || !DEVICE_IDS.contains(&d.ids.device) {
+        let is_i219 = d.ids.device == I219_TGL;
+        if !is_i219 && !DEVICE_IDS.contains(&d.ids.device) {
             continue;
         }
-        if let Err(e) = probe(d) {
+        if let Err(e) = probe_device(d, is_i219) {
             warn!("e1000: pci {}: {}", d.address, e);
         }
     }
