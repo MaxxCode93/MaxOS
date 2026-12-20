@@ -19,7 +19,7 @@ use maxos_ui::{ColorIcons, Icon, IconCache, Scale};
 use crate::keymap::Layout;
 use crate::look::{Look, PANEL_H, PANEL_H_COMPACT, PANEL_MARGIN};
 use crate::window::Window;
-use crate::{AppEntry, ClientId, Status};
+use crate::{AppEntry, ClientId, NetworkKind, NetworkStatus, Status};
 
 // ---------------------------------------------------------------------------------------------
 // Small drawing helpers
@@ -158,6 +158,7 @@ pub(crate) enum PanelHit {
     Launcher,
     Task(u32),
     Layout,
+    Network,
     Status,
     Battery,
     Clock,
@@ -231,7 +232,7 @@ impl Panel {
         let b = self.bell_rect();
         Rect::new(b.x - self.px(4 + 84), self.y0(), self.px(84), self.px(P_BTN))
     }
-    /// Battery item, between the status meters and the clock; only when present.
+    /// Battery item, between network and the clock; only when present.
     pub fn battery_rect(&self) -> Option<Rect> {
         if !self.battery {
             return None;
@@ -239,17 +240,19 @@ impl Panel {
         let c = self.clock_rect();
         Some(Rect::new(c.x - self.px(4 + 68), self.y0(), self.px(68), self.px(P_BTN)))
     }
+    /// Network item, always visible between the layout chip / status meters and battery (or clock).
+    pub fn network_rect(&self) -> Rect {
+        let anchor = self.battery_rect().map_or(self.clock_rect().x, |b| b.x);
+        Rect::new(anchor - self.px(4 + P_BTN), self.y0(), self.px(P_BTN), self.px(P_BTN))
+    }
     pub fn layout_rect(&self) -> Rect {
-        // Without a battery: layout chip left of the clock, meters left of it.
-        // With one: battery left of the clock, meters left of it, chip left of them.
-        let anchor = if self.battery { self.status_rect().x } else { self.clock_rect().x };
+        // Without a battery: layout chip left of network, meters left of it.
+        // With one: battery left of clock, network left of battery, meters left of network, chip left of them.
+        let anchor = if self.battery { self.status_rect().x } else { self.network_rect().x };
         Rect::new(anchor - self.px(4 + 40), self.y0(), self.px(40), self.px(P_BTN))
     }
     pub fn status_rect(&self) -> Rect {
-        let anchor = match self.battery_rect() {
-            Some(b) => b.x,
-            None => self.layout_rect().x,
-        };
+        let anchor = if self.battery { self.network_rect().x } else { self.layout_rect().x };
         Rect::new(anchor - self.px(4 + 64), self.y0(), self.px(64), self.px(P_BTN))
     }
 
@@ -260,6 +263,7 @@ impl Panel {
             PanelHit::Launcher => Some(self.launcher_btn()),
             PanelHit::Task(id) => self.tasks.iter().find(|(i, _)| *i == id).map(|(_, r)| *r),
             PanelHit::Layout => Some(self.layout_rect()),
+            PanelHit::Network => Some(self.network_rect()),
             PanelHit::Status => Some(self.status_rect()),
             PanelHit::Battery => self.battery_rect(),
             PanelHit::Clock => Some(self.clock_rect()),
@@ -333,6 +337,9 @@ impl Panel {
         if self.battery_rect().is_some_and(|r| r.contains(l)) {
             return Some(PanelHit::Battery);
         }
+        if self.network_rect().contains(l) {
+            return Some(PanelHit::Network);
+        }
         if self.layout_rect().contains(l) {
             return Some(PanelHit::Layout);
         }
@@ -357,6 +364,7 @@ pub(crate) struct PanelState<'a> {
     /// Do-not-disturb on (bell dimmed and slashed).
     pub dnd: bool,
     pub center_open: bool,
+    pub net_flyout_open: bool,
 }
 
 /// Re-renders the panel cache: all of it when `p.dirty` (or resized), else only `p.part`
@@ -405,7 +413,7 @@ pub(crate) fn render_panel(
     }
     let (hover, pressed) = (p.hover, p.pressed);
     let lb = p.launcher_btn();
-    let (pw, cr, lr, sr, br, bell) = (p.power_btn(), p.clock_rect(), p.layout_rect(), p.status_rect(), p.battery_rect(), p.bell_rect());
+    let (pw, cr, lr, nr, sr, br, bell) = (p.power_btn(), p.clock_rect(), p.layout_rect(), p.network_rect(), p.status_rect(), p.battery_rect(), p.bell_rect());
     let tasks = p.tasks.clone();
     let colors = look.ui.colors;
     let mut c = p.cache.canvas();
@@ -483,6 +491,48 @@ pub(crate) fn render_panel(
     let chip = Rect::new(lr.x + cx5, lr.y + cy9, lr.w - 2 * cx5, lr.h - 2 * cy9);
     c.stroke_rounded_rect(chip, pxf(5.0), l as f32, colors.border_strong);
     text_centered(&mut c, g, &style(look, 11.5, colors.text_dim), chip, st.layout.short_name());
+    // Network icon, always visible beside the layout chip / battery.
+    if let Some(bg) = bg_for(PanelHit::Network, st.net_flyout_open) {
+        c.fill_rounded_rect(nr, pxf(10.0), bg);
+    }
+    let net = st.status.network;
+    let net_connected = !net.disabled && ((net.kind == NetworkKind::Wifi) || (net.eth_present && net.eth_link_up));
+    let net_icon = match net.kind {
+        NetworkKind::Wifi => Icon::Wifi,
+        NetworkKind::Ethernet => Icon::Ethernet,
+        NetworkKind::None => {
+            if net.eth_present {
+                Icon::Ethernet
+            } else if net.wifi_present {
+                Icon::Wifi
+            } else {
+                Icon::Ethernet
+            }
+        }
+    };
+    let net_col = if st.net_flyout_open {
+        colors.accent
+    } else if net_connected {
+        colors.text
+    } else {
+        colors.text_disabled
+    };
+    icons.draw_centered(&mut c, net_icon, nr, px(18), net_col);
+    if !net_connected {
+        // Small disconnection badge in bottom-right with a popup-bg halo.
+        let (bx, by) = (nr.right() - px(10), nr.bottom() - px(10));
+        c.fill_circle(bx as f32, by as f32, pxf(5.5), look.popup_bg);
+        let r = px(3);
+        for d in -r..=r {
+            c.fill_rect(Rect::new(bx + d, by + d, px(1).max(1), px(1).max(1)), colors.danger);
+            c.fill_rect(Rect::new(bx + d, by - d, px(1).max(1), px(1).max(1)), colors.danger);
+        }
+    } else if net.is_waiting_ip() {
+        // Waiting for DHCP/IP: subtle amber indicator dot.
+        let (bx, by) = (nr.right() - px(10), nr.bottom() - px(10));
+        c.fill_circle(bx as f32, by as f32, pxf(5.0), look.popup_bg);
+        c.fill_circle(bx as f32, by as f32, pxf(3.2), colors.warning);
+    }
     // Battery, between the status meters and the clock: proportional fill + percent.
     if let (Some(br), Some(bat)) = (br, st.status.battery) {
         if let Some(bg) = bg_for(PanelHit::Battery, false) {
@@ -1626,6 +1676,390 @@ pub(crate) fn render_center(ct: &mut Center, st: &CenterState<'_>, look: &Look, 
     let _ = scale;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Network tooltip & flyout
+
+const NF_W: i32 = 344;
+const NF_HEAD: i32 = 46;
+const NF_CONN_H: i32 = 136;
+const NF_WIFI_H: i32 = 66;
+const NF_FOOT: i32 = 46;
+const NF_GAP: i32 = 10;
+
+fn fmt_ipv4(ip: [u8; 4]) -> Buf<16> {
+    let mut b = Buf::new();
+    let _ = write!(b, "{}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3]);
+    b
+}
+
+/// Returns `(title, subtitle)` for the taskbar network tooltip.
+pub(crate) fn network_tooltip_lines(net: &NetworkStatus) -> (String, String) {
+    if net.disabled {
+        return (String::from(tr("Networking is off")), String::from(tr("No Internet access")));
+    }
+    let ip_s = if net.has_ip { Some(fmt_ipv4(net.ipv4)) } else { None };
+    match net.kind {
+        NetworkKind::Wifi => {
+            let ssid = net.wifi_ssid_str();
+            let title = if ssid.is_empty() { String::from(tr("Wi-Fi")) } else { String::from(ssid) };
+            let sub = if net.has_internet() {
+                match ip_s {
+                    Some(ip) => alloc::format!("{} \u{b7} {}", tr("Internet access"), ip.as_str()),
+                    None => String::from(tr("Internet access")),
+                }
+            } else if net.is_waiting_ip() {
+                String::from(tr("Getting IP address\u{2026}"))
+            } else {
+                String::from(tr("No Internet access"))
+            };
+            (title, sub)
+        }
+        NetworkKind::Ethernet => {
+            let title = String::from(tr("Ethernet (eth0)"));
+            let sub = if net.has_internet() {
+                match ip_s {
+                    Some(ip) => alloc::format!("{} \u{b7} {}", tr("Internet access"), ip.as_str()),
+                    None => String::from(tr("Internet access")),
+                }
+            } else if net.is_waiting_ip() {
+                String::from(tr("Getting IP address\u{2026}"))
+            } else {
+                match ip_s {
+                    Some(ip) => alloc::format!("{} \u{b7} {}", tr("No Internet access"), ip.as_str()),
+                    None => String::from(tr("No Internet access")),
+                }
+            };
+            (title, sub)
+        }
+        NetworkKind::None => (
+            String::from(tr("Not connected")),
+            String::from(tr("No Internet access")),
+        ),
+    }
+}
+
+/// Compact hover tooltip anchored above `PanelHit::Network`.
+pub(crate) struct NetworkTooltip {
+    pub open: bool,
+    pub rect: Rect,
+    pub cache: Surface<'static>,
+    pub dirty: bool,
+}
+
+impl NetworkTooltip {
+    pub fn new() -> NetworkTooltip {
+        NetworkTooltip {
+            open: false,
+            rect: Rect::EMPTY,
+            cache: Surface::new(0, 0),
+            dirty: true,
+        }
+    }
+
+    pub fn place(&mut self, panel: Rect, net_local: Rect, screen: Size, s: Scale, net: &NetworkStatus, look: &Look) {
+        let (l1, l2) = network_tooltip_lines(net);
+        let s1 = style(look, 12.5, look.ui.colors.text);
+        let s2 = style(look, 11.5, look.ui.colors.text_dim);
+        let tw = (measure(&s1, &l1).max(measure(&s2, &l2)) as i32 + s.px(24)).clamp(s.px(160), s.px(300));
+        let th = s.px(48);
+        let anchor_cx = panel.x + net_local.x + net_local.w / 2;
+        let x = (anchor_cx - tw / 2).clamp(panel.x, (panel.right() - tw).max(panel.x));
+        let y = (panel.y - s.px(8) - th).max(s.px(8));
+        let _ = screen;
+        let r = Rect::new(x, y, tw, th);
+        if r != self.rect {
+            self.rect = r;
+            self.dirty = true;
+        }
+    }
+}
+
+pub(crate) fn render_network_tooltip(
+    tt: &mut NetworkTooltip,
+    net: &NetworkStatus,
+    look: &Look,
+    g: &mut GlyphCache,
+) {
+    tt.dirty = false;
+    let size = tt.rect.size();
+    if size.w <= 0 || size.h <= 0 {
+        return;
+    }
+    if tt.cache.size() != size {
+        tt.cache = Surface::new(size.w, size.h);
+    }
+    let colors = look.ui.colors;
+    let (l1, l2) = network_tooltip_lines(net);
+    let mut c = tt.cache.canvas();
+    c.clear(Color::TRANSPARENT);
+    let (px, pxf) = (|v: i32| look.px(v), |v: f32| look.pxf(v));
+    let full = Rect::new(0, 0, size.w, size.h);
+    c.fill_rounded_rect(full, pxf(10.0), look.popup_bg);
+    c.stroke_rounded_rect(full, pxf(10.0), look.line as f32, look.popup_border);
+    let s1 = style(look, 12.5, colors.text);
+    let s2 = style(look, 11.5, colors.text_dim);
+    let max_w = (size.w - px(20)) as f32;
+    draw_text_elided(&mut c, g, &s1, Point::new(px(10), baseline(&s1, px(6), px(18))), &l1, max_w);
+    draw_text_elided(&mut c, g, &s2, Point::new(px(10), baseline(&s2, px(24), px(18))), &l2, max_w);
+}
+
+/// Clickable regions inside [`NetworkFlyout`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NetworkHit {
+    Settings,
+    Inside,
+}
+
+/// Windows-style network flyout anchored above the right tray.
+pub(crate) struct NetworkFlyout {
+    pub open: bool,
+    pub rect: Rect,
+    pub cache: Surface<'static>,
+    pub dirty: bool,
+    pub hover: Option<NetworkHit>,
+    pub pressed: Option<NetworkHit>,
+    pub s: Scale,
+}
+
+impl NetworkFlyout {
+    pub fn new() -> NetworkFlyout {
+        NetworkFlyout {
+            open: false,
+            rect: Rect::EMPTY,
+            cache: Surface::new(0, 0),
+            dirty: true,
+            hover: None,
+            pressed: None,
+            s: Scale::ONE,
+        }
+    }
+
+    pub fn place(&mut self, panel: Rect, screen: Size, s: Scale) {
+        self.s = s;
+        let w = s.px(NF_W).min(panel.w);
+        let h = s.px(NF_HEAD + 12 + NF_CONN_H + 10 + NF_WIFI_H + 12 + NF_FOOT);
+        let x = panel.right() - w;
+        let y = (panel.y - s.px(NF_GAP) - h).max(s.px(NF_GAP));
+        let _ = screen;
+        let r = Rect::new(x, y, w, h);
+        if r != self.rect {
+            self.rect = r;
+            self.dirty = true;
+        }
+    }
+
+    fn settings_rect(&self) -> Rect {
+        let m = self.s.px(12);
+        let bh = self.s.px(32);
+        let fy = self.rect.h - self.s.px(NF_FOOT);
+        Rect::new(m, fy + (self.s.px(NF_FOOT) - bh) / 2, self.rect.w - 2 * m, bh)
+    }
+
+    pub fn hit(&self, p: Point) -> Option<NetworkHit> {
+        if !self.open || !self.rect.contains(p) {
+            return None;
+        }
+        let l = Point::new(p.x - self.rect.x, p.y - self.rect.y);
+        if self.settings_rect().contains(l) {
+            return Some(NetworkHit::Settings);
+        }
+        Some(NetworkHit::Inside)
+    }
+}
+
+pub(crate) fn render_network_flyout(
+    nf: &mut NetworkFlyout,
+    net: &NetworkStatus,
+    look: &Look,
+    g: &mut GlyphCache,
+    icons: &mut IconCache,
+) {
+    nf.dirty = false;
+    let size = nf.rect.size();
+    if size.w <= 0 || size.h <= 0 {
+        return;
+    }
+    if nf.cache.size() != size {
+        nf.cache = Surface::new(size.w, size.h);
+    }
+    let colors = look.ui.colors;
+    let (hover, pressed) = (nf.hover, nf.pressed);
+    let set_r = nf.settings_rect();
+    let mut c = nf.cache.canvas();
+    c.clear(Color::TRANSPARENT);
+    let (px, pxf) = (|v: i32| look.px(v), |v: f32| look.pxf(v));
+    let full = Rect::new(0, 0, size.w, size.h);
+    c.fill_rounded_rect(full, pxf(14.0), look.popup_bg);
+    c.stroke_rounded_rect(full, pxf(14.0), look.line as f32, look.popup_border);
+
+    // Header: title + overall status badge.
+    let head_h = px(NF_HEAD);
+    let title_s = style(look, 15.0, colors.text);
+    draw_text(&mut c, g, &title_s, Point::new(px(16), baseline(&title_s, 0, head_h)), tr("Network & Internet"));
+    let (badge_txt, badge_fg, badge_bg) = if net.disabled {
+        (tr("Networking is off"), colors.text_dim, look.btn_hover)
+    } else if net.has_internet() {
+        (tr("Connected"), colors.accent, colors.accent_soft)
+    } else if net.is_waiting_ip() {
+        (tr("Connecting\u{2026}"), colors.warning, colors.warning.fade(38))
+    } else if net.kind != NetworkKind::None || (net.eth_present && net.eth_link_up) {
+        (tr("No Internet access"), colors.text_dim, look.btn_hover)
+    } else {
+        (tr("No connection"), colors.text_dim, look.btn_hover)
+    };
+    let bs = style(look, 11.5, badge_fg);
+    let bw = measure(&bs, badge_txt) as i32 + px(16);
+    let pill = Rect::new(size.w - px(16) - bw, (head_h - px(22)) / 2, bw, px(22));
+    c.fill_rounded_rect(pill, pxf(11.0), badge_bg);
+    text_centered(&mut c, g, &bs, pill, badge_txt);
+    c.fill_rect(Rect::new(px(16), head_h - look.line, size.w - px(32), look.line), look.border);
+
+    // Card 1: Active connection (Ethernet / Wi-Fi) + IPv4 / Gateway / DNS.
+    let card_x = px(12);
+    let card_w = size.w - 2 * card_x;
+    let conn_y = head_h + px(12);
+    let conn_r = Rect::new(card_x, conn_y, card_w, px(NF_CONN_H));
+    c.fill_rounded_rect(conn_r, pxf(12.0), look.btn_hover);
+    c.stroke_rounded_rect(conn_r, pxf(12.0), look.line as f32, look.border);
+
+    let active_icon = match net.kind {
+        NetworkKind::Wifi => Icon::Wifi,
+        NetworkKind::Ethernet => Icon::Ethernet,
+        NetworkKind::None => if net.eth_present { Icon::Ethernet } else { Icon::Network },
+    };
+    let active_up = !net.disabled && (net.kind == NetworkKind::Wifi || (net.eth_present && net.eth_link_up));
+    let icon_box = Rect::new(conn_r.x + px(12), conn_r.y + px(12), px(36), px(36));
+    c.fill_rounded_rect(icon_box, pxf(9.0), if active_up { colors.accent_soft } else { look.btn_hover });
+    icons.draw_centered(
+        &mut c,
+        active_icon,
+        icon_box,
+        px(20),
+        if active_up { colors.accent } else { colors.text_disabled },
+    );
+
+    let conn_name = match net.kind {
+        NetworkKind::Wifi => {
+            let ssid = net.wifi_ssid_str();
+            if ssid.is_empty() { String::from(tr("Wi-Fi")) } else { String::from(ssid) }
+        }
+        NetworkKind::Ethernet => String::from(tr("Ethernet \u{b7} eth0")),
+        NetworkKind::None => {
+            if net.eth_present {
+                String::from(tr("Ethernet \u{b7} eth0"))
+            } else {
+                String::from(tr("No network adapter"))
+            }
+        }
+    };
+    let conn_sub = if net.disabled {
+        tr("Networking is off")
+    } else if !net.eth_present && !net.wifi_present {
+        tr("No network adapter")
+    } else if !active_up {
+        tr("Cable unplugged")
+    } else if net.is_waiting_ip() {
+        tr("Getting IP address\u{2026}")
+    } else if net.has_internet() {
+        tr("Internet access")
+    } else {
+        tr("No Internet access")
+    };
+    let tx = icon_box.right() + px(12);
+    let tw = (conn_r.right() - px(12) - tx) as f32;
+    let ns = style(look, 14.0, colors.text);
+    let ss = style(look, 12.0, if active_up && net.has_internet() { colors.accent } else { colors.text_dim });
+    draw_text_elided(&mut c, g, &ns, Point::new(tx, baseline(&ns, conn_r.y + px(11), px(20))), &conn_name, tw);
+    draw_text_elided(&mut c, g, &ss, Point::new(tx, baseline(&ss, conn_r.y + px(30), px(18))), conn_sub, tw);
+
+    let div_y = conn_r.y + px(56);
+    c.fill_rect(Rect::new(conn_r.x + px(12), div_y, conn_r.w - px(24), look.line), look.border);
+
+    let ip_val = if net.has_ip {
+        let ip = fmt_ipv4(net.ipv4);
+        alloc::format!("{}/{}", ip.as_str(), net.prefix)
+    } else {
+        String::from("\u{2014}")
+    };
+    let gw_val = if net.has_gateway {
+        String::from(fmt_ipv4(net.gateway).as_str())
+    } else {
+        String::from("\u{2014}")
+    };
+    let dns_val = if net.dns_count > 0 {
+        let mut s = String::from(fmt_ipv4(net.dns[0]).as_str());
+        if net.dns_count > 1 {
+            s.push_str(", ");
+            s.push_str(fmt_ipv4(net.dns[1]).as_str());
+        }
+        s
+    } else {
+        String::from("\u{2014}")
+    };
+    let ks = style(look, 12.0, colors.text_dim);
+    let vs = style(look, 12.0, colors.text);
+    for (idx, (k, v)) in [
+        (tr("IPv4"), ip_val.as_str()),
+        (tr("Gateway"), gw_val.as_str()),
+        (tr("DNS"), dns_val.as_str()),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let ry = div_y + px(6) + idx as i32 * px(22);
+        draw_text(&mut c, g, &ks, Point::new(conn_r.x + px(12), baseline(&ks, ry, px(20))), k);
+        let vw = (measure(&vs, v) as i32).min(conn_r.w / 2 + px(20));
+        draw_text_elided(&mut c, g, &vs, Point::new(conn_r.right() - px(12) - vw, baseline(&vs, ry, px(20))), v, vw as f32);
+    }
+
+    // Card 2: Wi-Fi adapter section.
+    let wifi_y = conn_r.bottom() + px(10);
+    let wifi_r = Rect::new(card_x, wifi_y, card_w, px(NF_WIFI_H));
+    c.fill_rounded_rect(wifi_r, pxf(12.0), look.btn_hover);
+    c.stroke_rounded_rect(wifi_r, pxf(12.0), look.line as f32, look.border);
+    let w_icon_box = Rect::new(wifi_r.x + px(12), wifi_r.y + (wifi_r.h - px(32)) / 2, px(32), px(32));
+    c.fill_rounded_rect(w_icon_box, pxf(8.0), if net.wifi_present { colors.accent_soft } else { look.btn_hover });
+    icons.draw_centered(
+        &mut c,
+        Icon::Wifi,
+        w_icon_box,
+        px(18),
+        if net.wifi_present { colors.accent } else { colors.text_disabled },
+    );
+    let wtx = w_icon_box.right() + px(12);
+    let wtw = (wifi_r.right() - px(12) - wtx) as f32;
+    draw_text_elided(&mut c, g, &ns, Point::new(wtx, baseline(&ns, wifi_r.y + px(12), px(20))), tr("Wi-Fi"), wtw);
+    let wifi_sub = if net.wifi_present {
+        let ssid = net.wifi_ssid_str();
+        if ssid.is_empty() { tr("Ready") } else { ssid }
+    } else {
+        tr("No Wi-Fi adapter")
+    };
+    let wss = style(look, 12.0, colors.text_dim);
+    draw_text_elided(&mut c, g, &wss, Point::new(wtx, baseline(&wss, wifi_r.y + px(33), px(18))), wifi_sub, wtw);
+
+    // Footer: Network settings button.
+    let foot_y = size.h - px(NF_FOOT);
+    c.fill_rect(Rect::new(px(16), foot_y, size.w - px(32), look.line), look.border);
+    let btn_bg = if pressed == Some(NetworkHit::Settings) {
+        look.btn_press
+    } else if hover == Some(NetworkHit::Settings) {
+        look.btn_hover
+    } else {
+        Color::TRANSPARENT
+    };
+    if btn_bg != Color::TRANSPARENT {
+        c.fill_rounded_rect(set_r, pxf(8.0), btn_bg);
+    }
+    let set_col = if hover == Some(NetworkHit::Settings) { colors.accent } else { colors.text };
+    let set_s = style(look, 13.0, set_col);
+    let label = tr("Network settings");
+    let total_w = px(16 + 8) + measure(&set_s, label) as i32;
+    let sx = set_r.x + (set_r.w - total_w) / 2;
+    icons.draw_centered(&mut c, Icon::Settings, Rect::new(sx, set_r.y, px(16), set_r.h), px(16), set_col);
+    draw_text(&mut c, g, &set_s, Point::new(sx + px(24), baseline(&set_s, set_r.y, set_r.h)), label);
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -1653,18 +2087,22 @@ mod tests {
     #[test]
     fn battery_sits_between_status_and_clock() {
         let mut p = Panel::new(Size::new(1280, 800), Scale::ONE);
-        // No battery: today's geometry, no item.
+        // No battery: network sits left of clock, layout left of network, status left of layout.
         assert_eq!(p.battery_rect(), None);
-        let (clock, layout, status) = (p.clock_rect(), p.layout_rect(), p.status_rect());
-        assert!(status.right() <= layout.x && layout.right() <= clock.x);
-        // With one: power, clock, battery, status meters, layout chip.
+        let (clock, net, layout, status) = (p.clock_rect(), p.network_rect(), p.layout_rect(), p.status_rect());
+        assert!(status.right() <= layout.x && layout.right() <= net.x && net.right() <= clock.x);
+        assert_eq!(p.hit(Point::new(p.rect.x + net.x + 4, p.rect.y + net.y + 4)), Some(PanelHit::Network));
+        // With one: power, clock, battery, network, status meters, layout chip.
         p.battery = true;
         let b = p.battery_rect().unwrap();
+        let net = p.network_rect();
         assert_eq!((p.clock_rect().x, p.clock_rect().w), (clock.x, clock.w));
         assert!(b.right() <= clock.x);
-        assert!(p.status_rect().right() <= b.x);
+        assert!(net.right() <= b.x);
+        assert!(p.status_rect().right() <= net.x);
         assert!(p.layout_rect().right() <= p.status_rect().x);
         assert_eq!(p.hit(Point::new(p.rect.x + b.x + 4, p.rect.y + b.y + 4)), Some(PanelHit::Battery));
+        assert_eq!(p.hit(Point::new(p.rect.x + net.x + 4, p.rect.y + net.y + 4)), Some(PanelHit::Network));
     }
 
     fn toast(title: &str, critical: bool) -> Toast {
@@ -1793,5 +2231,45 @@ mod tests {
         assert!(contains_ci("Terminal", "term"));
         assert!(contains_ci("Éditeur", "édit"));
         assert!(!contains_ci("Files", "x"));
+    }
+
+    #[test]
+    fn network_flyout_and_tooltip_states() {
+        let panel = Panel::new(Size::new(1280, 800), Scale::ONE);
+        let mut nf = NetworkFlyout::new();
+        nf.open = true;
+        nf.place(panel.rect, Size::new(1280, 800), Scale::ONE);
+        assert_eq!(nf.rect.right(), panel.rect.right());
+        assert!(nf.rect.bottom() < panel.rect.y);
+        let sr = nf.settings_rect();
+        assert_eq!(
+            nf.hit(Point::new(nf.rect.x + sr.x + 10, nf.rect.y + sr.y + 10)),
+            Some(NetworkHit::Settings)
+        );
+        assert_eq!(
+            nf.hit(Point::new(nf.rect.x + 20, nf.rect.y + 20)),
+            Some(NetworkHit::Inside)
+        );
+        assert_eq!(nf.hit(Point::new(10, 10)), None);
+
+        // Tooltip lines for Ethernet with IP, waiting IP, and disconnected.
+        let mut st = NetworkStatus::default();
+        let (t, s) = network_tooltip_lines(&st);
+        assert_eq!((t.as_str(), s.as_str()), ("Not connected", "No Internet access"));
+
+        st.kind = NetworkKind::Ethernet;
+        st.eth_present = true;
+        st.eth_link_up = true;
+        let (t, s) = network_tooltip_lines(&st);
+        assert_eq!((t.as_str(), s.as_str()), ("Ethernet (eth0)", "Getting IP address\u{2026}"));
+
+        st.has_ip = true;
+        st.ipv4 = [10, 0, 2, 15];
+        st.prefix = 24;
+        st.has_gateway = true;
+        st.gateway = [10, 0, 2, 2];
+        let (t, s) = network_tooltip_lines(&st);
+        assert_eq!(t.as_str(), "Ethernet (eth0)");
+        assert!(s.contains("10.0.2.15"));
     }
 }

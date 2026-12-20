@@ -9,7 +9,7 @@ use crate::desktop::{DesktopConfirmAction, DesktopDrag, DesktopItemKind, Desktop
 use crate::engine::{Engine, Grab};
 use crate::keymap::KeyEvent;
 use crate::look::dist2;
-use crate::shell::{CenterHit, LauncherHit, Menu, MenuItem, PanelHit};
+use crate::shell::{CenterHit, LauncherHit, Menu, MenuItem, NetworkHit, PanelHit};
 use crate::window::{Ctl, Mode, Zone};
 use crate::HostAction;
 
@@ -25,6 +25,7 @@ pub(crate) enum ShellTarget {
     /// A notification toast: (id, on its close X).
     Toast(u64, bool),
     Center(CenterHit),
+    NetFlyout(NetworkHit),
 }
 
 /// What is under the pointer.
@@ -35,6 +36,7 @@ pub(crate) enum Hit {
     DesktopMenu(Option<usize>),
     DesktopConfirm(Option<bool>),
     Center(CenterHit),
+    NetFlyout(NetworkHit),
     Toast(u64, bool),
     Launcher(LauncherHit),
     Panel(PanelHit),
@@ -93,6 +95,9 @@ impl Engine {
         }
         if let Some(h) = self.center.hit(p, &self.history) {
             return Hit::Center(h);
+        }
+        if let Some(h) = self.net_flyout.hit(p) {
+            return Hit::NetFlyout(h);
         }
         // Toasts capture only their own rect; everything else falls through.
         if let Some((id, close)) = self.toasts.hit(p, self.look.s, self.panel_hidden()) {
@@ -172,6 +177,7 @@ impl Engine {
             }
             self.panel.hover = ph;
         }
+        self.sync_net_tooltip();
         let lh = match hit {
             Hit::Launcher(h @ (LauncherHit::App(_) | LauncherHit::Power)) => Some(h),
             _ => None,
@@ -221,6 +227,15 @@ impl Engine {
             self.center.hover = ch;
             self.center.dirty = true;
             self.damage.add(self.center.rect);
+        }
+        let nfh = match hit {
+            Hit::NetFlyout(h) => Some(h),
+            _ => None,
+        };
+        if self.net_flyout.hover != nfh {
+            self.net_flyout.hover = nfh;
+            self.net_flyout.dirty = true;
+            self.damage.add(self.net_flyout.rect);
         }
         let th = match hit {
             Hit::Toast(id, _) => Some(id),
@@ -411,6 +426,13 @@ impl Engine {
             }
             return;
         }
+        if self.net_flyout.open && !matches!(hit, Hit::NetFlyout(_)) {
+            self.close_net_flyout();
+            if !matches!(hit, Hit::Launcher(_) | Hit::Toast(..)) {
+                self.refresh_pointer();
+                return;
+            }
+        }
         if self.center.open && !matches!(hit, Hit::Center(_)) {
             self.close_center();
             // Clicking the bell toggles it shut; other clicks are consumed
@@ -490,6 +512,14 @@ impl Engine {
             Hit::Center(h) => {
                 if left {
                     self.grab = Grab::Shell(ShellTarget::Center(h));
+                }
+            }
+            Hit::NetFlyout(h) => {
+                if left {
+                    self.net_flyout.pressed = Some(h);
+                    self.net_flyout.dirty = true;
+                    self.damage.add(self.net_flyout.rect);
+                    self.grab = Grab::Shell(ShellTarget::NetFlyout(h));
                 }
             }
             Hit::Toast(id, close) => {
@@ -625,6 +655,10 @@ impl Engine {
                 if let Some(h) = self.panel.pressed.take() {
                     self.dirty_panel_item(h);
                 }
+                if self.net_flyout.pressed.take().is_some() {
+                    self.net_flyout.dirty = true;
+                    self.damage.add(self.net_flyout.rect);
+                }
                 let now_t = match self.hit(p) {
                     Hit::Panel(h) => Some(ShellTarget::Panel(h)),
                     Hit::Launcher(h) => Some(ShellTarget::Launcher(h)),
@@ -634,6 +668,7 @@ impl Engine {
                     Hit::Switcher(Some(k)) => Some(ShellTarget::Switcher(k)),
                     Hit::Toast(id, close) => Some(ShellTarget::Toast(id, close)),
                     Hit::Center(h) => Some(ShellTarget::Center(h)),
+                    Hit::NetFlyout(h) => Some(ShellTarget::NetFlyout(h)),
                     _ => None,
                 };
                 if now_t == Some(t) {
@@ -911,6 +946,9 @@ impl Engine {
                 let l = self.kbd.layout().next();
                 self.change_setting(maxos_proto::Setting::Layout(l.code().into()));
             }
+            ShellTarget::Panel(PanelHit::Network) => {
+                self.toggle_net_flyout();
+            }
             ShellTarget::Panel(PanelHit::Bell) => {
                 if self.center.open {
                     self.close_center();
@@ -940,6 +978,13 @@ impl Engine {
             ShellTarget::Center(CenterHit::ClearAll) => self.clear_history(),
             ShellTarget::Center(CenterHit::Dnd) => self.toggle_dnd(),
             ShellTarget::Center(CenterHit::Inside) => {}
+            ShellTarget::NetFlyout(NetworkHit::Settings) => {
+                self.close_net_flyout();
+                self.actions.push_back(HostAction::Launch {
+                    command: alloc::string::String::from("/Apps/settings --page 2"),
+                });
+            }
+            ShellTarget::NetFlyout(NetworkHit::Inside) => {}
         }
     }
 
@@ -1405,8 +1450,10 @@ impl Engine {
                 }
                 true
             }
-            Key::Escape if self.launcher_active() || self.menu.open || self.desktop_menu.open || self.desktop_confirm.open || self.center.open => {
-                if self.center.open {
+            Key::Escape if self.launcher_active() || self.menu.open || self.desktop_menu.open || self.desktop_confirm.open || self.center.open || self.net_flyout.open => {
+                if self.net_flyout.open {
+                    self.close_net_flyout();
+                } else if self.center.open {
                     self.close_center();
                 } else if self.menu.open {
                     self.close_menu();

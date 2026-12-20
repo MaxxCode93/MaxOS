@@ -103,6 +103,7 @@ impl Sampler {
             mem_used: s.total_ram.saturating_sub(s.free_ram) / 1024,
             mem_total: s.total_ram / 1024,
             battery: None,
+            ..Default::default()
         })
     }
 }
@@ -875,6 +876,7 @@ impl Compositor {
                         })
                     }),
                 };
+                s.network = sample_network();
                 self.eng.set_status(s);
             }
             self.next_status = now + STATUS_PERIOD_MS;
@@ -1504,7 +1506,8 @@ impl Compositor {
     fn grant(&self, command: &str) -> Vec<Handle> {
         use maxos_rt::abi::rights;
         let mut out = Vec::new();
-        let Some(g) = self.grants.iter().find(|g| g.command == command) else {
+        let bin = split_command_args(command).into_iter().next();
+        let Some(g) = self.grants.iter().find(|g| g.command == command || bin.as_deref() == Some(g.command.as_str())) else {
             return out;
         };
         let mut r = 0;
@@ -1540,6 +1543,35 @@ impl Compositor {
         }
         out
     }
+}
+
+/// Samples the kernel's network interface state for the panel icon, tooltip and flyout.
+fn sample_network() -> maxos_wm::NetworkStatus {
+    let mut ns = maxos_wm::NetworkStatus::default();
+    let Ok(iface) = maxos_rt::net::interface() else {
+        return ns;
+    };
+    ns.eth_present = iface.present;
+    ns.eth_link_up = iface.link_up;
+    ns.disabled = iface.disabled;
+    ns.dhcp = iface.dhcp.is_some();
+    if !iface.disabled && iface.present && iface.link_up {
+        ns.kind = maxos_wm::NetworkKind::Ethernet;
+    }
+    if let Some((ip, prefix)) = iface.addr {
+        ns.has_ip = true;
+        ns.ipv4 = ip.0;
+        ns.prefix = prefix;
+    }
+    if let Some(gw) = iface.gateway {
+        ns.has_gateway = true;
+        ns.gateway = gw.0;
+    }
+    for d in iface.dns.iter().take(2) {
+        ns.dns[ns.dns_count as usize] = d.0;
+        ns.dns_count += 1;
+    }
+    ns
 }
 
 /// Starts an app: `command` is a path followed by whitespace-separated arguments; `caps` are

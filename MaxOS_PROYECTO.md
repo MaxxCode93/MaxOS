@@ -183,6 +183,11 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
   - `user/prisma/`: aplicación `/Apps/prisma` registrada en `assets/etc/apps.conf` (`Icon::Image`) con zoom (`+`/`-`/rueda/`Fit`/`1:1`), arrastre, navegación por carpeta (`←`/`→`), rotación 90° (`L`/`R`) y envío a Papelera (`Delete`), integrada como visor predeterminado en **Archivos** y **Escritorio**.
   - `assets/samples/` + `xtask/src/userland.rs` + `user/init/src/main.rs`: 4 imágenes de muestra (`maxos_aurora.png`, `prisma_palette.bmp`, `wave_grid.gif`, `sunset_horizon.jpg`) incluidas en `/MaxOS/Samples/` y copiadas a `/Data/Users/Max/Pictures/` si la carpeta está vacía.
 
+- **Icono de red, tooltip y panel emergente estilo Windows + Ajustes → Red — implementado ✅:**
+  - `libs/ui/src/icons.rs`, `libs/wm/src/lib.rs`, `shell.rs`, `engine.rs`, `render.rs`, `input.rs`, `wm.rs`: `Icon::Ethernet`, `NetworkStatus` en `Status`, `PanelHit::Network` en bandeja derecha (3 estados: Wi-Fi, Ethernet con indicador de espera IP, desconectado), `NetworkTooltip` al hacer hover y `NetworkFlyout` (cabecera `Red e Internet`, tarjeta activa con IPv4/Puerta de enlace/DNS, tarjeta Wi-Fi y botón `Configuración de red` → `/Apps/settings --page 2`).
+  - `user/compositor/src/main.rs`: muestreo en vivo con `maxos_rt::net::interface()` y `grant()` por binario para conservar `NET_ADMIN` al abrir `/Apps/settings --page 2`.
+  - `user/settings/src/network.rs`, `libs/i18n/src/es.rs`: `Icon::Ethernet` (`eth0 · DHCP`/`Manual`), tarjeta de estado Wi-Fi y catálogo ES verificado (`maxos-ui`, `maxos-wm`, `maxos-i18n` en verde).
+
 ---
 
 ## 6. Siguiente paso (activo)

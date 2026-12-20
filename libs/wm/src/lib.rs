@@ -215,6 +215,73 @@ pub struct Battery {
     pub charging: bool,
 }
 
+/// Kind of primary network connection shown in the panel and flyout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NetworkKind {
+    /// No active connection.
+    #[default]
+    None,
+    /// Wired Ethernet connection (`eth0`).
+    Ethernet,
+    /// Wireless connection (`iwm`).
+    Wifi,
+}
+
+/// Network adapter and IPv4 summary shown in the panel, tooltip and flyout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NetworkStatus {
+    /// Active connection type (`None` when no adapter or link is down).
+    pub kind: NetworkKind,
+    /// True when at least one wired adapter (`eth0`) is present.
+    pub eth_present: bool,
+    /// True when the wired link is up (`FLAG_LINK_UP`).
+    pub eth_link_up: bool,
+    /// True when networking was disabled with `net=off`.
+    pub disabled: bool,
+    /// True when an IPv4 address is configured.
+    pub has_ip: bool,
+    /// Configured IPv4 address.
+    pub ipv4: [u8; 4],
+    /// Subnet prefix length (e.g. `24`).
+    pub prefix: u8,
+    /// Default gateway IPv4 (`[0; 4]` when absent).
+    pub gateway: [u8; 4],
+    /// True when a default gateway is configured.
+    pub has_gateway: bool,
+    /// Primary and secondary DNS IPv4s.
+    pub dns: [[u8; 4]; 2],
+    /// Number of valid entries in [`Self::dns`] (`0..=2`).
+    pub dns_count: u8,
+    /// True when DHCP is active on the interface.
+    pub dhcp: bool,
+    /// True when a Wi-Fi adapter (`iwm`) is present.
+    pub wifi_present: bool,
+    /// Connected Wi-Fi SSID (UTF-8, truncated to `wifi_ssid_len` bytes).
+    pub wifi_ssid: [u8; 32],
+    /// Valid byte length of [`Self::wifi_ssid`].
+    pub wifi_ssid_len: u8,
+    /// Wi-Fi signal strength (0..=100) when connected.
+    pub wifi_signal: u8,
+}
+
+impl NetworkStatus {
+    /// True when the active connection has both an IPv4 address and a gateway.
+    pub fn has_internet(&self) -> bool {
+        !self.disabled && self.has_ip && self.has_gateway && (self.eth_link_up || self.kind == NetworkKind::Wifi)
+    }
+
+    /// True when the link is up and waiting for an address (e.g. DHCP).
+    pub fn is_waiting_ip(&self) -> bool {
+        !self.disabled && ((self.eth_present && self.eth_link_up && !self.has_ip) || (self.kind == NetworkKind::Wifi && !self.has_ip))
+    }
+
+    /// Connected Wi-Fi SSID as a UTF-8 slice (empty when none).
+    pub fn wifi_ssid_str(&self) -> &str {
+        let n = (self.wifi_ssid_len as usize).min(self.wifi_ssid.len());
+        core::str::from_utf8(&self.wifi_ssid[..n]).unwrap_or("")
+    }
+}
+
 /// System status shown in the panel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Status {
@@ -226,6 +293,8 @@ pub struct Status {
     pub mem_total: u64,
     /// Battery, `None` on machines without one (the panel shows no item then).
     pub battery: Option<Battery>,
+    /// Network interface and connectivity summary.
+    pub network: NetworkStatus,
 }
 
 /// Notification urgency: critical toasts stay until closed and show over fullscreen.

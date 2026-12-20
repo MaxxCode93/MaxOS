@@ -168,6 +168,7 @@ fn sc_status(s: &mut Sim, o: &Opts, out: &mut Vec<F>) {
         mem_used: 310,
         mem_total: 1024,
         battery: None,
+        ..Default::default()
     });
     step(s, o, out, 2000);
 }

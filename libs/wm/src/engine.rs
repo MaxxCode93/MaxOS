@@ -12,7 +12,7 @@ use crate::cursor::{CursorImage, CursorKind, CursorSet};
 use crate::desktop::{DesktopConfirm, DesktopIcons, DesktopMenu};
 use crate::keymap::{Keyboard, Layout};
 use crate::look::{wallpaper_style, Look};
-use crate::shell::{wrap_body, Center, ClockFace, Launcher, Menu, NotifEntry, Panel, Switcher, Toast, Toasts, HISTORY_MAX};
+use crate::shell::{wrap_body, Center, ClockFace, Launcher, Menu, NetworkFlyout, NetworkTooltip, NotifEntry, Panel, Switcher, Toast, Toasts, HISTORY_MAX};
 use crate::window::{Ctl, Window};
 use crate::{AppEntry, ClientId, ClientMemory, Config, HostAction, Notification, Status, Urgency};
 
@@ -136,6 +136,8 @@ pub struct Engine {
     /// Notification history, newest first (N3; memory only).
     pub(crate) history: Vec<NotifEntry>,
     pub(crate) center: Center,
+    pub(crate) net_flyout: NetworkFlyout,
+    pub(crate) net_tooltip: NetworkTooltip,
     /// Do-not-disturb: normal toasts go straight to history, critical still show.
     pub(crate) dnd: bool,
     pub(crate) clipboard: String,
@@ -296,6 +298,8 @@ impl Engine {
             toasts: Toasts::new(),
             history: Vec::new(),
             center: Center::new(),
+            net_flyout: NetworkFlyout::new(),
+            net_tooltip: NetworkTooltip::new(),
             dnd: false,
             clipboard: String::new(),
             desktop_cut: false,
@@ -370,6 +374,10 @@ impl Engine {
         self.desktop_confirm.dirty = true;
         self.center.open = false;
         self.center.dirty = true;
+        self.net_flyout.open = false;
+        self.net_flyout.dirty = true;
+        self.net_tooltip.open = false;
+        self.net_tooltip.dirty = true;
         self.switcher.open = false;
         self.toasts.layout(self.panel.rect, scale);
         for t in &mut self.toasts.visible {
@@ -467,6 +475,8 @@ impl Engine {
         self.desktop_menu.open = false;
         self.desktop_confirm.open = false;
         self.center.open = false;
+        self.net_flyout.open = false;
+        self.net_tooltip.open = false;
         self.switcher.open = false;
         self.toasts.layout(self.panel.rect, self.look.s);
         for i in 0..self.wins.len() {
@@ -510,6 +520,8 @@ impl Engine {
         self.launcher.dirty = true;
         self.menu.dirty = true;
         self.center.dirty = true;
+        self.net_flyout.dirty = true;
+        self.net_tooltip.dirty = true;
         self.switcher.dirty = true;
         let ids: Vec<ClientId> = self.clients.iter().filter(|c| c.greeted).map(|c| c.id).collect();
         for c in ids {
@@ -864,6 +876,20 @@ impl Engine {
         } else if old.battery != s.battery {
             self.dirty_panel_item(crate::shell::PanelHit::Battery);
         }
+        if old.network != s.network {
+            self.dirty_panel_item(crate::shell::PanelHit::Network);
+            if self.net_flyout.open {
+                self.net_flyout.dirty = true;
+                self.damage.add(self.net_flyout.rect.outset(self.overlay_reach()));
+            }
+            if self.net_tooltip.open {
+                let old_tt = self.net_tooltip.rect;
+                self.net_tooltip.place(self.panel.rect, self.panel.network_rect(), self.screen, self.look.s, &self.status.network, &self.look);
+                self.net_tooltip.dirty = true;
+                self.damage.add(old_tt.outset(self.overlay_reach()));
+                self.damage.add(self.net_tooltip.rect.outset(self.overlay_reach()));
+            }
+        }
     }
 
     /// Sets the wall clock: `unix_ms` is the Unix time (ms, already shifted to the local time
@@ -1042,6 +1068,73 @@ impl Engine {
             self.center.open = false;
             self.damage.add(self.center.rect.outset(self.overlay_reach()));
             self.dirty_panel();
+        }
+    }
+
+    pub(crate) fn toggle_net_flyout(&mut self) {
+        if self.net_flyout.open {
+            self.close_net_flyout();
+            return;
+        }
+        self.close_launcher();
+        self.close_menu();
+        self.close_center();
+        self.close_desktop_menu();
+        self.close_net_tooltip();
+        self.net_flyout.open = true;
+        self.net_flyout.hover = None;
+        self.net_flyout.pressed = None;
+        self.net_flyout.dirty = true;
+        self.net_flyout.place(self.panel.rect, self.screen, self.look.s);
+        self.damage.add(self.net_flyout.rect.outset(self.overlay_reach()));
+        self.dirty_panel_item(crate::shell::PanelHit::Network);
+    }
+
+    pub(crate) fn close_net_flyout(&mut self) {
+        if self.net_flyout.open {
+            self.net_flyout.open = false;
+            self.net_flyout.hover = None;
+            self.net_flyout.pressed = None;
+            self.damage.add(self.net_flyout.rect.outset(self.overlay_reach()));
+            self.dirty_panel_item(crate::shell::PanelHit::Network);
+        }
+    }
+
+    pub(crate) fn sync_net_tooltip(&mut self) {
+        let want = self.panel.hover == Some(crate::shell::PanelHit::Network)
+            && !self.net_flyout.open
+            && !self.center.open
+            && !self.menu.open
+            && !self.launcher_active()
+            && !self.panel_hidden();
+        if want {
+            let was_open = self.net_tooltip.open;
+            let old = self.net_tooltip.rect;
+            self.net_tooltip.open = true;
+            self.net_tooltip.place(
+                self.panel.rect,
+                self.panel.network_rect(),
+                self.screen,
+                self.look.s,
+                &self.status.network,
+                &self.look,
+            );
+            if !was_open || old != self.net_tooltip.rect || self.net_tooltip.dirty {
+                if was_open && !old.is_empty() {
+                    self.damage.add(old.outset(self.overlay_reach()));
+                }
+                self.net_tooltip.dirty = true;
+                self.damage.add(self.net_tooltip.rect.outset(self.overlay_reach()));
+            }
+        } else {
+            self.close_net_tooltip();
+        }
+    }
+
+    pub(crate) fn close_net_tooltip(&mut self) {
+        if self.net_tooltip.open {
+            self.net_tooltip.open = false;
+            self.damage.add(self.net_tooltip.rect.outset(self.overlay_reach()));
         }
     }
 

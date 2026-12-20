@@ -7,7 +7,7 @@
 //!   tick, once a second, while the page is shown and the window is not minimized.
 //! * **Changing it** needs the resource handle the launcher gives Settings (`apps.conf` flags
 //!   it `network`: `NET_ADMIN`, nothing more); without it the controls are disabled and say
-//!   why. Apply configures the interface, then saves `/data/etc/net.conf`, which init applies
+//!   why. Apply configures the interface, then saves `/Data/Config/net.conf`, which init applies
 //!   at the next start (the kernel command line, `ip=` or `net=off`, still wins).
 //! * Field checks are `maxos_rt::net::conf`'s, the same the boot uses, so the page cannot save a
 //!   file the next boot would reject.
@@ -158,6 +158,19 @@ pub fn build(b: &mut Builder<'_, Msg>, ids: &mut NetIds) -> WidgetId {
                     b.label("").small().dim().bind(&mut ids.traffic);
                 });
             });
+            b.card().spacing(8).children(|b| {
+                b.row()
+                    .spacing(14)
+                    .align_items(Align::Center)
+                    .children(|b| {
+                        b.icon(Icon::Wifi).size(24).dim();
+                        b.column().spacing(2).fill().children(|b| {
+                            b.heading(tr("Wi-Fi"));
+                            b.caption(tr("No Wi-Fi adapter detected")).wrap();
+                        });
+                        b.label(tr("No Wi-Fi adapter")).dim();
+                    });
+            });
             ids.config = b.card().spacing(10).children(|b| {
                 b.heading(tr("Configuration"));
                 b.segmented(&[tr("Automatic (DHCP)"), tr("Manual")], 0)
@@ -297,6 +310,7 @@ impl NetPage {
 
     /// The status icon, in the accent colour while connected.
     pub fn draw_glyph(&mut self, ui: &mut Ui<Msg>) {
+        let present = self.iface.as_ref().is_some_and(|i| i.present);
         let on = self
             .iface
             .as_ref()
@@ -311,8 +325,9 @@ impl NetPage {
             let size = d.size();
             d.canvas.clear(Color::TRANSPARENT);
             let r = maxos_gfx::Rect::new(0, 0, size.w, size.h);
+            let icon = if present { Icon::Ethernet } else { Icon::Network };
             d.icons
-                .draw_centered(&mut d.canvas, Icon::Network, r, size.w.min(size.h), color);
+                .draw_centered(&mut d.canvas, icon, r, size.w.min(size.h), color);
         });
     }
 
@@ -355,15 +370,13 @@ impl NetPage {
         let (title, caption) = status_text(&i);
         ui.set_text(ids.title, title);
         ui.set_text(ids.caption, &caption);
-        ui.set_text(
-            ids.method,
-            match (i.present && !i.disabled, i.dhcp.is_some()) {
-                (false, _) => "",
-                (true, true) => "DHCP",
-                (true, false) if i.addr.is_some() => tr("Manual"),
-                (true, false) => "",
-            },
-        );
+        let method_text = match (i.present && !i.disabled, i.dhcp.is_some()) {
+            (false, _) => String::new(),
+            (true, true) => String::from("eth0 \u{b7} DHCP"),
+            (true, false) if i.addr.is_some() => alloc::format!("eth0 \u{b7} {}", tr("Manual")),
+            (true, false) => String::from("eth0"),
+        };
+        ui.set_text(ids.method, &method_text);
         // Nothing to configure without an adapter: the status card says why.
         ui.set_visible(ids.details, i.present && !i.disabled);
         ui.set_visible(ids.config, i.present && !i.disabled);
