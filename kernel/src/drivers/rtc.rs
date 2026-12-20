@@ -87,12 +87,12 @@ pub fn wall_ns() -> Option<u64> {
 }
 
 /// Sets the kernel's wall-clock time (UTC nanoseconds since the Unix epoch).
-pub fn set_wall_ns(ns: u64) -> crate::error::KResult<()> {
+pub fn set_wall_ns(ns: u64) -> crate::object::KResult<()> {
     let Ok(ns_i64) = i64::try_from(ns) else {
-        return Err(crate::error::Error::INVALID);
+        return Err(crate::object::Error::INVALID);
     };
     let Some(r) = RTC.get() else {
-        return Err(crate::error::Error::UNSUPPORTED);
+        return Err(crate::object::Error::UNSUPPORTED);
     };
     let mut off = r.offset.lock();
     let mono = time::now_ns() as i64;
