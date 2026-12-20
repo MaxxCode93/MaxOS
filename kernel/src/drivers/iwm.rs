@@ -822,5 +822,217 @@ fn bring_up_inner(
         "iwm: W2 MAC {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} -- W2 PASS",
         mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]
     );
+
+    // ---- W3: INIT calibration -> Runtime (SEC_RT) -> Scan ----
+    let mut phy_db: alloc::vec::Vec<alloc::vec::Vec<u8>> = alloc::vec::Vec::new();
+    let mut phy_cfg_cmd = [0u8; 24];
+    phy_cfg_cmd[0..4].copy_from_slice(&phy_cfg.to_le_bytes());
+    phy_cfg_cmd[4..8].copy_from_slice(&0xffff_ffffu32.to_le_bytes());
+    phy_cfg_cmd[8..12].copy_from_slice(&0xffff_ffffu32.to_le_bytes());
+    let _ = dev.send_cmd(0x6a, &phy_cfg_cmd, true);
+
+    let mut init_done = false;
+    for _ in 0..500 {
+        dev.rx_drain(|pkt| match pkt.code {
+            0x6b => {
+                // CALIB_RES_NOTIF_PHY_DB: keep payload to replay to SEC_RT.
+                if pkt.len >= 4 {
+                    phy_db.push(pkt.data[..pkt.len].to_vec());
+                }
+            }
+            0x04 => init_done = true, // INIT_COMPLETE_NOTIF
+            _ => {}
+        });
+        if init_done {
+            break;
+        }
+        sleep_ms(1);
+    }
+    info!(
+        "iwm: W3 INIT calib done={} phy_db={}",
+        init_done,
+        phy_db.len()
+    );
+
+    // Stop INIT firmware and boot Runtime (SEC_RT) firmware.
+    dev.stop();
+    dev.rx_cursor = 0;
+    dev.cmd_idx = 0;
+    dev.scd_base = 0;
+
+    start_hw(&mut dev.nic)?;
+    dev.nic.write(CSR_INT, 0xffff_ffff);
+    apm_init(&mut dev.nic)?;
+    if !dev.nic.lock() {
+        return Err("NIC lock failed (RT VMAIN)");
+    }
+    dev.nic.prph_write_masked(PRPH_APMG_PS_CTRL, 0, 0x0300_0000);
+    dev.nic.unlock();
+    nic_config(&mut dev.nic, hw_rev, phy_cfg)?;
+    dev.rx_init()?;
+    dev.tx_init()?;
+    dev.nic.set(CSR_MAC_SHADOW_REG_CTRL, 0x800f_ffff);
+
+    dev.nic.write(CSR_UCODE_DRV_GP1_CLR, 0x2);
+    dev.nic.write(CSR_UCODE_DRV_GP1_CLR, 0x4);
+    dev.nic.write(CSR_INT, 0xffff_ffff);
+    dev.nic.write(CSR_INT_MASK, INT_FH_TX);
+    dev.nic.write(CSR_UCODE_DRV_GP1_CLR, 0x2);
+    dev.nic.write(CSR_UCODE_DRV_GP1_CLR, 0x2);
+    for s in fw.sections(maxos_iwm_fw::tlv::SEC_RT) {
+        dev.load_section(s.offset, s.data)?;
+    }
+    dev.nic.write(CSR_INT_MASK, INT_MASK_ALL);
+    dev.nic.write(CSR_RESET, 0);
+    info!("iwm: W3 RT firmware started, waiting ALIVE");
+
+    let mut rt_alive: Option<Packet> = None;
+    for _ in 0..1000 {
+        dev.rx_drain(|pkt| {
+            if pkt.code == 0x1 {
+                rt_alive = Some(Packet {
+                    code: pkt.code,
+                    flags: pkt.flags,
+                    idx: pkt.idx,
+                    qid: pkt.qid,
+                    len: pkt.len,
+                    data: pkt.data,
+                });
+            }
+        });
+        if rt_alive.is_some() {
+            break;
+        }
+        sleep_ms(1);
+    }
+    let rt_alive = rt_alive.ok_or("no ALIVE from RT firmware")?;
+    let rt_status = u16::from_le_bytes([rt_alive.data[0], rt_alive.data[1]]);
+    dev.scd_base = u32::from_le_bytes([
+        rt_alive.data[40],
+        rt_alive.data[41],
+        rt_alive.data[42],
+        rt_alive.data[43],
+    ]);
+    if rt_status != 0xcafe {
+        return Err("RT ALIVE status not OK");
+    }
+    dev.post_alive()?;
+    info!("iwm: W3 RT ALIVE ok, scd_base {:#x}", dev.scd_base);
+
+    // Replay BT coex, PHY_DB entries, PHY_CFG and TX_ANT_CFG to runtime firmware.
+    let _ = dev.send_cmd(0x9b, &bt, false);
+    for entry in &phy_db {
+        let _ = dev.send_cmd(0x6c, entry, true);
+    }
+    let mut rt_phy_cfg = [0u8; 24];
+    rt_phy_cfg[0..4].copy_from_slice(&phy_cfg.to_le_bytes());
+    let _ = dev.send_cmd(0x6a, &rt_phy_cfg, true);
+    let tx_ant = ((phy_cfg >> 4) & 0xf).max(1);
+    let _ = dev.send_cmd(0x98, &tx_ant.to_le_bytes(), true);
+
+    // Passive UMAC scan on 2.4 GHz channels 1..=13 (SCAN_REQ_UMAC = 0x0d).
+    // Header (36 bytes) + 13 channel entries (8 bytes each) = 140 bytes.
+    let channels: [u8; 13] = [1, 6, 11, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13];
+    let mut scan = [0u8; 36 + 13 * 8];
+    scan[0..4].copy_from_slice(&1u32.to_le_bytes()); // uid = 1
+    scan[4..8].copy_from_slice(&0x100u32.to_le_bytes()); // ooc_priority = HIGH
+    // general_flags (u32 at 8..12): bit 0 = PASSIVE (1)
+    scan[8..12].copy_from_slice(&1u32.to_le_bytes());
+    // extended_flags / scan_start_mac_id / active_dwell / passive_dwell / fragmented_dwell / max_out_time / suspend_time / scan_priority
+    scan[16] = 10; // active_dwell (ms)
+    scan[17] = 110; // passive_dwell (ms)
+    scan[28..32].copy_from_slice(&2u32.to_le_bytes()); // scan_priority = HIGH
+    scan[32..36].copy_from_slice(&(channels.len() as u32).to_le_bytes()); // channel_num (v1)
+    for (i, &ch) in channels.iter().enumerate() {
+        let off = 36 + i * 8;
+        scan[off] = ch; // channel_num
+        scan[off + 1] = 1; // iter_count
+        // iter_interval = 0 (u16), flags = 0 (u32)
+    }
+    let scan_resp = dev.send_cmd(0x0d, &scan, true);
+    info!("iwm: W3 scan requested ok={}", scan_resp.is_ok());
+
+    let mut seen_bssids: alloc::vec::Vec<[u8; 6]> = alloc::vec::Vec::new();
+    let mut scan_done = false;
+    let mut last_ch: u8 = 0;
+    for _ in 0..2500 {
+        dev.rx_drain(|pkt| match pkt.code {
+            0x0f => scan_done = true, // SCAN_COMPLETE_UMAC
+            0xc0 => {
+                // RX_PHY_INFO: channel at bytes 18..20.
+                if pkt.len >= 20 {
+                    last_ch = pkt.data[18];
+                }
+            }
+            0xc1 => {
+                // RX_MPDU_CMD: u16 byte_count, u16 phy_info, then 802.11 frame.
+                if pkt.len < 4 + 36 {
+                    return;
+                }
+                let byte_count = u16::from_le_bytes([pkt.data[0], pkt.data[1]]) as usize;
+                let frame_end = (4 + byte_count).min(pkt.len);
+                let frame = &pkt.data[4..frame_end];
+                if frame.len() < 36 {
+                    return;
+                }
+                let fc = u16::from_le_bytes([frame[0], frame[1]]);
+                let ftype = (fc >> 2) & 0x3;
+                let subtype = (fc >> 4) & 0xf;
+                if ftype != 0 || (subtype != 8 && subtype != 5) {
+                    return;
+                }
+                let mut bssid = [0u8; 6];
+                bssid.copy_from_slice(&frame[16..22]);
+                if seen_bssids.contains(&bssid) {
+                    return;
+                }
+                seen_bssids.push(bssid);
+
+                let cap = u16::from_le_bytes([frame[34], frame[35]]);
+                let mut ssid: &[u8] = b"";
+                let mut ch = last_ch;
+                let mut rsn = false;
+                let mut pos = 36usize;
+                while pos + 2 <= frame.len() {
+                    let tag = frame[pos];
+                    let elen = frame[pos + 1] as usize;
+                    if pos + 2 + elen > frame.len() {
+                        break;
+                    }
+                    let val = &frame[pos + 2..pos + 2 + elen];
+                    match tag {
+                        0 => ssid = val,
+                        3 if elen == 1 => ch = val[0],
+                        48 => rsn = true,
+                        _ => {}
+                    }
+                    pos += 2 + elen;
+                }
+                let sec = if rsn {
+                    "WPA2"
+                } else if cap & (1 << 4) != 0 {
+                    "WEP/WPA"
+                } else {
+                    "Open"
+                };
+                let ssid_str = core::str::from_utf8(ssid).unwrap_or("<non-utf8>");
+                info!(
+                    "iwm: W3 ap {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} ch {} [{}] \"{}\"",
+                    bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5],
+                    ch, sec, ssid_str
+                );
+            }
+            _ => {}
+        });
+        if scan_done {
+            break;
+        }
+        sleep_ms(1);
+    }
+    info!(
+        "iwm: W3 PASS ({} APs found, scan_done={})",
+        seen_bssids.len(),
+        scan_done
+    );
     Ok(())
 }
