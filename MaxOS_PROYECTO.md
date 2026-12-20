@@ -154,10 +154,19 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
   - `libs/ui/src/color_icons.rs`: omitida la sombra de suelo en tamaños pequeños (`< 28 px`, barra de tareas y filas de `Archivos`) para mantener nitidez.
   - `libs/wm/src/desktop.rs`: eliminada la sombra negra detrás de texto oscuro en iconos seleccionados en tema claro y verificado con test (`color_icon_does_not_overlap_label_at_any_scale`) que a 100 / 125 / 150 / 175 / 200 % el icono nunca pisa la etiqueta ni la caja de renombrado.
 
+- **Identidad propia UI general (U1) — implementado ✅:**
+  - `libs/ui/src/theme.rs`: nueva paleta **MaxOS Obsidian & Mint** en oscuro (`#0E1317` / `#151C22` / `#32DFC0`) y **Daylight Mist** en claro (`#F2F6F7` / `#0D9488`), con radios suavizados (`8 px` controles, `12 px` tarjetas).
+
 ---
 
 ## 6. Siguiente paso (activo)
-0. **Batería — siguiente validación:** VirtualBox confirmado por el autor, con porcentaje actualizado en tiempo real; verificar ahora en el portátil físico, con y sin cargador, comparando porcentaje y estado con Windows en el mismo equipo. Obtener el log `acpi:` / `ec:` si falla. El resultado de los self-tests `acpi_` no fue comunicado; si se necesita ejecutarlos en WSL con KVM: `cargo xtask x86 --selftest --append "test=acpi_" --cpu host --qemu "-enable-kvm" --run`. Conservar el disco Data existente.
+0. **Plan de identidad visual propia de MaxOS (U1–U5):**
+   - **U1 ✅:** paleta y métricas base en `maxos-ui` (`Obsidian & Mint` / `Daylight Mist`).
+   - **U2 (siguiente):** barra inferior, botón de Inicio con mini marca `M` + nodo turquesa de MaxOS, barra de tareas y Lanzador.
+   - **U3:** ventanas, barras de título, botones de control y diálogos modales unificados.
+   - **U4:** pulido de apps clave (`Acerca de MaxOS` con logo vectorial, `Archivos`, `Ajustes`, `Monitor`).
+   - **U5:** personalización (Fase 4: selector de fondos, color de acento, tamaño de iconos, opciones de barra y aviso si no se pueden guardar ajustes).
+1. **Batería — siguiente validación:** VirtualBox confirmado por el autor, con porcentaje actualizado en tiempo real; verificar ahora en el portátil físico, con y sin cargador, comparando porcentaje y estado con Windows en el mismo equipo. Obtener el log `acpi:` / `ec:` si falla. El resultado de los self-tests `acpi_` no fue comunicado; si se necesita ejecutarlos en WSL con KVM: `cargo xtask x86 --selftest --append "test=acpi_" --cpu host --qemu "-enable-kvm" --run`. Conservar el disco Data existente.
 1. **Batería y porcentaje real genérico (cualquier PC/portátil x86_64) — corrección pendiente de probar en el portátil:**
    - Base en `boot/efi/src/main.rs` (`acpi,rsdp` en `/chosen`), `kernel/src/drivers/acpi_bat.rs` (tablas → namespace AML → evaluador acotado de `_STA`, `_BIF`/`_BIX`, `_BST`, `_PSR`) y `kernel/src/drivers/ec.rs`.
    - **Causa de que no se viera en el portátil:** el parser AML calculaba mal el final de cada bloque (`PkgLength` ya incluye sus propios bytes: era `p + pb + plen`, ahora `p + plen`), así que se perdían los dispositivos vecinos (`BAT0`, `AC`, `EC`) y se corrompía el opcode siguiente a cada `Package`/`Buffer`.
