@@ -4,6 +4,7 @@ use maxos_gfx::{
     draw_text, draw_text_elided, measure, Canvas, Color, Font, GlyphCache, Point, Radii, Rect, ShadowCache, TextStyle,
 };
 
+use crate::color_icons::ColorIcons;
 use crate::icons::{Icon, IconCache};
 use crate::math::{ceil, iround};
 use crate::theme::Theme;
@@ -78,6 +79,7 @@ pub(crate) struct Painter<'a, 'c> {
     pub t: &'a Theme,
     pub glyphs: &'a mut GlyphCache,
     pub icons: &'a mut IconCache,
+    pub color_icons: &'a mut ColorIcons,
     pub shadows: &'a mut ShadowCache,
     pub now: u64,
 }
@@ -103,6 +105,12 @@ impl Painter<'_, '_> {
 
     pub fn icon(&mut self, icon: Icon, r: Rect, size: i32, color: Color) {
         self.icons.draw_centered(self.c, icon, r, size, color);
+    }
+
+    pub fn color_icon(&mut self, icon: Icon, full: bool, r: Rect, size: i32, fallback_color: Color) {
+        if !self.color_icons.draw_centered(self.c, icon, full, r, size) {
+            self.icons.draw_centered(self.c, icon, r, size, fallback_color);
+        }
     }
 
     /// The focus indicator: a 2-unit accent ring separated from the control by a 1-unit gap.

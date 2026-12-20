@@ -278,7 +278,7 @@ impl ListModel for Listing {
     fn row<'a>(&'a self, index: usize, row: &mut Row<'a>) {
         let Some(e) = self.get(index) else { return };
         let t = kinds::get(e.ty);
-        row.icon(t.icon, kinds::tone(e.ty));
+        row.color_icon(t.icon, kinds::tone(e.ty));
         for c in &self.cols {
             match c {
                 Col::Name => {

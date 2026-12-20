@@ -310,6 +310,7 @@ extern crate std;
 
 mod anim;
 mod build;
+mod color_icons;
 mod core;
 mod edit;
 mod event;
@@ -332,6 +333,7 @@ pub use maxos_gfx::{Canvas, Color, Font, Point, Rect, Region, Size};
 
 pub use crate::anim::Anim;
 pub use crate::build::{marker, Builder, WidgetRef};
+pub use crate::color_icons::{has_color_icon, ColorIcons};
 pub use crate::core::Stats;
 pub use crate::edit::EditBuffer;
 pub use crate::event::{CursorShape, Event, Key, Modifiers, MouseButton, Request};

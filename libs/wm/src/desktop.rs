@@ -7,9 +7,8 @@ use core::cell::RefCell;
 
 use maxos_gfx::{draw_text, draw_text_elided, measure, Canvas, Color, GlyphCache, Point, Rect, Size, Surface, TextStyle};
 use maxos_i18n::{tr, tr_fmt};
-use maxos_ui::{Icon, IconCache, Scale};
+use maxos_ui::{ColorIcons, Icon, IconCache, Scale};
 
-use crate::color_icons::ColorIcons;
 use crate::look::Look;
 
 const COLOR_ICON: i32 = 48;
@@ -630,10 +629,6 @@ impl DesktopIcons {
 
     /// Handles a primary mouse press on the desktop background.
     /// Returns `(damaged_rects, command_to_launch_on_double_click)`.
-    pub fn press(&mut self, now: u64, p: Point) -> (Vec<Rect>, Option<String>) {
-        self.press_with_mods(now, p, false, false)
-    }
-
     pub fn press_with_mods(
         &mut self,
         now: u64,

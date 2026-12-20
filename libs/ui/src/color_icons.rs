@@ -13,7 +13,8 @@ use alloc::vec::Vec;
 use core::f32::consts::FRAC_PI_4;
 
 use maxos_gfx::{blend_over, mul_alpha, BlitMode, Canvas, Color, Mask, Path, Point, Rasterizer, Rect, Surface, Transform};
-use maxos_ui::Icon;
+
+use crate::icons::Icon;
 
 /// Side of the art grid.
 const GRID: f32 = 64.0;
@@ -67,12 +68,6 @@ fn line_path(pts: &[(f32, f32)]) -> Path {
     p
 }
 
-fn polygon(pts: &[(f32, f32)]) -> Path {
-    let mut p = line_path(pts);
-    p.close();
-    p
-}
-
 /// `path` rotated by `radians` (clockwise on screen) around `(cx, cy)`.
 fn rotated(path: &Path, radians: f32, cx: f32, cy: f32) -> Path {
     let xf = Transform::translate(-cx, -cy).then(&Transform::rotate(radians)).then(&Transform::translate(cx, cy));
@@ -99,11 +94,24 @@ fn ground(out: &mut Vec<Layer>, rx: f32) {
 // ---------------------------------------------------------------------------------------------
 // The art
 
-/// True if `icon` has colour art.
-pub(crate) fn has(icon: Icon) -> bool {
+/// Returns `true` if `icon` has a colour illustration.
+pub fn has_color_icon(icon: Icon) -> bool {
     matches!(
         icon,
-        Icon::Folder | Icon::Computer | Icon::Trash | Icon::File | Icon::FileText | Icon::Image | Icon::Terminal | Icon::Settings
+        Icon::Folder
+            | Icon::Computer
+            | Icon::Trash
+            | Icon::File
+            | Icon::FileText
+            | Icon::Image
+            | Icon::Terminal
+            | Icon::Settings
+            | Icon::Calculator
+            | Icon::Cpu
+            | Icon::Info
+            | Icon::Star
+            | Icon::Edit
+            | Icon::Grid
     )
 }
 
@@ -250,6 +258,102 @@ fn build(icon: Icon, full: bool, out: &mut Vec<Layer>) {
             fill(out, circle(32.0, 32.0, 8.0), Color::hex(0x3A4354));
             fill(out, circle(32.0, 32.0, 4.5), Color::hex(0x5B6577));
         }
+        Icon::Calculator => {
+            ground(out, 20.0);
+            fill(out, rr(12.0, 6.0, 40.0, 52.0, 6.0), Color::hex(0x2B3140));
+            sheen(out, rr(12.0, 6.0, 40.0, 52.0, 6.0));
+            fill(out, rr(17.0, 11.0, 30.0, 13.0, 3.0), Color::hex(0x3B8EEA));
+            sheen(out, rr(17.0, 11.0, 30.0, 13.0, 3.0));
+            for row in 0..3 {
+                for col in 0..3 {
+                    let x = 17.0 + col as f32 * 10.5;
+                    let y = 28.0 + row as f32 * 9.0;
+                    let c = if row == 2 && col == 2 {
+                        Color::hex(0xF6C453)
+                    } else if col == 2 {
+                        Color::hex(0x6D788D)
+                    } else {
+                        Color::hex(0xC9D1E0)
+                    };
+                    fill(out, rr(x, y, 8.5, 7.0, 2.0), c);
+                }
+            }
+        }
+        Icon::Cpu => {
+            ground(out, 23.0);
+            let pin = Color::hex(0xE5A93C);
+            for k in 0..4 {
+                let off = 19.0 + k as f32 * 7.5;
+                fill(out, rr(off, 6.0, 3.0, 6.0, 1.0), pin);
+                fill(out, rr(off, 52.0, 3.0, 6.0, 1.0), pin);
+                fill(out, rr(6.0, off, 6.0, 3.0, 1.0), pin);
+                fill(out, rr(52.0, off, 6.0, 3.0, 1.0), pin);
+            }
+            fill(out, rr(12.0, 12.0, 40.0, 40.0, 5.0), Color::hex(0x1F3A3D));
+            sheen(out, rr(12.0, 12.0, 40.0, 40.0, 5.0));
+            fill(out, rr(18.0, 18.0, 28.0, 28.0, 3.0), Color::hex(0x8E99AC));
+            sheen(out, rr(18.0, 18.0, 28.0, 28.0, 3.0));
+            out.push(Layer::Stroke(
+                line_path(&[(21.0, 33.0), (27.0, 33.0), (30.0, 25.0), (34.0, 40.0), (37.0, 33.0), (43.0, 33.0)]),
+                2.5,
+                Color::hex(0x3CF2D0),
+            ));
+        }
+        Icon::Info => {
+            ground(out, 22.0);
+            fill(out, circle(32.0, 32.0, 24.0), Color::hex(0x2C7BE5));
+            sheen(out, circle(32.0, 32.0, 24.0));
+            fill(out, circle(32.0, 20.0, 3.2), Color::hex(0xFFFFFF));
+            fill(out, rr(29.0, 27.0, 6.0, 19.0, 3.0), Color::hex(0xFFFFFF));
+        }
+        Icon::Star => {
+            ground(out, 23.0);
+            fill(out, rr(8.0, 8.0, 48.0, 48.0, 12.0), Color::hex(0x6C5CE7));
+            sheen(out, rr(8.0, 8.0, 48.0, 48.0, 12.0));
+            let mut spark = Path::new();
+            spark
+                .move_to(32.0, 14.0)
+                .quad_to(34.0, 30.0, 50.0, 32.0)
+                .quad_to(34.0, 34.0, 32.0, 50.0)
+                .quad_to(30.0, 34.0, 14.0, 32.0)
+                .quad_to(30.0, 30.0, 32.0, 14.0)
+                .close();
+            fill(out, spark, Color::hex(0x3CF2D0));
+            fill(out, circle(32.0, 32.0, 4.0), Color::hex(0xFFFFFF));
+        }
+        Icon::Edit => {
+            ground(out, 22.0);
+            let mut page = Path::new();
+            page.move_to(12.0, 8.0)
+                .line_to(36.0, 8.0)
+                .line_to(48.0, 20.0)
+                .line_to(48.0, 52.0)
+                .quad_to(48.0, 56.0, 44.0, 56.0)
+                .line_to(16.0, 56.0)
+                .quad_to(12.0, 56.0, 12.0, 52.0)
+                .close();
+            fill(out, page.clone(), Color::hex(0xF4F6FA));
+            sheen(out, page);
+            let ink = Color::hex(0x8A96AD);
+            fill(out, rr(18.0, 26.0, 22.0, 2.5, 1.2), ink);
+            fill(out, rr(18.0, 33.0, 18.0, 2.5, 1.2), ink);
+            fill(out, rr(18.0, 40.0, 14.0, 2.5, 1.2), ink);
+            let pencil = rotated(&rr(35.0, 20.0, 9.0, 28.0, 2.0), 0.65, 39.5, 34.0);
+            fill(out, pencil, Color::hex(0xF6C453));
+            let eraser = rotated(&rr(35.0, 16.0, 9.0, 6.0, 2.0), 0.65, 39.5, 34.0);
+            fill(out, eraser, Color::hex(0xFF6B81));
+        }
+        Icon::Grid => {
+            ground(out, 22.0);
+            fill(out, rr(10.0, 10.0, 20.0, 20.0, 5.0), Color::hex(0x3CF2D0));
+            sheen(out, rr(10.0, 10.0, 20.0, 20.0, 5.0));
+            fill(out, rr(34.0, 10.0, 20.0, 20.0, 5.0), Color::hex(0x3B8EEA));
+            sheen(out, rr(34.0, 10.0, 20.0, 20.0, 5.0));
+            fill(out, rr(10.0, 34.0, 20.0, 20.0, 5.0), Color::hex(0xF6C453));
+            sheen(out, rr(10.0, 34.0, 20.0, 20.0, 5.0));
+            fill(out, rr(34.0, 34.0, 20.0, 20.0, 5.0), Color::hex(0x7C5CFF));
+            sheen(out, rr(34.0, 34.0, 20.0, 20.0, 5.0));
+        }
         _ => {}
     }
 }
@@ -349,7 +453,7 @@ fn render(icon: Icon, size: i32, full: bool, raster: &mut Rasterizer) -> Surface
 
 /// Rendered colour icons keyed by (icon, pixel size, trash-full).
 #[derive(Default)]
-pub(crate) struct ColorIcons {
+pub struct ColorIcons {
     entries: Vec<(Icon, u16, bool, Surface<'static>)>,
     raster: Rasterizer,
 }
@@ -357,8 +461,8 @@ pub(crate) struct ColorIcons {
 impl ColorIcons {
     /// Draws the colour version of `icon` centred in `r`, `size` px square. Returns `false`
     /// (drawing nothing) if the icon has no colour art. `full` only matters for the Trash.
-    pub(crate) fn draw_centered(&mut self, c: &mut Canvas<'_>, icon: Icon, full: bool, r: Rect, size: i32) -> bool {
-        if !has(icon) {
+    pub fn draw_centered(&mut self, c: &mut Canvas<'_>, icon: Icon, full: bool, r: Rect, size: i32) -> bool {
+        if !has_color_icon(icon) {
             return false;
         }
         let size = size.clamp(8, 256);
@@ -390,7 +494,7 @@ mod tests {
     fn every_color_icon_has_ink_and_stays_premultiplied() {
         let mut r = Rasterizer::new();
         for &icon in Icon::ALL {
-            if !has(icon) {
+            if !has_color_icon(icon) {
                 continue;
             }
             for size in [24, 48, 96] {
@@ -407,8 +511,9 @@ mod tests {
 
     #[test]
     fn only_the_listed_icons_have_colour_art() {
-        assert!(has(Icon::Folder) && has(Icon::Computer) && has(Icon::Trash));
-        assert!(!has(Icon::Close) && !has(Icon::Plus));
+        assert!(has_color_icon(Icon::Folder) && has_color_icon(Icon::Computer) && has_color_icon(Icon::Trash));
+        assert!(has_color_icon(Icon::Calculator) && has_color_icon(Icon::Cpu) && has_color_icon(Icon::Info));
+        assert!(!has_color_icon(Icon::Close) && !has_color_icon(Icon::Plus));
     }
 
     #[test]
@@ -439,7 +544,7 @@ mod tests {
         let mut r = Rasterizer::new();
         for size in [1, 2, 7, 8, 33, 255] {
             for &icon in Icon::ALL {
-                if has(icon) {
+                if has_color_icon(icon) {
                     let _ = render(icon, size, true, &mut r);
                 }
             }

@@ -145,6 +145,11 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
   - `libs/wm/src/color_icons.rs`: ilustraciones vectoriales cacheadas en `Surface` premultiplicada (con `Sheen` y sombra en el suelo) para `Computer`, `Folder`, `Trash` (vacía y llena con papeles), `File`/`FileText`, `Image`, `Terminal` y `Settings`, con fallback automático a `IconCache`.
   - Integrado en el **Escritorio** (`libs/wm/src/desktop.rs`, 48 px a escala 100 %, más detección de `.png`/`.jpg`/`.jpeg`/`.bmp`/`.webp`/`.gif` → `Icon::Image` en `user/compositor/src/main.rs`) y en el **Lanzador** (`libs/wm/src/shell.rs`, 46 px sin fondo plano cuando hay arte a color).
 
+- **Iconos a color en `maxos_ui`, barra de tareas, `Archivos` y más apps (Paso C2) — implementado ✅:**
+  - Movido `color_icons.rs` a `libs/ui/src/color_icons.rs` y exportado `maxos_ui::ColorIcons` / `has_color_icon` (limpiando los warnings de `polygon` y `press`).
+  - Añadido arte a color para todas las apps de `apps.conf`: `Calculator`, `Cpu` (Monitor), `Info` (Acerca de), `Star` (Agente), `Edit` (Editor) y `Grid` (Widgets).
+  - Integrado en la **barra de tareas** (`libs/wm/src/shell.rs`) y en **`Archivos`** (`Row::color_icon` en `libs/ui/src/widgets/list.rs` + `user/files/src/listing.rs`).
+
 ---
 
 ## 6. Siguiente paso (activo)

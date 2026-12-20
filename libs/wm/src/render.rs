@@ -322,7 +322,14 @@ impl Engine {
                 dnd: self.dnd,
                 center_open: self.center.open,
             };
-            render_panel(&mut self.panel, &st, &look, &mut self.glyphs, &mut self.icons);
+            render_panel(
+                &mut self.panel,
+                &st,
+                &look,
+                &mut self.glyphs,
+                &mut self.icons,
+                &mut self.color_icons,
+            );
         }
         if self.launcher.open && self.launcher.dirty {
             render_launcher(

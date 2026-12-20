@@ -22,18 +22,27 @@ pub const MAX_CELLS: usize = 8;
 /// order; the optional icon is drawn at the start of the first column.
 pub struct Row<'a> {
     icon: Option<(Icon, Tone)>,
+    color_icon: bool,
     cells: [(&'a str, Tone); MAX_CELLS],
     n: usize,
 }
 
 impl<'a> Row<'a> {
     fn new() -> Row<'a> {
-        Row { icon: None, cells: [("", Tone::Normal); MAX_CELLS], n: 0 }
+        Row { icon: None, color_icon: false, cells: [("", Tone::Normal); MAX_CELLS], n: 0 }
     }
 
     /// Sets the leading icon.
     pub fn icon(&mut self, icon: Icon, tone: Tone) -> &mut Self {
         self.icon = Some((icon, tone));
+        self.color_icon = false;
+        self
+    }
+
+    /// Sets the leading icon, using its colour illustration when available.
+    pub fn color_icon(&mut self, icon: Icon, tone: Tone) -> &mut Self {
+        self.icon = Some((icon, tone));
+        self.color_icon = true;
         self
     }
 
@@ -334,7 +343,11 @@ impl ListView {
                     && let Some((icon, tone)) = row.icon
                 {
                     let col = if s.enabled { tone.color(t) } else { c.text_disabled };
-                    p.icon(icon, Rect::new(cr.x, cr.y, t.icon_size, cr.h), t.icon_size, col);
+                    if row.color_icon {
+                        p.color_icon(icon, false, Rect::new(cr.x, cr.y, t.icon_size, cr.h), t.icon_size, col);
+                    } else {
+                        p.icon(icon, Rect::new(cr.x, cr.y, t.icon_size, cr.h), t.icon_size, col);
+                    }
                     let g = t.icon_size + px(9);
                     cr = Rect::new(cr.x + g, cr.y, cr.w - g, cr.h);
                 }

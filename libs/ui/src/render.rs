@@ -2,6 +2,7 @@
 
 use maxos_gfx::{Canvas, GlyphCache, Rect, Region, ShadowCache};
 
+use crate::color_icons::ColorIcons;
 use crate::core::{Core, Stats};
 use crate::icons::IconCache;
 use crate::node::{flag, Node};
@@ -14,6 +15,7 @@ struct Refs<'a> {
     theme: &'a Theme,
     glyphs: &'a mut GlyphCache,
     icons: &'a mut IconCache,
+    color_icons: &'a mut ColorIcons,
     shadows: &'a mut ShadowCache,
     now: u64,
     ring: bool,
@@ -40,6 +42,7 @@ impl Core {
             theme: &self.theme,
             glyphs: &mut self.glyphs,
             icons: &mut self.icons,
+            color_icons: &mut self.color_icons,
             shadows: &mut self.shadows,
             now: self.now,
             ring: self.ring && self.active,
@@ -59,6 +62,7 @@ impl Core {
                 t: refs.theme,
                 glyphs: refs.glyphs,
                 icons: refs.icons,
+                color_icons: refs.color_icons,
                 shadows: refs.shadows,
                 now: refs.now,
             };
@@ -96,7 +100,7 @@ fn paint_rec(r: &mut Refs<'_>, canvas: &mut Canvas<'_>, i: usize, d: Rect, paren
     if n.paint_rect(crate::node::overdraw(r.theme)).intersects(&clip) {
         r.stats.painted += 1;
         canvas.set_clip(clip);
-        let mut p = Painter { c: canvas, t: r.theme, glyphs: r.glyphs, icons: r.icons, shadows: r.shadows, now: r.now };
+        let mut p = Painter { c: canvas, t: r.theme, glyphs: r.glyphs, icons: r.icons, color_icons: r.color_icons, shadows: r.shadows, now: r.now };
         n.kind.paint(&mut p, n.rect, state);
     }
     for &c in &n.children {
@@ -104,7 +108,7 @@ fn paint_rec(r: &mut Refs<'_>, canvas: &mut Canvas<'_>, i: usize, d: Rect, paren
     }
     if !n.children.is_empty() {
         canvas.set_clip(clip);
-        let mut p = Painter { c: canvas, t: r.theme, glyphs: r.glyphs, icons: r.icons, shadows: r.shadows, now: r.now };
+        let mut p = Painter { c: canvas, t: r.theme, glyphs: r.glyphs, icons: r.icons, color_icons: r.color_icons, shadows: r.shadows, now: r.now };
         n.kind.paint_over(&mut p, n.rect);
     }
 }

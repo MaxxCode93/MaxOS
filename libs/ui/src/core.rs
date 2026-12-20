@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 use maxos_gfx::{GlyphCache, Point, Rect, Region, ShadowCache, Size};
 
 use crate::event::{CursorShape, Event, Key, Modifiers, MouseButton, Request};
+use crate::color_icons::ColorIcons;
 use crate::icons::IconCache;
 use crate::node::{flag, Node, WidgetId, NIL};
 use crate::popup::{Popup, Tooltip};
@@ -68,6 +69,7 @@ pub(crate) struct Core {
     blink_next: Option<u64>,
     pub glyphs: GlyphCache,
     pub icons: IconCache,
+    pub color_icons: ColorIcons,
     pub shadows: ShadowCache,
     pub out: Out,
     pub scratch: Vec<i32>,
@@ -111,6 +113,7 @@ impl Core {
             blink_next: None,
             glyphs: GlyphCache::new(glyph_budget(theme.scale)),
             icons: IconCache::new(),
+            color_icons: ColorIcons::default(),
             shadows: ShadowCache::new(4),
             out: Out::default(),
             scratch: Vec::new(),

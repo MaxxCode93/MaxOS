@@ -6,9 +6,8 @@ use alloc::vec::Vec;
 
 use maxos_gfx::{Canvas, GlyphCache, Point, Rect, Region, ShadowCache, Size, Surface};
 use maxos_proto::{Event, Request};
-use maxos_ui::{Fonts, IconCache, Scale};
+use maxos_ui::{ColorIcons, Fonts, IconCache, Scale};
 
-use crate::color_icons::ColorIcons;
 use crate::cursor::{CursorImage, CursorKind, CursorSet};
 use crate::desktop::{DesktopConfirm, DesktopIcons, DesktopMenu};
 use crate::keymap::{Keyboard, Layout};

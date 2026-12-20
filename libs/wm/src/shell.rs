@@ -14,9 +14,8 @@ use maxos_gfx::{
     draw_text, draw_text_elided, measure, BlitMode, Canvas, Color, Filter, GlyphCache, Point, Rect, Size, Surface,
     TextStyle,
 };
-use maxos_ui::{Icon, IconCache, Scale};
+use maxos_ui::{ColorIcons, Icon, IconCache, Scale};
 
-use crate::color_icons::ColorIcons;
 use crate::keymap::Layout;
 use crate::look::{Look, PANEL_H, PANEL_MARGIN};
 use crate::window::Window;
@@ -354,7 +353,14 @@ pub(crate) struct PanelState<'a> {
 
 /// Re-renders the panel cache: all of it when `p.dirty` (or resized), else only `p.part`
 /// (everything is drawn clipped to it, so those pixels come out exactly as in a full render).
-pub(crate) fn render_panel(p: &mut Panel, st: &PanelState<'_>, look: &Look, g: &mut GlyphCache, icons: &mut IconCache) {
+pub(crate) fn render_panel(
+    p: &mut Panel,
+    st: &PanelState<'_>,
+    look: &Look,
+    g: &mut GlyphCache,
+    icons: &mut IconCache,
+    color_icons: &mut ColorIcons,
+) {
     let size = p.rect.size();
     let mut area = if p.dirty { Rect::new(0, 0, size.w, size.h) } else { p.part };
     if p.cache.size() != size {
@@ -405,8 +411,10 @@ pub(crate) fn render_panel(p: &mut Panel, st: &PanelState<'_>, look: &Look, g: &
         let dim = w.minimized;
         let ic = if active { colors.accent } else if dim { colors.text_disabled } else { colors.text_dim };
         let tc = if dim { colors.text_dim } else { colors.text };
-        let icon_r = Rect::new(r.x + px(10), r.y, px(18), r.h);
-        icons.draw_centered(&mut c, w.icon, icon_r, px(18), ic);
+        let icon_r = Rect::new(r.x + px(10), r.y, px(20), r.h);
+        if dim || !color_icons.draw_centered(&mut c, w.icon, false, icon_r, px(20)) {
+            icons.draw_centered(&mut c, w.icon, icon_r, px(18), ic);
+        }
         if r.w > px(64) {
             let s = style(look, 13.5, tc);
             let x = icon_r.right() + px(8);
