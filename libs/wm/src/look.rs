@@ -72,23 +72,23 @@ impl Look {
                 radius,
                 line,
                 reach,
-                border: Color::rgba(160, 200, 200, 40),
-                title_bg: Color::hex(0x222A2C),
-                title_bg_idle: Color::hex(0x1A2022),
+                border: Color::rgba(120, 215, 205, 44),
+                title_bg: Color::hex(0x141B1F),
+                title_bg_idle: Color::hex(0x0F1418),
                 title_fg: c.text,
-                title_fg_idle: Color::hex(0x7C8A8B),
-                title_sep: Color::rgba(0, 0, 0, 90),
+                title_fg_idle: Color::hex(0x748486),
+                title_sep: Color::rgba(0, 0, 0, 110),
                 content_bg: c.bg,
-                shadow_focus: Color::rgba(0, 0, 0, 150),
-                shadow_idle: Color::rgba(0, 0, 0, 100),
-                btn_hover: Color::rgba(220, 240, 240, 22),
-                btn_press: Color::rgba(220, 240, 240, 40),
-                panel_bg: Color::rgba(22, 29, 31, 214),
-                panel_border: Color::rgba(170, 210, 210, 34),
-                panel_shadow: Color::rgba(0, 0, 0, 110),
-                popup_bg: Color::hex(0x1E2527),
-                popup_border: Color::rgba(170, 210, 210, 36),
-                popup_shadow: Color::rgba(0, 0, 0, 150),
+                shadow_focus: Color::rgba(0, 0, 0, 165),
+                shadow_idle: Color::rgba(0, 0, 0, 110),
+                btn_hover: Color::rgba(60, 242, 208, 24),
+                btn_press: Color::rgba(60, 242, 208, 44),
+                panel_bg: Color::rgba(15, 21, 26, 224),
+                panel_border: Color::rgba(120, 215, 205, 42),
+                panel_shadow: Color::rgba(0, 0, 0, 125),
+                popup_bg: Color::hex(0x151C21),
+                popup_border: Color::rgba(120, 215, 205, 46),
+                popup_shadow: Color::rgba(0, 0, 0, 165),
             }
         } else {
             Look {
@@ -99,23 +99,23 @@ impl Look {
                 radius,
                 line,
                 reach,
-                border: Color::rgba(20, 50, 52, 46),
-                title_bg: Color::hex(0xFCFDFD),
-                title_bg_idle: Color::hex(0xEEF1F1),
+                border: Color::rgba(20, 80, 82, 42),
+                title_bg: Color::hex(0xF8FBFB),
+                title_bg_idle: Color::hex(0xE9F0F0),
                 title_fg: c.text,
-                title_fg_idle: Color::hex(0x7D8A8B),
-                title_sep: Color::rgba(20, 50, 52, 26),
+                title_fg_idle: Color::hex(0x738284),
+                title_sep: Color::rgba(20, 80, 82, 24),
                 content_bg: c.bg,
-                shadow_focus: Color::rgba(8, 36, 40, 112),
-                shadow_idle: Color::rgba(8, 36, 40, 64),
-                btn_hover: Color::rgba(20, 40, 40, 16),
-                btn_press: Color::rgba(20, 40, 40, 32),
-                panel_bg: Color::rgba(250, 252, 252, 206),
-                panel_border: Color::rgba(255, 255, 255, 150),
-                panel_shadow: Color::rgba(8, 36, 40, 60),
-                popup_bg: Color::hex(0xFDFEFE),
-                popup_border: Color::rgba(20, 50, 52, 30),
-                popup_shadow: Color::rgba(8, 36, 40, 90),
+                shadow_focus: Color::rgba(8, 36, 40, 110),
+                shadow_idle: Color::rgba(8, 36, 40, 62),
+                btn_hover: Color::rgba(20, 130, 120, 18),
+                btn_press: Color::rgba(20, 130, 120, 34),
+                panel_bg: Color::rgba(246, 251, 251, 218),
+                panel_border: Color::rgba(20, 90, 92, 34),
+                panel_shadow: Color::rgba(8, 36, 40, 64),
+                popup_bg: Color::hex(0xFAFDFD),
+                popup_border: Color::rgba(20, 90, 92, 38),
+                popup_shadow: Color::rgba(8, 36, 40, 92),
             }
         }
     }
@@ -283,40 +283,98 @@ fn dither_px(p: u32, inc: u32) -> u32 {
     0xFF00_0000 | (t + (inc & !(full >> 7)))
 }
 
-/// Renders the "Lagoon" wallpaper: a calm vertical gradient, soft light glows and layered
-/// translucent swells, dithered against banding. Deterministic for a given size and theme.
+/// Draws a subtle MaxOS "M" + turquoise node watermark echoing the boot splash mark.
+fn draw_maxos_mark(s: &mut Surface<'_>, size: Size, dark: bool) {
+    let (w, h) = (size.w as f32, size.h as f32);
+    let side = w.min(h) * 0.34;
+    if side < 16.0 {
+        return;
+    }
+    let ox = w * 0.54 - side * 0.5;
+    let oy = h * 0.45 - side * 0.5;
+    let pt = |gx: f32, gy: f32| (ox + gx * (side / 256.0), oy + gy * (side / 256.0));
+    let (nx, ny) = pt(128.0, 160.0);
+
+    let node_glow = if dark {
+        Color::rgba(60, 242, 208, 42)
+    } else {
+        Color::rgba(20, 168, 152, 36)
+    };
+    glow(s, nx, ny, side * 0.42, side * 0.42, node_glow);
+
+    let mut c = s.canvas();
+    let mut p = Path::new();
+    let (x0, y0) = pt(52.0, 212.0);
+    let (x1, y1) = pt(52.0, 84.0);
+    let (x2, y2) = pt(128.0, 160.0);
+    let (x3, y3) = pt(204.0, 44.0);
+    let (x4, y4) = pt(204.0, 212.0);
+    p.move_to(x0, y0);
+    p.line_to(x1, y1);
+    p.line_to(x2, y2);
+    p.line_to(x3, y3);
+    p.line_to(x4, y4);
+
+    let stroke_w = (side * (22.0 / 256.0)).max(2.0);
+    let mark_color = if dark {
+        Color::rgba(210, 238, 236, 20)
+    } else {
+        Color::rgba(16, 78, 82, 22)
+    };
+    c.stroke_path(&p, stroke_w, mark_color);
+
+    let ring_r = side * (36.0 / 256.0);
+    let core_r = side * (16.0 / 256.0);
+    let ring_color = if dark {
+        Color::rgba(60, 242, 208, 48)
+    } else {
+        Color::rgba(20, 158, 144, 52)
+    };
+    let core_color = if dark {
+        Color::rgba(60, 242, 208, 130)
+    } else {
+        Color::rgba(20, 168, 152, 115)
+    };
+    c.stroke_circle(nx, ny, ring_r, (side * 0.012).max(1.2), ring_color);
+    c.fill_circle(nx, ny, core_r, core_color);
+}
+
+/// Renders the MaxOS wallpaper: obsidian-and-turquoise in dark mode (matching the boot splash)
+/// and a soft mist-teal daylight palette in light mode, with the subtle MaxOS mark and ordered
+/// dithering against 8-bit banding. Deterministic for a given size and theme.
 pub(crate) fn wallpaper(size: Size, dark: bool) -> Surface<'static> {
     let mut s = Surface::new(size.w, size.h);
     let (w, h) = (size.w as f32, size.h as f32);
     let full = Rect::new(0, 0, size.w, size.h);
     if dark {
         let stops = [
-            GradientStop::new(0.0, Color::hex(0x0D2830)),
-            GradientStop::new(0.55, Color::hex(0x0A1D24)),
-            GradientStop::new(1.0, Color::hex(0x07141A)),
+            GradientStop::new(0.0, Color::hex(0x0B0F14)),
+            GradientStop::new(0.55, Color::hex(0x0E1A22)),
+            GradientStop::new(1.0, Color::hex(0x081218)),
         ];
         s.canvas().fill_gradient(full, &LinearGradient::vertical(full, &stops));
-        glow(&mut s, w * 0.18, h * 0.86, w * 0.55, h * 0.55, Color::rgba(30, 150, 136, 120));
-        glow(&mut s, w * 0.86, h * 0.12, w * 0.5, h * 0.6, Color::rgba(40, 80, 150, 100));
-        glow(&mut s, w * 0.62, h * 0.62, w * 0.35, h * 0.3, Color::rgba(46, 187, 170, 40));
+        glow(&mut s, w * 0.16, h * 0.86, w * 0.52, h * 0.52, Color::rgba(40, 180, 162, 76));
+        glow(&mut s, w * 0.86, h * 0.14, w * 0.48, h * 0.56, Color::rgba(124, 92, 255, 58));
+        draw_maxos_mark(&mut s, size, true);
         let mut c = s.canvas();
-        wave(&mut c, size, h * 0.64, h * 0.035, 0.0, h * 0.5, Color::rgba(46, 187, 170, 18));
-        wave(&mut c, size, h * 0.74, h * 0.03, 2.3, h * 0.4, Color::rgba(46, 187, 170, 22));
-        wave(&mut c, size, h * 0.85, h * 0.025, 4.1, h * 0.3, Color::rgba(4, 16, 22, 90));
+        wave(&mut c, size, h * 0.66, h * 0.032, 0.0, h * 0.5, Color::rgba(60, 242, 208, 14));
+        wave(&mut c, size, h * 0.76, h * 0.028, 2.3, h * 0.4, Color::rgba(60, 242, 208, 18));
+        wave(&mut c, size, h * 0.86, h * 0.024, 4.1, h * 0.3, Color::rgba(4, 12, 18, 95));
     } else {
         let stops = [
-            GradientStop::new(0.0, Color::hex(0xD8EDF0)),
-            GradientStop::new(0.6, Color::hex(0xCDE6E3)),
-            GradientStop::new(1.0, Color::hex(0xB9DCD6)),
+            GradientStop::new(0.0, Color::hex(0xECF4F5)),
+            GradientStop::new(0.6, Color::hex(0xDFEEEE)),
+            GradientStop::new(1.0, Color::hex(0xCFE4E2)),
         ];
         s.canvas().fill_gradient(full, &LinearGradient::vertical(full, &stops));
-        glow(&mut s, w * 0.84, h * 0.08, w * 0.5, h * 0.55, Color::rgba(255, 255, 255, 190));
-        glow(&mut s, w * 0.12, h * 0.95, w * 0.55, h * 0.5, Color::rgba(40, 160, 146, 120));
-        glow(&mut s, w * 0.95, h * 0.95, w * 0.45, h * 0.45, Color::rgba(250, 236, 205, 150));
+        glow(&mut s, w * 0.84, h * 0.08, w * 0.5, h * 0.55, Color::rgba(255, 255, 255, 200));
+        glow(&mut s, w * 0.12, h * 0.94, w * 0.55, h * 0.5, Color::rgba(46, 187, 170, 96));
+        glow(&mut s, w * 0.94, h * 0.94, w * 0.45, h * 0.45, Color::rgba(247, 232, 208, 140));
+        draw_maxos_mark(&mut s, size, false);
         let mut c = s.canvas();
-        wave(&mut c, size, h * 0.62, h * 0.035, 0.0, h * 0.5, Color::rgba(255, 255, 255, 60));
-        wave(&mut c, size, h * 0.72, h * 0.03, 2.3, h * 0.4, Color::rgba(20, 140, 128, 34));
-        wave(&mut c, size, h * 0.84, h * 0.025, 4.1, h * 0.3, Color::rgba(10, 110, 100, 40));
+        wave(&mut c, size, h * 0.64, h * 0.032, 0.0, h * 0.5, Color::rgba(255, 255, 255, 65));
+        wave(&mut c, size, h * 0.74, h * 0.028, 2.3, h * 0.4, Color::rgba(20, 140, 128, 28));
+        wave(&mut c, size, h * 0.85, h * 0.024, 4.1, h * 0.3, Color::rgba(10, 110, 100, 32));
     }
     // Ordered dither (±1 level) hides 8-bit gradient banding on large calm areas.
     const BAYER: [i32; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];

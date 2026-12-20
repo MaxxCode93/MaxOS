@@ -137,6 +137,10 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
   - Selección múltiple (`Ctrl+clic`, `Shift+clic`, `Ctrl+A` y rectángulo de selección `Grab::DesktopMarquee`) con operaciones por lote (`Delete`, `Shift+Delete` con confirmación de cantidad, `Ctrl+C`, `Ctrl+X`).
   - Menú contextual del fondo ampliado con **Ordenar por nombre**, **Ordenar por tipo** y **Alinear a la cuadrícula**, guardando `.positions`.
 
+- **Identidad visual MaxOS (Fase 3) — implementado ✅:**
+  - Nuevo fondo propio de MaxOS (`libs/wm/src/look.rs`): base oscura `#0B0F14` enlazada con el splash de arranque + marca geométrica `M` y nodo turquesa `#3CF2D0` con anillo sutil, y paleta clara diurna cuidada (`#ECF4F5` → `#CFE4E2`).
+  - Unificados `panel_bg`, `popup_bg`, `title_bg` y bordes turquesa sutiles en temas claro y oscuro, más mejora de contraste en etiquetas seleccionadas en tema claro (`libs/wm/src/desktop.rs`).
+
 ---
 
 ## 6. Siguiente paso (activo)

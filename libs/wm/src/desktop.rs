@@ -720,7 +720,12 @@ impl DesktopIcons {
     ) {
         let icon_sz = look.px(32);
         let fg = Color::rgb(255, 255, 255);
-        let st_fg = TextStyle::new(look.ui.fonts.ui, look.pxf(12.0), fg);
+        let label_fg = if (selected || drop_target) && !look.dark {
+            look.ui.colors.text
+        } else {
+            fg
+        };
+        let st_fg = TextStyle::new(look.ui.fonts.ui, look.pxf(12.0), label_fg);
         let st_shadow = TextStyle::new(look.ui.fonts.ui, look.pxf(12.0), Color::rgba(0, 0, 0, 190));
 
         if drop_target {
