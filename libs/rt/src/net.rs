@@ -594,6 +594,13 @@ pub fn interface() -> Result<Interface> {
     Ok(decode(n))
 }
 
+/// Current Wi-Fi adapter state and discovered access points (`iwm`).
+pub fn wifi_info() -> Result<maxos_abi::WifiInfo> {
+    let mut w = maxos_abi::WifiInfo::default();
+    sys::wifi_info(&mut w)?;
+    Ok(w)
+}
+
 fn decode(n: NetInfo) -> Interface {
     let mut mac = [0u8; 6];
     mac.copy_from_slice(&n.mac[..6]);

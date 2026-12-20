@@ -64,6 +64,8 @@ pub struct NetIds {
     result_error: WidgetId,
     apply: WidgetId,
     note: WidgetId,
+    wifi_sub: WidgetId,
+    wifi_state: WidgetId,
 }
 
 /// Number of rows of the details block (see `detail_values`).
@@ -166,9 +168,13 @@ pub fn build(b: &mut Builder<'_, Msg>, ids: &mut NetIds) -> WidgetId {
                         b.icon(Icon::Wifi, 32).tone(Tone::Dim);
                         b.column().spacing(2).fill().children(|b| {
                             b.heading(tr("Wi-Fi"));
-                            b.caption(tr("No Wi-Fi adapter detected")).wrap();
+                            b.caption(tr("No Wi-Fi adapter detected"))
+                                .wrap()
+                                .bind(&mut ids.wifi_sub);
                         });
-                        b.label(tr("No Wi-Fi adapter")).dim();
+                        b.label(tr("No Wi-Fi adapter"))
+                            .dim()
+                            .bind(&mut ids.wifi_state);
                     });
             });
             ids.config = b.card().spacing(10).children(|b| {
@@ -351,6 +357,43 @@ impl NetPage {
         }
     }
 
+    fn refresh_wifi(&self, ui: &mut Ui<Msg>) {
+        use maxos_rt::abi::wifi;
+        let Ok(wi) = net::wifi_info() else { return };
+        if wi.flags & wifi::FLAG_PRESENT == 0 {
+            ui.set_text(self.ids.wifi_sub, tr("No Wi-Fi adapter detected"));
+            ui.set_text(self.ids.wifi_state, tr("No Wi-Fi adapter"));
+            return;
+        }
+        if wi.flags & wifi::FLAG_RF_KILL != 0 {
+            ui.set_text(self.ids.wifi_sub, tr("Hardware RF-kill switch is on."));
+            ui.set_text(self.ids.wifi_state, tr("Off"));
+            return;
+        }
+        let n = wi.ap_count as usize;
+        if n == 0 {
+            ui.set_text(self.ids.wifi_sub, &format!("Intel 7265 · {}", mac_text(wi.mac)));
+            ui.set_text(self.ids.wifi_state, tr("Ready"));
+            return;
+        }
+        let mut names: Vec<String> = Vec::new();
+        for ap in wi.aps.iter().take(n.min(4)) {
+            let len = (ap.ssid_len as usize).min(32);
+            if let Ok(s) = core::str::from_utf8(&ap.ssid[..len])
+                && !s.is_empty()
+            {
+                names.push(String::from(s));
+            }
+        }
+        let sub = if names.is_empty() {
+            format!("Intel 7265 · {} ({} APs)", mac_text(wi.mac), n)
+        } else {
+            format!("{} APs: {}", n, names.join(", "))
+        };
+        ui.set_text(self.ids.wifi_sub, &sub);
+        ui.set_text(self.ids.wifi_state, tr("Ready"));
+    }
+
     fn may_configure(&self) -> bool {
         self.resource.is_some()
             && self
@@ -385,6 +428,7 @@ impl NetPage {
             ui.set_text(ids.values[k], text);
         }
         self.traffic(ui, &i);
+        self.refresh_wifi(ui);
         let line = format!(
             "settings: network {}: {} | {} | gateway {} | dns {}",
             title.to_ascii_lowercase(),

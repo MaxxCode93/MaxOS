@@ -1571,6 +1571,17 @@ fn sample_network() -> maxos_wm::NetworkStatus {
         ns.dns[ns.dns_count as usize] = d.0;
         ns.dns_count += 1;
     }
+    if let Ok(wi) = maxos_rt::net::wifi_info() {
+        use maxos_rt::abi::wifi;
+        ns.wifi_present = wi.flags & wifi::FLAG_PRESENT != 0;
+        if wi.flags & wifi::FLAG_CONNECTED != 0 {
+            ns.kind = maxos_wm::NetworkKind::Wifi;
+            let n = (wi.active_ssid_len as usize).min(32);
+            ns.wifi_ssid[..n].copy_from_slice(&wi.active_ssid[..n]);
+            ns.wifi_ssid_len = n as u8;
+            ns.wifi_signal = wi.active_signal;
+        }
+    }
     ns
 }
 

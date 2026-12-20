@@ -59,6 +59,7 @@ pub fn call(nr: u64, a: &[u64; 6]) -> SysResult {
         sys::NET_CONFIGURE => net_configure(hv(a[0])?, a[1], a[2]),
         sys::NET_SOCKETS => net_sockets(a[0], a[1]),
         sys::NET_WATCH => net_watch(),
+        sys::WIFI_INFO => wifi_info(a[0], a[1]),
         _ => Err(Error::NOSYS),
     }
 }
@@ -568,6 +569,15 @@ fn net_info(out: u64, len: u64, watch: u32) -> SysResult {
     }
     write_user(out as usize, &info())?;
     Ok(core::mem::size_of::<NetInfo>() as u64)
+}
+
+fn wifi_info(out: u64, len: u64) -> SysResult {
+    if (len as usize) < core::mem::size_of::<maxos_abi::WifiInfo>() {
+        return Err(Error::BUFFER_TOO_SMALL);
+    }
+    check_range(out as usize, core::mem::size_of::<maxos_abi::WifiInfo>())?;
+    write_user(out as usize, &crate::drivers::iwm::wifi_info())?;
+    Ok(core::mem::size_of::<maxos_abi::WifiInfo>() as u64)
 }
 
 const WATCH_RIGHTS: u32 = rights::BASIC | rights::READ;

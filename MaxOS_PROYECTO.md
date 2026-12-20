@@ -193,6 +193,10 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
   - `libs/wm/src/shell.rs`, `engine.rs`, `render.rs`, `input.rs`, `wm.rs`: `PanelHit::Clock` clickeable con `CalendarFlyout` (reloj en vivo con segundos, fecha completa, cuadrícula mensual `L M X J V S D`, botones `‹` / `›` / `Hoy` y botón `Ajustes de fecha y hora` → `/Apps/settings --page 5`).
   - `user/compositor/src/main.rs`, `user/settings/src/pages.rs`, `main.rs`, `libs/i18n/src/es.rs`: sincronización de reloj cada 1 s con el calendario abierto y tarjeta **Cambiar fecha y hora manualmente** (`AAAA-MM-DD`, `HH:MM:SS`, `Actual`, `Aplicar`) en Ajustes → Fecha y hora.
 
+- **Wi-Fi `iwm` W3b (estado persistente + `WIFI_INFO` + integración UI) — implementado ✅:**
+  - `libs/abi/src/lib.rs`, `kernel/src/drivers/iwm.rs`, `kernel/src/syscall/net.rs`, `libs/rt/src/sys.rs`, `net.rs`: syscall **`WIFI_INFO` (`155`)** con `WifiInfo`/`WifiAp` (`FLAG_PRESENT`, `FLAG_RF_KILL`, `FLAG_CONNECTED`, MAC y hasta 16 APs escaneados por `iwm`).
+  - `user/compositor/src/main.rs`, `user/settings/src/network.rs`: `sample_network()` y la tarjeta Wi-Fi de Ajustes leen `maxos_rt::net::wifi_info()` en vivo (listando MAC, estado RF-kill y SSIDs en hardware real con Intel 7265, y «Sin adaptador Wi-Fi» en QEMU).
+
 ---
 
 ## 6. Siguiente paso (activo)

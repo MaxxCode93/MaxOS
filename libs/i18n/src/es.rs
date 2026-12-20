@@ -255,6 +255,7 @@ pub static ES: &[(&str, &str)] = &[
     ("Go to line", "Ir a la línea"),
     ("Graphite", "Grafito"),
     ("Handles", "Handles"),
+    ("Hardware RF-kill switch is on.", "El interruptor físico de radio (RF-kill) está activado."),
     ("Havana, New York", "La Habana, Nueva York"),
     ("Header", "Cabecera"),
     ("Hello from Widgets", "Hola desde Widgets"),

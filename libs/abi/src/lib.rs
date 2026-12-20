@@ -452,6 +452,9 @@ pub mod sys {
     /// `NET_INFO` is called with it. `NetInfo::generation` counts those changes. Waiting on a
     /// watch costs nothing while the network is quiet. Errors: `LIMIT`, `NO_MEMORY`.
     pub const NET_WATCH: u64 = 154;
+    /// `wifi_info(out: *mut WifiInfo, len) -> size`. Returns Wi-Fi adapter state and scanned
+    /// access points. Errors: `BUFFER_TOO_SMALL`, `FAULT`.
+    pub const WIFI_INFO: u64 = 155;
     /// First and last numbers of the network range (`NOSYS` for unassigned ones).
     pub const NET_FIRST: u64 = 140;
     pub const NET_LAST: u64 = 159;
@@ -1146,6 +1149,79 @@ pub struct NetInfo {
     pub tcp_retransmits: u64,
     /// Monotonic time (ns) the interface got its current address, 0 if none.
     pub configured_ns: u64,
+}
+
+/// Wi-Fi security mode and adapter flags for [`WifiInfo`].
+pub mod wifi {
+    /// Open (unencrypted) network.
+    pub const SEC_OPEN: u8 = 0;
+    /// WEP or legacy WPA.
+    pub const SEC_WEP_WPA: u8 = 1;
+    /// WPA2-PSK / RSN.
+    pub const SEC_WPA2: u8 = 2;
+
+    /// A Wi-Fi adapter is present on PCI.
+    pub const FLAG_PRESENT: u32 = 1 << 0;
+    /// Hardware RF-kill switch is asserted.
+    pub const FLAG_RF_KILL: u32 = 1 << 1;
+    /// Associated to an access point.
+    pub const FLAG_CONNECTED: u32 = 1 << 2;
+    /// Maximum number of access points returned in [`super::WifiInfo`].
+    pub const MAX_APS: usize = 16;
+}
+
+/// One discovered Wi-Fi access point from the kernel's `iwm` scan table.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WifiAp {
+    /// AP BSSID (MAC).
+    pub bssid: [u8; 6],
+    /// 2.4 / 5 GHz channel number.
+    pub channel: u8,
+    /// `wifi::SEC_*`.
+    pub security: u8,
+    /// Signal quality (`0..=100`).
+    pub signal: u8,
+    /// Valid byte length of [`Self::ssid`].
+    pub ssid_len: u8,
+    /// Reserved alignment padding.
+    pub _pad: [u8; 2],
+    /// Network name (UTF-8, truncated to `ssid_len`).
+    pub ssid: [u8; 32],
+}
+
+/// Wi-Fi adapter state and scanned access points (`sys::WIFI_INFO`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WifiInfo {
+    /// `wifi::FLAG_*`.
+    pub flags: u32,
+    /// Number of valid entries in [`Self::aps`].
+    pub ap_count: u32,
+    /// Adapter MAC address.
+    pub mac: [u8; 6],
+    /// Valid byte length of [`Self::active_ssid`].
+    pub active_ssid_len: u8,
+    /// Signal quality (`0..=100`) when connected.
+    pub active_signal: u8,
+    /// Connected SSID.
+    pub active_ssid: [u8; 32],
+    /// Scanned access points.
+    pub aps: [WifiAp; wifi::MAX_APS],
+}
+
+impl Default for WifiInfo {
+    fn default() -> Self {
+        WifiInfo {
+            flags: 0,
+            ap_count: 0,
+            mac: [0; 6],
+            active_ssid_len: 0,
+            active_signal: 0,
+            active_ssid: [0; 32],
+            aps: [WifiAp::default(); wifi::MAX_APS],
+        }
+    }
 }
 
 /// `NET_SOCKETS` record (112 bytes).

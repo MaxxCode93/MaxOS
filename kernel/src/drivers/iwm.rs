@@ -13,7 +13,32 @@
 //! Register layout follows the public `iwm`/`iwlwifi` CSR definitions.
 
 use crate::drivers::pci::{self, PciDevice};
+use crate::sync::SpinLock;
 use crate::{info, warn};
+use maxos_abi::{wifi, WifiAp, WifiInfo};
+
+static WIFI: SpinLock<WifiInfo> = SpinLock::new(WifiInfo {
+    flags: 0,
+    ap_count: 0,
+    mac: [0; 6],
+    active_ssid_len: 0,
+    active_signal: 0,
+    active_ssid: [0; 32],
+    aps: [WifiAp {
+        bssid: [0; 6],
+        channel: 0,
+        security: 0,
+        signal: 0,
+        ssid_len: 0,
+        _pad: [0; 2],
+        ssid: [0; 32],
+    }; wifi::MAX_APS],
+});
+
+/// Snapshot of the Wi-Fi adapter state and scanned access points (`sys::WIFI_INFO`).
+pub fn wifi_info() -> WifiInfo {
+    *WIFI.lock()
+}
 
 const VENDOR_INTEL: u16 = 0x8086;
 /// Wireless 7265 (095a) and its 095b variant. The 3165/3166 share the family
@@ -64,6 +89,13 @@ fn probe(d: &'static PciDevice) -> Result<(), &'static str> {
 
     let hw_if_config = r.read32(CSR_HW_IF_CONFIG);
     let gp_cntrl = r.read32(CSR_GP_CNTRL);
+    {
+        let mut w = WIFI.lock();
+        w.flags |= wifi::FLAG_PRESENT;
+        if gp_cntrl & GP_CNTRL_HW_RF_KILL_SW == 0 {
+            w.flags |= wifi::FLAG_RF_KILL;
+        }
+    }
 
     info!(
         "iwm: pci {} 7265 subsys {:04x}:{:04x} rev {:02x} class {:06x} bar0 {} KiB",
@@ -818,6 +850,7 @@ fn bring_up_inner(
     }
     let d = &resp.data[8..];
     let mac = [d[0x2b], d[0x2a], d[0x2d], d[0x2c], d[0x2f], d[0x2e]];
+    WIFI.lock().mac = mac;
     info!(
         "iwm: W2 MAC {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} -- W2 PASS",
         mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]
@@ -1008,13 +1041,31 @@ fn bring_up_inner(
                     }
                     pos += 2 + elen;
                 }
-                let sec = if rsn {
-                    "WPA2"
+                let (sec, sec_code) = if rsn {
+                    ("WPA2", wifi::SEC_WPA2)
                 } else if cap & (1 << 4) != 0 {
-                    "WEP/WPA"
+                    ("WEP/WPA", wifi::SEC_WEP_WPA)
                 } else {
-                    "Open"
+                    ("Open", wifi::SEC_OPEN)
                 };
+                {
+                    let mut w = WIFI.lock();
+                    let idx = w.ap_count as usize;
+                    if idx < wifi::MAX_APS {
+                        let mut ap = WifiAp {
+                            bssid,
+                            channel: ch,
+                            security: sec_code,
+                            signal: 75,
+                            ssid_len: ssid.len().min(32) as u8,
+                            _pad: [0; 2],
+                            ssid: [0; 32],
+                        };
+                        ap.ssid[..ap.ssid_len as usize].copy_from_slice(&ssid[..ap.ssid_len as usize]);
+                        w.aps[idx] = ap;
+                        w.ap_count += 1;
+                    }
+                }
                 let ssid_str = core::str::from_utf8(ssid).unwrap_or("<non-utf8>");
                 info!(
                     "iwm: W3 ap {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} ch {} [{}] \"{}\"",
