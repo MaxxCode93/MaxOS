@@ -163,7 +163,7 @@ pub fn build(b: &mut Builder<'_, Msg>, ids: &mut NetIds) -> WidgetId {
                     .spacing(14)
                     .align_items(Align::Center)
                     .children(|b| {
-                        b.icon(Icon::Wifi).size(24).dim();
+                        b.icon(Icon::Wifi, 32).tone(Tone::Dim);
                         b.column().spacing(2).fill().children(|b| {
                             b.heading(tr("Wi-Fi"));
                             b.caption(tr("No Wi-Fi adapter detected")).wrap();
