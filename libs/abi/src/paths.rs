@@ -18,6 +18,9 @@ pub const SYSTEM_CONFIG_DIR: &str = "/MaxOS/Config";
 /// System fonts directory.
 pub const FONTS_DIR: &str = "/MaxOS/Fonts";
 
+/// Bundled sample images directory (read-only system image).
+pub const SAMPLES_DIR: &str = "/MaxOS/Samples";
+
 /// Persistent read-write data volume mount point.
 pub const DATA_DIR: &str = "/Data";
 
@@ -48,6 +51,7 @@ pub const BIN_TERMINAL: &str = "/Apps/terminal";
 pub const BIN_FILES: &str = "/Apps/files";
 pub const BIN_SETTINGS: &str = "/Apps/settings";
 pub const BIN_EDITOR: &str = "/Apps/editor";
+pub const BIN_PRISMA: &str = "/Apps/prisma";
 pub const BIN_AGENT: &str = "/Apps/agent";
 pub const BIN_ABOUT: &str = "/Apps/about";
 

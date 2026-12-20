@@ -353,6 +353,32 @@ fn ensure_user_home() {
         };
         let _ = maxos_rt::fs::create_dir_all(&path);
     }
+    seed_sample_pictures(home);
+}
+
+fn seed_sample_pictures(home: &str) {
+    let dst_dir = alloc::format!("{home}/Pictures");
+    let has_any = maxos_rt::fs::read_dir(&dst_dir)
+        .map(|mut rd| rd.any(|e| e.is_ok()))
+        .unwrap_or(false);
+    if has_any {
+        return;
+    }
+    let samples = maxos_rt::abi::paths::SAMPLES_DIR;
+    let Ok(rd) = maxos_rt::fs::read_dir(samples) else {
+        return;
+    };
+    for entry in rd.flatten() {
+        if entry.is_dir() {
+            continue;
+        }
+        let name = &entry.name;
+        let src = alloc::format!("{samples}/{name}");
+        let dst = alloc::format!("{dst_dir}/{name}");
+        if let Ok(bytes) = maxos_rt::fs::read(&src) {
+            let _ = maxos_rt::fs::write(&dst, &bytes);
+        }
+    }
 }
 
 fn main() {

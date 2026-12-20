@@ -164,6 +164,11 @@ fn collect_assets(dir: &Path, rel: &str, out: &mut Vec<(String, Vec<u8>)>) -> Re
                     "{}/{rest}",
                     maxos_abi::paths::FONTS_DIR.trim_start_matches('/')
                 )
+            } else if let Some(rest) = path.strip_prefix("samples/") {
+                format!(
+                    "{}/{rest}",
+                    maxos_abi::paths::SAMPLES_DIR.trim_start_matches('/')
+                )
             } else {
                 path
             };

@@ -10,8 +10,10 @@ pub enum Opener {
     Folder,
     /// Run it as a program (ELF).
     Run,
-    /// `/bin/editor <path>`.
+    /// `/Apps/editor <path>`.
     Text,
+    /// `/Apps/prisma <path>`.
+    Image,
     /// Decide by looking at the first bytes (ELF -> run, UTF-8 text -> editor).
     Sniff,
     /// Nothing on MaxOS opens it.
@@ -94,8 +96,14 @@ pub static TYPES: &[FileType] = &[
     },
     FileType {
         exts: &[
-            "png", "jpg", "jpeg", "gif", "bmp", "ppm", "pgm", "svg", "webp", "ico",
+            "png", "jpg", "jpeg", "gif", "bmp", "tga", "ppm", "pgm",
         ],
+        kind: "Image",
+        icon: Icon::Image,
+        open: Opener::Image,
+    },
+    FileType {
+        exts: &["svg", "webp", "ico"],
         kind: "Image",
         icon: Icon::Image,
         open: Opener::Nothing,

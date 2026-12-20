@@ -178,6 +178,11 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
   - `libs/wm/src/look.rs`, `desktop.rs`, `shell.rs`, `engine.rs`: selector de 4 fondos (`MaxOS`, `Waves`, `Aurora`, `Minimal`), 3 tamaños de iconos del escritorio (`Small`, `Medium`, `Large`) y barra de tareas compacta (`40 px` vs `48 px`).
   - `user/settings/src/pages.rs`, `main.rs`, `libs/i18n/src/es.rs`: controles en **Ajustes → Apariencia** y aviso visible si `/Data` no está disponible o es de solo lectura.
 
+- **Visor de imágenes «Prisma» e imágenes de muestra — implementado ✅:**
+  - `libs/gfx/src/image.rs`: decodificador propio sin crates externos para **PNG** (DEFLATE/zlib, filtros, Adam7, tRNS), **JPEG baseline** (SOF0, DQT, DHT, DRI, IDCT, 4:4:4/4:2:2/4:2:0/gris), **GIF** (87a/89a, LZW, transparencia, entrelazado), **BMP** (8/24/32 bits), **TGA** (2/3/10/11) y **PPM/PGM** (P3/P5/P6), más rotación `rotate_cw`/`rotate_ccw`.
+  - `user/prisma/`: aplicación `/Apps/prisma` registrada en `assets/etc/apps.conf` (`Icon::Image`) con zoom (`+`/`-`/rueda/`Fit`/`1:1`), arrastre, navegación por carpeta (`←`/`→`), rotación 90° (`L`/`R`) y envío a Papelera (`Delete`), integrada como visor predeterminado en **Archivos** y **Escritorio**.
+  - `assets/samples/` + `xtask/src/userland.rs` + `user/init/src/main.rs`: 4 imágenes de muestra (`maxos_aurora.png`, `prisma_palette.bmp`, `wave_grid.gif`, `sunset_horizon.jpg`) incluidas en `/MaxOS/Samples/` y copiadas a `/Data/Users/Max/Pictures/` si la carpeta está vacía.
+
 ---
 
 ## 6. Siguiente paso (activo)

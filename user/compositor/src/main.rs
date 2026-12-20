@@ -363,22 +363,29 @@ fn build_desktop_icons() -> Vec<DesktopEntry> {
                 });
             } else {
                 let lower = name.to_lowercase();
-                let icon = if lower.ends_with(".png")
+                let is_img = lower.ends_with(".png")
                     || lower.ends_with(".jpg")
                     || lower.ends_with(".jpeg")
                     || lower.ends_with(".bmp")
-                    || lower.ends_with(".webp")
-                    || lower.ends_with(".gif")
-                {
+                    || lower.ends_with(".tga")
+                    || lower.ends_with(".ppm")
+                    || lower.ends_with(".pgm")
+                    || lower.ends_with(".gif");
+                let icon = if is_img || lower.ends_with(".webp") {
                     Icon::Image
                 } else {
                     Icon::FileText
+                };
+                let opener = if is_img {
+                    maxos_rt::abi::paths::BIN_PRISMA
+                } else {
+                    maxos_rt::abi::paths::BIN_EDITOR
                 };
                 out.push(DesktopEntry {
                     id: name.clone(),
                     label: name,
                     icon,
-                    command: alloc::format!("{} {}", maxos_rt::abi::paths::BIN_EDITOR, quote_arg(&full)),
+                    command: alloc::format!("{} {}", opener, quote_arg(&full)),
                     path: Some(full),
                     kind: DesktopItemKind::File,
                     cell,

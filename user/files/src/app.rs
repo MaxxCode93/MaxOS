@@ -36,6 +36,7 @@ use crate::view::{self, SIDEBAR_W, W};
 
 /// The text editor, by convention: `/bin/editor <path>`.
 const EDITOR: &str = maxos_rt::abi::paths::BIN_EDITOR;
+const PRISMA: &str = maxos_rt::abi::paths::BIN_PRISMA;
 
 /// Commands from menus, toolbar buttons and shortcuts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1200,6 +1201,12 @@ impl Files {
                 }
                 match Command::new(EDITOR).arg(&path).spawn() {
                     Ok(_) => println!("files: opened {} with {}", path, EDITOR),
+                    Err(e) => self.info(ui, &errors::failed("open", name, e), true),
+                }
+            }
+            Opener::Image => {
+                match Command::new(PRISMA).arg(&path).spawn() {
+                    Ok(_) => println!("files: opened {} with {}", path, PRISMA),
                     Err(e) => self.info(ui, &errors::failed("open", name, e), true),
                 }
             }
