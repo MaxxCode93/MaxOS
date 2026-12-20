@@ -1283,7 +1283,7 @@ impl Files {
             MenuItem::new(tr("Copy Path"), Msg::Cmd(Cmd::CopyPath)),
             MenuItem::new(tr("Send to desktop"), Msg::Cmd(Cmd::SendToDesktop))
                 .icon(Icon::Computer)
-                .enabled(!archive::is_virtual(&self.cwd)),
+                .enabled(archive::split(&self.cwd).is_none()),
             MenuItem::new(tr("Properties"), Msg::Cmd(Cmd::Properties))
                 .icon(Icon::Info)
                 .shortcut("Alt+Enter"),
@@ -1538,7 +1538,7 @@ impl Files {
                 self.start_load(ui, true, Vec::new());
             }
             Cmd::SendToDesktop => {
-                if archive::is_virtual(&self.cwd) || maxos_app::trash::is_in_trash(&self.cwd) {
+                if archive::split(&self.cwd).is_some() || maxos_app::trash::is_in_trash(&self.cwd) {
                     return;
                 }
                 let sel = self.selection(ui);
@@ -1589,7 +1589,7 @@ impl Files {
                                 ),
                             )
                         } else {
-                            let ty = kinds::classify(&s.name, false);
+                            let ty = kinds::of_file(&s.name, false);
                             let opener = match kinds::get(ty).open {
                                 Opener::Sniff => match sniff(&full) {
                                     Some(Sniffed::Elf) => Opener::Run,
