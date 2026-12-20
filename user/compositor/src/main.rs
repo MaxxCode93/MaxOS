@@ -308,6 +308,24 @@ fn build_desktop_icons() -> Vec<DesktopEntry> {
         cell: cell_for("__this_pc__"),
         badge: false,
     });
+    let user_name = maxos_rt::abi::paths::DEFAULT_USER_HOME
+        .rsplit('/')
+        .next()
+        .unwrap_or("Max");
+    out.push(DesktopEntry {
+        id: String::from("__user_home__"),
+        label: String::from(user_name),
+        icon: Icon::User,
+        command: alloc::format!(
+            "{} {}",
+            maxos_rt::abi::paths::BIN_FILES,
+            quote_arg(maxos_rt::abi::paths::DEFAULT_USER_HOME)
+        ),
+        path: None,
+        kind: DesktopItemKind::UserFolder,
+        cell: cell_for("__user_home__"),
+        badge: false,
+    });
     out.push(DesktopEntry {
         id: String::from("__trash__"),
         label: String::from(tr("Trash")),

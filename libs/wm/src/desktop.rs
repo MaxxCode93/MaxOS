@@ -26,6 +26,8 @@ const DM_PAD: i32 = 6;
 pub enum DesktopItemKind {
     /// Virtual "This PC" entry.
     ThisPc,
+    /// Virtual user documents/home folder entry.
+    UserFolder,
     /// Virtual "Trash" entry.
     Trash,
     /// Directory inside `/Data/Users/Max/Desktop`.
@@ -538,8 +540,14 @@ impl DesktopIcons {
     pub fn sort_by_name(&mut self) -> Vec<Rect> {
         let mut dirty: Vec<Rect> = self.items.iter().map(|i| i.rect).collect();
         self.items.sort_by(|a, b| {
-            let va = matches!(a.kind, DesktopItemKind::ThisPc | DesktopItemKind::Trash);
-            let vb = matches!(b.kind, DesktopItemKind::ThisPc | DesktopItemKind::Trash);
+            let va = matches!(
+                a.kind,
+                DesktopItemKind::ThisPc | DesktopItemKind::UserFolder | DesktopItemKind::Trash
+            );
+            let vb = matches!(
+                b.kind,
+                DesktopItemKind::ThisPc | DesktopItemKind::UserFolder | DesktopItemKind::Trash
+            );
             (!va, a.label.to_lowercase()).cmp(&(!vb, b.label.to_lowercase()))
         });
         for it in &mut self.items {
@@ -558,10 +566,11 @@ impl DesktopIcons {
         let mut dirty: Vec<Rect> = self.items.iter().map(|i| i.rect).collect();
         let rank = |k: DesktopItemKind| match k {
             DesktopItemKind::ThisPc => 0u8,
-            DesktopItemKind::Trash => 1,
-            DesktopItemKind::Folder => 2,
-            DesktopItemKind::Link => 3,
-            DesktopItemKind::File => 4,
+            DesktopItemKind::UserFolder => 1,
+            DesktopItemKind::Trash => 2,
+            DesktopItemKind::Folder => 3,
+            DesktopItemKind::Link => 4,
+            DesktopItemKind::File => 5,
         };
         self.items.sort_by(|a, b| {
             (rank(a.kind), a.label.to_lowercase()).cmp(&(rank(b.kind), b.label.to_lowercase()))
@@ -1087,7 +1096,7 @@ impl DesktopMenu {
                         self.items.push(Some(DesktopMenuAction::Refresh));
                     }
                 }
-                DesktopItemKind::ThisPc => {
+                DesktopItemKind::ThisPc | DesktopItemKind::UserFolder => {
                     self.items.push(Some(DesktopMenuAction::Refresh));
                 }
                 DesktopItemKind::Folder | DesktopItemKind::File | DesktopItemKind::Link => {

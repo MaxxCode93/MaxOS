@@ -99,6 +99,7 @@ pub fn has_color_icon(icon: Icon) -> bool {
     matches!(
         icon,
         Icon::Folder
+            | Icon::User
             | Icon::Computer
             | Icon::Trash
             | Icon::File
@@ -137,6 +138,35 @@ fn build(icon: Icon, full: bool, out: &mut Vec<Layer>) {
             fill(out, rr(4.0, 24.0, 56.0, 32.0, 5.0), Color::hex(0xF6C453));
             sheen(out, rr(4.0, 24.0, 56.0, 32.0, 5.0));
             fill(out, rr(9.0, 26.0, 46.0, 1.6, 0.8), Color::rgba(255, 255, 255, 140));
+        }
+        Icon::User => {
+            ground(out, 25.0);
+            let mut back = Path::new();
+            back.move_to(6.0, 19.0)
+                .line_to(6.0, 14.0)
+                .quad_to(6.0, 9.0, 11.0, 9.0)
+                .line_to(24.0, 9.0)
+                .line_to(29.0, 15.0)
+                .line_to(53.0, 15.0)
+                .quad_to(58.0, 15.0, 58.0, 20.0)
+                .line_to(58.0, 49.0)
+                .quad_to(58.0, 54.0, 53.0, 54.0)
+                .line_to(11.0, 54.0)
+                .quad_to(6.0, 54.0, 6.0, 49.0)
+                .close();
+            fill(out, back, Color::hex(0x1E5A99));
+            fill(out, rr(4.0, 24.0, 56.0, 32.0, 5.0), Color::hex(0x3B8EEA));
+            sheen(out, rr(4.0, 24.0, 56.0, 32.0, 5.0));
+            fill(out, rr(9.0, 26.0, 46.0, 1.6, 0.8), Color::rgba(255, 255, 255, 140));
+            // Distinct user silhouette on the front flap (Windows-style personal folder).
+            fill(out, circle(32.0, 35.0, 4.8), Color::rgba(255, 255, 255, 235));
+            let mut shoulders = Path::new();
+            shoulders
+                .move_to(22.5, 50.0)
+                .quad_to(22.5, 42.2, 32.0, 42.2)
+                .quad_to(41.5, 42.2, 41.5, 50.0)
+                .close();
+            fill(out, shoulders, Color::rgba(255, 255, 255, 235));
         }
         Icon::Computer => {
             ground(out, 24.0);
