@@ -157,13 +157,17 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
 - **Identidad propia UI general (U1) — implementado ✅:**
   - `libs/ui/src/theme.rs`: nueva paleta **MaxOS Obsidian & Mint** en oscuro (`#0E1317` / `#151C22` / `#32DFC0`) y **Daylight Mist** en claro (`#F2F6F7` / `#0D9488`), con radios suavizados (`8 px` controles, `12 px` tarjetas).
 
+- **Barra, botón Inicio y valores por defecto MaxOS (U2) — implementado ✅:**
+  - `libs/wm/src/shell.rs`: botón de Inicio con la **mini marca `M` + nodo turquesa de MaxOS** (`draw_mini_maxos_mark`), borde de acento en la ventana activa de la barra de tareas y campo de búsqueda del Lanzador alineado con `colors.input`.
+  - `libs/proto/src/lib.rs`: valores por defecto fijos a **idioma español (`es`)**, **teclado latinoamericano (`latam`)** y **zona horaria La Habana (`-300` / UTC-5)**.
+
 ---
 
 ## 6. Siguiente paso (activo)
 0. **Plan de identidad visual propia de MaxOS (U1–U5):**
    - **U1 ✅:** paleta y métricas base en `maxos-ui` (`Obsidian & Mint` / `Daylight Mist`).
-   - **U2 (siguiente):** barra inferior, botón de Inicio con mini marca `M` + nodo turquesa de MaxOS, barra de tareas y Lanzador.
-   - **U3:** ventanas, barras de título, botones de control y diálogos modales unificados.
+   - **U2 ✅:** barra inferior, botón de Inicio con mini marca `M` + nodo turquesa, barra de tareas, Lanzador y defaults (`es`, `latam`, La Habana UTC-5).
+   - **U3 (siguiente):** ventanas, barras de título, botones de control y diálogos modales unificados.
    - **U4:** pulido de apps clave (`Acerca de MaxOS` con logo vectorial, `Archivos`, `Ajustes`, `Monitor`).
    - **U5:** personalización (Fase 4: selector de fondos, color de acento, tamaño de iconos, opciones de barra y aviso si no se pueden guardar ajustes).
 1. **Batería — siguiente validación:** VirtualBox confirmado por el autor, con porcentaje actualizado en tiempo real; verificar ahora en el portátil físico, con y sin cargador, comparando porcentaje y estado con Windows en el mismo equipo. Obtener el log `acpi:` / `ec:` si falla. El resultado de los self-tests `acpi_` no fue comunicado; si se necesita ejecutarlos en WSL con KVM: `cargo xtask x86 --selftest --append "test=acpi_" --cpu host --qemu "-enable-kvm" --run`. Conservar el disco Data existente.

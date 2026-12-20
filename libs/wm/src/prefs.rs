@@ -546,14 +546,14 @@ mod tests {
 
     #[test]
     fn language_from_file_and_command_line() {
-        let r = resolve(Some(b"language = ES\n"), &Overrides::default());
+        let r = resolve(Some(b"language = EN\n"), &Overrides::default());
         assert!(r.file_warnings.is_empty(), "{:?}", r.file_warnings);
-        assert_eq!(r.settings.language, "es");
-        assert_eq!(resolve(None, &Overrides::default()).settings.language, "en");
+        assert_eq!(r.settings.language, "en");
+        assert_eq!(resolve(None, &Overrides::default()).settings.language, "es");
         // A bad value warns once and keeps the default.
         let r = resolve(Some(b"language = klingon\n"), &Overrides::default());
         assert_eq!(r.file_warnings.len(), 1);
-        assert_eq!(r.settings.language, "en");
+        assert_eq!(r.settings.language, "es");
         // The command line beats the file; a bad token only warns.
         let mut w = Vec::new();
         let o = Overrides::parse("lang=en lang=xx".split(' '), &mut w);

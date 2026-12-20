@@ -343,7 +343,7 @@ fn display_settings() {
     // The version-1 event keeps its exact encoding and drops the new fields.
     let s = Settings { scale: 200, resolution: Resolution::new(2560, 1600), ..Settings::default() };
     Event::Settings { settings: s.clone() }.encode(&mut b, &mut h).unwrap();
-    assert_eq!(b.len(), 1 + 1 + 2 + 2 + 4 + 1 + 1);
+    assert_eq!(b.len(), 1 + 1 + 5 + 2 + 4 + 1 + 1);
     assert_eq!(Event::decode(&b, &[]), Ok(Event::Settings { settings: Settings::default() }));
     Event::FullSettings { settings: s.clone() }.encode(&mut b, &mut h).unwrap();
     assert_eq!(Event::decode(&b, &[]), Ok(Event::FullSettings { settings: s.clone() }));

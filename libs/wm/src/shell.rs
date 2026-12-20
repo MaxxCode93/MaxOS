@@ -11,8 +11,8 @@ use alloc::vec::Vec;
 use core::fmt::Write;
 
 use maxos_gfx::{
-    draw_text, draw_text_elided, measure, BlitMode, Canvas, Color, Filter, GlyphCache, Point, Rect, Size, Surface,
-    TextStyle,
+    draw_text, draw_text_elided, measure, BlitMode, Canvas, Color, Filter, GlyphCache, Path, Point, Rect, Size,
+    Surface, TextStyle,
 };
 use maxos_ui::{ColorIcons, Icon, IconCache, Scale};
 
@@ -353,6 +353,29 @@ pub(crate) struct PanelState<'a> {
 
 /// Re-renders the panel cache: all of it when `p.dirty` (or resized), else only `p.part`
 /// (everything is drawn clipped to it, so those pixels come out exactly as in a full render).
+/// Draws the mini MaxOS "M" + turquoise node mark inside `r` for the Start button.
+fn draw_mini_maxos_mark(c: &mut Canvas<'_>, r: Rect, look: &Look, active: bool) {
+    let side = look.pxf(22.0);
+    let ox = r.x as f32 + (r.w as f32 - side) * 0.5;
+    let oy = r.y as f32 + (r.h as f32 - side) * 0.5;
+    let pt = |gx: f32, gy: f32| (ox + gx * (side / 256.0), oy + gy * (side / 256.0));
+    let mut p = Path::new();
+    let (x0, y0) = pt(52.0, 212.0);
+    let (x1, y1) = pt(52.0, 84.0);
+    let (x2, y2) = pt(128.0, 160.0);
+    let (x3, y3) = pt(204.0, 44.0);
+    let (x4, y4) = pt(204.0, 212.0);
+    p.move_to(x0, y0);
+    p.line_to(x1, y1);
+    p.line_to(x2, y2);
+    p.line_to(x3, y3);
+    p.line_to(x4, y4);
+    let m_col = if active { look.ui.colors.accent } else { look.ui.colors.text };
+    c.stroke_path(&p, (side * (28.0 / 256.0)).max(1.8), m_col);
+    let (nx, ny) = pt(128.0, 160.0);
+    c.fill_circle(nx, ny, (side * (26.0 / 256.0)).max(2.0), look.ui.colors.accent);
+}
+
 pub(crate) fn render_panel(
     p: &mut Panel,
     st: &PanelState<'_>,
@@ -394,11 +417,11 @@ pub(crate) fn render_panel(
     };
     let (px, pxf) = (|v: i32| look.px(v), |v: f32| look.pxf(v));
     let l = look.line;
-    // Launcher button.
+    // Launcher button (MaxOS mark).
     if let Some(bg) = bg_for(PanelHit::Launcher, st.launcher_open) {
         c.fill_rounded_rect(lb, pxf(11.0), bg);
     }
-    icons.draw_centered(&mut c, Icon::Grid, lb, px(20), colors.accent);
+    draw_mini_maxos_mark(&mut c, lb, look, st.launcher_open);
     // Separator between launcher and tasks.
     c.fill_rect(Rect::new(lb.right() + px(5), px(14), l, px(PANEL_H - 28)), look.border);
     // Taskbar.
@@ -407,6 +430,9 @@ pub(crate) fn render_panel(
         let active = st.focus == Some(*id) && !w.minimized;
         if let Some(bg) = bg_for(PanelHit::Task(*id), active) {
             c.fill_rounded_rect(*r, pxf(10.0), bg);
+            if active {
+                c.stroke_rounded_rect(*r, pxf(10.0), l as f32, colors.accent.fade(90));
+            }
         }
         let dim = w.minimized;
         let ic = if active { colors.accent } else if dim { colors.text_disabled } else { colors.text_dim };
@@ -714,8 +740,7 @@ pub(crate) fn render_launcher(
     c.stroke_rounded_rect(full, pxf(18.0), lw as f32, look.popup_border);
     // Search field.
     let field = Rect::new(px(L_PAD), px(24), size.w - 2 * px(L_PAD), px(44));
-    let field_bg = if look.dark { Color::hex(0x141A1B) } else { Color::hex(0xEEF2F2) };
-    c.fill_rounded_rect(field, pxf(12.0), field_bg);
+    c.fill_rounded_rect(field, pxf(12.0), colors.input);
     c.stroke_rounded_rect(field, pxf(12.0), px(2) as f32, colors.accent);
     icons.draw_centered(&mut c, Icon::Search, Rect::new(field.x + px(12), field.y, px(20), field.h), px(18), colors.text_dim);
     let tx = field.x + px(44);

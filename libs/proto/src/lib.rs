@@ -689,20 +689,20 @@ pub struct Settings {
 }
 
 impl Default for Settings {
-    /// The built-in defaults: light, US layout, UTC, animations on, 12-hour clock, 100 %,
-    /// resolution unknown.
+    /// The built-in defaults: light, Latin American layout, Havana (UTC-5), animations on,
+    /// 12-hour clock, 100 %, resolution unknown, Spanish UI.
     fn default() -> Self {
         Settings {
             dark: false,
-            layout: String::from("us"),
-            tz_minutes: 0,
+            layout: String::from("latam"),
+            tz_minutes: -300,
             reduce_motion: false,
             clock_24h: false,
             scale: 100,
             resolution: Resolution::default(),
             boot_resolution: Resolution::default(),
             fixed_resolution: false,
-            language: String::from("en"),
+            language: String::from("es"),
         }
     }
 }
