@@ -236,6 +236,10 @@ unsafe impl Pod for maxos_abi::InputEvent {}
 unsafe impl Pod for maxos_abi::InputDeviceInfo {}
 // SAFETY: as above.
 unsafe impl Pod for maxos_abi::InputQueueInfo {}
+// SAFETY: plain `repr(C)` integers and arrays of them, no implicit padding.
+unsafe impl Pod for maxos_abi::WifiAp {}
+// SAFETY: as above.
+unsafe impl Pod for maxos_abi::WifiInfo {}
 
 /// Byte view of a POD value.
 pub fn bytes_of<T: Pod>(v: &T) -> &[u8] {

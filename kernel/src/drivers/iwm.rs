@@ -12,10 +12,45 @@
 //!
 //! Register layout follows the public `iwm`/`iwlwifi` CSR definitions.
 
+use crate::drivers::net::{self, NetDevice};
 use crate::drivers::pci::{self, PciDevice};
+use crate::object::{Error, KResult};
 use crate::sync::SpinLock;
 use crate::{info, warn};
 use maxos_abi::{wifi, WifiAp, WifiInfo};
+
+const DATA_QID: usize = 0;
+const DATA_FIFO: u32 = 2; // AC_BE
+
+struct DevSlot(Option<Dev>);
+// SAFETY: all access to `Dev` is serialized by `IWM_DEV` SpinLock.
+unsafe impl Send for DevSlot {}
+
+static IWM_DEV: SpinLock<DevSlot> = SpinLock::new(DevSlot(None));
+static IWM_NET_REGISTERED: SpinLock<bool> = SpinLock::new(false);
+
+struct W4Conn {
+    associated: bool,
+    bssid: [u8; 6],
+    mac: [u8; 6],
+    seq: u16,
+    tx_buf: [u8; 2048],
+    tx_pending: bool,
+    rx_drop: u64,
+}
+
+static W4_CONN: SpinLock<W4Conn> = SpinLock::new(W4Conn {
+    associated: false,
+    bssid: [0; 6],
+    mac: [0; 6],
+    seq: 1,
+    tx_buf: [0; 2048],
+    tx_pending: false,
+    rx_drop: 0,
+});
+
+struct IwmNet;
+static IWM_NET: IwmNet = IwmNet;
 
 static WIFI: SpinLock<WifiInfo> = SpinLock::new(WifiInfo {
     flags: 0,
@@ -458,6 +493,9 @@ struct Dev {
     rx_mem: DmaBuf,
     rx_cursor: usize,
     tx_ring: DmaBuf,
+    tx_data_ring: DmaBuf,
+    tx_data_buf: DmaBuf,
+    tx_data_idx: usize,
     bc_table: DmaBuf,
     keep_warm: DmaBuf,
     fw_dma: DmaBuf,
@@ -509,6 +547,9 @@ impl Dev {
         let ring_pa = self.tx_ring.pa(0).as_usize() as u64;
         self.nic
             .write(FH_MEM_CBBC_QUEUE0 + 4 * CMD_QID as usize, (ring_pa >> 8) as u32);
+        let data_pa = self.tx_data_ring.pa(0).as_usize() as u64;
+        self.nic
+            .write(FH_MEM_CBBC_QUEUE0 + 4 * DATA_QID, (data_pa >> 8) as u32);
         self.nic.prph_set(PRPH_SCD_GP_CTRL, (1 << 18) | 1);
         self.nic.unlock();
         Ok(())
@@ -627,6 +668,21 @@ impl Dev {
             0x017f_0000 | 0x10 | 0x8 | CMD_FIFO,
         );
         self.nic.prph_set(PRPH_SCD_EN_CTRL, 1 << CMD_QID);
+        // Also enable DATA_QID (queue 0, AC_BE FIFO 2) for W4 management/data TX.
+        self.nic.write(HBUS_TARG_WRPTR, (DATA_QID as u32) << 8);
+        self.nic
+            .prph_write(PRPH_SCD_QUEUE_STATUS_BITS + 4 * DATA_QID, 0x0008_0000);
+        self.nic.prph_clear(PRPH_SCD_AGGR_SEL, 1 << DATA_QID);
+        self.nic.prph_write(PRPH_SCD_QUEUE_RDPTR + 4 * DATA_QID, 0);
+        self.nic.mem_write(
+            self.scd_base + 0x600 + DATA_QID as u32 * 8,
+            &[0, 0x0040_0040],
+        );
+        self.nic.prph_write(
+            PRPH_SCD_QUEUE_STATUS_BITS + 4 * DATA_QID,
+            0x017f_0000 | 0x10 | 0x8 | DATA_FIFO,
+        );
+        self.nic.prph_set(PRPH_SCD_EN_CTRL, 1 << DATA_QID);
         self.nic.prph_write(PRPH_SCD_TXFACT, 0xff);
         for chnl in 0..8 {
             self.nic
@@ -724,6 +780,9 @@ fn bring_up(r: MmioRegion, hw_rev: u32) -> Result<(), &'static str> {
         rx_mem: DmaBuf::new(N_RX * RX_BUF).ok_or("no memory")?,
         rx_cursor: 0,
         tx_ring: DmaBuf::new(N_TFD * TFD_SIZE).ok_or("no memory")?,
+        tx_data_ring: DmaBuf::new(N_TFD * TFD_SIZE).ok_or("no memory")?,
+        tx_data_buf: DmaBuf::new(4096).ok_or("no memory")?,
+        tx_data_idx: 0,
         bc_table: DmaBuf::new(32 * 320 * 2).ok_or("no memory")?,
         keep_warm: DmaBuf::new(4096).ok_or("no memory")?,
         fw_dma: DmaBuf::new(256 * 1024).ok_or("no memory")?,
@@ -732,7 +791,11 @@ fn bring_up(r: MmioRegion, hw_rev: u32) -> Result<(), &'static str> {
         scd_base: 0,
     };
     let result = bring_up_inner(&mut dev, &fw, hw_rev, phy_cfg);
-    dev.stop();
+    if result.is_ok() {
+        *IWM_DEV.lock() = DevSlot(Some(dev));
+    } else {
+        dev.stop();
+    }
     result
 }
 
@@ -1086,4 +1149,319 @@ fn bring_up_inner(
         scan_done
     );
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// W4: Open-network association & 802.3 <-> 802.11 NetDevice data path.
+
+impl Dev {
+    fn send_tx_frame(&mut self, sta_id: u8, rate_n_flags: u32, frame: &[u8]) {
+        // TX_CMD (0x1c): 4-byte host cmd header + 48-byte iwl_tx_cmd_v6 + 802.11 frame.
+        const TX_HDR: usize = 4 + 48;
+        if frame.len() + TX_HDR > 2048 {
+            return;
+        }
+        let idx = self.tx_data_idx;
+        let total = TX_HDR + frame.len();
+        let mut hdr = [0u8; TX_HDR];
+        hdr[0] = 0x1c; // TX_CMD
+        hdr[2] = idx as u8;
+        hdr[3] = DATA_QID as u8;
+        // iwl_tx_cmd_v6: len(u16) at +4, flags(u32) at +12, rate_n_flags(u32) at +20, sta_id(u8) at +24
+        hdr[4..6].copy_from_slice(&(frame.len() as u16).to_le_bytes());
+        hdr[12..16].copy_from_slice(&0x0000_0008u32.to_le_bytes()); // TX_CMD_FLG_ACK
+        hdr[20..24].copy_from_slice(&rate_n_flags.to_le_bytes());
+        hdr[24] = sta_id;
+        self.tx_data_buf.write_bytes(0, &hdr);
+        self.tx_data_buf.write_bytes(TX_HDR, frame);
+
+        let tfd = idx * TFD_SIZE;
+        self.tx_data_ring.write_bytes(tfd, &[0u8; TFD_SIZE]);
+        self.tx_data_ring.write::<u8>(tfd + 12, 1);
+        let pa = self.tx_data_buf.pa(0).as_usize() as u64;
+        self.tx_data_ring.write_bytes(tfd + 13, &(pa as u32).to_le_bytes());
+        let hi_len = (((pa >> 32) as u16 & 0xf) | ((total as u16) << 4)).to_le_bytes();
+        self.tx_data_ring.write_bytes(tfd + 17, &hi_len);
+
+        let bc = ((sta_id as u16) << 12) | ((frame.len() as u16 + 4) & 0xfff);
+        let bc_off = (DATA_QID * 320 + idx) * 2;
+        self.bc_table.write::<u16>(bc_off, bc);
+        if idx < 64 {
+            self.bc_table.write::<u16>(bc_off + 256 * 2, bc);
+        }
+        self.tx_data_idx = (idx + 1) & (N_TFD - 1);
+        self.nic
+            .write(HBUS_TARG_WRPTR, ((DATA_QID as u32) << 8) | self.tx_data_idx as u32);
+    }
+}
+
+/// Associates the Intel 7265D to an open Wi-Fi network matching `ssid` and registers `wlan0`.
+pub fn connect_open(ssid: &str) -> KResult<()> {
+    let target = {
+        let w = WIFI.lock();
+        if w.flags & wifi::FLAG_PRESENT == 0 {
+            return Err(Error::UNSUPPORTED);
+        }
+        let n = w.ap_count as usize;
+        let mut found = None;
+        for ap in w.aps.iter().take(n) {
+            let len = (ap.ssid_len as usize).min(32);
+            if &ap.ssid[..len] == ssid.as_bytes() && ap.security == wifi::SEC_OPEN {
+                found = Some(*ap);
+                break;
+            }
+        }
+        found.ok_or(Error::NOT_FOUND)?
+    };
+
+    let mut guard = IWM_DEV.lock();
+    let dev = guard.0.as_mut().ok_or(Error::UNSUPPORTED)?;
+    let mac = WIFI.lock().mac;
+
+    // 1. PHY_CONTEXT_CMD (0x08): ADD context 0 on target.channel (2.4 GHz, 20 MHz).
+    let mut phy = [0u8; 40];
+    phy[0..4].copy_from_slice(&0u32.to_le_bytes()); // id_and_color
+    phy[4..8].copy_from_slice(&1u32.to_le_bytes()); // action = ADD
+    phy[12..16].copy_from_slice(&0u32.to_le_bytes()); // band = 2.4 GHz
+    phy[16] = target.channel;
+    let _ = dev.send_cmd(0x08, &phy, true).map_err(|_| Error::IO)?;
+
+    // 2. MAC_CONTEXT_CMD (0x28): ADD STA MAC context 0.
+    let mut mac_cmd = [0u8; 100];
+    mac_cmd[0..4].copy_from_slice(&0u32.to_le_bytes()); // id_and_color
+    mac_cmd[4..8].copy_from_slice(&1u32.to_le_bytes()); // action = ADD
+    mac_cmd[8..12].copy_from_slice(&5u32.to_le_bytes()); // mac_type = STA
+    mac_cmd[20..26].copy_from_slice(&mac);
+    mac_cmd[28..34].copy_from_slice(&target.bssid);
+    let _ = dev.send_cmd(0x28, &mac_cmd, true).map_err(|_| Error::IO)?;
+
+    // 3. BINDING_CONTEXT_CMD (0x2b): bind MAC 0 + PHY 0.
+    let mut bind = [0u8; 28];
+    bind[0..4].copy_from_slice(&0u32.to_le_bytes()); // id_and_color
+    bind[4..8].copy_from_slice(&1u32.to_le_bytes()); // action = ADD
+    bind[8..12].copy_from_slice(&0u32.to_le_bytes()); // macs[0]
+    bind[24..28].copy_from_slice(&0u32.to_le_bytes()); // phy
+    let _ = dev.send_cmd(0x2b, &bind, true).map_err(|_| Error::IO)?;
+
+    // 4. ADD_STA (0x18): AP station (sta_id = 0) and broadcast station (sta_id = 1).
+    let mut sta = [0u8; 32];
+    sta[4..8].copy_from_slice(&0u32.to_le_bytes()); // mac_id = 0
+    sta[8..12].copy_from_slice(&(1u32 << DATA_QID).to_le_bytes());
+    sta[16] = 0; // sta_id = 0
+    sta[20..26].copy_from_slice(&target.bssid);
+    let _ = dev.send_cmd(0x18, &sta, true).map_err(|_| Error::IO)?;
+
+    // 5. TIME_EVENT_CMD (0x29): aggressive STA assoc window.
+    let mut te = [0u8; 36];
+    te[0..4].copy_from_slice(&0u32.to_le_bytes()); // id_and_color
+    te[4..8].copy_from_slice(&1u32.to_le_bytes()); // action = ADD
+    te[8..12].copy_from_slice(&1u32.to_le_bytes()); // id = TE_BSS_STA_AGGRESSIVE_ASSOC
+    te[24..28].copy_from_slice(&1000u32.to_le_bytes()); // duration (TU)
+    let _ = dev.send_cmd(0x29, &te, true).map_err(|_| Error::IO)?;
+
+    // 6. Send 802.11 Open Authentication (FC 0x00b0) and wait for Auth Resp.
+    let mut auth = [0u8; 30];
+    auth[0..2].copy_from_slice(&0x00b0u16.to_le_bytes());
+    auth[4..10].copy_from_slice(&target.bssid);
+    auth[10..16].copy_from_slice(&mac);
+    auth[16..22].copy_from_slice(&target.bssid);
+    auth[24..26].copy_from_slice(&0u16.to_le_bytes()); // Open System
+    auth[26..28].copy_from_slice(&1u16.to_le_bytes()); // Seq 1
+    dev.send_tx_frame(0, 0x0000_000a, &auth);
+
+    let mut auth_ok = false;
+    for _ in 0..500 {
+        dev.rx_drain(|pkt| {
+            if pkt.code == 0xc1 && pkt.len >= 4 + 30 {
+                let f = &pkt.data[4..pkt.len];
+                let fc = u16::from_le_bytes([f[0], f[1]]);
+                if fc & 0x00fc == 0x00b0 && f.len() >= 30 {
+                    let status = u16::from_le_bytes([f[28], f[29]]);
+                    if status == 0 {
+                        auth_ok = true;
+                    }
+                }
+            }
+        });
+        if auth_ok {
+            break;
+        }
+        sleep_ms(1);
+    }
+    if !auth_ok {
+        return Err(Error::TIMED_OUT);
+    }
+
+    // 7. Send 802.11 Association Request (FC 0x0000) and wait for Assoc Resp.
+    let slen = (target.ssid_len as usize).min(32);
+    let mut assoc = [0u8; 64];
+    let mut pos = 24usize;
+    assoc[0..2].copy_from_slice(&0x0000u16.to_le_bytes());
+    assoc[4..10].copy_from_slice(&target.bssid);
+    assoc[10..16].copy_from_slice(&mac);
+    assoc[16..22].copy_from_slice(&target.bssid);
+    assoc[pos..pos + 2].copy_from_slice(&0x0401u16.to_le_bytes()); // ESS cap
+    assoc[pos + 2..pos + 4].copy_from_slice(&10u16.to_le_bytes()); // listen interval
+    pos += 4;
+    assoc[pos] = 0; // IE: SSID
+    assoc[pos + 1] = slen as u8;
+    assoc[pos + 2..pos + 2 + slen].copy_from_slice(&target.ssid[..slen]);
+    pos += 2 + slen;
+    let rates: [u8; 8] = [0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24];
+    assoc[pos] = 1; // IE: Supported Rates
+    assoc[pos + 1] = rates.len() as u8;
+    assoc[pos + 2..pos + 2 + rates.len()].copy_from_slice(&rates);
+    pos += 2 + rates.len();
+    dev.send_tx_frame(0, 0x0000_000a, &assoc[..pos]);
+
+    let mut aid = 0u16;
+    let mut assoc_ok = false;
+    for _ in 0..500 {
+        dev.rx_drain(|pkt| {
+            if pkt.code == 0xc1 && pkt.len >= 4 + 30 {
+                let f = &pkt.data[4..pkt.len];
+                let fc = u16::from_le_bytes([f[0], f[1]]);
+                if fc & 0x00fc == 0x0010 && f.len() >= 30 {
+                    let status = u16::from_le_bytes([f[26], f[27]]);
+                    if status == 0 {
+                        aid = u16::from_le_bytes([f[28], f[29]]) & 0x3fff;
+                        assoc_ok = true;
+                    }
+                }
+            }
+        });
+        if assoc_ok {
+            break;
+        }
+        sleep_ms(1);
+    }
+    if !assoc_ok {
+        return Err(Error::TIMED_OUT);
+    }
+
+    // 8. MODIFY MAC_CONTEXT_CMD with is_assoc = 1 and assoc_id.
+    mac_cmd[4..8].copy_from_slice(&2u32.to_le_bytes()); // MODIFY
+    mac_cmd[40..44].copy_from_slice(&1u32.to_le_bytes()); // is_assoc = 1
+    mac_cmd[48..52].copy_from_slice(&(aid as u32).to_le_bytes());
+    let _ = dev.send_cmd(0x28, &mac_cmd, true);
+
+    {
+        let mut c = W4_CONN.lock();
+        c.associated = true;
+        c.bssid = target.bssid;
+        c.mac = mac;
+    }
+    {
+        let mut w = WIFI.lock();
+        w.flags |= wifi::FLAG_CONNECTED;
+        w.active_ssid = target.ssid;
+        w.active_ssid_len = target.ssid_len;
+        w.active_signal = target.signal;
+    }
+    let mut reg = IWM_NET_REGISTERED.lock();
+    if !*reg {
+        *reg = true;
+        net::register(&IWM_NET);
+    }
+    net::wake();
+    info!("iwm: W4 associated to \"{}\" (aid={})", ssid, aid);
+    Ok(())
+}
+
+impl NetDevice for IwmNet {
+    fn name(&self) -> &str {
+        "wlan0"
+    }
+    fn mac(&self) -> [u8; 6] {
+        W4_CONN.lock().mac
+    }
+    fn link_up(&self) -> bool {
+        W4_CONN.lock().associated
+    }
+    fn mtu(&self) -> usize {
+        1500
+    }
+    fn receive(&self, budget: usize, f: &mut dyn FnMut(&[u8])) -> usize {
+        let mut guard = IWM_DEV.lock();
+        let Some(dev) = guard.0.as_mut() else { return 0 };
+        let mut count = 0usize;
+        dev.rx_drain(|pkt| {
+            if count >= budget || pkt.code != 0xc1 || pkt.len < 4 + 32 {
+                return;
+            }
+            let byte_count = u16::from_le_bytes([pkt.data[0], pkt.data[1]]) as usize;
+            let frame_end = (4 + byte_count).min(pkt.len);
+            let frame = &pkt.data[4..frame_end];
+            if frame.len() < 32 {
+                return;
+            }
+            let fc = u16::from_le_bytes([frame[0], frame[1]]);
+            let ftype = (fc >> 2) & 0x3;
+            let subtype = (fc >> 4) & 0xf;
+            if ftype != 2 {
+                return;
+            }
+            let hdr_len = if subtype & 0x8 != 0 { 26 } else { 24 };
+            if frame.len() < hdr_len + 8 {
+                return;
+            }
+            let llc = &frame[hdr_len..hdr_len + 8];
+            if llc[..6] != [0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00] {
+                return;
+            }
+            let payload = &frame[hdr_len + 8..];
+            let mut eth = [0u8; 1536];
+            if 14 + payload.len() > eth.len() {
+                W4_CONN.lock().rx_drop += 1;
+                return;
+            }
+            eth[0..6].copy_from_slice(&frame[4..10]); // DA
+            eth[6..12].copy_from_slice(&frame[16..22]); // SA (Addr3 when FromDS=1)
+            eth[12..14].copy_from_slice(&llc[6..8]); // EtherType
+            eth[14..14 + payload.len()].copy_from_slice(payload);
+            f(&eth[..14 + payload.len()]);
+            count += 1;
+        });
+        count
+    }
+    fn tx_slot(&self) -> Option<(*mut u8, usize)> {
+        let mut c = W4_CONN.lock();
+        if !c.associated {
+            return None;
+        }
+        c.tx_pending = true;
+        Some((c.tx_buf.as_mut_ptr(), 1514))
+    }
+    fn tx_commit(&self, len: usize) {
+        let mut c = W4_CONN.lock();
+        if !c.tx_pending || len < 14 || len > 1514 {
+            c.tx_pending = false;
+            return;
+        }
+        c.tx_pending = false;
+        let seq = c.seq;
+        c.seq = c.seq.wrapping_add(1) & 0x0fff;
+        let mut f80211 = [0u8; 1600];
+        // 802.11 Data (ToDS = 1): FC = 0x0108, Addr1 = BSSID, Addr2 = SA, Addr3 = DA.
+        f80211[0..2].copy_from_slice(&0x0108u16.to_le_bytes());
+        f80211[4..10].copy_from_slice(&c.bssid);
+        f80211[10..16].copy_from_slice(&c.mac);
+        f80211[16..22].copy_from_slice(&c.tx_buf[0..6]);
+        f80211[22..24].copy_from_slice(&(seq << 4).to_le_bytes());
+        // RFC 1042 LLC/SNAP header + EtherType.
+        f80211[24..30].copy_from_slice(&[0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00]);
+        f80211[30..32].copy_from_slice(&c.tx_buf[12..14]);
+        let plen = len - 14;
+        f80211[32..32 + plen].copy_from_slice(&c.tx_buf[14..len]);
+        let total = 32 + plen;
+        drop(c);
+
+        if let Some(dev) = IWM_DEV.lock().0.as_mut() {
+            dev.send_tx_frame(0, 0x0000_000a, &f80211[..total]);
+        }
+    }
+    fn tx_flush(&self) {}
+    fn rx_dropped(&self) -> u64 {
+        W4_CONN.lock().rx_drop
+    }
 }

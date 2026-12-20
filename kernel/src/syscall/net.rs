@@ -60,6 +60,7 @@ pub fn call(nr: u64, a: &[u64; 6]) -> SysResult {
         sys::NET_SOCKETS => net_sockets(a[0], a[1]),
         sys::NET_WATCH => net_watch(),
         sys::WIFI_INFO => wifi_info(a[0], a[1]),
+        sys::WIFI_CONNECT => wifi_connect(a[0], a[1]),
         _ => Err(Error::NOSYS),
     }
 }
@@ -578,6 +579,17 @@ fn wifi_info(out: u64, len: u64) -> SysResult {
     check_range(out as usize, core::mem::size_of::<maxos_abi::WifiInfo>())?;
     write_user(out as usize, &crate::drivers::iwm::wifi_info())?;
     Ok(core::mem::size_of::<maxos_abi::WifiInfo>() as u64)
+}
+
+fn wifi_connect(ssid_ptr: u64, ssid_len: u64) -> SysResult {
+    let len = ssid_len as usize;
+    if len == 0 || len > 32 {
+        return Err(Error::INVALID);
+    }
+    let mut buf = [0u8; 32];
+    copy_from_user(&mut buf[..len], ssid_ptr as usize)?;
+    let ssid = core::str::from_utf8(&buf[..len]).map_err(|_| Error::INVALID)?;
+    crate::drivers::iwm::connect_open(ssid).map(|()| 0)
 }
 
 const WATCH_RIGHTS: u32 = rights::BASIC | rights::READ;

@@ -601,6 +601,11 @@ pub fn wifi_info() -> Result<maxos_abi::WifiInfo> {
     Ok(w)
 }
 
+/// Associates the Wi-Fi adapter to an open network with `ssid`.
+pub fn wifi_connect(ssid: &str) -> Result<()> {
+    sys::wifi_connect(ssid).map(|_| ())
+}
+
 fn decode(n: NetInfo) -> Interface {
     let mut mac = [0u8; 6];
     mac.copy_from_slice(&n.mac[..6]);

@@ -197,6 +197,9 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
   - `libs/abi/src/lib.rs`, `kernel/src/drivers/iwm.rs`, `kernel/src/syscall/net.rs`, `libs/rt/src/sys.rs`, `net.rs`: syscall **`WIFI_INFO` (`155`)** con `WifiInfo`/`WifiAp` (`FLAG_PRESENT`, `FLAG_RF_KILL`, `FLAG_CONNECTED`, MAC y hasta 16 APs escaneados por `iwm`).
   - `user/compositor/src/main.rs`, `user/settings/src/network.rs`: `sample_network()` y la tarjeta Wi-Fi de Ajustes leen `maxos_rt::net::wifi_info()` en vivo (listando MAC, estado RF-kill y SSIDs en hardware real con Intel 7265, y «Sin adaptador Wi-Fi» en QEMU).
 
+- **Wi-Fi `iwm` W4 (asociación abierta + `NetDevice` TX/RX + `WIFI_CONNECT`) — implementado ✅:**
+  - `kernel/src/drivers/iwm.rs`, `kernel/src/proc/usercopy.rs`, `kernel/src/syscall/net.rs`, `libs/abi/src/lib.rs`, `libs/rt/src/`: `IWM_DEV` persistente con cola de datos `DATA_QID = 0` (`AC_BE`), secuencia `PHY_CONTEXT_CMD` / `MAC_CONTEXT_CMD` / `BINDING_CONTEXT_CMD` / `ADD_STA` / `TIME_EVENT_CMD` + Auth/Assoc 802.11 abierta, traducción RFC 1042 LLC/SNAP (`IwmNet: NetDevice`) y syscall `WIFI_CONNECT` (`156`).
+
 ---
 
 ## 6. Siguiente paso (activo)

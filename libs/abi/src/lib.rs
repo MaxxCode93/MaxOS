@@ -455,6 +455,9 @@ pub mod sys {
     /// `wifi_info(out: *mut WifiInfo, len) -> size`. Returns Wi-Fi adapter state and scanned
     /// access points. Errors: `BUFFER_TOO_SMALL`, `FAULT`.
     pub const WIFI_INFO: u64 = 155;
+    /// `wifi_connect(ssid_ptr, ssid_len) -> 0`. Associates the Wi-Fi adapter to an open
+    /// network with `ssid`. Errors: `INVALID`, `NOT_FOUND`, `UNSUPPORTED`, `TIMED_OUT`.
+    pub const WIFI_CONNECT: u64 = 156;
     /// First and last numbers of the network range (`NOSYS` for unassigned ones).
     pub const NET_FIRST: u64 = 140;
     pub const NET_LAST: u64 = 159;

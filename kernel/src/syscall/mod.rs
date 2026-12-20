@@ -115,6 +115,7 @@ pub fn name(nr: u64) -> &'static str {
         sys::NET_SOCKETS => "net_sockets",
         sys::NET_WATCH => "net_watch",
         sys::WIFI_INFO => "wifi_info",
+        sys::WIFI_CONNECT => "wifi_connect",
         sys::RANDOM => "random",
         _ => "?",
     }
