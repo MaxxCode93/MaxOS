@@ -1523,10 +1523,11 @@ impl Files {
                 let desktop = join(HOME, "Desktop");
                 let _ = fs::create_dir_all(&desktop);
                 let full = join(&self.cwd, &s.name);
+                let quoted_full = full.replace('\\', "\\\\").replace('"', "\\\"");
                 let (icon, cmd) = if s.is_dir {
-                    ("folder", format!("{} {}", maxos_rt::abi::paths::BIN_FILES, full))
+                    ("folder", format!("{} \"{}\"", maxos_rt::abi::paths::BIN_FILES, quoted_full))
                 } else {
-                    ("file-text", format!("{} {}", EDITOR, full))
+                    ("file-text", format!("{} \"{}\"", EDITOR, quoted_full))
                 };
                 let body = format!("name={}\ncommand={}\nicon={}\n", s.name, cmd, icon);
                 let mut dst = join(&desktop, &format!("{}.link", s.name));
@@ -1555,11 +1556,14 @@ impl Files {
                         is_dir: s.is_dir,
                     })
                     .collect();
-                let text = items
+                let mut text = items
                     .iter()
                     .map(|s| s.path.as_str())
                     .collect::<Vec<_>>()
                     .join("\n");
+                if c == Cmd::Cut {
+                    text = format!("\x1ecut\n{text}");
+                }
                 ui.request(Request::SetClipboard(text));
                 let n = items.len();
                 let _ = n;

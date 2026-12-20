@@ -25,12 +25,16 @@ pub fn is_trashable(path: &str) -> bool {
     path.starts_with(&data_prefix) && !is_in_trash(path) && path != DEFAULT_USER_HOME
 }
 
+fn is_internal_meta(name: &str) -> bool {
+    name == ".meta" || name == "." || name == ".."
+}
+
 /// Number of user items currently in the Trash (ignoring `.meta`).
 pub fn count() -> usize {
     let Ok(rd) = fs::read_dir(TRASH_DIR) else {
         return 0;
     };
-    rd.flatten().filter(|e| !e.name.starts_with('.')).count()
+    rd.flatten().filter(|e| !is_internal_meta(&e.name)).count()
 }
 
 fn split_name(name: &str) -> (&str, &str) {
@@ -70,7 +74,10 @@ pub fn move_to_trash(path: &str) -> Result<String, Error> {
     let id = dst.rsplit('/').next().unwrap_or(name);
     fs::rename(path, &dst)?;
     let info = format!("origin={path}\nname={name}\n");
-    let _ = fs::write(&meta_path(id), info.as_bytes());
+    if let Err(e) = fs::write(&meta_path(id), info.as_bytes()) {
+        let _ = fs::rename(&dst, path);
+        return Err(e);
+    }
     Ok(String::from(id))
 }
 
@@ -123,10 +130,32 @@ pub fn empty() -> Result<(), Error> {
         return Ok(());
     };
     for e in rd.flatten() {
-        if e.name.starts_with('.') {
+        if is_internal_meta(&e.name) {
             continue;
         }
         delete_permanently(&e.name)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn internal_meta_excludes_only_meta_and_dots() {
+        assert!(is_internal_meta(".meta"));
+        assert!(is_internal_meta("."));
+        assert!(is_internal_meta(".."));
+        assert!(!is_internal_meta(".hidden"));
+        assert!(!is_internal_meta(".gitignore"));
+        assert!(!is_internal_meta("notes.txt"));
+    }
+
+    #[test]
+    fn split_name_preserves_dotfiles() {
+        assert_eq!(split_name(".hidden"), (".hidden", ""));
+        assert_eq!(split_name("photo.png"), ("photo", ".png"));
+        assert_eq!(split_name("readme"), ("readme", ""));
+    }
 }

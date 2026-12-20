@@ -5,7 +5,7 @@ use maxos_gfx::{Point, Rect};
 use maxos_proto::{Button, Edges, Event, Key, KeyState, Modifiers};
 
 use crate::cursor::CursorKind;
-use crate::desktop::{DesktopDrag, DesktopItemKind, DesktopMenuAction};
+use crate::desktop::{DesktopConfirmAction, DesktopDrag, DesktopItemKind, DesktopMenuAction};
 use crate::engine::{Engine, Grab};
 use crate::keymap::KeyEvent;
 use crate::look::dist2;
@@ -20,6 +20,7 @@ pub(crate) enum ShellTarget {
     Launcher(LauncherHit),
     Menu(usize),
     DesktopMenu(usize),
+    DesktopConfirm(bool),
     Switcher(usize),
     /// A notification toast: (id, on its close X).
     Toast(u64, bool),
@@ -32,6 +33,7 @@ pub(crate) enum Hit {
     Switcher(Option<usize>),
     Menu(Option<usize>),
     DesktopMenu(Option<usize>),
+    DesktopConfirm(Option<bool>),
     Center(CenterHit),
     Toast(u64, bool),
     Launcher(LauncherHit),
@@ -82,6 +84,9 @@ impl Engine {
         }
         if let Some(h) = self.menu.hit(p) {
             return Hit::Menu(h);
+        }
+        if let Some(h) = self.desktop_confirm.hit(p) {
+            return Hit::DesktopConfirm(h);
         }
         if let Some(h) = self.desktop_menu.hit(p) {
             return Hit::DesktopMenu(h);
@@ -189,6 +194,15 @@ impl Engine {
             }
             self.menu.dirty = true;
             self.damage.add(self.menu.rect);
+        }
+        let dch = match hit {
+            Hit::DesktopConfirm(h) => h,
+            _ => None,
+        };
+        if self.desktop_confirm.hover != dch {
+            self.desktop_confirm.hover = dch;
+            self.desktop_confirm.dirty = true;
+            self.damage.add(self.desktop_confirm.rect);
         }
         let dmh = match hit {
             Hit::DesktopMenu(h) => h,
@@ -397,6 +411,11 @@ impl Engine {
                 return;
             }
         }
+        if self.desktop_confirm.open && !matches!(hit, Hit::DesktopConfirm(_)) {
+            self.close_desktop_confirm();
+            self.refresh_pointer();
+            return;
+        }
         if self.desktop_menu.open && !matches!(hit, Hit::DesktopMenu(_)) {
             self.close_desktop_menu();
             if !(button == Button::Right && matches!(hit, Hit::Desktop)) {
@@ -409,7 +428,7 @@ impl Engine {
             return;
         }
         match hit {
-            Hit::Switcher(_) | Hit::Menu(None) | Hit::DesktopMenu(None) | Hit::Center(CenterHit::Inside) | Hit::Launcher(LauncherHit::Inside) => {}
+            Hit::Switcher(_) | Hit::Menu(None) | Hit::DesktopMenu(None) | Hit::DesktopConfirm(None) | Hit::Center(CenterHit::Inside) | Hit::Launcher(LauncherHit::Inside) => {}
             Hit::Desktop => {
                 self.set_focus(None);
                 if left {
@@ -440,6 +459,11 @@ impl Engine {
             Hit::DesktopMenu(Some(i)) => {
                 if left {
                     self.grab = Grab::Shell(ShellTarget::DesktopMenu(i));
+                }
+            }
+            Hit::DesktopConfirm(Some(confirm)) => {
+                if left {
+                    self.grab = Grab::Shell(ShellTarget::DesktopConfirm(confirm));
                 }
             }
             Hit::Center(h) => {
@@ -664,6 +688,9 @@ impl Engine {
             .collect();
         if !paths.is_empty() {
             let cut = core::mem::take(&mut self.desktop_cut);
+            if cut {
+                self.clipboard.clear();
+            }
             self.actions.push_back(HostAction::DesktopPaste { paths, cut });
         }
     }
@@ -836,6 +863,7 @@ impl Engine {
             ShellTarget::Launcher(LauncherHit::Inside) => {}
             ShellTarget::Menu(i) => self.menu_activate(i),
             ShellTarget::DesktopMenu(i) => self.desktop_menu_activate(i),
+            ShellTarget::DesktopConfirm(confirm) => self.desktop_confirm_activate(confirm),
             ShellTarget::Switcher(k) => {
                 self.switcher.sel = k;
                 self.close_switcher(true);
@@ -878,7 +906,7 @@ impl Engine {
                 }
             }
             DesktopMenuAction::EmptyTrash => {
-                self.actions.push_back(HostAction::DesktopEmptyTrash);
+                self.open_desktop_confirm(DesktopConfirmAction::EmptyTrash);
             }
             DesktopMenuAction::NewFolder => {
                 self.actions.push_back(HostAction::DesktopNewFolder);
@@ -899,6 +927,23 @@ impl Engine {
                     command: alloc::string::String::from(maxos_abi::paths::BIN_SETTINGS),
                 });
             }
+        }
+    }
+
+    fn desktop_confirm_activate(&mut self, confirm: bool) {
+        let act = self.desktop_confirm.action.clone();
+        self.close_desktop_confirm();
+        if !confirm {
+            return;
+        }
+        match act {
+            Some(DesktopConfirmAction::DeletePermanent { path, .. }) => {
+                self.actions.push_back(HostAction::DesktopDeletePermanent { path });
+            }
+            Some(DesktopConfirmAction::EmptyTrash) => {
+                self.actions.push_back(HostAction::DesktopEmptyTrash);
+            }
+            None => {}
         }
     }
 
@@ -1065,11 +1110,31 @@ impl Engine {
             }
             return;
         }
+        if self.desktop_confirm.open && pressed && !modifier {
+            match ev.key {
+                Key::Escape => self.close_desktop_confirm(),
+                Key::Left | Key::Right | Key::Tab => {
+                    self.desktop_confirm.focus_confirm = !self.desktop_confirm.focus_confirm;
+                    self.desktop_confirm.dirty = true;
+                    self.damage.add(self.desktop_confirm.rect);
+                }
+                Key::Enter => {
+                    let confirm = self.desktop_confirm.focus_confirm;
+                    self.desktop_confirm_activate(confirm);
+                }
+                _ => {}
+            }
+            if ev.state == KeyState::Pressed {
+                self.consume(ev.code);
+            }
+            return;
+        }
         if pressed
             && !modifier
             && self.focus.is_none()
             && !self.menu.open
             && !self.desktop_menu.open
+            && !self.desktop_confirm.open
             && !self.launcher_active()
             && !self.center.open
             && !self.switcher.open
@@ -1116,9 +1181,12 @@ impl Engine {
                     self.actions.push_back(HostAction::DesktopRefresh);
                 }
                 Key::Delete if !ctrl && !alt => {
-                    if let Some(path) = self.desktop.selected.and_then(|i| self.desktop.items.get(i)).and_then(|it| it.path.clone()) {
+                    if let Some(it) = self.desktop.selected.and_then(|i| self.desktop.items.get(i))
+                        && let Some(path) = it.path.clone()
+                    {
                         if shift {
-                            self.actions.push_back(HostAction::DesktopDeletePermanent { path });
+                            let name = it.label.clone();
+                            self.open_desktop_confirm(DesktopConfirmAction::DeletePermanent { path, name });
                         } else {
                             self.actions.push_back(HostAction::DesktopDelete { path });
                         }
@@ -1210,11 +1278,13 @@ impl Engine {
                 }
                 true
             }
-            Key::Escape if self.launcher_active() || self.menu.open || self.desktop_menu.open || self.center.open => {
+            Key::Escape if self.launcher_active() || self.menu.open || self.desktop_menu.open || self.desktop_confirm.open || self.center.open => {
                 if self.center.open {
                     self.close_center();
                 } else if self.menu.open {
                     self.close_menu();
+                } else if self.desktop_confirm.open {
+                    self.close_desktop_confirm();
                 } else if self.desktop_menu.open {
                     self.close_desktop_menu();
                 } else {

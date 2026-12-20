@@ -210,14 +210,67 @@ fn load_desktop_positions() -> Vec<(String, (i32, i32))> {
     out
 }
 
-fn save_desktop_positions(positions: &[(String, i32, i32)]) {
+fn save_desktop_positions(positions: &[(String, i32, i32)]) -> Result<(), maxos_rt::Error> {
     let dir = desktop_dir();
-    let _ = maxos_rt::fs::create_dir_all(&dir);
+    maxos_rt::fs::create_dir_all(&dir)?;
     let mut txt = String::new();
     for (id, c, r) in positions {
         txt.push_str(&alloc::format!("{id}={c},{r}\n"));
     }
-    let _ = maxos_rt::fs::write(&alloc::format!("{dir}/.positions"), txt.as_bytes());
+    maxos_rt::fs::write(&alloc::format!("{dir}/.positions"), txt.as_bytes())
+}
+
+fn quote_arg(s: &str) -> String {
+    alloc::format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn split_command_args(command: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut cur = String::new();
+    let mut in_arg = false;
+    let mut quote: Option<char> = None;
+    let mut escape = false;
+    for ch in command.chars() {
+        if escape {
+            cur.push(ch);
+            in_arg = true;
+            escape = false;
+            continue;
+        }
+        match quote {
+            Some(q) => {
+                if ch == '\\' && q == '"' {
+                    escape = true;
+                } else if ch == q {
+                    quote = None;
+                } else {
+                    cur.push(ch);
+                }
+                in_arg = true;
+            }
+            None => {
+                if ch == '\\' {
+                    escape = true;
+                    in_arg = true;
+                } else if ch == '"' || ch == '\'' {
+                    quote = Some(ch);
+                    in_arg = true;
+                } else if ch.is_whitespace() {
+                    if in_arg {
+                        args.push(core::mem::take(&mut cur));
+                        in_arg = false;
+                    }
+                } else {
+                    cur.push(ch);
+                    in_arg = true;
+                }
+            }
+        }
+    }
+    if in_arg {
+        args.push(cur);
+    }
+    args
 }
 
 fn parse_link(txt: &str) -> (Option<String>, Option<String>, Option<Icon>) {
@@ -284,7 +337,7 @@ fn build_desktop_icons() -> Vec<DesktopEntry> {
                     id: name.clone(),
                     label: name,
                     icon: Icon::Folder,
-                    command: alloc::format!("{} {}", maxos_rt::abi::paths::BIN_FILES, full),
+                    command: alloc::format!("{} {}", maxos_rt::abi::paths::BIN_FILES, quote_arg(&full)),
                     path: Some(full),
                     kind: DesktopItemKind::Folder,
                     cell,
@@ -309,7 +362,7 @@ fn build_desktop_icons() -> Vec<DesktopEntry> {
                     id: name.clone(),
                     label: name,
                     icon: Icon::FileText,
-                    command: alloc::format!("{} {}", maxos_rt::abi::paths::BIN_EDITOR, full),
+                    command: alloc::format!("{} {}", maxos_rt::abi::paths::BIN_EDITOR, quote_arg(&full)),
                     path: Some(full),
                     kind: DesktopItemKind::File,
                     cell,
@@ -321,15 +374,15 @@ fn build_desktop_icons() -> Vec<DesktopEntry> {
     out
 }
 
-fn rename_desktop_entry(path: &str, new_name: &str) {
+fn rename_desktop_entry(path: &str, new_name: &str) -> Result<(), &'static str> {
     let dir = desktop_dir();
     let prefix = alloc::format!("{dir}/");
     let new_name = new_name.trim();
     if !path.starts_with(&prefix) || new_name.is_empty() || new_name.contains('/') {
-        return;
+        return Err(tr("Invalid name"));
     }
     if path.ends_with(".link") {
-        let Ok(txt) = maxos_rt::fs::read_to_string(path) else { return };
+        let txt = maxos_rt::fs::read_to_string(path).map_err(|_| tr("Could not rename item"))?;
         let mut out = String::new();
         let mut replaced = false;
         for line in txt.lines() {
@@ -346,16 +399,15 @@ fn rename_desktop_entry(path: &str, new_name: &str) {
         if !replaced {
             out.push_str(&alloc::format!("name={new_name}\n"));
         }
-        let _ = maxos_rt::fs::write(path, out.as_bytes());
-        return;
+        maxos_rt::fs::write(path, out.as_bytes()).map_err(|_| tr("Could not rename item"))?;
+        return Ok(());
     }
     let dst = alloc::format!("{dir}/{new_name}");
     if maxos_rt::fs::metadata(&dst).is_ok() {
-        return;
+        return Err(tr("An item with that name already exists"));
     }
-    if maxos_rt::fs::rename(path, &dst).is_ok()
-        && let Some(old_id) = path.strip_prefix(&prefix)
-    {
+    maxos_rt::fs::rename(path, &dst).map_err(|_| tr("Could not rename item"))?;
+    if let Some(old_id) = path.strip_prefix(&prefix) {
         let mut pos = load_desktop_positions();
         let mut changed = false;
         for (id, _) in &mut pos {
@@ -366,21 +418,25 @@ fn rename_desktop_entry(path: &str, new_name: &str) {
         }
         if changed {
             let flat: Vec<(String, i32, i32)> = pos.into_iter().map(|(id, (c, r))| (id, c, r)).collect();
-            save_desktop_positions(&flat);
+            let _ = save_desktop_positions(&flat);
         }
     }
+    Ok(())
 }
 
-fn move_desktop_to_folder(src: &str, dst_dir: &str) {
+fn move_desktop_to_folder(src: &str, dst_dir: &str) -> Result<(), &'static str> {
     let prefix = alloc::format!("{}/", desktop_dir());
     if !src.starts_with(&prefix) || !dst_dir.starts_with(&prefix) || src == dst_dir {
-        return;
+        return Ok(());
     }
-    let Some(name) = src.rsplit('/').next() else { return };
+    let Some(name) = src.rsplit('/').next() else {
+        return Err(tr("Could not move item"));
+    };
     let dst = alloc::format!("{dst_dir}/{name}");
-    if maxos_rt::fs::metadata(&dst).is_err() {
-        let _ = maxos_rt::fs::rename(src, &dst);
+    if maxos_rt::fs::metadata(&dst).is_ok() {
+        return Err(tr("An item with that name already exists"));
     }
+    maxos_rt::fs::rename(src, &dst).map_err(|_| tr("Could not move item"))
 }
 
 fn pin_app_to_desktop(name: &str, command: &str, icon: &str) {
@@ -409,66 +465,64 @@ fn pin_app_to_desktop(name: &str, command: &str, icon: &str) {
     }
 }
 
-fn create_desktop_folder() {
+fn create_desktop_folder() -> Result<(), &'static str> {
     let dir = desktop_dir();
-    let _ = maxos_rt::fs::create_dir_all(&dir);
+    maxos_rt::fs::create_dir_all(&dir).map_err(|_| tr("Could not create folder"))?;
     let base = tr("New folder");
     let first = alloc::format!("{dir}/{base}");
     if maxos_rt::fs::metadata(&first).is_err() {
-        let _ = maxos_rt::fs::create_dir(&first);
-        return;
+        return maxos_rt::fs::create_dir(&first).map_err(|_| tr("Could not create folder"));
     }
     for n in 2..100 {
         let cand = alloc::format!("{dir}/{base} ({n})");
         if maxos_rt::fs::metadata(&cand).is_err() {
-            let _ = maxos_rt::fs::create_dir(&cand);
-            return;
+            return maxos_rt::fs::create_dir(&cand).map_err(|_| tr("Could not create folder"));
         }
+    }
+    Err(tr("Could not create folder"))
+}
+
+fn delete_desktop_permanent(path: &str) -> Result<(), &'static str> {
+    let prefix = alloc::format!("{}/", desktop_dir());
+    if !path.starts_with(&prefix) {
+        return Ok(());
+    }
+    let meta = maxos_rt::fs::metadata(path).map_err(|_| tr("Could not delete item"))?;
+    if meta.is_dir() {
+        maxos_rt::fs::remove_dir_all(path).map_err(|_| tr("Could not delete item"))
+    } else {
+        maxos_rt::fs::remove_file(path).map_err(|_| tr("Could not delete item"))
     }
 }
 
-fn delete_desktop_permanent(path: &str) {
+fn delete_desktop_entry(path: &str) -> Result<(), &'static str> {
     let prefix = alloc::format!("{}/", desktop_dir());
     if !path.starts_with(&prefix) {
-        return;
-    }
-    if let Ok(meta) = maxos_rt::fs::metadata(path) {
-        if meta.is_dir() {
-            let _ = maxos_rt::fs::remove_dir_all(path);
-        } else {
-            let _ = maxos_rt::fs::remove_file(path);
-        }
-    }
-}
-
-fn delete_desktop_entry(path: &str) {
-    let prefix = alloc::format!("{}/", desktop_dir());
-    if !path.starts_with(&prefix) {
-        return;
+        return Ok(());
     }
     if maxos_app::trash::is_trashable(path) {
-        let _ = maxos_app::trash::move_to_trash(path);
-        return;
+        return maxos_app::trash::move_to_trash(path)
+            .map(|_| ())
+            .map_err(|_| tr("Could not move item to Trash"));
     }
-    delete_desktop_permanent(path);
+    delete_desktop_permanent(path)
 }
 
-fn copy_tree(src: &str, dst: &str) {
-    let Ok(meta) = maxos_rt::fs::metadata(src) else { return };
+fn copy_tree(src: &str, dst: &str) -> Result<(), maxos_rt::Error> {
+    let meta = maxos_rt::fs::metadata(src)?;
     if meta.is_dir() {
-        if maxos_rt::fs::create_dir_all(dst).is_err() {
-            return;
+        maxos_rt::fs::create_dir_all(dst)?;
+        for e in maxos_rt::fs::read_dir(src)? {
+            let e = e?;
+            copy_tree(
+                &alloc::format!("{src}/{}", e.name),
+                &alloc::format!("{dst}/{}", e.name),
+            )?;
         }
-        if let Ok(rd) = maxos_rt::fs::read_dir(src) {
-            for e in rd.flatten() {
-                copy_tree(
-                    &alloc::format!("{src}/{}", e.name),
-                    &alloc::format!("{dst}/{}", e.name),
-                );
-            }
-        }
+        Ok(())
     } else {
-        let _ = maxos_rt::fs::copy(src, dst);
+        maxos_rt::fs::copy(src, dst)?;
+        Ok(())
     }
 }
 
@@ -495,11 +549,11 @@ fn unique_desktop_dest(name: &str) -> String {
     alloc::format!("{dir}/{name}_copy")
 }
 
-fn paste_to_desktop(paths: &[String], cut: bool) {
+fn paste_to_desktop(paths: &[String], cut: bool) -> Result<(), &'static str> {
     let dir = desktop_dir();
-    let _ = maxos_rt::fs::create_dir_all(&dir);
+    maxos_rt::fs::create_dir_all(&dir).map_err(|_| tr("Could not paste items"))?;
     for src in paths {
-        let Ok(meta) = maxos_rt::fs::metadata(src) else { continue };
+        let meta = maxos_rt::fs::metadata(src).map_err(|_| tr("Could not paste items"))?;
         let Some(name) = src.rsplit('/').next().filter(|s| !s.is_empty()) else {
             continue;
         };
@@ -507,15 +561,20 @@ fn paste_to_desktop(paths: &[String], cut: bool) {
         if cut && maxos_rt::fs::rename(src, &dst).is_ok() {
             continue;
         }
-        copy_tree(src, &dst);
-        if cut && maxos_rt::fs::metadata(&dst).is_ok() {
-            if meta.is_dir() {
-                let _ = maxos_rt::fs::remove_dir_all(src);
+        // Never remove `src` unless every file/subdirectory copied cleanly.
+        copy_tree(src, &dst).map_err(|_| tr("Could not paste items"))?;
+        if cut {
+            let rm = if meta.is_dir() {
+                maxos_rt::fs::remove_dir_all(src)
             } else {
-                let _ = maxos_rt::fs::remove_file(src);
+                maxos_rt::fs::remove_file(src)
+            };
+            if rm.is_err() {
+                return Err(tr("Could not remove original after move"));
             }
         }
     }
+    Ok(())
 }
 
 fn main() -> i32 {
@@ -1114,37 +1173,61 @@ impl Compositor {
                     launch(&command, hs)
                 }
                 HostAction::DesktopNewFolder => {
-                    create_desktop_folder();
+                    if let Err(msg) = create_desktop_folder() {
+                        self.eng.push_notification(Notification::new(Icon::Warning, tr("Desktop"), msg));
+                    }
                     self.refresh_desktop();
                 }
                 HostAction::DesktopDelete { path } => {
-                    delete_desktop_entry(&path);
+                    if let Err(msg) = delete_desktop_entry(&path) {
+                        self.eng.push_notification(Notification::new(Icon::Warning, tr("Desktop"), msg));
+                    }
                     self.refresh_desktop();
                 }
                 HostAction::DesktopDeletePermanent { path } => {
-                    delete_desktop_permanent(&path);
+                    if let Err(msg) = delete_desktop_permanent(&path) {
+                        self.eng.push_notification(Notification::new(Icon::Warning, tr("Desktop"), msg));
+                    }
                     self.refresh_desktop();
                 }
                 HostAction::DesktopEmptyTrash => {
-                    let _ = maxos_app::trash::empty();
+                    if maxos_app::trash::empty().is_err() {
+                        self.eng.push_notification(Notification::new(
+                            Icon::Warning,
+                            tr("Trash"),
+                            tr("Could not empty Trash"),
+                        ));
+                    }
                     self.refresh_desktop();
                 }
                 HostAction::DesktopPaste { paths, cut } => {
-                    paste_to_desktop(&paths, cut);
+                    if let Err(msg) = paste_to_desktop(&paths, cut) {
+                        self.eng.push_notification(Notification::new(Icon::Warning, tr("Desktop"), msg));
+                    }
                     self.refresh_desktop();
                 }
                 HostAction::DesktopRefresh => {
                     self.refresh_desktop();
                 }
                 HostAction::DesktopSaveLayout { positions } => {
-                    save_desktop_positions(&positions);
+                    if save_desktop_positions(&positions).is_err() {
+                        self.eng.push_notification(Notification::new(
+                            Icon::Warning,
+                            tr("Desktop"),
+                            tr("Could not save desktop layout"),
+                        ));
+                    }
                 }
                 HostAction::DesktopRename { path, new_name } => {
-                    rename_desktop_entry(&path, &new_name);
+                    if let Err(msg) = rename_desktop_entry(&path, &new_name) {
+                        self.eng.push_notification(Notification::new(Icon::Warning, tr("Desktop"), msg));
+                    }
                     self.refresh_desktop();
                 }
                 HostAction::DesktopMoveToFolder { src, dst_dir } => {
-                    move_desktop_to_folder(&src, &dst_dir);
+                    if let Err(msg) = move_desktop_to_folder(&src, &dst_dir) {
+                        self.eng.push_notification(Notification::new(Icon::Warning, tr("Desktop"), msg));
+                    }
                     self.refresh_desktop();
                 }
                 HostAction::DesktopPinApp { name, command, icon } => {
@@ -1417,10 +1500,10 @@ impl Compositor {
 /// Starts an app: `command` is a path followed by whitespace-separated arguments; `caps` are
 /// passed as startup handles.
 fn launch(command: &str, caps: Vec<Handle>) {
-    let mut it = command.split_whitespace();
-    let Some(path) = it.next() else { return };
+    let args = split_command_args(command);
+    let Some((path, rest)) = args.split_first() else { return };
     let t = Instant::now().as_nanos();
-    let mut cmd = Command::new(path).args(it);
+    let mut cmd = Command::new(path).args(rest.iter().map(String::as_str));
     for h in caps {
         cmd = cmd.handle(h);
     }

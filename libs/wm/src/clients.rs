@@ -209,13 +209,16 @@ impl Engine {
                 }
             }
             Request::SetClipboard { text } => {
-                let mut t = text;
+                let (cut, mut t) = match text.strip_prefix("\x1ecut\n") {
+                    Some(rest) => (true, String::from(rest)),
+                    None => (false, text),
+                };
                 if t.len() > MAX_CLIPBOARD {
-                    let cut = (0..=MAX_CLIPBOARD).rev().find(|&k| t.is_char_boundary(k)).unwrap_or(0);
-                    t.truncate(cut);
+                    let cut_idx = (0..=MAX_CLIPBOARD).rev().find(|&k| t.is_char_boundary(k)).unwrap_or(0);
+                    t.truncate(cut_idx);
                 }
                 self.clipboard = t;
-                self.desktop_cut = false;
+                self.desktop_cut = cut;
             }
             Request::GetClipboard => {
                 let text = self.clipboard.clone();

@@ -125,6 +125,13 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
   - En `Archivos`: opción **Enviar al escritorio** (crea acceso directo `.link`), `Shift+Delete` (borrado permanente directo) y `Alt+D` (barra de direcciones).
   - En Escritorio (`libs/wm` + `user/compositor`): navegación con flechas, `Enter`, `F2`, `F5`, `Delete`, `Shift+Delete`, `Ctrl+Shift+N`, `Ctrl+C`/`Ctrl+X`/`Ctrl+V` y **Pegar** en el menú contextual del fondo (compatible con el portapapeles de `Archivos`).
 
+- **Escritorio seguro (Fase 1) — implementado (pendiente de prueba en QEMU/hardware) ✅:**
+  - `copy_tree` y `paste_to_desktop` (`user/compositor/src/main.rs`): `copy_tree` propaga `Result` y nunca borra el original en `cut` si la copia no se completó íntegramente.
+  - Confirmación modal (`libs/wm/src/desktop.rs`, `input.rs`, `render.rs`): diálogo `DesktopConfirm` con **Cancelar** como opción segura por defecto para `Shift+Delete` y **Vaciar papelera**.
+  - Notificaciones de error visibles en todas las operaciones del escritorio (`create_desktop_folder`, `rename_desktop_entry`, `move_desktop_to_folder`, `delete_desktop_entry`, `delete_desktop_permanent`, `paste_to_desktop`, `save_desktop_positions`, `trash::empty`).
+  - Rutas con espacios: `quote_arg` + `split_command_args` en `launch()` y en «Enviar al escritorio» (`user/files/src/app.rs`).
+  - Portapapeles común `Archivos` ↔ Escritorio para `Cut` (`\x1ecut\n` interpretado en `libs/wm/src/clients.rs` sin ensuciar `GetClipboard`) y `libs/app/src/trash.rs` excluyendo solo `.meta`/`.`/`..` y revirtiendo el movimiento si falla `.meta/{id}.info`.
+
 ---
 
 ## 6. Siguiente paso (activo)

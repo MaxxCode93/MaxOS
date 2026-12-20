@@ -9,7 +9,7 @@ use maxos_proto::{Event, Request};
 use maxos_ui::{Fonts, IconCache, Scale};
 
 use crate::cursor::{CursorImage, CursorKind, CursorSet};
-use crate::desktop::{DesktopIcons, DesktopMenu};
+use crate::desktop::{DesktopConfirm, DesktopIcons, DesktopMenu};
 use crate::keymap::{Keyboard, Layout};
 use crate::look::{wallpaper, Look};
 use crate::shell::{wrap_body, Center, ClockFace, Launcher, Menu, NotifEntry, Panel, Switcher, Toast, Toasts, HISTORY_MAX};
@@ -120,6 +120,7 @@ pub struct Engine {
     pub(crate) clock_face: ClockFace,
     pub(crate) desktop: DesktopIcons,
     pub(crate) desktop_menu: DesktopMenu,
+    pub(crate) desktop_confirm: DesktopConfirm,
     pub(crate) panel: Panel,
     pub(crate) launcher: Launcher,
     pub(crate) menu: Menu,
@@ -263,6 +264,7 @@ impl Engine {
             clock_face: ClockFace::Uptime(0),
             desktop: DesktopIcons::new(),
             desktop_menu: DesktopMenu::new(),
+            desktop_confirm: DesktopConfirm::new(),
             panel: Panel::new(screen, scale),
             launcher: Launcher::new(),
             menu: Menu::new(),
@@ -340,6 +342,8 @@ impl Engine {
         self.menu.dirty = true;
         self.desktop_menu.open = false;
         self.desktop_menu.dirty = true;
+        self.desktop_confirm.open = false;
+        self.desktop_confirm.dirty = true;
         self.center.open = false;
         self.center.dirty = true;
         self.switcher.open = false;
@@ -437,6 +441,7 @@ impl Engine {
         self.launcher.dirty = true;
         self.menu.open = false;
         self.desktop_menu.open = false;
+        self.desktop_confirm.open = false;
         self.center.open = false;
         self.switcher.open = false;
         self.toasts.layout(self.panel.rect, self.look.s);
@@ -579,6 +584,7 @@ impl Engine {
         self.launcher.dirty = true;
         self.menu.dirty = true;
         self.desktop_menu.dirty = true;
+        self.desktop_confirm.dirty = true;
         self.center.dirty = true;
         self.switcher.dirty = true;
         self.damage_all();

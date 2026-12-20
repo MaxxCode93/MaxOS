@@ -6,7 +6,7 @@ use maxos_gfx::{blend_over, mul_alpha, BlitMode, Canvas, Color, Filter, GlyphCac
 use maxos_ui::IconCache;
 
 use crate::cursor::CursorImage;
-use crate::desktop::{render_desktop_menu, DesktopIcons, DesktopMenu};
+use crate::desktop::{render_desktop_confirm, render_desktop_menu, DesktopConfirm, DesktopIcons, DesktopMenu};
 use crate::engine::Engine;
 use crate::look::{
     ease_out, progress, subtract, Look, PANEL_RADIUS, SHADOW_BLUR_FOCUS, SHADOW_BLUR_IDLE, SHADOW_OFF_FOCUS, SHADOW_OFF_IDLE,
@@ -36,6 +36,7 @@ struct Scene<'a> {
     wallpaper: &'a Surface<'static>,
     desktop: &'a DesktopIcons,
     desktop_menu: &'a DesktopMenu,
+    desktop_confirm: &'a DesktopConfirm,
     panel: &'a Panel,
     panel_hidden: bool,
     launcher: &'a Launcher,
@@ -202,6 +203,10 @@ fn paint(c: &mut Canvas<'_>, ctx: &mut Ctx<'_>, s: &Scene<'_>, r: Rect, start: O
         c.draw_shadow(ctx.shadows.get(pxf(14.0), px(24)), s.desktop_menu.rect.translate(0, px(6)), look.popup_shadow);
         blit_overlay(c, &s.desktop_menu.cache, s.desktop_menu.rect.origin(), 255);
     }
+    if s.desktop_confirm.open && s.desktop_confirm.rect.outset(reach).intersects(&r) {
+        c.draw_shadow(ctx.shadows.get(pxf(16.0), px(28)), s.desktop_confirm.rect.translate(0, px(8)), look.popup_shadow);
+        blit_overlay(c, &s.desktop_confirm.cache, s.desktop_confirm.rect.origin(), 255);
+    }
     for t in &s.toasts.visible {
         if s.panel_hidden && !t.critical {
             continue;
@@ -329,6 +334,9 @@ impl Engine {
         if self.desktop_menu.open && self.desktop_menu.dirty {
             render_desktop_menu(&mut self.desktop_menu, &look, &mut self.glyphs, &mut self.icons);
         }
+        if self.desktop_confirm.open && self.desktop_confirm.dirty {
+            render_desktop_confirm(&mut self.desktop_confirm, &look, &mut self.glyphs, &mut self.icons);
+        }
         if self.switcher.open && (self.switcher.dirty || self.switcher.thumbs_dirty || !self.switcher.part.is_empty()) {
             render_switcher(&mut self.switcher, &self.wins, &look, &mut self.glyphs, &mut self.icons);
         }
@@ -359,6 +367,7 @@ impl Engine {
             wallpaper: &self.wallpaper,
             desktop: &self.desktop,
             desktop_menu: &self.desktop_menu,
+            desktop_confirm: &self.desktop_confirm,
             panel: &self.panel,
             panel_hidden,
             launcher: &self.launcher,

@@ -642,6 +642,20 @@ impl Engine {
         }
     }
 
+    pub(crate) fn open_desktop_confirm(&mut self, action: crate::desktop::DesktopConfirmAction) {
+        self.close_desktop_menu();
+        self.desktop_confirm.open_for(action, self.work_area(), self.look.s);
+        self.damage.add(self.desktop_confirm.rect.outset(self.overlay_reach()));
+    }
+
+    pub(crate) fn close_desktop_confirm(&mut self) {
+        if self.desktop_confirm.open {
+            self.desktop_confirm.open = false;
+            self.desktop_confirm.action = None;
+            self.damage.add(self.desktop_confirm.rect.outset(self.overlay_reach()));
+        }
+    }
+
     pub(crate) fn open_switcher(&mut self) {
         let order: Vec<u32> = self
             .mru

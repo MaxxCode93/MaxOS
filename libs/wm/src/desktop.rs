@@ -5,7 +5,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use maxos_gfx::{draw_text, draw_text_elided, measure, Canvas, Color, GlyphCache, Point, Rect, Size, Surface, TextStyle};
-use maxos_i18n::tr;
+use maxos_i18n::{tr, tr_fmt};
 use maxos_ui::{Icon, IconCache, Scale};
 
 use crate::look::Look;
@@ -705,5 +705,231 @@ pub(crate) fn render_desktop_menu(
         let lm = s.line_metrics();
         let by = r.y + ((r.h as f32 + lm.ascent - lm.descent) / 2.0) as i32;
         draw_text(&mut c, g, &s, Point::new(r.x + px(40), by), label);
+    }
+}
+
+/// Pending destructive desktop action awaiting user confirmation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DesktopConfirmAction {
+    DeletePermanent { path: String, name: String },
+    EmptyTrash,
+}
+
+pub struct DesktopConfirm {
+    pub open: bool,
+    pub dirty: bool,
+    pub rect: Rect,
+    pub cache: Surface<'static>,
+    pub action: Option<DesktopConfirmAction>,
+    /// `Some(false)` = Cancel, `Some(true)` = Confirm.
+    pub hover: Option<bool>,
+    /// `false` = Cancel (safe default), `true` = Confirm.
+    pub focus_confirm: bool,
+    scale: i32,
+}
+
+impl DesktopConfirm {
+    pub fn new() -> Self {
+        Self {
+            open: false,
+            dirty: false,
+            rect: Rect::EMPTY,
+            cache: Surface::new(0, 0),
+            action: None,
+            hover: None,
+            focus_confirm: false,
+            scale: 100,
+        }
+    }
+
+    fn px(&self, v: i32) -> i32 {
+        (v * self.scale.max(100) + 50) / 100
+    }
+
+    pub fn open_for(&mut self, action: DesktopConfirmAction, work_area: Rect, scale: Scale) {
+        self.scale = (scale.percent() as i32).max(100);
+        let w = self.px(390).min((work_area.w - self.px(32)).max(self.px(240)));
+        let h = self.px(164);
+        let x = work_area.x + (work_area.w - w) / 2;
+        let y = work_area.y + (work_area.h - h) / 2;
+        self.rect = Rect::new(x, y, w, h);
+        self.action = Some(action);
+        self.hover = None;
+        self.focus_confirm = false;
+        self.open = true;
+        self.dirty = true;
+    }
+
+    fn buttons(&self) -> (Rect, Rect) {
+        let pad = self.px(20);
+        let bh = self.px(34);
+        let bw = self.px(110);
+        let gap = self.px(10);
+        let by = self.rect.h - pad - bh;
+        let confirm = Rect::new(self.rect.w - pad - bw, by, bw, bh);
+        let cancel = Rect::new(confirm.x - gap - bw, by, bw, bh);
+        (cancel, confirm)
+    }
+
+    /// `None` outside dialog, `Some(None)` inside dialog, `Some(Some(false))` Cancel, `Some(Some(true))` Confirm.
+    pub fn hit(&self, p: Point) -> Option<Option<bool>> {
+        if !self.open || !self.rect.contains(p) {
+            return None;
+        }
+        let l = Point::new(p.x - self.rect.x, p.y - self.rect.y);
+        let (cancel, confirm) = self.buttons();
+        if cancel.contains(l) {
+            Some(Some(false))
+        } else if confirm.contains(l) {
+            Some(Some(true))
+        } else {
+            Some(None)
+        }
+    }
+}
+
+pub(crate) fn render_desktop_confirm(
+    dlg: &mut DesktopConfirm,
+    look: &Look,
+    g: &mut GlyphCache,
+    icons: &mut IconCache,
+) {
+    dlg.dirty = false;
+    let size = dlg.rect.size();
+    if dlg.cache.size() != size {
+        dlg.cache = Surface::new(size.w, size.h);
+    }
+    let Some(act) = dlg.action.clone() else {
+        return;
+    };
+    let (cancel_r, confirm_r) = dlg.buttons();
+    let hover = dlg.hover;
+    let focus_confirm = dlg.focus_confirm;
+    let colors = look.ui.colors;
+    let (px, pxf) = (|v: i32| look.px(v), |v: f32| look.pxf(v));
+    let lw = look.line;
+    let mut c = dlg.cache.canvas();
+    c.clear(Color::TRANSPARENT);
+    let full = Rect::new(0, 0, size.w, size.h);
+    c.fill_rounded_rect(full, pxf(16.0), look.popup_bg);
+    c.stroke_rounded_rect(full, pxf(16.0), lw as f32, look.popup_border);
+
+    let (title, body, confirm_label) = match &act {
+        DesktopConfirmAction::DeletePermanent { name, .. } => (
+            tr("Delete permanently?"),
+            tr_fmt("Delete \"{0}\" permanently? This cannot be undone.", &[name.as_str()]),
+            tr("Delete"),
+        ),
+        DesktopConfirmAction::EmptyTrash => (
+            tr("Empty trash?"),
+            String::from(tr("Permanently delete all items in the Trash? This cannot be undone.")),
+            tr("Empty trash"),
+        ),
+    };
+
+    let pad = px(20);
+    let ir = Rect::new(pad, pad, px(24), px(24));
+    icons.draw_centered(&mut c, Icon::Trash, ir, px(22), colors.danger);
+
+    let ts = TextStyle::new(look.ui.fonts.ui, pxf(16.0), colors.text);
+    let tlm = ts.line_metrics();
+    draw_text(&mut c, g, &ts, Point::new(pad + px(34), pad + tlm.ascent as i32 + px(2)), title);
+
+    let bs = TextStyle::new(look.ui.fonts.ui, pxf(13.5), colors.text_dim);
+    let blm = bs.line_metrics();
+    let max_bw = size.w - pad * 2;
+    let mut y = pad + px(42) + blm.ascent as i32;
+    // Simple 2-line word wrap so long filenames remain readable.
+    let mut line = String::new();
+    let mut lines_drawn = 0;
+    for word in body.split_whitespace() {
+        let cand = if line.is_empty() {
+            String::from(word)
+        } else {
+            alloc::format!("{line} {word}")
+        };
+        if measure(&bs, &cand) > max_bw as f32 && !line.is_empty() && lines_drawn == 0 {
+            draw_text(&mut c, g, &bs, Point::new(pad, y), &line);
+            y += (blm.ascent - blm.descent + pxf(5.0)) as i32;
+            line = String::from(word);
+            lines_drawn += 1;
+        } else {
+            line = cand;
+        }
+    }
+    if !line.is_empty() {
+        draw_text_elided(&mut c, g, &bs, Point::new(pad, y), &line, max_bw as f32);
+    }
+
+    let cancel_bg = if hover == Some(false) { look.btn_hover } else { colors.surface };
+    c.fill_rounded_rect(cancel_r, pxf(9.0), cancel_bg);
+    if !focus_confirm {
+        c.stroke_rounded_rect(cancel_r, pxf(9.0), (lw * 2).max(2) as f32, colors.accent);
+    } else {
+        c.stroke_rounded_rect(cancel_r, pxf(9.0), lw as f32, look.border);
+    }
+    let cs = TextStyle::new(look.ui.fonts.ui, pxf(13.5), colors.text);
+    let clm = cs.line_metrics();
+    let cw = measure(&cs, tr("Cancel")) as i32;
+    draw_text(
+        &mut c,
+        g,
+        &cs,
+        Point::new(
+            cancel_r.x + (cancel_r.w - cw) / 2,
+            cancel_r.y + ((cancel_r.h as f32 + clm.ascent - clm.descent) / 2.0) as i32,
+        ),
+        tr("Cancel"),
+    );
+
+    let confirm_bg = if hover == Some(true) {
+        colors.danger.lerp(Color::WHITE, 28)
+    } else {
+        colors.danger
+    };
+    c.fill_rounded_rect(confirm_r, pxf(9.0), confirm_bg);
+    if focus_confirm {
+        c.stroke_rounded_rect(confirm_r, pxf(9.0), (lw * 2).max(2) as f32, colors.text);
+    }
+    let ds = TextStyle::new(look.ui.fonts.ui, pxf(13.5), Color::WHITE);
+    let dlm = ds.line_metrics();
+    let dw = measure(&ds, confirm_label) as i32;
+    draw_text(
+        &mut c,
+        g,
+        &ds,
+        Point::new(
+            confirm_r.x + (confirm_r.w - dw) / 2,
+            confirm_r.y + ((confirm_r.h as f32 + dlm.ascent - dlm.descent) / 2.0) as i32,
+        ),
+        confirm_label,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn confirm_dialog_defaults_to_cancel_and_hits_buttons() {
+        let mut dlg = DesktopConfirm::new();
+        let wa = Rect::new(0, 0, 1280, 750);
+        dlg.open_for(
+            DesktopConfirmAction::DeletePermanent {
+                path: String::from("/Data/Users/Max/Desktop/secret.txt"),
+                name: String::from("secret.txt"),
+            },
+            wa,
+            Scale::new(100).unwrap(),
+        );
+        assert!(dlg.open);
+        assert!(!dlg.focus_confirm, "Cancel must be the safe default");
+        let (cancel, confirm) = dlg.buttons();
+        let cancel_pt = Point::new(dlg.rect.x + cancel.x + 5, dlg.rect.y + cancel.y + 5);
+        let confirm_pt = Point::new(dlg.rect.x + confirm.x + 5, dlg.rect.y + confirm.y + 5);
+        let outside_pt = Point::new(0, 0);
+        assert_eq!(dlg.hit(cancel_pt), Some(Some(false)));
+        assert_eq!(dlg.hit(confirm_pt), Some(Some(true)));
+        assert_eq!(dlg.hit(outside_pt), None);
     }
 }
