@@ -380,6 +380,23 @@ impl DesktopIcons {
         Rect::new(cursor.x - cell_w / 2, cursor.y - cell_h / 2, cell_w, cell_h)
     }
 
+    pub fn drag_rects(&self, idx: usize, cursor: Point) -> Vec<Rect> {
+        let Some(anchor) = self.items.get(idx) else {
+            return Vec::new();
+        };
+        let anchor_ghost = self.drag_rect(cursor);
+        let dx = anchor_ghost.x - anchor.rect.x;
+        let dy = anchor_ghost.y - anchor.rect.y;
+        if self.is_selected(idx) && self.selected_set.len() > 1 {
+            self.selected_set
+                .iter()
+                .filter_map(|&k| self.items.get(k).map(|it| it.rect.translate(dx, dy).outset(2)))
+                .collect()
+        } else {
+            vec![anchor_ghost.outset(2)]
+        }
+    }
+
     pub fn is_selected(&self, idx: usize) -> bool {
         self.selected == Some(idx) || self.selected_set.contains(&idx)
     }
@@ -802,32 +819,24 @@ impl DesktopIcons {
             }
         }
         if let Some(d) = self.drag
-            && let Some(it) = self.items.get(d.idx)
+            && let Some(anchor) = self.items.get(d.idx)
         {
-            let ghost = self.drag_rect(d.cursor);
-            if ghost.intersects(&clip) {
-                c.fill_rounded_rect(ghost, look.ui.radius, Color::rgba(20, 26, 38, 120));
-                c.stroke_rounded_rect(ghost, look.ui.radius, 1.0, look.ui.colors.accent);
-                self.draw_icon_at(c, it, ghost, false, false, false, look, g, icons);
-                if self.is_selected(d.idx) && self.selected_set.len() > 1 {
-                    let badge_txt = alloc::format!("{}", self.selected_set.len());
-                    let bs = TextStyle::new(look.ui.fonts.ui, look.pxf(11.0), Color::WHITE);
-                    let bw = (measure(&bs, &badge_txt) as i32 + look.px(10)).max(look.px(20));
-                    let bh = look.px(18);
-                    let br = Rect::new(ghost.right() - bw - look.px(4), ghost.y + look.px(4), bw, bh);
-                    c.fill_rounded_rect(br, bh as f32 / 2.0, look.ui.colors.accent);
-                    let blm = bs.line_metrics();
-                    let btw = measure(&bs, &badge_txt) as i32;
-                    draw_text(
-                        c,
-                        g,
-                        &bs,
-                        Point::new(
-                            br.x + (br.w - btw) / 2,
-                            br.y + ((br.h as f32 + blm.ascent - blm.descent) / 2.0) as i32,
-                        ),
-                        &badge_txt,
-                    );
+            let anchor_ghost = self.drag_rect(d.cursor);
+            let dx = anchor_ghost.x - anchor.rect.x;
+            let dy = anchor_ghost.y - anchor.rect.y;
+            let indices: Vec<usize> = if self.is_selected(d.idx) && self.selected_set.len() > 1 {
+                self.selected_set.clone()
+            } else {
+                vec![d.idx]
+            };
+            for k in indices {
+                if let Some(it) = self.items.get(k) {
+                    let ghost = it.rect.translate(dx, dy);
+                    if ghost.intersects(&clip) {
+                        c.fill_rounded_rect(ghost, look.ui.radius, Color::rgba(20, 26, 38, 120));
+                        c.stroke_rounded_rect(ghost, look.ui.radius, 1.0, look.ui.colors.accent);
+                        self.draw_icon_at(c, it, ghost, false, false, false, look, g, icons);
+                    }
                 }
             }
         }

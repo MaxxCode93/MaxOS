@@ -640,7 +640,9 @@ impl Engine {
             Grab::DesktopIcon { idx, cur, moved, .. } if button == Button::Left => {
                 self.grab = Grab::None;
                 if let Some(d) = self.desktop.drag.take() {
-                    self.damage.add(self.desktop.drag_rect(d.cursor));
+                    for r in self.desktop.drag_rects(d.idx, d.cursor) {
+                        self.damage.add(r);
+                    }
                     if let Some(f) = d.drop_folder.and_then(|k| self.desktop.items.get(k)) {
                         self.damage.add(f.rect);
                     }
@@ -714,7 +716,9 @@ impl Engine {
             moved = true;
         }
         if moved {
-            self.damage.add(self.desktop.drag_rect(cur));
+            for r in self.desktop.drag_rects(idx, cur) {
+                self.damage.add(r);
+            }
             if let Some(old_f) = self.desktop.drag.and_then(|d| d.drop_folder).and_then(|k| self.desktop.items.get(k)) {
                 self.damage.add(old_f.rect);
             }
@@ -723,7 +727,9 @@ impl Engine {
                 self.damage.add(new_f.rect);
             }
             self.desktop.drag = Some(DesktopDrag { idx, cursor: p, drop_folder });
-            self.damage.add(self.desktop.drag_rect(p));
+            for r in self.desktop.drag_rects(idx, p) {
+                self.damage.add(r);
+            }
         }
         self.grab = Grab::DesktopIcon { idx, start, cur: p, moved };
     }

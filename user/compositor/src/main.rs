@@ -211,6 +211,10 @@ fn load_desktop_positions() -> Vec<(String, (i32, i32))> {
 }
 
 fn save_desktop_positions(positions: &[(String, i32, i32)]) -> Result<(), maxos_rt::Error> {
+    // Live sessions without a persistent /Data disk cannot persist layout; don't spam warnings.
+    if maxos_rt::fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_err() {
+        return Ok(());
+    }
     let dir = desktop_dir();
     maxos_rt::fs::create_dir_all(&dir)?;
     let mut txt = String::new();
