@@ -312,6 +312,14 @@ pub struct Config {
     pub clock_24h: bool,
     /// Interface language (the desktop's own texts are not translated yet).
     pub language: Lang,
+    /// Wallpaper preset (`0`: MaxOS, `1`: Waves, `2`: Aurora, `3`: Minimal).
+    pub wallpaper: u8,
+    /// Accent colour preset (`0`: Mint, `1`: Blue, `2`: Violet, `3`: Amber, `4`: Coral).
+    pub accent: u8,
+    /// Desktop icon size (`0`: Small, `1`: Medium, `2`: Large).
+    pub desktop_icon_size: u8,
+    /// Compact taskbar (`true`: 40 px, `false`: 48 px).
+    pub panel_compact: bool,
     /// Delay before key auto-repeat (ms).
     pub repeat_delay_ms: u16,
     /// Auto-repeat interval (ms).
@@ -337,6 +345,10 @@ impl Default for Config {
             tz_minutes: 0,
             clock_24h: false,
             language: Lang::En,
+            wallpaper: 0,
+            accent: 0,
+            desktop_icon_size: 1,
+            panel_compact: false,
             repeat_delay_ms: 500,
             repeat_interval_ms: 33,
             apps: Vec::new(),

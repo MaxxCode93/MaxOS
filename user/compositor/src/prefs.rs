@@ -42,7 +42,31 @@ pub fn load<'a>(args: impl Iterator<Item = &'a str>) -> (Settings, Store) {
         Err(Error::NOT_FOUND) => (None, None),
         Err(e) => (None, Some(e)),
     };
-    let r = prefs::resolve(bytes.as_deref(), &o);
+    let (user_bytes, user_note) = match fs::read(prefs::USER_PATH) {
+        Ok(b) => (Some(b), None),
+        Err(Error::NOT_FOUND) => (None, None),
+        Err(e) => (None, Some(e)),
+    };
+    let mut r = prefs::resolve(bytes.as_deref(), &o);
+    let mut user_warnings = Vec::new();
+    let user_doc = user_bytes
+        .as_deref()
+        .map(|b| Prefs::parse(b, &mut user_warnings))
+        .unwrap_or_default();
+    prefs::apply_file(&user_doc, &mut r.settings, &mut user_warnings);
+    // Re-apply explicit command-line theme/language/motion/clock if set.
+    if let Some(d) = o.dark {
+        r.settings.dark = d;
+    }
+    if let Some(l) = o.language {
+        r.settings.language = String::from(l.code());
+    }
+    if let Some(m) = o.reduce_motion {
+        r.settings.reduce_motion = m;
+    }
+    if let Some(c) = o.clock_24h {
+        r.settings.clock_24h = c;
+    }
     let us = (Instant::now().as_nanos() - t0) / 1000;
     if let Some(e) = note {
         println!(
@@ -58,9 +82,23 @@ pub fn load<'a>(args: impl Iterator<Item = &'a str>) -> (Settings, Store) {
             r.file_warnings[0]
         );
     }
+    if let Some(e) = user_note {
+        println!(
+            "compositor: warning: cannot read {}: {:?}, using defaults",
+            prefs::USER_PATH,
+            e
+        );
+    } else if !user_warnings.is_empty() {
+        println!(
+            "compositor: warning: {}: {} problem(s) ignored (first: {})",
+            prefs::USER_PATH,
+            user_warnings.len(),
+            user_warnings[0]
+        );
+    }
     println!(
         "compositor: preferences {} in {} us",
-        if bytes.is_some() {
+        if bytes.is_some() || user_bytes.is_some() {
             "loaded"
         } else {
             "not found, defaults"
@@ -71,15 +109,21 @@ pub fn load<'a>(args: impl Iterator<Item = &'a str>) -> (Settings, Store) {
         r.settings,
         Store {
             doc: r.prefs,
+            user_doc,
+            dirty_machine: false,
+            dirty_user: false,
             due: None,
             writer: None,
         },
     )
 }
 
-/// The preferences document and its pending write.
+/// The preferences documents (machine + per-user personalization) and their pending writes.
 pub struct Store {
     doc: Prefs,
+    user_doc: Prefs,
+    dirty_machine: bool,
+    dirty_user: bool,
     /// When the debounced write is due (engine ms).
     due: Option<u64>,
     writer: Option<Arc<Shared>>,
@@ -87,8 +131,8 @@ pub struct Store {
 
 #[derive(Default)]
 struct Shared {
-    /// Text waiting for the writer thread.
-    pending: Mutex<Option<String>>,
+    /// Texts waiting for the writer thread: `(machine_text, user_text)`.
+    pending: Mutex<Option<(Option<String>, Option<String>)>>,
     wake: Condvar,
     /// Held by whoever is writing the file (the thread, or `flush_now`).
     io: Mutex<Option<Error>>,
@@ -98,7 +142,13 @@ impl Store {
     /// Records a change made by the user; the file is written [`DEBOUNCE_MS`] after the last
     /// one.
     pub fn changed(&mut self, s: &Setting, now: u64) {
-        prefs::store(&mut self.doc, s);
+        if prefs::is_user_personalization(s) {
+            prefs::store(&mut self.user_doc, s);
+            self.dirty_user = true;
+        } else {
+            prefs::store(&mut self.doc, s);
+            self.dirty_machine = true;
+        }
         self.due = Some(now + DEBOUNCE_MS);
     }
 
@@ -107,13 +157,19 @@ impl Store {
         self.due
     }
 
-    /// Hands the file to the writer thread if its deadline passed. Never blocks on the disk.
+    /// Hands the dirty files to the writer thread if its deadline passed. Never blocks on the disk.
     pub fn tick(&mut self, now: u64) {
         if self.due.is_none_or(|d| now < d) {
             return;
         }
         self.due = None;
-        let text = self.doc.to_text();
+        let machine = self.dirty_machine.then(|| self.doc.to_text());
+        let user = self.dirty_user.then(|| self.user_doc.to_text());
+        self.dirty_machine = false;
+        self.dirty_user = false;
+        if machine.is_none() && user.is_none() {
+            return;
+        }
         if self.writer.is_none() {
             let sh = Arc::new(Shared::default());
             let t = sh.clone();
@@ -127,13 +183,13 @@ impl Store {
                         "compositor: no settings writer thread ({:?}), writing inline",
                         e
                     );
-                    let _ = write_logged(&text, &mut None);
+                    let _ = write_both(machine.as_deref(), user.as_deref(), &mut None);
                     return;
                 }
             }
         }
         if let Some(sh) = &self.writer {
-            *sh.pending.lock() = Some(text);
+            *sh.pending.lock() = Some((machine, user));
             sh.wake.notify_one();
         }
     }
@@ -141,21 +197,33 @@ impl Store {
     /// Writes a pending change now (power off / reboot), after any write in flight.
     pub fn flush_now(&mut self) {
         let queued = self.writer.as_ref().and_then(|sh| sh.pending.lock().take());
-        if self.due.take().is_none() && queued.is_none() {
+        let pending_due = self.due.take().is_some();
+        if !pending_due && queued.is_none() && !self.dirty_machine && !self.dirty_user {
             // Nothing pending; still wait for a write in flight to finish.
             if let Some(sh) = &self.writer {
                 drop(sh.io.lock());
             }
             return;
         }
-        let text = self.doc.to_text();
+        let machine = if self.dirty_machine || queued.as_ref().is_some_and(|(m, _)| m.is_some()) {
+            self.dirty_machine = false;
+            Some(self.doc.to_text())
+        } else {
+            None
+        };
+        let user = if self.dirty_user || queued.as_ref().is_some_and(|(_, u)| u.is_some()) {
+            self.dirty_user = false;
+            Some(self.user_doc.to_text())
+        } else {
+            None
+        };
         match &self.writer {
             Some(sh) => {
                 let mut last = sh.io.lock();
-                let _ = write_logged(&text, &mut last);
+                let _ = write_both(machine.as_deref(), user.as_deref(), &mut last);
             }
             None => {
-                let _ = write_logged(&text, &mut None);
+                let _ = write_both(machine.as_deref(), user.as_deref(), &mut None);
             }
         }
     }
@@ -163,7 +231,7 @@ impl Store {
 
 fn writer(sh: &Shared) {
     loop {
-        let text = {
+        let (machine, user) = {
             let mut p = sh.pending.lock();
             loop {
                 if let Some(t) = p.take() {
@@ -173,20 +241,35 @@ fn writer(sh: &Shared) {
             }
         };
         let mut last = sh.io.lock();
-        let _ = write_logged(&text, &mut last);
+        let _ = write_both(machine.as_deref(), user.as_deref(), &mut last);
     }
 }
 
+fn write_both(
+    machine: Option<&str>,
+    user: Option<&str>,
+    last: &mut Option<Error>,
+) -> Result<(), Error> {
+    if let Some(text) = machine {
+        write_logged(prefs::PATH, text, last)?;
+    }
+    if let Some(text) = user {
+        let _ = fs::create_dir_all(maxos_rt::abi::paths::DEFAULT_USER_HOME);
+        write_logged(prefs::USER_PATH, text, last)?;
+    }
+    Ok(())
+}
+
 /// Replaces the file atomically; logs the outcome (a repeated error only once).
-fn write_logged(text: &str, last: &mut Option<Error>) -> Result<(), Error> {
+fn write_logged(path: &str, text: &str, last: &mut Option<Error>) -> Result<(), Error> {
     let t0 = Instant::now().as_nanos();
-    let r = write_atomic(text);
+    let r = write_atomic(path, text);
     match r {
         Ok(()) => {
             *last = None;
             println!(
                 "compositor: settings saved to {} ({} bytes, {} us)",
-                prefs::PATH,
+                path,
                 text.len(),
                 (Instant::now().as_nanos() - t0) / 1000
             );
@@ -194,9 +277,9 @@ fn write_logged(text: &str, last: &mut Option<Error>) -> Result<(), Error> {
         Err(e) if *last != Some(e) => {
             *last = Some(e);
             let why = match e {
-                Error::NOT_FOUND => "no /data volume",
-                Error::READ_ONLY => "/data is read-only",
-                Error::NO_SPACE => "/data is full",
+                Error::NOT_FOUND => "no /Data volume",
+                Error::READ_ONLY => "/Data is read-only",
+                Error::NO_SPACE => "/Data is full",
                 _ => "I/O error",
             };
             println!(
@@ -209,11 +292,11 @@ fn write_logged(text: &str, last: &mut Option<Error>) -> Result<(), Error> {
     r
 }
 
-fn write_atomic(text: &str) -> Result<(), Error> {
+fn write_atomic(path: &str, text: &str) -> Result<(), Error> {
     if !fs::exists(maxos_rt::abi::paths::DATA_DIR) {
         return Err(Error::NOT_FOUND);
     }
     // Durable now rather than at the next background commit: we are off the frame loop, and
     // a setting the user just changed should survive a power cut.
-    fs::write_atomic(prefs::PATH, text)
+    fs::write_atomic(path, text)
 }

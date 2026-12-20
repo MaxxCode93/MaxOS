@@ -20,6 +20,11 @@ pub struct Ids {
     pub pages: Vec<WidgetId>,
     pub tiles: [WidgetId; 2],
     pub theme_caption: WidgetId,
+    pub wallpaper: WidgetId,
+    pub accent: WidgetId,
+    pub desktop_icon_size: WidgetId,
+    pub panel_compact: WidgetId,
+    pub save_warning: WidgetId,
     pub motion: WidgetId,
     pub layout: WidgetId,
     pub layout_hint: WidgetId,
@@ -167,6 +172,19 @@ fn appearance(b: &mut Builder<'_, Msg>, ids: &mut Ids, s: &Settings) -> WidgetId
         tr("Appearance"),
         tr("How the desktop and every app look. Changes apply at once."),
         |b| {
+            b.card()
+                .spacing(10)
+                .visible(false)
+                .bind(&mut ids.save_warning)
+                .children(|b| {
+                    b.row().spacing(10).align_items(Align::Center).children(|b| {
+                        b.icon(Icon::Warning, 18).tone(Tone::Warning);
+                        b.label(tr("Settings apply now, but cannot be saved because /Data is unavailable or read-only."))
+                            .small()
+                            .wrap()
+                            .fill();
+                    });
+                });
             b.card().spacing(12).children(|b| {
                 b.heading(tr("Theme"));
                 b.row().spacing(18).children(|b| {
@@ -198,6 +216,63 @@ fn appearance(b: &mut Builder<'_, Msg>, ids: &mut Ids, s: &Settings) -> WidgetId
                 b.caption(crate::theme_caption(s.dark))
                     .wrap()
                     .bind(&mut ids.theme_caption);
+            });
+            b.card().spacing(12).children(|b| {
+                b.heading(tr("Personalization"));
+                setting_row(
+                    b,
+                    tr("Wallpaper"),
+                    tr("Background style for the desktop."),
+                    |b| {
+                        b.segmented(
+                            &[tr("MaxOS"), tr("Waves"), tr("Aurora"), tr("Minimal")],
+                            (s.wallpaper as usize).min(3),
+                        )
+                        .on_select(Msg::Wallpaper)
+                        .bind(&mut ids.wallpaper);
+                    },
+                );
+                b.separator();
+                setting_row(
+                    b,
+                    tr("Accent colour"),
+                    tr("Highlight colour for buttons, focus rings and active items."),
+                    |b| {
+                        b.segmented(
+                            &[tr("Mint"), tr("Blue"), tr("Violet"), tr("Amber"), tr("Coral")],
+                            (s.accent as usize).min(4),
+                        )
+                        .on_select(Msg::Accent)
+                        .bind(&mut ids.accent);
+                    },
+                );
+            });
+            b.card().spacing(12).children(|b| {
+                b.heading(tr("Desktop & Taskbar"));
+                setting_row(
+                    b,
+                    tr("Desktop icons"),
+                    tr("Size of icons on the desktop grid."),
+                    |b| {
+                        b.segmented(
+                            &[tr("Small"), tr("Medium"), tr("Large")],
+                            (s.desktop_icon_size as usize).min(2),
+                        )
+                        .on_select(Msg::DesktopIconSize)
+                        .bind(&mut ids.desktop_icon_size);
+                    },
+                );
+                b.separator();
+                setting_row(
+                    b,
+                    tr("Compact taskbar"),
+                    tr("Use a slimmer bottom bar to leave more room for windows."),
+                    |b| {
+                        b.switch(s.panel_compact)
+                            .on_toggle(Msg::PanelCompact)
+                            .bind(&mut ids.panel_compact);
+                    },
+                );
             });
             b.card().children(|b| {
                 b.heading(tr("Motion"));

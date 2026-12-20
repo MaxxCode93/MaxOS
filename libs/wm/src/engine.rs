@@ -11,7 +11,7 @@ use maxos_ui::{ColorIcons, Fonts, IconCache, Scale};
 use crate::cursor::{CursorImage, CursorKind, CursorSet};
 use crate::desktop::{DesktopConfirm, DesktopIcons, DesktopMenu};
 use crate::keymap::{Keyboard, Layout};
-use crate::look::{wallpaper, Look};
+use crate::look::{wallpaper_style, Look};
 use crate::shell::{wrap_body, Center, ClockFace, Launcher, Menu, NotifEntry, Panel, Switcher, Toast, Toasts, HISTORY_MAX};
 use crate::window::{Ctl, Window};
 use crate::{AppEntry, ClientId, ClientMemory, Config, HostAction, Notification, Status, Urgency};
@@ -76,6 +76,10 @@ pub struct Engine {
     pub(crate) tz_minutes: i32,
     pub(crate) clock_24h: bool,
     pub(crate) language: maxos_i18n::Lang,
+    pub(crate) wallpaper_style: u8,
+    pub(crate) accent: u8,
+    pub(crate) desktop_icon_size: u8,
+    pub(crate) panel_compact: bool,
 
     pub(crate) fonts: Fonts,
     pub(crate) look: Look,
@@ -214,7 +218,11 @@ impl Engine {
     pub fn new(cfg: Config, fonts: Fonts) -> Engine {
         let screen = Size::new(cfg.screen.w.clamp(64, maxos_gfx::MAX_DIM), cfg.screen.h.clamp(64, maxos_gfx::MAX_DIM));
         let scale = Scale::new(maxos_proto::clamp_scale(res_of(screen), cfg.scale)).unwrap_or(Scale::ONE);
-        let look = Look::new(fonts, cfg.dark, scale);
+        let accent = cfg.accent.min(4);
+        let wallpaper_id = cfg.wallpaper.min(3);
+        let desktop_icon_size = cfg.desktop_icon_size.min(2);
+        let panel_compact = cfg.panel_compact;
+        let look = Look::new_with(fonts, cfg.dark, scale, accent);
         let corner_r = look.radius - look.line;
         let mut kbd = Keyboard::new(cfg.layout);
         kbd.repeat_delay = cfg.repeat_delay_ms;
@@ -231,12 +239,16 @@ impl Engine {
                 maxos_i18n::set(cfg.language);
                 cfg.language
             },
+            wallpaper_style: wallpaper_id,
+            accent,
+            desktop_icon_size,
+            panel_compact,
             fonts,
             look,
             glyphs: GlyphCache::new(glyph_budget(scale)),
             icons: IconCache::new(),
             shadows: ShadowCache::new(6),
-            wallpaper: wallpaper(screen, cfg.dark),
+            wallpaper: wallpaper_style(screen, cfg.dark, wallpaper_id),
             corner: corner_mask(corner_r),
             corner_r,
             cursors: CursorSet::new(cursor_px(cfg.cursor_size, scale)),
@@ -265,11 +277,19 @@ impl Engine {
             status: Status::default(),
             wall_offset: None,
             clock_face: ClockFace::Uptime(0),
-            desktop: DesktopIcons::new(),
+            desktop: {
+                let mut d = DesktopIcons::new();
+                d.set_icon_size_mode(desktop_icon_size);
+                d
+            },
             desktop_menu: DesktopMenu::new(),
             desktop_confirm: DesktopConfirm::new(),
             color_icons: ColorIcons::default(),
-            panel: Panel::new(screen, scale),
+            panel: {
+                let mut p = Panel::new(screen, scale);
+                p.place_mode(screen, scale, panel_compact);
+                p
+            },
             launcher: Launcher::new(),
             menu: Menu::new(),
             switcher: Switcher::new(),
@@ -305,7 +325,7 @@ impl Engine {
 
     /// The area windows maximize into (the screen minus the panel).
     pub fn work_area(&self) -> Rect {
-        Rect::new(0, 0, self.screen.w, self.screen.h - self.look.panel_reserve())
+        Rect::new(0, 0, self.screen.w, self.screen.h - self.look.panel_reserve_for(self.panel_compact))
     }
 
     /// Replaces the desktop background icons and damages their old/new rects.
@@ -331,7 +351,7 @@ impl Engine {
         if scale == old {
             return;
         }
-        self.look = Look::new(self.fonts, self.look.dark, scale);
+        self.look = Look::new_with(self.fonts, self.look.dark, scale, self.accent);
         self.corner_r = self.look.radius - self.look.line;
         self.corner = corner_mask(self.corner_r);
         self.glyphs = GlyphCache::new(glyph_budget(scale));
@@ -339,7 +359,7 @@ impl Engine {
         self.shadows = ShadowCache::new(6);
         self.cursors = CursorSet::new(cursor_px(self.cursor_base, scale));
         self.cursor_changed = true;
-        self.panel.place(self.screen, scale);
+        self.panel.place_mode(self.screen, scale, self.panel_compact);
         self.launcher.place(self.panel.rect, scale);
         self.launcher.dirty = true;
         self.menu.open = false;
@@ -434,13 +454,13 @@ impl Engine {
             return;
         }
         self.screen = size;
-        self.wallpaper = wallpaper(size, self.look.dark);
+        self.wallpaper = wallpaper_style(size, self.look.dark, self.wallpaper_style);
         let s = Scale::new(maxos_proto::clamp_scale(res_of(size), self.look.s.percent())).unwrap_or(Scale::ONE);
         if s != self.look.s {
             // The new screen is too small for the scale: lower it first (it re-lays out).
             self.set_scale(s);
         }
-        self.panel.place(size, self.look.s);
+        self.panel.place_mode(size, self.look.s, self.panel_compact);
         self.launcher.place(self.panel.rect, self.look.s);
         self.launcher.dirty = true;
         self.menu.open = false;
@@ -480,8 +500,8 @@ impl Engine {
         if dark == self.look.dark {
             return;
         }
-        self.look = Look::new(self.fonts, dark, self.look.s);
-        self.wallpaper = wallpaper(self.screen, dark);
+        self.look = Look::new_with(self.fonts, dark, self.look.s, self.accent);
+        self.wallpaper = wallpaper_style(self.screen, dark, self.wallpaper_style);
         for w in &mut self.wins {
             w.title_dirty = true;
             w.snap_dirty = true;
@@ -562,6 +582,83 @@ impl Engine {
         self.clock_24h
     }
 
+    /// Sets the desktop wallpaper preset (`0`: MaxOS, `1`: Waves, `2`: Aurora, `3`: Minimal).
+    pub fn set_wallpaper(&mut self, style: u8) {
+        let style = style.min(3);
+        if self.wallpaper_style == style {
+            return;
+        }
+        self.wallpaper_style = style;
+        self.wallpaper = wallpaper_style(self.screen, self.look.dark, style);
+        self.damage_all();
+        self.broadcast_settings();
+    }
+
+    /// Sets the UI accent colour preset (`0`: Mint, `1`: Blue, `2`: Violet, `3`: Amber, `4`: Coral).
+    pub fn set_accent(&mut self, accent: u8) {
+        let accent = accent.min(4);
+        if self.accent == accent {
+            return;
+        }
+        self.accent = accent;
+        self.look = Look::new_with(self.fonts, self.look.dark, self.look.s, accent);
+        for w in &mut self.wins {
+            w.title_dirty = true;
+        }
+        self.panel.dirty = true;
+        self.menu.dirty = true;
+        self.launcher.dirty = true;
+        self.center.dirty = true;
+        self.desktop_menu.dirty = true;
+        self.desktop_confirm.dirty = true;
+        for t in &mut self.toasts.visible {
+            t.dirty = true;
+        }
+        self.damage_all();
+        self.broadcast_settings();
+    }
+
+    /// Sets the desktop icon grid size (`0`: Small, `1`: Medium, `2`: Large).
+    pub fn set_desktop_icon_size(&mut self, mode: u8) {
+        let mode = mode.min(2);
+        if self.desktop_icon_size == mode {
+            return;
+        }
+        self.desktop_icon_size = mode;
+        self.desktop.set_icon_size_mode(mode);
+        self.damage_all();
+        self.broadcast_settings();
+    }
+
+    /// Toggles compact taskbar mode (`true`: 40 px, `false`: 48 px).
+    pub fn set_panel_compact(&mut self, compact: bool) {
+        if self.panel_compact == compact {
+            return;
+        }
+        self.panel_compact = compact;
+        self.panel.place_mode(self.screen, self.look.s, compact);
+        self.launcher.place(self.panel.rect, self.look.s);
+        self.toasts.layout(self.panel.rect, self.look.s);
+        for i in 0..self.wins.len() {
+            let mode = self.wins[i].mode;
+            let id = self.wins[i].id;
+            if mode != crate::Mode::Normal {
+                let f = self.mode_frame(id, mode);
+                self.wins[i].frame = f;
+                self.wins[i].geo = None;
+                self.wins[i].title_dirty = true;
+            } else {
+                let f = self.constrain(self.wins[i].frame);
+                self.wins[i].frame = f;
+            }
+            self.configure(i, false);
+        }
+        self.relayout_panel();
+        self.desktop.relayout(self.work_area(), self.look.s.percent() as i32);
+        self.damage_all();
+        self.broadcast_settings();
+    }
+
     /// 24-hour (`true`) or 12-hour panel clock.
     pub fn set_clock_24h(&mut self, on: bool) {
         if on == self.clock_24h {
@@ -608,6 +705,10 @@ impl Engine {
             boot_resolution: res_of(self.boot_screen),
             fixed_resolution: self.fixed_resolution,
             language: String::from(self.language.code()),
+            wallpaper: self.wallpaper_style,
+            accent: self.accent,
+            desktop_icon_size: self.desktop_icon_size,
+            panel_compact: self.panel_compact,
         }
     }
 
@@ -671,6 +772,35 @@ impl Engine {
                     self.actions.push_back(HostAction::SetResolution { width: *w as u32, height: *h as u32 });
                 }
                 return true;
+            }
+            Setting::Wallpaper(v) => {
+                if *v > 3 {
+                    return false;
+                }
+                let c = *v != self.wallpaper_style;
+                self.set_wallpaper(*v);
+                c
+            }
+            Setting::Accent(v) => {
+                if *v > 4 {
+                    return false;
+                }
+                let c = *v != self.accent;
+                self.set_accent(*v);
+                c
+            }
+            Setting::DesktopIconSize(v) => {
+                if *v > 2 {
+                    return false;
+                }
+                let c = *v != self.desktop_icon_size;
+                self.set_desktop_icon_size(*v);
+                c
+            }
+            Setting::PanelCompact(v) => {
+                let c = *v != self.panel_compact;
+                self.set_panel_compact(*v);
+                c
             }
         };
         if changed {

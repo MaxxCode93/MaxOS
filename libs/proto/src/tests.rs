@@ -94,6 +94,10 @@ fn events() -> Vec<Event> {
                 boot_resolution: Resolution::new(1280, 800),
                 fixed_resolution: true,
                 language: "es".to_string(),
+                wallpaper: 1,
+                accent: 2,
+                desktop_icon_size: 2,
+                panel_compact: true,
             },
         },
         Event::NotificationClosed { id: 7, reason: NOTIF_EXPIRED },
@@ -285,7 +289,7 @@ fn settings_messages() {
     Request::SetSetting { setting: Setting::Language("es".to_string()) }.encode(&mut b, &mut h).unwrap();
     assert_eq!(b, [17, 7, 2, 0, b'e', b's']);
     // Unknown setting tag, bad bool, over-long layout name.
-    assert_eq!(Request::decode(&[17, 8, 0], &[]), Err(DecodeError::BadValue));
+    assert_eq!(Request::decode(&[17, 12, 0], &[]), Err(DecodeError::BadValue));
     assert_eq!(Request::decode(&[17, 0, 2], &[]), Err(DecodeError::BadValue));
     let long = Request::SetSetting { setting: Setting::Layout("x".repeat(MAX_LAYOUT_NAME + 1)) };
     assert_eq!(long.encode(&mut b, &mut h), Err(EncodeError::TooLong));
@@ -308,6 +312,10 @@ fn settings_messages() {
         Setting::Scale(125),
         Setting::Resolution { w: 1440, h: 900 },
         Setting::Language("es".to_string()),
+        Setting::Wallpaper(2),
+        Setting::Accent(3),
+        Setting::DesktopIconSize(2),
+        Setting::PanelCompact(true),
     ] {
         s.apply(&c);
     }
@@ -324,6 +332,10 @@ fn settings_messages() {
             boot_resolution: Resolution::default(),
             fixed_resolution: false,
             language: "es".to_string(),
+            wallpaper: 2,
+            accent: 3,
+            desktop_icon_size: 2,
+            panel_compact: true,
         }
     );
     // Settings events are not about a window.

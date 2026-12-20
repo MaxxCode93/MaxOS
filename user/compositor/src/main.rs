@@ -682,6 +682,10 @@ fn main() -> i32 {
         tz_minutes: settings.tz_minutes,
         clock_24h: settings.clock_24h,
         language: maxos_wm::Lang::from_code(&settings.language).unwrap_or_default(),
+        wallpaper: settings.wallpaper,
+        accent: settings.accent,
+        desktop_icon_size: settings.desktop_icon_size,
+        panel_compact: settings.panel_compact,
         apps,
         ..Config::default()
     };

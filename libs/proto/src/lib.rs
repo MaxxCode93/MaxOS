@@ -686,11 +686,20 @@ pub struct Settings {
     /// Carried by [`Event::FullSettings`] only: [`Event::Settings`] (the version-1 fields)
     /// decodes it as `"en"`.
     pub language: String,
+    /// Wallpaper preset (`0`: MaxOS, `1`: Waves, `2`: Aurora, `3`: Minimal).
+    pub wallpaper: u8,
+    /// Accent colour preset (`0`: Mint, `1`: Blue, `2`: Violet, `3`: Amber, `4`: Coral).
+    pub accent: u8,
+    /// Desktop icon size (`0`: Small, `1`: Medium, `2`: Large).
+    pub desktop_icon_size: u8,
+    /// Compact taskbar (`true`: 40 px, `false`: 48 px).
+    pub panel_compact: bool,
 }
 
 impl Default for Settings {
     /// The built-in defaults: light, Latin American layout, Havana (UTC-5), animations on,
-    /// 12-hour clock, 100 %, resolution unknown, Spanish UI.
+    /// 12-hour clock, 100 %, resolution unknown, Spanish UI, MaxOS wallpaper, Mint accent,
+    /// medium desktop icons, standard panel.
     fn default() -> Self {
         Settings {
             dark: false,
@@ -703,6 +712,10 @@ impl Default for Settings {
             boot_resolution: Resolution::default(),
             fixed_resolution: false,
             language: String::from("es"),
+            wallpaper: 0,
+            accent: 0,
+            desktop_icon_size: 1,
+            panel_compact: false,
         }
     }
 }
@@ -719,6 +732,10 @@ impl Settings {
             Setting::Scale(v) => self.scale = *v,
             Setting::Resolution { w, h } => self.resolution = Resolution::new(*w, *h),
             Setting::Language(v) => self.language = v.clone(),
+            Setting::Wallpaper(v) => self.wallpaper = *v,
+            Setting::Accent(v) => self.accent = *v,
+            Setting::DesktopIconSize(v) => self.desktop_icon_size = *v,
+            Setting::PanelCompact(v) => self.panel_compact = *v,
         }
     }
 
@@ -758,6 +775,14 @@ pub enum Setting {
         /// Height.
         h: u16,
     },
+    /// Wallpaper preset (`0..=3`).
+    Wallpaper(u8),
+    /// Accent colour preset (`0..=4`).
+    Accent(u8),
+    /// Desktop icon size (`0`: Small, `1`: Medium, `2`: Large).
+    DesktopIconSize(u8),
+    /// Compact taskbar (`true`: 40 px, `false`: 48 px).
+    PanelCompact(bool),
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1355,6 +1380,22 @@ impl Setting {
                 w.u16(*width);
                 w.u16(*h);
             }
+            Setting::Wallpaper(v) => {
+                w.u8(8);
+                w.u8(*v);
+            }
+            Setting::Accent(v) => {
+                w.u8(9);
+                w.u8(*v);
+            }
+            Setting::DesktopIconSize(v) => {
+                w.u8(10);
+                w.u8(*v);
+            }
+            Setting::PanelCompact(v) => {
+                w.u8(11);
+                w.bool(*v);
+            }
         }
         Ok(())
     }
@@ -1369,6 +1410,10 @@ impl Setting {
             5 => Setting::Scale(r.u16()?),
             6 => Setting::Resolution { w: r.u16()?, h: r.u16()? },
             7 => Setting::Language(r.str(MAX_LANG_NAME)?),
+            8 => Setting::Wallpaper(r.u8()?),
+            9 => Setting::Accent(r.u8()?),
+            10 => Setting::DesktopIconSize(r.u8()?),
+            11 => Setting::PanelCompact(r.bool()?),
             _ => return Err(DecodeError::BadValue),
         })
     }
@@ -1762,6 +1807,10 @@ impl Event {
                 w.u16(settings.boot_resolution.height);
                 w.bool(settings.fixed_resolution);
                 w.str(&settings.language, MAX_LANG_NAME)?;
+                w.u8(settings.wallpaper);
+                w.u8(settings.accent);
+                w.u8(settings.desktop_icon_size);
+                w.bool(settings.panel_compact);
             }
             Event::NotificationClosed { id, reason } => {
                 w.u8(18);
@@ -1838,6 +1887,10 @@ impl Event {
                     boot_resolution: Resolution::new(r.u16()?, r.u16()?),
                     fixed_resolution: r.bool()?,
                     language: r.str(MAX_LANG_NAME)?,
+                    wallpaper: r.u8()?,
+                    accent: r.u8()?,
+                    desktop_icon_size: r.u8()?,
+                    panel_compact: r.bool()?,
                 },
             },
             18 => {

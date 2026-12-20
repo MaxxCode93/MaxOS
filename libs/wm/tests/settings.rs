@@ -140,6 +140,10 @@ fn get_subscribes_and_set_applies_validates_and_broadcasts() {
             boot_resolution: maxos_proto::Resolution::new(1280, 800),
             fixed_resolution: false,
             language: "en".into(),
+            wallpaper: 0,
+            accent: 0,
+            desktop_icon_size: 1,
+            panel_compact: false,
         }
     );
 

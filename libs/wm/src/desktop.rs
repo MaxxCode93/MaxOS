@@ -87,6 +87,8 @@ pub struct DesktopIcons {
     pub renaming: Option<usize>,
     pub rename_buf: String,
     last_click: Option<(u64, Point, usize)>,
+    /// `0`: Small, `1`: Medium (default), `2`: Large.
+    icon_size_mode: u8,
     work_area: Rect,
     scale: i32,
     color: RefCell<ColorIcons>,
@@ -102,7 +104,10 @@ fn marquee_rect(a: Point, b: Point) -> Rect {
 
 impl DesktopIcons {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            icon_size_mode: 1,
+            ..Self::default()
+        }
     }
 
     pub fn set_items(
@@ -175,10 +180,27 @@ impl DesktopIcons {
         (v * self.scale + 50) / 100
     }
 
+    pub fn set_icon_size_mode(&mut self, mode: u8) {
+        let m = mode.min(2);
+        if self.icon_size_mode != m {
+            self.icon_size_mode = m;
+            self.layout();
+        }
+    }
+
+    fn icon_metrics(&self) -> (i32, i32, i32, i32, i32, i32) {
+        match self.icon_size_mode {
+            0 => (76, 80, 38, 28, 56, 44),
+            2 => (104, 108, 60, 44, 82, 68),
+            _ => (88, 92, COLOR_ICON, 32, 68, 54),
+        }
+    }
+
     fn grid_metrics(&self) -> (i32, i32, i32, i32, i32, i32) {
+        let (lw, lh, _, _, _, _) = self.icon_metrics();
         let pad = self.px(16);
-        let cell_w = self.px(88);
-        let cell_h = self.px(92);
+        let cell_w = self.px(lw);
+        let cell_h = self.px(lh);
         let gap = self.px(8);
         let avail_w = (self.work_area.w - 2 * pad).max(cell_w);
         let avail_h = (self.work_area.h - 2 * pad).max(cell_h);
@@ -718,7 +740,8 @@ impl DesktopIcons {
         g: &mut GlyphCache,
         icons: &mut IconCache,
     ) {
-        let icon_sz = look.px(32);
+        let (_, _, c_icon, m_icon, l_y, b_y) = self.icon_metrics();
+        let icon_sz = look.px(m_icon);
         let fg = Color::rgb(255, 255, 255);
         let label_fg = if (selected || drop_target) && !look.dark {
             look.ui.colors.text
@@ -736,12 +759,12 @@ impl DesktopIcons {
             c.stroke_rounded_rect(rect, look.ui.radius, 1.0, look.ui.colors.accent);
         }
 
-        let csz = look.px(COLOR_ICON);
+        let csz = look.px(c_icon);
         let color_r = Rect::new(rect.x, rect.y + look.px(5), rect.w, csz);
         let full_trash = it.badge && it.kind == DesktopItemKind::Trash;
         let colored = self.color.borrow_mut().draw_centered(c, it.icon, full_trash, color_r, csz);
         if !colored {
-            let icon_r = Rect::new(rect.x, rect.y + look.px(10), rect.w, look.px(42));
+            let icon_r = Rect::new(rect.x, rect.y + look.px(10), rect.w, look.px(c_icon - 6));
             icons.draw_centered(c, it.icon, icon_r, icon_sz, fg);
         }
         if it.badge {
@@ -752,11 +775,11 @@ impl DesktopIcons {
         }
 
         let max_w = (rect.w - look.px(10)) as f32;
-        let ty = rect.y + look.px(68);
+        let ty = rect.y + look.px(l_y);
         if renaming {
             let box_r = Rect::new(
                 rect.x + look.px(3),
-                rect.y + look.px(54),
+                rect.y + look.px(b_y),
                 rect.w - look.px(6),
                 look.px(22),
             );

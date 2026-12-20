@@ -178,8 +178,9 @@ where
         i.scale = k;
         i.window = win.id();
     }
+    let accent = conn.settings.as_ref().map_or(0, |s| s.accent);
     let mut ui = Ui::new(
-        crate::theme(fonts, conn.dark).scaled(k),
+        crate::theme(fonts, conn.dark).with_accent(accent).scaled(k),
         win.configured_size(),
     );
     let mut app = build(&mut ui, &cx);
@@ -291,8 +292,9 @@ impl<M: Clone + 'static> Looper<M> {
                 }
                 PEvent::ThemeChanged { dark } => {
                     self.cx.inner.borrow_mut().dark = dark;
+                    let accent = self.conn.settings.as_ref().map_or(0, |s| s.accent);
                     if let Ok(f) = crate::fonts() {
-                        ui.set_theme(crate::theme(f, dark).scaled(ui.scale()));
+                        ui.set_theme(crate::theme(f, dark).with_accent(accent).scaled(ui.scale()));
                     }
                     if let Some(m) = self.cx.theme_changed(dark) {
                         self.msgs.push(m);
@@ -305,6 +307,16 @@ impl<M: Clone + 'static> Looper<M> {
                     if k != ui.scale() {
                         ui.set_scale(k);
                         self.cx.inner.borrow_mut().scale = k;
+                    }
+                    let prev_accent = self.cx.inner.borrow().settings.as_ref().map_or(0, |s| s.accent);
+                    if settings.accent != prev_accent
+                        && let Ok(f) = crate::fonts()
+                    {
+                        ui.set_theme(
+                            crate::theme(f, settings.dark)
+                                .with_accent(settings.accent)
+                                .scaled(ui.scale()),
+                        );
                     }
                     self.cx.inner.borrow_mut().screen = self.conn.screen;
                     let mut i = self.cx.inner.borrow_mut();

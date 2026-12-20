@@ -74,6 +74,10 @@ pub enum Msg {
     Visible(bool),
     Tick(u32),
     Tile(bool, CanvasEvent),
+    Wallpaper(usize),
+    Accent(usize),
+    DesktopIconSize(usize),
+    PanelCompact(bool),
     Motion(bool),
     Layout(usize),
     Language(usize),
@@ -248,7 +252,12 @@ impl SettingsApp {
         if first || rebuilt || old.dark != s.dark {
             ui.set_text(self.ids.theme_caption, theme_caption(s.dark));
         }
+        ui.set_selected(self.ids.wallpaper, Some((s.wallpaper as usize).min(3)));
+        ui.set_selected(self.ids.accent, Some((s.accent as usize).min(4)));
+        ui.set_selected(self.ids.desktop_icon_size, Some((s.desktop_icon_size as usize).min(2)));
+        ui.set_checked(self.ids.panel_compact, s.panel_compact);
         ui.set_checked(self.ids.motion, s.reduce_motion);
+        self.update_save_warning(ui);
         ui.set_selected(self.ids.layout, Some(match s.layout.as_str() { "fr" => 1, "latam" => 2, _ => 0 }));
         ui.set_text(self.ids.layout_hint, layout_hint(&s.layout));
         let li = maxos_i18n::Lang::ALL.iter().position(|l| l.code() == s.language.as_str()).unwrap_or(0);
@@ -296,6 +305,15 @@ impl SettingsApp {
 
     fn set(&mut self, s: Setting) {
         self.cx.set_setting(s);
+    }
+
+    fn update_save_warning(&self, ui: &mut Ui<Msg>) {
+        let root = fs::statfs("/").ok().map(|s| s.fs_id);
+        let can_save = fs::statfs(maxos_rt::abi::paths::DATA_DIR)
+            .ok()
+            .filter(|s| Some(s.fs_id) != root)
+            .is_some_and(|st| !st.read_only() && !st.has_errors());
+        ui.set_visible(self.ids.save_warning, !can_save);
     }
 
     /// The Display page from the reported settings: resolution choices, the scales allowed
@@ -484,6 +502,7 @@ impl SettingsApp {
         let data = fs::statfs(maxos_rt::abi::paths::DATA_DIR).ok().filter(|s| Some(s.fs_id) != root);
         ui.set_visible(ids.disk_box, data.is_some());
         ui.set_visible(ids.nodisk_box, data.is_none());
+        ui.set_visible(ids.save_warning, data.as_ref().is_none_or(|st| st.read_only() || st.has_errors()));
         let Some(st) = data else { return };
         let (total, avail) = (st.total_bytes(), st.avail_bytes());
         let used = total.saturating_sub(st.free_bytes());
@@ -583,6 +602,22 @@ impl App for SettingsApp {
                 }
             }
             Msg::Tile(dark, ev) => self.tile_event(ui, dark, ev),
+            Msg::Wallpaper(i) => {
+                self.set(Setting::Wallpaper((i as u8).min(3)));
+                self.update_save_warning(ui);
+            }
+            Msg::Accent(i) => {
+                self.set(Setting::Accent((i as u8).min(4)));
+                self.update_save_warning(ui);
+            }
+            Msg::DesktopIconSize(i) => {
+                self.set(Setting::DesktopIconSize((i as u8).min(2)));
+                self.update_save_warning(ui);
+            }
+            Msg::PanelCompact(on) => {
+                self.set(Setting::PanelCompact(on));
+                self.update_save_warning(ui);
+            }
             Msg::Motion(on) => self.set(Setting::ReduceMotion(on)),
             Msg::Layout(i) => self.set(Setting::Layout(String::from(match i {
                 1 => "fr",

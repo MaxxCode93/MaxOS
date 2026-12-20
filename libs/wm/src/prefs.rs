@@ -33,6 +33,8 @@ use crate::keymap::Layout;
 
 /// Where the desktop preferences live.
 pub const PATH: &str = maxos_abi::paths::DESKTOP_CONF;
+/// Where per-user personalization preferences live.
+pub const USER_PATH: &str = maxos_abi::paths::USER_PERSONALIZATION_CONF;
 /// Larger files are ignored (with a warning): the real file is a few hundred bytes.
 pub const MAX_FILE: usize = 16 * 1024;
 /// Longer lines are unreadable.
@@ -54,6 +56,14 @@ pub const KEY_CLOCK_24H: &str = "clock_24h";
 pub const KEY_SCALE: &str = "scale";
 /// Key of the screen resolution.
 pub const KEY_RESOLUTION: &str = "resolution";
+/// Key of the wallpaper preset.
+pub const KEY_WALLPAPER: &str = "wallpaper";
+/// Key of the accent colour preset.
+pub const KEY_ACCENT: &str = "accent";
+/// Key of the desktop icon size.
+pub const KEY_DESKTOP_ICON_SIZE: &str = "desktop_icon_size";
+/// Key of the compact taskbar option.
+pub const KEY_PANEL_COMPACT: &str = "panel_compact";
 
 const HEADER: &str =
     "# MaxOS desktop preferences (written by the Settings app; edits are kept).\n";
@@ -273,6 +283,22 @@ pub fn format_offset(minutes: i32) -> String {
     format!("{}{:02}:{:02}", sign, a / 60, a % 60)
 }
 
+/// True if `s` is a per-user personalization setting (stored in `USER_PATH` rather than
+/// machine-wide `PATH`).
+pub fn is_user_personalization(s: &Setting) -> bool {
+    matches!(
+        s,
+        Setting::Dark(_)
+            | Setting::Language(_)
+            | Setting::ReduceMotion(_)
+            | Setting::Clock24h(_)
+            | Setting::Wallpaper(_)
+            | Setting::Accent(_)
+            | Setting::DesktopIconSize(_)
+            | Setting::PanelCompact(_)
+    )
+}
+
 /// The file key and value text for a setting.
 pub fn entry(s: &Setting) -> (&'static str, String) {
     let b = |v: bool| String::from(if v { "true" } else { "false" });
@@ -285,6 +311,34 @@ pub fn entry(s: &Setting) -> (&'static str, String) {
         Setting::Clock24h(v) => (KEY_CLOCK_24H, b(*v)),
         Setting::Scale(v) => (KEY_SCALE, format!("{}", v)),
         Setting::Resolution { w, h } => (KEY_RESOLUTION, format!("{}x{}", w, h)),
+        Setting::Wallpaper(v) => (
+            KEY_WALLPAPER,
+            String::from(match *v {
+                1 => "waves",
+                2 => "aurora",
+                3 => "minimal",
+                _ => "maxos",
+            }),
+        ),
+        Setting::Accent(v) => (
+            KEY_ACCENT,
+            String::from(match *v {
+                1 => "blue",
+                2 => "violet",
+                3 => "amber",
+                4 => "coral",
+                _ => "mint",
+            }),
+        ),
+        Setting::DesktopIconSize(v) => (
+            KEY_DESKTOP_ICON_SIZE,
+            String::from(match *v {
+                0 => "small",
+                2 => "large",
+                _ => "medium",
+            }),
+        ),
+        Setting::PanelCompact(v) => (KEY_PANEL_COMPACT, b(*v)),
     }
 }
 
@@ -345,6 +399,39 @@ pub fn apply_file(p: &Prefs, s: &mut Settings, warnings: &mut Vec<String>) {
         match parse_resolution(v) {
             Some(r) => s.resolution = r,
             None => bad(KEY_RESOLUTION, v),
+        }
+    }
+    if let Some(v) = p.get(KEY_WALLPAPER) {
+        match v.to_ascii_lowercase().as_str() {
+            "maxos" | "0" => s.wallpaper = 0,
+            "waves" | "1" => s.wallpaper = 1,
+            "aurora" | "2" => s.wallpaper = 2,
+            "minimal" | "3" => s.wallpaper = 3,
+            _ => bad(KEY_WALLPAPER, v),
+        }
+    }
+    if let Some(v) = p.get(KEY_ACCENT) {
+        match v.to_ascii_lowercase().as_str() {
+            "mint" | "teal" | "0" => s.accent = 0,
+            "blue" | "1" => s.accent = 1,
+            "violet" | "2" => s.accent = 2,
+            "amber" | "3" => s.accent = 3,
+            "coral" | "4" => s.accent = 4,
+            _ => bad(KEY_ACCENT, v),
+        }
+    }
+    if let Some(v) = p.get(KEY_DESKTOP_ICON_SIZE) {
+        match v.to_ascii_lowercase().as_str() {
+            "small" | "0" => s.desktop_icon_size = 0,
+            "medium" | "1" => s.desktop_icon_size = 1,
+            "large" | "2" => s.desktop_icon_size = 2,
+            _ => bad(KEY_DESKTOP_ICON_SIZE, v),
+        }
+    }
+    if let Some(v) = p.get(KEY_PANEL_COMPACT) {
+        match parse_bool(v) {
+            Some(b) => s.panel_compact = b,
+            None => bad(KEY_PANEL_COMPACT, v),
         }
     }
 }

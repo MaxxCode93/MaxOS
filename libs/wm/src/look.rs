@@ -54,14 +54,22 @@ pub(crate) const SHADOW_OFF_IDLE: i32 = 6;
 pub(crate) const SHADOW_REACH: i32 = SHADOW_BLUR_FOCUS + SHADOW_OFF_FOCUS + 2;
 /// Panel: floating bar at the bottom.
 pub(crate) const PANEL_H: i32 = 48;
+pub(crate) const PANEL_H_COMPACT: i32 = 40;
 pub(crate) const PANEL_MARGIN: i32 = 8;
 pub(crate) const PANEL_RADIUS: i32 = 14;
 /// Screen space reserved at the bottom for the panel.
 pub(crate) const PANEL_RESERVE: i32 = PANEL_H + 2 * PANEL_MARGIN;
 
 impl Look {
+    #[allow(dead_code)]
     pub fn new(fonts: Fonts, dark: bool, s: Scale) -> Look {
-        let ui = if dark { Theme::dark(fonts) } else { Theme::light(fonts) }.scaled(s);
+        Self::new_with(fonts, dark, s, 0)
+    }
+
+    pub fn new_with(fonts: Fonts, dark: bool, s: Scale, accent: u8) -> Look {
+        let ui = if dark { Theme::dark(fonts) } else { Theme::light(fonts) }
+            .with_accent(accent)
+            .scaled(s);
         let c = &ui.colors;
         let (title_h, radius, line, reach) = (s.px(TITLE_H), s.px(RADIUS), s.line(), s.px(SHADOW_REACH));
         if dark {
@@ -136,8 +144,15 @@ impl Look {
     }
 
     /// Screen space reserved at the bottom for the panel.
+    #[allow(dead_code)]
     pub fn panel_reserve(&self) -> i32 {
         self.px(PANEL_RESERVE)
+    }
+
+    /// Screen space reserved at the bottom for the panel in standard or compact mode.
+    pub fn panel_reserve_for(&self, compact: bool) -> i32 {
+        let h = if compact { PANEL_H_COMPACT } else { PANEL_H };
+        self.px(h + 2 * PANEL_MARGIN)
     }
 }
 
@@ -342,42 +357,83 @@ fn draw_maxos_mark(s: &mut Surface<'_>, size: Size, dark: bool) {
     c.fill_circle(nx, ny, core_r, core_color);
 }
 
-/// Renders the MaxOS wallpaper: obsidian-and-turquoise in dark mode (matching the boot splash)
-/// and a soft mist-teal daylight palette in light mode, with the subtle MaxOS mark and ordered
-/// dithering against 8-bit banding. Deterministic for a given size and theme.
+/// Renders the default MaxOS wallpaper.
+#[allow(dead_code)]
 pub(crate) fn wallpaper(size: Size, dark: bool) -> Surface<'static> {
+    wallpaper_style(size, dark, 0)
+}
+
+/// Renders one of the 4 MaxOS wallpaper presets (`0`: MaxOS, `1`: Waves, `2`: Aurora,
+/// `3`: Minimal) with ordered dithering against 8-bit banding.
+pub(crate) fn wallpaper_style(size: Size, dark: bool, style: u8) -> Surface<'static> {
     let mut s = Surface::new(size.w, size.h);
     let (w, h) = (size.w as f32, size.h as f32);
     let full = Rect::new(0, 0, size.w, size.h);
     if dark {
-        let stops = [
-            GradientStop::new(0.0, Color::hex(0x0B0F14)),
-            GradientStop::new(0.55, Color::hex(0x0E1A22)),
-            GradientStop::new(1.0, Color::hex(0x081218)),
-        ];
+        let stops = match style {
+            2 => [
+                GradientStop::new(0.0, Color::hex(0x09131C)),
+                GradientStop::new(0.5, Color::hex(0x10182B)),
+                GradientStop::new(1.0, Color::hex(0x091118)),
+            ],
+            3 => [
+                GradientStop::new(0.0, Color::hex(0x0C1116)),
+                GradientStop::new(0.55, Color::hex(0x0F161C)),
+                GradientStop::new(1.0, Color::hex(0x0B1014)),
+            ],
+            _ => [
+                GradientStop::new(0.0, Color::hex(0x0B0F14)),
+                GradientStop::new(0.55, Color::hex(0x0E1A22)),
+                GradientStop::new(1.0, Color::hex(0x081218)),
+            ],
+        };
         s.canvas().fill_gradient(full, &LinearGradient::vertical(full, &stops));
-        glow(&mut s, w * 0.16, h * 0.86, w * 0.52, h * 0.52, Color::rgba(40, 180, 162, 76));
-        glow(&mut s, w * 0.86, h * 0.14, w * 0.48, h * 0.56, Color::rgba(124, 92, 255, 58));
-        draw_maxos_mark(&mut s, size, true);
-        let mut c = s.canvas();
-        wave(&mut c, size, h * 0.66, h * 0.032, 0.0, h * 0.5, Color::rgba(60, 242, 208, 14));
-        wave(&mut c, size, h * 0.76, h * 0.028, 2.3, h * 0.4, Color::rgba(60, 242, 208, 18));
-        wave(&mut c, size, h * 0.86, h * 0.024, 4.1, h * 0.3, Color::rgba(4, 12, 18, 95));
+        if style != 3 {
+            glow(&mut s, w * 0.16, h * 0.86, w * 0.52, h * 0.52, Color::rgba(40, 180, 162, 76));
+            glow(&mut s, w * 0.86, h * 0.14, w * 0.48, h * 0.56, Color::rgba(124, 92, 255, if style == 2 { 88 } else { 58 }));
+        }
+        if style == 0 {
+            draw_maxos_mark(&mut s, size, true);
+        }
+        if style == 0 || style == 1 {
+            let mut c = s.canvas();
+            wave(&mut c, size, h * 0.66, h * 0.032, 0.0, h * 0.5, Color::rgba(60, 242, 208, 14));
+            wave(&mut c, size, h * 0.76, h * 0.028, 2.3, h * 0.4, Color::rgba(60, 242, 208, 18));
+            wave(&mut c, size, h * 0.86, h * 0.024, 4.1, h * 0.3, Color::rgba(4, 12, 18, 95));
+        }
     } else {
-        let stops = [
-            GradientStop::new(0.0, Color::hex(0xECF4F5)),
-            GradientStop::new(0.6, Color::hex(0xDFEEEE)),
-            GradientStop::new(1.0, Color::hex(0xCFE4E2)),
-        ];
+        let stops = match style {
+            2 => [
+                GradientStop::new(0.0, Color::hex(0xE8F1F8)),
+                GradientStop::new(0.55, Color::hex(0xDCEAF2)),
+                GradientStop::new(1.0, Color::hex(0xD2E2EE)),
+            ],
+            3 => [
+                GradientStop::new(0.0, Color::hex(0xEFF5F6)),
+                GradientStop::new(0.55, Color::hex(0xE8F0F1)),
+                GradientStop::new(1.0, Color::hex(0xE1ECEE)),
+            ],
+            _ => [
+                GradientStop::new(0.0, Color::hex(0xECF4F5)),
+                GradientStop::new(0.6, Color::hex(0xDFEEEE)),
+                GradientStop::new(1.0, Color::hex(0xCFE4E2)),
+            ],
+        };
         s.canvas().fill_gradient(full, &LinearGradient::vertical(full, &stops));
-        glow(&mut s, w * 0.84, h * 0.08, w * 0.5, h * 0.55, Color::rgba(255, 255, 255, 200));
-        glow(&mut s, w * 0.12, h * 0.94, w * 0.55, h * 0.5, Color::rgba(46, 187, 170, 96));
-        glow(&mut s, w * 0.94, h * 0.94, w * 0.45, h * 0.45, Color::rgba(247, 232, 208, 140));
-        draw_maxos_mark(&mut s, size, false);
-        let mut c = s.canvas();
-        wave(&mut c, size, h * 0.64, h * 0.032, 0.0, h * 0.5, Color::rgba(255, 255, 255, 65));
-        wave(&mut c, size, h * 0.74, h * 0.028, 2.3, h * 0.4, Color::rgba(20, 140, 128, 28));
-        wave(&mut c, size, h * 0.85, h * 0.024, 4.1, h * 0.3, Color::rgba(10, 110, 100, 32));
+        if style != 3 {
+            glow(&mut s, w * 0.84, h * 0.08, w * 0.5, h * 0.55, Color::rgba(255, 255, 255, 200));
+            glow(&mut s, w * 0.12, h * 0.94, w * 0.55, h * 0.5, Color::rgba(46, 187, 170, 96));
+            glow(&mut s, w * 0.94, h * 0.94, w * 0.45, h * 0.45, Color::rgba(247, 232, 208, 140));
+        }
+        if style == 0 {
+            draw_maxos_mark(&mut s, size, false);
+        }
+        if style == 0 || style == 1 {
+            let mut c = s.canvas();
+            wave(&mut c, size, h * 0.64, h * 0.032, 0.0, h * 0.5, Color::rgba(255, 255, 255, 65));
+            wave(&mut c, size, h * 0.74, h * 0.028, 2.3, h * 0.4, Color::rgba(20, 140, 128, 28));
+            wave(&mut c, size, h * 0.85, h * 0.024, 4.1, h * 0.3, Color::rgba(10, 110, 100, 32));
+        }
     }
     // Ordered dither (±1 level) hides 8-bit gradient banding on large calm areas.
     const BAYER: [i32; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];

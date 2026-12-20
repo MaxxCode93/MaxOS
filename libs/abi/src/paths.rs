@@ -58,6 +58,8 @@ pub const HOSTS_CONF: &str = "/MaxOS/Config/hosts";
 pub const SSL_ROOTS: &str = "/MaxOS/Config/ssl/roots.bin";
 
 pub const DESKTOP_CONF: &str = "/Data/Config/desktop.conf";
+/// Per-user personalization preferences (theme, wallpaper, accent, desktop icons, taskbar).
+pub const USER_PERSONALIZATION_CONF: &str = "/Data/Users/Max/.personalization.conf";
 pub const NET_CONF: &str = "/Data/Config/net.conf";
 pub const SSHD_CONF: &str = "/Data/Config/sshd.conf";
 pub const DRIVE_NAMES_CONF: &str = "/Data/Config/drive_names.conf";

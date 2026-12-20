@@ -172,15 +172,18 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
   - `user/files/src/view.rs` y `user/files/src/app.rs` (`Archivos`): centrado vertical (`Align::Center`) en barra de herramientas y barra de estado, línea base óptica (`TextRole::Small::baseline_in`), grosor escalado (`t.line()`) y pastilla de hover en los breadcrumbs.
   - `user/monitor/src/app.rs` (`Monitor`): alineación vertical en cabeceras de tarjeta y estilo destructivo en **Finalizar proceso**.
 
+- **Personalización por usuario (U5 / Fase 4) — implementado ✅:**
+  - `libs/abi/src/paths.rs`, `libs/wm/src/prefs.rs`, `user/compositor/src/prefs.rs`: preferencias de personalización por usuario en `/Data/Users/Max/.personalization.conf` (`theme`, `wallpaper`, `accent`, `desktop_icon_size`, `panel_compact`, `reduce_motion`, `clock_24h`, `language`) separadas de los ajustes de máquina en `/Data/Config/desktop.conf`.
+  - `libs/proto/src/lib.rs`, `libs/ui/src/theme.rs`, `libs/app/src/run.rs`: 4 nuevos ajustes en protocolo y `Theme::with_accent` con 5 acentos (`Mint`, `Blue`, `Violet`, `Amber`, `Coral`) aplicados en vivo al compositor y todas las apps.
+  - `libs/wm/src/look.rs`, `desktop.rs`, `shell.rs`, `engine.rs`: selector de 4 fondos (`MaxOS`, `Waves`, `Aurora`, `Minimal`), 3 tamaños de iconos del escritorio (`Small`, `Medium`, `Large`) y barra de tareas compacta (`40 px` vs `48 px`).
+  - `user/settings/src/pages.rs`, `main.rs`, `libs/i18n/src/es.rs`: controles en **Ajustes → Apariencia** y aviso visible si `/Data` no está disponible o es de solo lectura.
+
 ---
 
 ## 6. Siguiente paso (activo)
-0. **Plan de identidad visual propia de MaxOS (U1–U5):**
-   - **U1 ✅:** paleta y métricas base en `maxos-ui` (`Obsidian & Mint` / `Daylight Mist`).
-   - **U2 ✅:** barra inferior, botón de Inicio con mini marca `M` + nodo turquesa, barra de tareas, Lanzador y defaults (`es`, `latam`, La Habana UTC-5).
-   - **U3 ✅:** ventanas, barras de título, botones de control y diálogos modales unificados.
-   - **U4 ✅:** pulido de apps clave (`Acerca de MaxOS` con logo vectorial, `Archivos`, `Ajustes`, `Monitor`).
-   - **U5 (siguiente):** personalización (Fase 4: selector de fondos, color de acento, tamaño de iconos, opciones de barra y aviso si no se pueden guardar ajustes).
+0. **Plan de identidad visual propia de MaxOS (U1–U5) — COMPLETADO ✅:**
+   - **U1 ✅** paleta/métricas, **U2 ✅** barra/Inicio/defaults, **U3 ✅** ventanas/título/modales, **U4 ✅** apps clave, **U5 ✅** personalización por usuario.
+   - Siguiente: validar en QEMU (con `--data`) y en el portátil físico.
 1. **Batería — siguiente validación:** VirtualBox confirmado por el autor, con porcentaje actualizado en tiempo real; verificar ahora en el portátil físico, con y sin cargador, comparando porcentaje y estado con Windows en el mismo equipo. Obtener el log `acpi:` / `ec:` si falla. El resultado de los self-tests `acpi_` no fue comunicado; si se necesita ejecutarlos en WSL con KVM: `cargo xtask x86 --selftest --append "test=acpi_" --cpu host --qemu "-enable-kvm" --run`. Conservar el disco Data existente.
 1. **Batería y porcentaje real genérico (cualquier PC/portátil x86_64) — corrección pendiente de probar en el portátil:**
    - Base en `boot/efi/src/main.rs` (`acpi,rsdp` en `/chosen`), `kernel/src/drivers/acpi_bat.rs` (tablas → namespace AML → evaluador acotado de `_STA`, `_BIF`/`_BIX`, `_BST`, `_PSR`) y `kernel/src/drivers/ec.rs`.

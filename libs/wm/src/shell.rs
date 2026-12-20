@@ -17,7 +17,7 @@ use maxos_gfx::{
 use maxos_ui::{ColorIcons, Icon, IconCache, Scale};
 
 use crate::keymap::Layout;
-use crate::look::{Look, PANEL_H, PANEL_MARGIN};
+use crate::look::{Look, PANEL_H, PANEL_H_COMPACT, PANEL_MARGIN};
 use crate::window::Window;
 use crate::{AppEntry, ClientId, Status};
 
@@ -176,6 +176,7 @@ pub(crate) struct Panel {
     pub tasks: Vec<(u32, Rect)>,
     /// A battery item sits between the status meters and the clock (geometry shifts).
     pub battery: bool,
+    pub compact: bool,
     pub hover: Option<PanelHit>,
     pub pressed: Option<PanelHit>,
     /// The UI scale its geometry is computed for.
@@ -186,14 +187,20 @@ const P_BTN: i32 = 38;
 
 impl Panel {
     pub fn new(screen: Size, s: Scale) -> Panel {
-        let mut p = Panel { rect: Rect::EMPTY, cache: Surface::new(0, 0), dirty: true, part: Rect::EMPTY, tasks: Vec::new(), battery: false, hover: None, pressed: None, s };
+        let mut p = Panel { rect: Rect::EMPTY, cache: Surface::new(0, 0), dirty: true, part: Rect::EMPTY, tasks: Vec::new(), battery: false, compact: false, hover: None, pressed: None, s };
         p.place(screen, s);
         p
     }
 
     pub fn place(&mut self, screen: Size, s: Scale) {
+        self.place_mode(screen, s, self.compact);
+    }
+
+    pub fn place_mode(&mut self, screen: Size, s: Scale, compact: bool) {
         self.s = s;
-        let (m, h) = (s.px(PANEL_MARGIN), s.px(PANEL_H));
+        self.compact = compact;
+        let h_logical = if compact { PANEL_H_COMPACT } else { PANEL_H };
+        let (m, h) = (s.px(PANEL_MARGIN), s.px(h_logical));
         self.rect = Rect::new(m, screen.h - m - h, screen.w - 2 * m, h);
         self.dirty = true;
     }
@@ -203,7 +210,8 @@ impl Panel {
     }
 
     fn y0(&self) -> i32 {
-        (self.px(PANEL_H) - self.px(P_BTN)) / 2
+        let h = if self.compact { PANEL_H_COMPACT } else { PANEL_H };
+        (self.px(h) - self.px(P_BTN)) / 2
     }
 
     pub fn launcher_btn(&self) -> Rect {
@@ -423,7 +431,8 @@ pub(crate) fn render_panel(
     }
     draw_mini_maxos_mark(&mut c, lb, look, st.launcher_open);
     // Separator between launcher and tasks.
-    c.fill_rect(Rect::new(lb.right() + px(5), px(14), l, px(PANEL_H - 28)), look.border);
+    let sep_h = if p.compact { PANEL_H_COMPACT - 22 } else { PANEL_H - 28 };
+    c.fill_rect(Rect::new(lb.right() + px(5), (p.rect.h - px(sep_h)) / 2, l, px(sep_h)), look.border);
     // Taskbar.
     for (id, r) in &tasks {
         let Some(w) = st.wins.iter().find(|w| w.id == *id) else { continue };

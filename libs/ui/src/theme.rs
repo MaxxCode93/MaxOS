@@ -350,4 +350,71 @@ impl Theme {
         };
         Theme::metrics(true, colors, fonts)
     }
+
+    /// Returns a copy of this theme using one of the 5 MaxOS accent presets
+    /// (`0`: Mint, `1`: Blue, `2`: Violet, `3`: Amber, `4`: Coral).
+    pub fn with_accent(mut self, preset: u8) -> Theme {
+        let c = &mut self.colors;
+        match (self.dark, preset) {
+            (_, 0) => return self,
+            (false, 1) => {
+                c.accent = Color::hex(0x2563EB);
+                c.accent_hover = Color::hex(0x1D4ED8);
+                c.accent_pressed = Color::hex(0x1E40AF);
+                c.on_accent = Color::WHITE;
+                c.accent_soft = Color::hex(0xDBEAFE);
+            }
+            (true, 1) => {
+                c.accent = Color::hex(0x60A5FA);
+                c.accent_hover = Color::hex(0x7AB6FC);
+                c.accent_pressed = Color::hex(0x3B82F6);
+                c.on_accent = Color::hex(0x06152B);
+                c.accent_soft = Color::hex(0x152A47);
+            }
+            (false, 2) => {
+                c.accent = Color::hex(0x7C3AED);
+                c.accent_hover = Color::hex(0x6D28D9);
+                c.accent_pressed = Color::hex(0x5B21B6);
+                c.on_accent = Color::WHITE;
+                c.accent_soft = Color::hex(0xEDE9FE);
+            }
+            (true, 2) => {
+                c.accent = Color::hex(0xA78BFA);
+                c.accent_hover = Color::hex(0xB8A1FC);
+                c.accent_pressed = Color::hex(0x8B5CF6);
+                c.on_accent = Color::hex(0x160B30);
+                c.accent_soft = Color::hex(0x251B45);
+            }
+            (false, 3) => {
+                c.accent = Color::hex(0xD97706);
+                c.accent_hover = Color::hex(0xB45309);
+                c.accent_pressed = Color::hex(0x92400E);
+                c.on_accent = Color::WHITE;
+                c.accent_soft = Color::hex(0xFEF3C7);
+            }
+            (true, 3) => {
+                c.accent = Color::hex(0xFBBF24);
+                c.accent_hover = Color::hex(0xFCD34D);
+                c.accent_pressed = Color::hex(0xF59E0B);
+                c.on_accent = Color::hex(0x261602);
+                c.accent_soft = Color::hex(0x38280B);
+            }
+            (false, 4) => {
+                c.accent = Color::hex(0xE11D48);
+                c.accent_hover = Color::hex(0xBE123C);
+                c.accent_pressed = Color::hex(0x9F1239);
+                c.on_accent = Color::WHITE;
+                c.accent_soft = Color::hex(0xFFE4E6);
+            }
+            (true, 4) => {
+                c.accent = Color::hex(0xFB7185);
+                c.accent_hover = Color::hex(0xFD8D9E);
+                c.accent_pressed = Color::hex(0xF43F5E);
+                c.on_accent = Color::hex(0x2A060E);
+                c.accent_soft = Color::hex(0x3D1722);
+            }
+            _ => {}
+        }
+        self
+    }
 }
