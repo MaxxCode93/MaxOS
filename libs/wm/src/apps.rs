@@ -152,7 +152,7 @@ mod tests {
             .filter(|g| g.caps & caps::SERVICES != 0)
             .map(|g| g.command.as_str())
             .collect();
-        assert_eq!(with, ["/bin/settings"]);
+        assert_eq!(with, ["/Apps/settings"]);
     }
 
     #[test]
@@ -165,11 +165,11 @@ mod tests {
             .map(|g| (g.command.as_str(), g.caps))
             .collect();
         // Exactly the Agent entry, and nothing else rides along with it.
-        assert_eq!(with, [("/bin/terminal /bin/agent", caps::SECRETS)]);
-        assert_eq!(Apps::caps_of(&a.grants, "/bin/terminal"), 0);
-        assert_eq!(Apps::caps_of(&a.grants, "/bin/agent"), 0);
-        assert_eq!(Apps::caps_of(&a.grants, "/bin/terminal /bin/agent "), 0);
-        assert_eq!(Apps::caps_of(&a.grants, "/bin/terminal /bin/sh"), 0);
+        assert_eq!(with, [("/Apps/terminal /Apps/agent", caps::SECRETS)]);
+        assert_eq!(Apps::caps_of(&a.grants, "/Apps/terminal"), 0);
+        assert_eq!(Apps::caps_of(&a.grants, "/Apps/agent"), 0);
+        assert_eq!(Apps::caps_of(&a.grants, "/Apps/terminal /Apps/agent "), 0);
+        assert_eq!(Apps::caps_of(&a.grants, "/Apps/terminal /Apps/sh"), 0);
     }
 
     #[test]

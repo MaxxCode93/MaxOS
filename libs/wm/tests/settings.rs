@@ -52,7 +52,15 @@ fn get_subscribes_and_set_applies_validates_and_broadcasts() {
     r.wait(300);
     r.take(other);
     r.req(sub, Request::GetSettings);
-    assert_eq!(settings_events(&r.take(sub)), vec![Settings::default()]);
+    assert_eq!(
+        settings_events(&r.take(sub)),
+        vec![Settings {
+            layout: "us".into(),
+            tz_minutes: 0,
+            language: "en".into(),
+            ..Settings::default()
+        }]
+    );
 
     // Theme: applied, everyone gets ThemeChanged, only the subscriber gets Settings.
     r.req(
