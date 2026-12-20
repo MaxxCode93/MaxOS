@@ -435,6 +435,9 @@ fn render(icon: Icon, size: i32, full: bool, raster: &mut Rasterizer) -> Surface
                 }
             }
             Layer::Shadow(path, blur, alpha) => {
+                if size < 28 {
+                    continue;
+                }
                 if let Some((mask, at)) = raster.fill_to_mask(path, &xf) {
                     let extent = ((*blur * s + 0.5) as i32).max(1);
                     let soft = padded_blur(&mask, extent, extent);

@@ -789,7 +789,9 @@ impl DesktopIcons {
             let pill = Rect::new(pill_x, ty - look.px(13), pill_w, look.px(18));
             c.fill_rounded_rect(pill, look.pxf(5.0), Color::rgba(10, 14, 22, 165));
         }
-        draw_text_elided(c, g, &st_shadow, Point::new(tx, ty + 1), &it.label, max_w);
+        if label_fg == fg {
+            draw_text_elided(c, g, &st_shadow, Point::new(tx, ty + 1), &it.label, max_w);
+        }
         draw_text_elided(c, g, &st_fg, Point::new(tx, ty), &it.label, max_w);
     }
 
@@ -1375,5 +1377,20 @@ mod tests {
         d.move_selection_to_cell(0, c0.0 + 2, c0.1 + 1);
         assert_eq!(d.items[0].cell, Some((c0.0 + 2, c0.1 + 1)));
         assert_eq!(d.items[1].cell, Some((c1.0 + 2, c1.1 + 1)));
+    }
+
+    #[test]
+    fn color_icon_does_not_overlap_label_at_any_scale() {
+        for pct in [100u16, 125, 150, 175, 200] {
+            let s = Scale::new(pct).unwrap();
+            let cell_h = s.px(92);
+            let icon_bottom = s.px(5) + s.px(COLOR_ICON);
+            let pill_top = s.px(68) - s.px(13);
+            let pill_bottom = pill_top + s.px(18);
+            let rename_top = s.px(54);
+            assert!(icon_bottom < pill_top, "scale {pct}: icon_bottom {icon_bottom} >= pill_top {pill_top}");
+            assert!(icon_bottom < rename_top, "scale {pct}: icon_bottom {icon_bottom} >= rename_top {rename_top}");
+            assert!(pill_bottom <= cell_h, "scale {pct}: pill_bottom {pill_bottom} > cell_h {cell_h}");
+        }
     }
 }

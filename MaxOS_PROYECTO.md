@@ -150,6 +150,10 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
   - Añadido arte a color para todas las apps de `apps.conf`: `Calculator`, `Cpu` (Monitor), `Info` (Acerca de), `Star` (Agente), `Edit` (Editor) y `Grid` (Widgets).
   - Integrado en la **barra de tareas** (`libs/wm/src/shell.rs`) y en **`Archivos`** (`Row::color_icon` en `libs/ui/src/widgets/list.rs` + `user/files/src/listing.rs`).
 
+- **Pulido de iconos a color (Paso C3) — implementado ✅:**
+  - `libs/ui/src/color_icons.rs`: omitida la sombra de suelo en tamaños pequeños (`< 28 px`, barra de tareas y filas de `Archivos`) para mantener nitidez.
+  - `libs/wm/src/desktop.rs`: eliminada la sombra negra detrás de texto oscuro en iconos seleccionados en tema claro y verificado con test (`color_icon_does_not_overlap_label_at_any_scale`) que a 100 / 125 / 150 / 175 / 200 % el icono nunca pisa la etiqueta ni la caja de renombrado.
+
 ---
 
 ## 6. Siguiente paso (activo)
