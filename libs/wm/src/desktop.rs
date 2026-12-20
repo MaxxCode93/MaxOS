@@ -300,6 +300,73 @@ impl DesktopIcons {
         dirty
     }
 
+    /// Moves `idx` (or all selected icons if `idx` is part of a multi-selection)
+    /// by the delta from `idx`'s current cell to `(col, row)`.
+    pub fn move_selection_to_cell(&mut self, anchor_idx: usize, col: i32, row: i32) -> Vec<Rect> {
+        if self.selected_set.len() <= 1 || !self.is_selected(anchor_idx) {
+            return self.move_to_cell(anchor_idx, col, row);
+        }
+        let mut dirty = Vec::new();
+        let (_, _, _, _, cols, rows) = self.grid_metrics();
+        let col = col.clamp(0, cols - 1);
+        let row = row.clamp(0, rows - 1);
+        let Some((ac, ar)) = self.items.get(anchor_idx).and_then(|it| it.cell) else {
+            return dirty;
+        };
+        let mut dcol = col - ac;
+        let mut drow = row - ar;
+        if dcol == 0 && drow == 0 {
+            return dirty;
+        }
+        // Clamp delta so every selected icon remains inside the visible grid.
+        for &k in &self.selected_set {
+            if let Some((c, r)) = self.items.get(k).and_then(|it| it.cell) {
+                if c + dcol < 0 {
+                    dcol = -c;
+                } else if c + dcol >= cols {
+                    dcol = cols - 1 - c;
+                }
+                if r + drow < 0 {
+                    drow = -r;
+                } else if r + drow >= rows {
+                    drow = rows - 1 - r;
+                }
+            }
+        }
+        if dcol == 0 && drow == 0 {
+            return dirty;
+        }
+        for it in &self.items {
+            dirty.push(it.rect);
+        }
+        let selected: Vec<usize> = self.selected_set.clone();
+        let mut targets = Vec::new();
+        for &k in &selected {
+            if let Some((c, r)) = self.items.get(k).and_then(|it| it.cell) {
+                targets.push((k, (c + dcol, r + drow)));
+            }
+        }
+        // Free any non-selected items sitting on target cells so `layout()` relocates them cleanly.
+        for (i, it) in self.items.iter_mut().enumerate() {
+            if !selected.contains(&i)
+                && let Some(cell) = it.cell
+                && targets.iter().any(|(_, tc)| *tc == cell)
+            {
+                it.cell = None;
+            }
+        }
+        for (k, tc) in targets {
+            if let Some(it) = self.items.get_mut(k) {
+                it.cell = Some(tc);
+            }
+        }
+        self.layout();
+        for it in &self.items {
+            dirty.push(it.rect);
+        }
+        dirty
+    }
+
     pub fn positions(&self) -> Vec<(String, i32, i32)> {
         self.items
             .iter()
@@ -742,6 +809,26 @@ impl DesktopIcons {
                 c.fill_rounded_rect(ghost, look.ui.radius, Color::rgba(20, 26, 38, 120));
                 c.stroke_rounded_rect(ghost, look.ui.radius, 1.0, look.ui.colors.accent);
                 self.draw_icon_at(c, it, ghost, false, false, false, look, g, icons);
+                if self.is_selected(d.idx) && self.selected_set.len() > 1 {
+                    let badge_txt = alloc::format!("{}", self.selected_set.len());
+                    let bs = TextStyle::new(look.ui.fonts.ui, look.pxf(11.0), Color::WHITE);
+                    let bw = (measure(&bs, &badge_txt) as i32 + look.px(10)).max(look.px(20));
+                    let bh = look.px(18);
+                    let br = Rect::new(ghost.right() - bw - look.px(4), ghost.y + look.px(4), bw, bh);
+                    c.fill_rounded_rect(br, bh as f32 / 2.0, look.ui.colors.accent);
+                    let blm = bs.line_metrics();
+                    let btw = measure(&bs, &badge_txt) as i32;
+                    draw_text(
+                        c,
+                        g,
+                        &bs,
+                        Point::new(
+                            br.x + (br.w - btw) / 2,
+                            br.y + ((br.h as f32 + blm.ascent - blm.descent) / 2.0) as i32,
+                        ),
+                        &badge_txt,
+                    );
+                }
             }
         }
     }
@@ -1263,5 +1350,14 @@ mod tests {
         assert_eq!(d.items[0].id, "docs");
         assert_eq!(d.items[1].id, "alpha.txt");
         assert_eq!(d.items[2].id, "zeta.txt");
+
+        // Multi-drag moves all selected items by the same delta.
+        d.select(Some(0));
+        d.selected_set = vec![0, 1];
+        let c0 = d.items[0].cell.unwrap();
+        let c1 = d.items[1].cell.unwrap();
+        d.move_selection_to_cell(0, c0.0 + 2, c0.1 + 1);
+        assert_eq!(d.items[0].cell, Some((c0.0 + 2, c0.1 + 1)));
+        assert_eq!(d.items[1].cell, Some((c1.0 + 2, c1.1 + 1)));
     }
 }

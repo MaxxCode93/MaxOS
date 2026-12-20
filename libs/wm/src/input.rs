@@ -647,17 +647,38 @@ impl Engine {
                 }
                 if moved {
                     if let Some(target_idx) = self.desktop.drop_target(cur, idx)
-                        && let Some(src) = self.desktop.items.get(idx).and_then(|it| it.path.clone())
                         && let Some(target) = self.desktop.items.get(target_idx)
                     {
-                        if target.kind == DesktopItemKind::Trash {
-                            self.actions.push_back(HostAction::DesktopDelete { path: src });
-                        } else if let Some(dst_dir) = target.path.clone() {
-                            self.actions.push_back(HostAction::DesktopMoveToFolder { src, dst_dir });
+                        let target_kind = target.kind;
+                        let target_path = target.path.clone();
+                        let srcs: alloc::vec::Vec<alloc::string::String> =
+                            if self.desktop.is_selected(idx) && self.desktop.selected_set.len() > 1 {
+                                self.desktop.selected_paths()
+                            } else {
+                                self.desktop
+                                    .items
+                                    .get(idx)
+                                    .and_then(|it| it.path.clone())
+                                    .into_iter()
+                                    .collect()
+                            };
+                        if target_kind == DesktopItemKind::Trash {
+                            for src in srcs {
+                                self.actions.push_back(HostAction::DesktopDelete { path: src });
+                            }
+                        } else if let Some(dst_dir) = target_path {
+                            for src in srcs {
+                                if src != dst_dir {
+                                    self.actions.push_back(HostAction::DesktopMoveToFolder {
+                                        src,
+                                        dst_dir: dst_dir.clone(),
+                                    });
+                                }
+                            }
                         }
                     } else {
                         let (col, row) = self.desktop.cell_at(cur);
-                        let dirty = self.desktop.move_to_cell(idx, col, row);
+                        let dirty = self.desktop.move_selection_to_cell(idx, col, row);
                         if !dirty.is_empty() {
                             for r in dirty {
                                 self.damage.add(r);
@@ -665,6 +686,17 @@ impl Engine {
                             self.actions.push_back(HostAction::DesktopSaveLayout {
                                 positions: self.desktop.positions(),
                             });
+                        }
+                    }
+                } else {
+                    let mods = self.kbd.mods();
+                    if !mods.has(Modifiers::CTRL)
+                        && !mods.has(Modifiers::SHIFT)
+                        && self.desktop.selected_set.len() > 1
+                        && self.desktop.is_selected(idx)
+                    {
+                        for r in self.desktop.select(Some(idx)) {
+                            self.damage.add(r);
                         }
                     }
                 }
