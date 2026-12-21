@@ -200,6 +200,16 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
 - **Wi-Fi `iwm` W4 (asociación abierta + `NetDevice` TX/RX + `WIFI_CONNECT`) — implementado ✅:**
   - `kernel/src/drivers/iwm.rs`, `kernel/src/proc/usercopy.rs`, `kernel/src/syscall/net.rs`, `libs/abi/src/lib.rs`, `libs/rt/src/`: `IWM_DEV` persistente con cola de datos `DATA_QID = 0` (`AC_BE`), secuencia `PHY_CONTEXT_CMD` / `MAC_CONTEXT_CMD` / `BINDING_CONTEXT_CMD` / `ADD_STA` / `TIME_EVENT_CMD` + Auth/Assoc 802.11 abierta, traducción RFC 1042 LLC/SNAP (`IwmNet: NetDevice`) y syscall `WIFI_CONNECT` (`156`).
 
+- **Wi-Fi UI interactiva (`Ajustes → Red` + `NetworkFlyout`) y W5 (WPA2-PSK en `iwm` + `libs/crypto`) — implementado ✅:**
+  - `user/settings/src/network.rs`: lista interactiva de APs reales de `wifi_info()` con señal (`%`), candado (`Icon::Lock`), etiqueta de seguridad (`Open`/`WPA2`/`WEP/WPA`), botón **Conectar**, botón **Refresh** y campo de contraseña WPA2 (8–63 caracteres) conectado a `net::wifi_connect_psk()`.
+  - `libs/wm/src/lib.rs`, `shell.rs`, `input.rs` + `user/compositor/src/main.rs`: `WifiScanAp` en `NetworkStatus`, lista de APs escaneados en `NetworkFlyout` (pestaña Wi-Fi) con acción `HostAction::WifiConnect` para redes abiertas y redirección a `/Apps/settings --page 2` para redes protegidas.
+  - `libs/crypto/src/`: `hash/sha1.rs` (`Sha1` + `HmacSha1`), `kdf/pbkdf2.rs` (`pbkdf2_hmac_sha1`, `wpa2_pmk`, `wpa2_prf512`) y `aead/aes_ccm.rs` (`Aes128Ccm` 13B nonce / 8B MIC).
+  - `kernel/src/drivers/iwm.rs`, `kernel/src/syscall/net.rs`, `libs/rt/src/`: `WIFI_CONNECT` ampliado con `(pass_ptr, pass_len)` opcional en `a[2..4]`, RSN IE en *Association Request*, **4-way handshake EAPOL-Key** (M1→M2→M3→M4 con MIC HMAC-SHA1) y cifrado/descifrado **CCMP (AES-128-CCM)** por software en `IwmNet` con control de replay (`tx_pn`/`rx_pn`).
+
+- **CMOS RTC persistente + tooltips de Batería y CPU/RAM en barra — implementado ✅:**
+  - `kernel/src/drivers/rtc.rs`: `set_wall_ns()` persiste fecha/hora manual en los puertos CMOS `0x70/0x71` (`write_cmos`) respetando BCD/binario y formato 12/24h.
+  - `libs/wm/src/shell.rs`, `engine.rs`, `render.rs`: hover tooltip en la bandeja derecha extendido a `PanelHit::Battery` (porcentaje y estado de carga) y `PanelHit::Status` (`CPU %` y `RAM MiB / %`).
+
 ---
 
 ## 6. Siguiente paso (activo)

@@ -60,7 +60,7 @@ pub fn call(nr: u64, a: &[u64; 6]) -> SysResult {
         sys::NET_SOCKETS => net_sockets(a[0], a[1]),
         sys::NET_WATCH => net_watch(),
         sys::WIFI_INFO => wifi_info(a[0], a[1]),
-        sys::WIFI_CONNECT => wifi_connect(a[0], a[1]),
+        sys::WIFI_CONNECT => wifi_connect(a[0], a[1], a[2], a[3]),
         _ => Err(Error::NOSYS),
     }
 }
@@ -581,7 +581,7 @@ fn wifi_info(out: u64, len: u64) -> SysResult {
     Ok(core::mem::size_of::<maxos_abi::WifiInfo>() as u64)
 }
 
-fn wifi_connect(ssid_ptr: u64, ssid_len: u64) -> SysResult {
+fn wifi_connect(ssid_ptr: u64, ssid_len: u64, pass_ptr: u64, pass_len: u64) -> SysResult {
     let len = ssid_len as usize;
     if len == 0 || len > 32 {
         return Err(Error::INVALID);
@@ -589,7 +589,18 @@ fn wifi_connect(ssid_ptr: u64, ssid_len: u64) -> SysResult {
     let mut buf = [0u8; 32];
     copy_from_user(&mut buf[..len], ssid_ptr as usize)?;
     let ssid = core::str::from_utf8(&buf[..len]).map_err(|_| Error::INVALID)?;
-    crate::drivers::iwm::connect_open(ssid).map(|()| 0)
+
+    let plen = pass_len as usize;
+    if plen == 0 {
+        return crate::drivers::iwm::connect(ssid, None).map(|()| 0);
+    }
+    if plen < 8 || plen > 63 {
+        return Err(Error::INVALID);
+    }
+    let mut pbuf = [0u8; 63];
+    copy_from_user(&mut pbuf[..plen], pass_ptr as usize)?;
+    let pass = core::str::from_utf8(&pbuf[..plen]).map_err(|_| Error::INVALID)?;
+    crate::drivers::iwm::connect(ssid, Some(pass)).map(|()| 0)
 }
 
 const WATCH_RIGHTS: u32 = rights::BASIC | rights::READ;

@@ -11,12 +11,14 @@
 //! authenticates the whole ciphertext *before* decrypting anything, so a bad tag releases no
 //! plaintext (the in-place buffer is left as ciphertext, an output buffer is zero-filled).
 
+pub mod aes_ccm;
 pub mod aes_gcm;
 pub mod chacha20poly1305;
 pub(crate) mod ghash;
 pub mod openssh;
 pub mod sequence;
 
+pub use aes_ccm::Aes128Ccm;
 pub use aes_gcm::{Aes128Gcm, Aes256Gcm};
 pub use chacha20poly1305::ChaCha20Poly1305;
 pub use openssh::ChaCha20Poly1305OpenSsh;

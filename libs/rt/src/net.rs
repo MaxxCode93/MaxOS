@@ -606,6 +606,10 @@ pub fn wifi_connect(ssid: &str) -> Result<()> {
     sys::wifi_connect(ssid).map(|_| ())
 }
 
+pub fn wifi_connect_psk(ssid: &str, passphrase: &str) -> Result<()> {
+    sys::wifi_connect_psk(ssid, passphrase).map(|_| ())
+}
+
 fn decode(n: NetInfo) -> Interface {
     let mut mac = [0u8; 6];
     mac.copy_from_slice(&n.mac[..6]);

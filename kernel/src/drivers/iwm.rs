@@ -37,6 +37,10 @@ struct W4Conn {
     tx_buf: [u8; 2048],
     tx_pending: bool,
     rx_drop: u64,
+    ccmp: bool,
+    tk: [u8; 16],
+    tx_pn: u64,
+    rx_pn: u64,
 }
 
 static W4_CONN: SpinLock<W4Conn> = SpinLock::new(W4Conn {
@@ -47,6 +51,10 @@ static W4_CONN: SpinLock<W4Conn> = SpinLock::new(W4Conn {
     tx_buf: [0; 2048],
     tx_pending: false,
     rx_drop: 0,
+    ccmp: false,
+    tk: [0; 16],
+    tx_pn: 1,
+    rx_pn: 0,
 });
 
 struct IwmNet;
@@ -1195,8 +1203,213 @@ impl Dev {
     }
 }
 
+/// RSN Information Element for WPA2-PSK (CCMP-128 pairwise + group, PSK AKM).
+const RSN_IE_WPA2_CCMP: [u8; 22] = [
+    48, 20, // Tag: RSN (48), Length: 20
+    0x01, 0x00, // Version 1
+    0x00, 0x0f, 0xac, 0x04, // Group cipher: CCMP-128
+    0x01, 0x00, // Pairwise cipher count: 1
+    0x00, 0x0f, 0xac, 0x04, // Pairwise cipher: CCMP-128
+    0x01, 0x00, // AKM count: 1
+    0x00, 0x0f, 0xac, 0x02, // AKM: PSK
+    0x00, 0x00, // RSN Capabilities
+];
+
+/// Builds the 22-byte CCMP AAD (for 3-address 802.11 data frames) and 13-byte CCM nonce.
+fn ccmp_aad_and_nonce(hdr: &[u8], addr2: &[u8; 6], pn: u64, priority: u8) -> ([u8; 22], [u8; 13]) {
+    let mut aad = [0u8; 22];
+    let fc = u16::from_le_bytes([hdr[0], hdr[1]]);
+    // Mask FC: clear retry(11), pwr_mgmt(12), more_data(13), order(15); force protected(14)=1;
+    // mask subtype bits 4..6 when data frame.
+    let masked_fc = (fc & 0x000f) | 0x4000 | (fc & 0x0300);
+    aad[0..2].copy_from_slice(&masked_fc.to_le_bytes());
+    aad[2..8].copy_from_slice(&hdr[4..10]);   // Addr1
+    aad[8..14].copy_from_slice(&hdr[10..16]); // Addr2
+    aad[14..20].copy_from_slice(&hdr[16..22]); // Addr3
+    let seq = u16::from_le_bytes([hdr[22], hdr[23]]) & 0x000f;
+    aad[20..22].copy_from_slice(&seq.to_le_bytes());
+
+    let pn_b = pn.to_be_bytes();
+    let mut nonce = [0u8; 13];
+    nonce[0] = priority & 0x0f;
+    nonce[1..7].copy_from_slice(addr2);
+    nonce[7..13].copy_from_slice(&pn_b[2..8]); // PN5..PN0
+    (aad, nonce)
+}
+
+fn send_eapol_frame(dev: &mut IwmDev, bssid: &[u8; 6], mac: &[u8; 6], seq: &mut u16, eapol: &[u8]) {
+    let mut f = [0u8; 512];
+    let s = *seq;
+    *seq = seq.wrapping_add(1) & 0x0fff;
+    f[0..2].copy_from_slice(&0x0108u16.to_le_bytes()); // Data, ToDS=1
+    f[4..10].copy_from_slice(bssid);
+    f[10..16].copy_from_slice(mac);
+    f[16..22].copy_from_slice(bssid);
+    f[22..24].copy_from_slice(&(s << 4).to_le_bytes());
+    f[24..30].copy_from_slice(&[0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00]);
+    f[30..32].copy_from_slice(&0x888eu16.to_be_bytes());
+    let n = eapol.len().min(f.len() - 32);
+    f[32..32 + n].copy_from_slice(&eapol[..n]);
+    dev.send_tx_frame(0, 0x0000_000a, &f[..32 + n]);
+}
+
+/// Executes the IEEE 802.11i 4-way EAPOL-Key handshake and returns the 16-byte TK.
+fn eapol_4way_handshake(
+    dev: &mut IwmDev,
+    bssid: &[u8; 6],
+    mac: &[u8; 6],
+    ssid: &str,
+    passphrase: &str,
+    seq: &mut u16,
+) -> KResult<[u8; 16]> {
+    use maxos_crypto::kdf::{wpa2_pmk, wpa2_prf512};
+    use maxos_crypto::mac::hmac::HmacSha1;
+
+    let pmk = wpa2_pmk(passphrase.as_bytes(), ssid.as_bytes());
+    let mut snonce = [0u8; 32];
+    crate::random::fill(&mut snonce)?;
+
+    // Wait for M1 (EAPOL-Key with Pairwise=1, Ack=1, MIC=0).
+    let mut anonce = [0u8; 32];
+    let mut replay1 = [0u8; 8];
+    let mut got_m1 = false;
+    for _ in 0..2000 {
+        dev.rx_drain(|pkt| {
+            if got_m1 || pkt.code != 0xc1 || pkt.len < 4 + 32 + 99 {
+                return;
+            }
+            let bc = u16::from_le_bytes([pkt.data[0], pkt.data[1]]) as usize;
+            let frame = &pkt.data[4..(4 + bc).min(pkt.len)];
+            if frame.len() < 32 + 99 {
+                return;
+            }
+            let fc = u16::from_le_bytes([frame[0], frame[1]]);
+            if (fc >> 2) & 0x3 != 2 {
+                return;
+            }
+            let hdr_len = if ((fc >> 4) & 0xf) & 0x8 != 0 { 26 } else { 24 };
+            if frame.len() < hdr_len + 8 + 99 {
+                return;
+            }
+            let llc = &frame[hdr_len..hdr_len + 8];
+            if llc[..8] != [0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00, 0x88, 0x8e] {
+                return;
+            }
+            let eapol = &frame[hdr_len + 8..];
+            if eapol.len() < 99 || eapol[1] != 3 || eapol[4] != 2 {
+                return;
+            }
+            let key_info = u16::from_be_bytes([eapol[5], eapol[6]]);
+            // Pairwise (1<<3), Ack (1<<7), no MIC (1<<8 == 0)
+            if (key_info & 0x0188) == 0x0088 {
+                replay1.copy_from_slice(&eapol[9..17]);
+                anonce.copy_from_slice(&eapol[17..49]);
+                got_m1 = true;
+            }
+        });
+        if got_m1 {
+            break;
+        }
+        sleep_ms(1);
+    }
+    if !got_m1 {
+        return Err(Error::TIMED_OUT);
+    }
+
+    let ptk = wpa2_prf512(&pmk, bssid, mac, &anonce, &snonce);
+    let mut kck = [0u8; 16];
+    let mut tk = [0u8; 16];
+    kck.copy_from_slice(&ptk[0..16]);
+    tk.copy_from_slice(&ptk[32..48]);
+
+    // Build and send M2 (99 + 22 = 121 bytes EAPOL).
+    let mut m2 = [0u8; 121];
+    m2[0] = 2; // EAPOL v2
+    m2[1] = 3; // EAPOL-Key
+    m2[2..4].copy_from_slice(&(117u16).to_be_bytes());
+    m2[4] = 2; // RSN Key Descriptor
+    m2[5..7].copy_from_slice(&0x010au16.to_be_bytes()); // Ver 2 (AES), Pairwise, MIC
+    m2[7..9].copy_from_slice(&16u16.to_be_bytes());
+    m2[9..17].copy_from_slice(&replay1);
+    m2[17..49].copy_from_slice(&snonce);
+    m2[97..99].copy_from_slice(&(RSN_IE_WPA2_CCMP.len() as u16).to_be_bytes());
+    m2[99..121].copy_from_slice(&RSN_IE_WPA2_CCMP);
+    let mic2 = HmacSha1::mac(&kck, &m2).into_bytes();
+    m2[81..97].copy_from_slice(&mic2[..16]);
+    send_eapol_frame(dev, bssid, mac, seq, &m2);
+
+    // Wait for M3 (Pairwise=1, Install=1, Ack=1, MIC=1 -> 0x01c8).
+    let mut replay3 = [0u8; 8];
+    let mut got_m3 = false;
+    for _ in 0..2000 {
+        dev.rx_drain(|pkt| {
+            if got_m3 || pkt.code != 0xc1 || pkt.len < 4 + 32 + 99 {
+                return;
+            }
+            let bc = u16::from_le_bytes([pkt.data[0], pkt.data[1]]) as usize;
+            let frame = &pkt.data[4..(4 + bc).min(pkt.len)];
+            if frame.len() < 32 + 99 {
+                return;
+            }
+            let fc = u16::from_le_bytes([frame[0], frame[1]]);
+            if (fc >> 2) & 0x3 != 2 {
+                return;
+            }
+            let hdr_len = if ((fc >> 4) & 0xf) & 0x8 != 0 { 26 } else { 24 };
+            if frame.len() < hdr_len + 8 + 99 {
+                return;
+            }
+            let llc = &frame[hdr_len..hdr_len + 8];
+            if llc[..8] != [0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00, 0x88, 0x8e] {
+                return;
+            }
+            let eapol = &frame[hdr_len + 8..];
+            if eapol.len() < 99 || eapol[1] != 3 || eapol[4] != 2 {
+                return;
+            }
+            let key_info = u16::from_be_bytes([eapol[5], eapol[6]]);
+            if (key_info & 0x01c8) == 0x01c8 && eapol.len() <= 512 {
+                let mut check = [0u8; 512];
+                check[..eapol.len()].copy_from_slice(eapol);
+                check[81..97].fill(0);
+                let calc = HmacSha1::mac(&kck, &check[..eapol.len()]).into_bytes();
+                if maxos_crypto::ct::eq_bytes(&calc[..16], &eapol[81..97]).into_bool() {
+                    replay3.copy_from_slice(&eapol[9..17]);
+                    got_m3 = true;
+                }
+            }
+        });
+        if got_m3 {
+            break;
+        }
+        sleep_ms(1);
+    }
+    if !got_m3 {
+        return Err(Error::TIMED_OUT);
+    }
+
+    // Build and send M4 (99 bytes EAPOL).
+    let mut m4 = [0u8; 99];
+    m4[0] = 2;
+    m4[1] = 3;
+    m4[2..4].copy_from_slice(&95u16.to_be_bytes());
+    m4[4] = 2;
+    m4[5..7].copy_from_slice(&0x030au16.to_be_bytes()); // Ver 2, Pairwise, MIC, Secure
+    m4[9..17].copy_from_slice(&replay3);
+    let mic4 = HmacSha1::mac(&kck, &m4).into_bytes();
+    m4[81..97].copy_from_slice(&mic4[..16]);
+    send_eapol_frame(dev, bssid, mac, seq, &m4);
+
+    Ok(tk)
+}
+
 /// Associates the Intel 7265D to an open Wi-Fi network matching `ssid` and registers `wlan0`.
 pub fn connect_open(ssid: &str) -> KResult<()> {
+    connect(ssid, None)
+}
+
+/// Associates the Intel 7265D to an open or WPA2-PSK Wi-Fi network matching `ssid` and registers `wlan0`.
+pub fn connect(ssid: &str, passphrase: Option<&str>) -> KResult<()> {
     let target = {
         let w = WIFI.lock();
         if w.flags & wifi::FLAG_PRESENT == 0 {
@@ -1206,12 +1419,20 @@ pub fn connect_open(ssid: &str) -> KResult<()> {
         let mut found = None;
         for ap in w.aps.iter().take(n) {
             let len = (ap.ssid_len as usize).min(32);
-            if &ap.ssid[..len] == ssid.as_bytes() && ap.security == wifi::SEC_OPEN {
+            if &ap.ssid[..len] == ssid.as_bytes() {
                 found = Some(*ap);
                 break;
             }
         }
         found.ok_or(Error::NOT_FOUND)?
+    };
+
+    let use_wpa2 = match (target.security, passphrase) {
+        (wifi::SEC_OPEN, None) => false,
+        (wifi::SEC_WPA2, Some(pw)) if (8..=63).contains(&pw.len()) => true,
+        (wifi::SEC_WPA2, _) => return Err(Error::INVALID),
+        (wifi::SEC_OPEN, Some(_)) => false,
+        _ => return Err(Error::UNSUPPORTED),
     };
 
     let mut guard = IWM_DEV.lock();
@@ -1294,13 +1515,14 @@ pub fn connect_open(ssid: &str) -> KResult<()> {
 
     // 7. Send 802.11 Association Request (FC 0x0000) and wait for Assoc Resp.
     let slen = (target.ssid_len as usize).min(32);
-    let mut assoc = [0u8; 64];
+    let mut assoc = [0u8; 96];
     let mut pos = 24usize;
     assoc[0..2].copy_from_slice(&0x0000u16.to_le_bytes());
     assoc[4..10].copy_from_slice(&target.bssid);
     assoc[10..16].copy_from_slice(&mac);
     assoc[16..22].copy_from_slice(&target.bssid);
-    assoc[pos..pos + 2].copy_from_slice(&0x0401u16.to_le_bytes()); // ESS cap
+    let cap: u16 = if use_wpa2 { 0x0411 } else { 0x0401 }; // ESS + Privacy when WPA2
+    assoc[pos..pos + 2].copy_from_slice(&cap.to_le_bytes());
     assoc[pos + 2..pos + 4].copy_from_slice(&10u16.to_le_bytes()); // listen interval
     pos += 4;
     assoc[pos] = 0; // IE: SSID
@@ -1312,6 +1534,10 @@ pub fn connect_open(ssid: &str) -> KResult<()> {
     assoc[pos + 1] = rates.len() as u8;
     assoc[pos + 2..pos + 2 + rates.len()].copy_from_slice(&rates);
     pos += 2 + rates.len();
+    if use_wpa2 {
+        assoc[pos..pos + RSN_IE_WPA2_CCMP.len()].copy_from_slice(&RSN_IE_WPA2_CCMP);
+        pos += RSN_IE_WPA2_CCMP.len();
+    }
     dev.send_tx_frame(0, 0x0000_000a, &assoc[..pos]);
 
     let mut aid = 0u16;
@@ -1345,11 +1571,24 @@ pub fn connect_open(ssid: &str) -> KResult<()> {
     mac_cmd[48..52].copy_from_slice(&(aid as u32).to_le_bytes());
     let _ = dev.send_cmd(0x28, &mac_cmd, true);
 
+    // 9. W5: 4-way EAPOL-Key handshake when WPA2-PSK.
+    let mut seq = 1u16;
+    let tk = if use_wpa2 {
+        eapol_4way_handshake(dev, &target.bssid, &mac, ssid, passphrase.unwrap(), &mut seq)?
+    } else {
+        [0u8; 16]
+    };
+
     {
         let mut c = W4_CONN.lock();
         c.associated = true;
         c.bssid = target.bssid;
         c.mac = mac;
+        c.seq = seq;
+        c.ccmp = use_wpa2;
+        c.tk = tk;
+        c.tx_pn = 1;
+        c.rx_pn = 0;
     }
     {
         let mut w = WIFI.lock();
@@ -1402,14 +1641,61 @@ impl NetDevice for IwmNet {
                 return;
             }
             let hdr_len = if subtype & 0x8 != 0 { 26 } else { 24 };
-            if frame.len() < hdr_len + 8 {
-                return;
-            }
-            let llc = &frame[hdr_len..hdr_len + 8];
+            let protected = (fc & 0x4000) != 0;
+            let mut dec_buf = [0u8; 1600];
+            let plain: &[u8] = if protected {
+                let c = W4_CONN.lock();
+                if !c.ccmp || frame.len() < hdr_len + 8 + 8 + 8 {
+                    return;
+                }
+                let tk = c.tk;
+                let rx_pn = c.rx_pn;
+                drop(c);
+                let ccmp_hdr = &frame[hdr_len..hdr_len + 8];
+                let pn = ((ccmp_hdr[7] as u64) << 40)
+                    | ((ccmp_hdr[6] as u64) << 32)
+                    | ((ccmp_hdr[5] as u64) << 24)
+                    | ((ccmp_hdr[4] as u64) << 16)
+                    | ((ccmp_hdr[1] as u64) << 8)
+                    | (ccmp_hdr[0] as u64);
+                if pn <= rx_pn {
+                    W4_CONN.lock().rx_drop += 1;
+                    return;
+                }
+                let enc_start = hdr_len + 8;
+                let enc_end = frame.len() - 8;
+                let plen = enc_end - enc_start;
+                if plen > dec_buf.len() || plen < 8 {
+                    W4_CONN.lock().rx_drop += 1;
+                    return;
+                }
+                dec_buf[..plen].copy_from_slice(&frame[enc_start..enc_end]);
+                let mut tag = [0u8; 8];
+                tag.copy_from_slice(&frame[enc_end..]);
+                let mut addr2 = [0u8; 6];
+                addr2.copy_from_slice(&frame[10..16]);
+                let prio = if subtype & 0x8 != 0 { frame[24] & 0x0f } else { 0 };
+                let (aad, nonce) = ccmp_aad_and_nonce(&frame[..24], &addr2, pn, prio);
+                if maxos_crypto::aead::Aes128Ccm::new(&tk)
+                    .open_in_place(&nonce, &aad, &mut dec_buf[..plen], &tag)
+                    .is_err()
+                {
+                    W4_CONN.lock().rx_drop += 1;
+                    return;
+                }
+                W4_CONN.lock().rx_pn = pn;
+                &dec_buf[..plen]
+            } else {
+                if frame.len() < hdr_len + 8 {
+                    return;
+                }
+                &frame[hdr_len..]
+            };
+            let llc = &plain[..8];
             if llc[..6] != [0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00] {
                 return;
             }
-            let payload = &frame[hdr_len + 8..];
+            let payload = &plain[8..];
             let mut eth = [0u8; 1536];
             if 14 + payload.len() > eth.len() {
                 W4_CONN.lock().rx_drop += 1;
@@ -1441,19 +1727,37 @@ impl NetDevice for IwmNet {
         c.tx_pending = false;
         let seq = c.seq;
         c.seq = c.seq.wrapping_add(1) & 0x0fff;
-        let mut f80211 = [0u8; 1600];
-        // 802.11 Data (ToDS = 1): FC = 0x0108, Addr1 = BSSID, Addr2 = SA, Addr3 = DA.
-        f80211[0..2].copy_from_slice(&0x0108u16.to_le_bytes());
+        let use_ccmp = c.ccmp;
+        let tk = c.tk;
+        let pn = c.tx_pn;
+        if use_ccmp {
+            c.tx_pn += 1;
+        }
+        let mut f80211 = [0u8; 1620];
+        let fc: u16 = if use_ccmp { 0x4108 } else { 0x0108 }; // ToDS=1 (+ Protected if CCMP)
+        f80211[0..2].copy_from_slice(&fc.to_le_bytes());
         f80211[4..10].copy_from_slice(&c.bssid);
         f80211[10..16].copy_from_slice(&c.mac);
         f80211[16..22].copy_from_slice(&c.tx_buf[0..6]);
         f80211[22..24].copy_from_slice(&(seq << 4).to_le_bytes());
-        // RFC 1042 LLC/SNAP header + EtherType.
-        f80211[24..30].copy_from_slice(&[0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00]);
-        f80211[30..32].copy_from_slice(&c.tx_buf[12..14]);
         let plen = len - 14;
-        f80211[32..32 + plen].copy_from_slice(&c.tx_buf[14..len]);
-        let total = 32 + plen;
+        let total = if use_ccmp {
+            let pn_b = pn.to_le_bytes();
+            f80211[24..32].copy_from_slice(&[pn_b[0], pn_b[1], 0x00, 0x20, pn_b[2], pn_b[3], pn_b[4], pn_b[5]]);
+            f80211[32..38].copy_from_slice(&[0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00]);
+            f80211[38..40].copy_from_slice(&c.tx_buf[12..14]);
+            f80211[40..40 + plen].copy_from_slice(&c.tx_buf[14..len]);
+            let (aad, nonce) = ccmp_aad_and_nonce(&f80211[..24], &c.mac, pn, 0);
+            let tag = maxos_crypto::aead::Aes128Ccm::new(&tk)
+                .seal_in_place(&nonce, &aad, &mut f80211[32..40 + plen]);
+            f80211[40 + plen..48 + plen].copy_from_slice(&tag);
+            48 + plen
+        } else {
+            f80211[24..30].copy_from_slice(&[0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00]);
+            f80211[30..32].copy_from_slice(&c.tx_buf[12..14]);
+            f80211[32..32 + plen].copy_from_slice(&c.tx_buf[14..len]);
+            32 + plen
+        };
         drop(c);
 
         if let Some(dev) = IWM_DEV.lock().0.as_mut() {

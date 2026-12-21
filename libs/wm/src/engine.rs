@@ -894,11 +894,7 @@ impl Engine {
                 self.damage.add(self.net_flyout.rect.outset(self.overlay_reach()));
             }
             if self.net_tooltip.open {
-                let old_tt = self.net_tooltip.rect;
-                self.net_tooltip.place(self.panel.rect, self.panel.network_rect(), self.screen, self.look.s, &self.status.network, &self.look);
-                self.net_tooltip.dirty = true;
-                self.damage.add(old_tt.outset(self.overlay_reach()));
-                self.damage.add(self.net_tooltip.rect.outset(self.overlay_reach()));
+                self.sync_net_tooltip();
             }
         }
     }
@@ -1126,25 +1122,49 @@ impl Engine {
     }
 
     pub(crate) fn sync_net_tooltip(&mut self) {
-        let want = self.panel.hover == Some(crate::shell::PanelHit::Network)
-            && !self.net_flyout.open
-            && !self.center.open
-            && !self.menu.open
-            && !self.launcher_active()
-            && !self.panel_hidden();
-        if want {
+        use crate::shell::{battery_tooltip_lines, network_tooltip_lines, status_tooltip_lines, PanelHit};
+        let blocked = self.net_flyout.open
+            || self.cal.open
+            || self.center.open
+            || self.menu.open
+            || self.launcher_active()
+            || self.panel_hidden();
+        let target = if blocked {
+            None
+        } else {
+            match self.panel.hover {
+                Some(PanelHit::Network) => {
+                    let (l1, l2) = network_tooltip_lines(&self.status.network);
+                    Some((PanelHit::Network, self.panel.network_rect(), l1, l2))
+                }
+                Some(PanelHit::Battery) => self.status.battery.and_then(|bat| {
+                    let br = self.panel.battery_rect()?;
+                    let (l1, l2) = battery_tooltip_lines(&bat);
+                    Some((PanelHit::Battery, br, l1, l2))
+                }),
+                Some(PanelHit::Status) => {
+                    let (l1, l2) = status_tooltip_lines(&self.status);
+                    Some((PanelHit::Status, self.panel.status_rect(), l1, l2))
+                }
+                _ => None,
+            }
+        };
+        if let Some((hit, anchor_r, l1, l2)) = target {
             let was_open = self.net_tooltip.open;
+            let hit_changed = self.net_tooltip.hit != hit;
             let old = self.net_tooltip.rect;
             self.net_tooltip.open = true;
-            self.net_tooltip.place(
+            self.net_tooltip.hit = hit;
+            self.net_tooltip.place_lines(
                 self.panel.rect,
-                self.panel.network_rect(),
+                anchor_r,
                 self.screen,
                 self.look.s,
-                &self.status.network,
+                &l1,
+                &l2,
                 &self.look,
             );
-            if !was_open || old != self.net_tooltip.rect || self.net_tooltip.dirty {
+            if !was_open || hit_changed || old != self.net_tooltip.rect || self.net_tooltip.dirty {
                 if was_open && !old.is_empty() {
                     self.damage.add(old.outset(self.overlay_reach()));
                 }

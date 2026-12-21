@@ -99,6 +99,9 @@ pub fn set_wall_ns(ns: u64) -> crate::object::KResult<()> {
     if let Some(regs) = &r.regs {
         let secs = (ns / 1_000_000_000) as u32;
         regs.write32(RTCDR, secs);
+    } else {
+        #[cfg(target_arch = "x86_64")]
+        write_cmos(ns / 1_000_000_000);
     }
     *off = ns_i64 - mono;
     Ok(())
@@ -227,4 +230,54 @@ fn init_cmos() {
         "rtc: CMOS, {:04}-{:02}-{:02} {:02}:{:02}:{:02} (taken as UTC)",
         year, mon, day, hour, min, sec
     );
+}
+
+/// Writes `secs` (UTC Unix seconds) back to the PC CMOS RTC (ports 0x70/0x71) so manual
+/// date/time changes persist across QEMU reboots with `-rtc base=...` / CMOS backing.
+#[cfg(target_arch = "x86_64")]
+fn write_cmos(secs: u64) {
+    use crate::arch::cpu::{inb, outb};
+
+    fn rd(reg: u8) -> u8 {
+        outb(0x70, reg);
+        inb(0x71)
+    }
+    fn wr(reg: u8, val: u8) {
+        outb(0x70, reg);
+        outb(0x71, val);
+    }
+
+    let (year, mon, day, hour, min, sec) = civil(secs);
+    for _ in 0..1_000_000 {
+        if rd(0x0a) & 0x80 == 0 {
+            break;
+        }
+    }
+    let sb = rd(0x0b);
+    let bcd = sb & 4 == 0;
+    let mode_24h = sb & 2 != 0;
+    let enc = |v: u32| -> u8 {
+        let v = v as u8;
+        if bcd { ((v / 10) << 4) | (v % 10) } else { v }
+    };
+    let hr_byte = if mode_24h {
+        enc(hour)
+    } else {
+        let pm = hour >= 12;
+        let h12 = match hour % 12 {
+            0 => 12,
+            h => h,
+        };
+        enc(h12) | if pm { 0x80 } else { 0 }
+    };
+
+    wr(0x0b, sb | 0x80); // inhibit updates while writing
+    wr(0x00, enc(sec));
+    wr(0x02, enc(min));
+    wr(0x04, hr_byte);
+    wr(0x07, enc(day));
+    wr(0x08, enc(mon));
+    wr(0x09, enc(year % 100));
+    wr(0x32, enc(year / 100));
+    wr(0x0b, sb & !0x80);
 }

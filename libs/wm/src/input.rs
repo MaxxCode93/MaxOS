@@ -1018,6 +1018,27 @@ impl Engine {
             ShellTarget::NetFlyout(NetworkHit::Tab(tab)) => {
                 self.switch_net_tab(tab);
             }
+            ShellTarget::NetFlyout(NetworkHit::WifiAp(idx)) => {
+                let net = self.status.network;
+                let n = (net.wifi_ap_count as usize).min(6);
+                if idx < n {
+                    let ap = net.wifi_aps[idx];
+                    let ssid = ap.ssid_str();
+                    if !ssid.is_empty() {
+                        if ap.secured {
+                            // Secured APs need a password: open Network settings.
+                            self.close_net_flyout();
+                            self.actions.push_back(HostAction::Launch {
+                                command: alloc::string::String::from("/Apps/settings --page 2"),
+                            });
+                        } else {
+                            self.actions.push_back(HostAction::WifiConnect {
+                                ssid: alloc::string::String::from(ssid),
+                            });
+                        }
+                    }
+                }
+            }
             ShellTarget::NetFlyout(NetworkHit::Settings) => {
                 self.close_net_flyout();
                 self.actions.push_back(HostAction::Launch {

@@ -227,6 +227,27 @@ pub enum NetworkKind {
     Wifi,
 }
 
+/// Summary of one scanned Wi-Fi access point for [`NetworkStatus`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WifiScanAp {
+    /// Network SSID (UTF-8, truncated to `ssid_len` bytes).
+    pub ssid: [u8; 32],
+    /// Valid byte length of [`Self::ssid`].
+    pub ssid_len: u8,
+    /// Signal quality (`0..=100`).
+    pub signal: u8,
+    /// True when the network requires authentication (WEP/WPA/WPA2).
+    pub secured: bool,
+}
+
+impl WifiScanAp {
+    /// SSID as a UTF-8 slice.
+    pub fn ssid_str(&self) -> &str {
+        let n = (self.ssid_len as usize).min(self.ssid.len());
+        core::str::from_utf8(&self.ssid[..n]).unwrap_or("")
+    }
+}
+
 /// Network adapter and IPv4 summary shown in the panel, tooltip and flyout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NetworkStatus {
@@ -262,6 +283,10 @@ pub struct NetworkStatus {
     pub wifi_ssid_len: u8,
     /// Wi-Fi signal strength (0..=100) when connected.
     pub wifi_signal: u8,
+    /// Up to 6 scanned Wi-Fi access points for the network flyout.
+    pub wifi_aps: [WifiScanAp; 6],
+    /// Number of valid entries in [`Self::wifi_aps`] (`0..=6`).
+    pub wifi_ap_count: u8,
 }
 
 impl NetworkStatus {
@@ -432,6 +457,11 @@ pub enum HostAction {
     Launch {
         /// The command.
         command: String,
+    },
+    /// Associate the Wi-Fi adapter to an open network by SSID.
+    WifiConnect {
+        /// Target SSID.
+        ssid: String,
     },
     /// Create a new folder on the user's Desktop and refresh desktop icons.
     DesktopNewFolder,

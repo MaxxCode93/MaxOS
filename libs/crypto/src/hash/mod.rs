@@ -3,9 +3,11 @@
 //!
 //! Round 2 slot: SHA-1 only if X.509 chains force it (verification only), next to these.
 
+pub mod sha1;
 pub mod sha256;
 pub mod sha512;
 
+pub use sha1::Sha1;
 pub use sha256::Sha256;
 pub use sha512::{Sha384, Sha512};
 

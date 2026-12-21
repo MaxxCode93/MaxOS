@@ -1219,6 +1219,27 @@ impl Compositor {
                     let hs = self.grant(&command);
                     launch(&command, hs)
                 }
+                HostAction::WifiConnect { ssid } => {
+                    match maxos_rt::net::wifi_connect(&ssid) {
+                        Ok(()) => {
+                            self.eng.push_notification(Notification::new(
+                                Icon::Wifi,
+                                tr("Wi-Fi"),
+                                alloc::format!("Connected to {}", ssid),
+                            ));
+                        }
+                        Err(e) => {
+                            self.eng.push_notification(Notification::new(
+                                Icon::Warning,
+                                tr("Wi-Fi"),
+                                alloc::format!("Could not connect to {}: {:?}", ssid, e),
+                            ));
+                        }
+                    }
+                    let mut st = self.eng.status();
+                    st.network = sample_network();
+                    self.eng.set_status(st);
+                }
                 HostAction::DesktopNewFolder => {
                     if let Err(msg) = create_desktop_folder() {
                         self.eng.push_notification(Notification::new(Icon::Warning, tr("Desktop"), msg));
@@ -1581,6 +1602,22 @@ fn sample_network() -> maxos_wm::NetworkStatus {
             ns.wifi_ssid_len = n as u8;
             ns.wifi_signal = wi.active_signal;
         }
+        let mut count = 0usize;
+        for ap in wi.aps.iter().take((wi.ap_count as usize).min(wifi::MAX_APS)) {
+            if count >= ns.wifi_aps.len() {
+                break;
+            }
+            let len = (ap.ssid_len as usize).min(32);
+            if len == 0 || core::str::from_utf8(&ap.ssid[..len]).is_err() {
+                continue;
+            }
+            ns.wifi_aps[count].ssid[..len].copy_from_slice(&ap.ssid[..len]);
+            ns.wifi_aps[count].ssid_len = len as u8;
+            ns.wifi_aps[count].signal = ap.signal;
+            ns.wifi_aps[count].secured = ap.security != wifi::SEC_OPEN;
+            count += 1;
+        }
+        ns.wifi_ap_count = count as u8;
     }
     ns
 }

@@ -1685,6 +1685,7 @@ const NF_HEAD: i32 = 46;
 const NF_TABS: i32 = 42;
 const NF_CARD_BASE: i32 = 64;
 const NF_ROW_H: i32 = 22;
+const NF_AP_ROW_H: i32 = 34;
 const NF_FOOT: i32 = 46;
 const NF_GAP: i32 = 10;
 
@@ -1740,9 +1741,41 @@ pub(crate) fn network_tooltip_lines(net: &NetworkStatus) -> (String, String) {
     }
 }
 
-/// Compact hover tooltip anchored above `PanelHit::Network`.
+/// Returns `(title, subtitle)` for the taskbar Battery tooltip.
+pub(crate) fn battery_tooltip_lines(bat: &crate::Battery) -> (String, String) {
+    let pct = bat.percent.min(100);
+    let title = alloc::format!("{} \u{b7} {}%", tr("Battery"), pct);
+    let sub = if bat.charging {
+        String::from(tr("Charging"))
+    } else if pct == 100 {
+        String::from(tr("Full"))
+    } else {
+        String::from(tr("On battery"))
+    };
+    (title, sub)
+}
+
+/// Returns `(title, subtitle)` for the taskbar CPU/RAM status tooltip.
+pub(crate) fn status_tooltip_lines(st: &crate::Status) -> (String, String) {
+    let cpu = st.cpu.min(100);
+    let used_mib = st.mem_used / (1024 * 1024);
+    let total_mib = st.mem_total / (1024 * 1024);
+    let mem_pct = (st.mem_used.min(st.mem_total).saturating_mul(100))
+        .checked_div(st.mem_total)
+        .unwrap_or(0);
+    let title = alloc::format!("CPU: {}%", cpu);
+    let sub = if total_mib > 0 {
+        alloc::format!("RAM: {} / {} MiB ({}%)", used_mib, total_mib, mem_pct)
+    } else {
+        alloc::format!("RAM: {}%", mem_pct)
+    };
+    (title, sub)
+}
+
+/// Compact hover tooltip anchored above a right-tray panel item (`Network`, `Battery`, `Status`).
 pub(crate) struct NetworkTooltip {
     pub open: bool,
+    pub hit: PanelHit,
     pub rect: Rect,
     pub cache: Surface<'static>,
     pub dirty: bool,
@@ -1752,19 +1785,28 @@ impl NetworkTooltip {
     pub fn new() -> NetworkTooltip {
         NetworkTooltip {
             open: false,
+            hit: PanelHit::Network,
             rect: Rect::EMPTY,
             cache: Surface::new(0, 0),
             dirty: true,
         }
     }
 
-    pub fn place(&mut self, panel: Rect, net_local: Rect, screen: Size, s: Scale, net: &NetworkStatus, look: &Look) {
-        let (l1, l2) = network_tooltip_lines(net);
+    pub fn place_lines(
+        &mut self,
+        panel: Rect,
+        anchor_local: Rect,
+        screen: Size,
+        s: Scale,
+        l1: &str,
+        l2: &str,
+        look: &Look,
+    ) {
         let s1 = style(look, 12.5, look.ui.colors.text);
         let s2 = style(look, 11.5, look.ui.colors.text_dim);
-        let tw = (measure(&s1, &l1).max(measure(&s2, &l2)) as i32 + s.px(24)).clamp(s.px(160), s.px(300));
+        let tw = (measure(&s1, l1).max(measure(&s2, l2)) as i32 + s.px(24)).clamp(s.px(150), s.px(320));
         let th = s.px(48);
-        let anchor_cx = panel.x + net_local.x + net_local.w / 2;
+        let anchor_cx = panel.x + anchor_local.x + anchor_local.w / 2;
         let x = (anchor_cx - tw / 2).clamp(panel.x, (panel.right() - tw).max(panel.x));
         let y = (panel.y - s.px(8) - th).max(s.px(8));
         let _ = screen;
@@ -1778,7 +1820,7 @@ impl NetworkTooltip {
 
 pub(crate) fn render_network_tooltip(
     tt: &mut NetworkTooltip,
-    net: &NetworkStatus,
+    st: &crate::Status,
     look: &Look,
     g: &mut GlyphCache,
 ) {
@@ -1791,7 +1833,14 @@ pub(crate) fn render_network_tooltip(
         tt.cache = Surface::new(size.w, size.h);
     }
     let colors = look.ui.colors;
-    let (l1, l2) = network_tooltip_lines(net);
+    let (l1, l2) = match tt.hit {
+        PanelHit::Battery => match st.battery {
+            Some(ref b) => battery_tooltip_lines(b),
+            None => (String::from(tr("Battery")), String::new()),
+        },
+        PanelHit::Status => status_tooltip_lines(st),
+        _ => network_tooltip_lines(&st.network),
+    };
     let mut c = tt.cache.canvas();
     c.clear(Color::TRANSPARENT);
     let (px, pxf) = (|v: i32| look.px(v), |v: f32| look.pxf(v));
@@ -1816,6 +1865,7 @@ pub(crate) enum NetworkTab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NetworkHit {
     Tab(NetworkTab),
+    WifiAp(usize),
     Settings,
     Inside,
 }
@@ -1830,6 +1880,8 @@ pub(crate) struct NetworkFlyout {
     pub hover: Option<NetworkHit>,
     pub pressed: Option<NetworkHit>,
     pub s: Scale,
+    pub ap_rects: [Rect; 6],
+    pub ap_count: usize,
 }
 
 impl NetworkFlyout {
@@ -1843,6 +1895,8 @@ impl NetworkFlyout {
             hover: None,
             pressed: None,
             s: Scale::ONE,
+            ap_rects: [Rect::EMPTY; 6],
+            ap_count: 0,
         }
     }
 
@@ -1884,15 +1938,34 @@ impl NetworkFlyout {
         self.s.px(logical)
     }
 
+    fn wifi_ap_count(&self, net: &NetworkStatus) -> usize {
+        if self.tab == NetworkTab::Wifi && net.wifi_present && !net.disabled {
+            (net.wifi_ap_count as usize).min(6)
+        } else {
+            0
+        }
+    }
+
     pub fn place(&mut self, panel: Rect, screen: Size, s: Scale, net: &NetworkStatus) {
         self.s = s;
         let w = s.px(NF_W).min(panel.w);
         let card_h = self.card_height(net);
-        let h = s.px(NF_HEAD + NF_TABS + 10) + card_h + s.px(12 + NF_FOOT);
+        let ap_n = self.wifi_ap_count(net);
+        let ap_h = if ap_n > 0 { s.px(10 + ap_n as i32 * NF_AP_ROW_H) } else { 0 };
+        let h = s.px(NF_HEAD + NF_TABS + 10) + card_h + ap_h + s.px(12 + NF_FOOT);
         let x = panel.right() - w;
         let y = (panel.y - s.px(NF_GAP) - h).max(s.px(NF_GAP));
         let _ = screen;
         let r = Rect::new(x, y, w, h);
+        self.ap_count = ap_n;
+        let ap_y0 = s.px(NF_HEAD + NF_TABS + 4) + card_h + s.px(10);
+        for k in 0..6 {
+            self.ap_rects[k] = if k < ap_n {
+                Rect::new(s.px(16), ap_y0 + k as i32 * s.px(NF_AP_ROW_H), w - s.px(32), s.px(NF_AP_ROW_H - 4))
+            } else {
+                Rect::EMPTY
+            };
+        }
         if r != self.rect {
             self.rect = r;
             self.dirty = true;
@@ -1933,6 +2006,11 @@ impl NetworkFlyout {
         }
         if self.settings_rect().contains(l) {
             return Some(NetworkHit::Settings);
+        }
+        for k in 0..self.ap_count {
+            if self.ap_rects[k].contains(l) {
+                return Some(NetworkHit::WifiAp(k));
+            }
         }
         Some(NetworkHit::Inside)
     }
@@ -2131,6 +2209,58 @@ pub(crate) fn render_network_flyout(
                 v,
                 avail as f32,
             );
+        }
+    }
+
+    // Wi-Fi AP list (when on Wi-Fi tab and scanned APs exist).
+    if nf.ap_count > 0 {
+        let active_ssid = net.wifi_ssid_str();
+        for k in 0..nf.ap_count {
+            let ap = &net.wifi_aps[k];
+            let r = nf.ap_rects[k];
+            let is_active = net.kind == NetworkKind::Wifi && !active_ssid.is_empty() && ap.ssid_str() == active_ssid;
+            let hit = Some(NetworkHit::WifiAp(k));
+            let row_bg = if pressed == hit {
+                look.btn_press
+            } else if hover == hit {
+                look.btn_hover
+            } else if is_active {
+                colors.accent_soft
+            } else {
+                Color::TRANSPARENT
+            };
+            if row_bg != Color::TRANSPARENT {
+                c.fill_rounded_rect(r, pxf(8.0), row_bg);
+            }
+            let fg = if is_active { colors.accent } else { colors.text };
+            icons.draw_centered(&mut c, Icon::Wifi, Rect::new(r.x + px(8), r.y, px(16), r.h), px(14), fg);
+            let mut tx = r.x + px(30);
+            let btn_txt = if is_active { tr("Connected") } else { tr("Connect") };
+            let bs = style(look, 11.5, if is_active { colors.accent } else { colors.text });
+            let bw = measure(&bs, btn_txt) as i32 + px(14);
+            let br = Rect::new(r.right() - bw - px(6), r.y + (r.h - px(22)) / 2, bw, px(22));
+            if !is_active {
+                c.fill_rounded_rect(br, pxf(6.0), if hover == hit { colors.accent_soft } else { look.btn_hover });
+                c.stroke_rounded_rect(br, pxf(6.0), look.line as f32, look.border);
+            }
+            text_centered(&mut c, g, &bs, br, btn_txt);
+
+            let sig_txt = alloc::format!("{}%", ap.signal.min(100));
+            let ss = style(look, 11.0, colors.text_dim);
+            let sw = measure(&ss, &sig_txt) as i32;
+            let sx = br.x - sw - px(8);
+            draw_text(&mut c, g, &ss, Point::new(sx, baseline(&ss, r.y, r.h)), &sig_txt);
+
+            let lock_w = if ap.secured {
+                icons.draw_centered(&mut c, Icon::Lock, Rect::new(sx - px(18), r.y, px(14), r.h), px(12), colors.text_dim);
+                px(20)
+            } else {
+                0
+            };
+            let max_ssid_w = (sx - lock_w - tx - px(6)).max(px(40)) as f32;
+            let ns = style(look, 12.5, fg);
+            draw_text_elided(&mut c, g, &ns, Point::new(tx, baseline(&ns, r.y, r.h)), ap.ssid_str(), max_ssid_w);
+            let _ = &mut tx;
         }
     }
 

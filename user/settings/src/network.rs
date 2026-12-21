@@ -35,7 +35,13 @@ pub enum NetMsg {
     Edited,
     Apply,
     Glyph(CanvasEvent),
+    WifiRefresh,
+    WifiConnect(usize),
+    WifiSubmitPassword,
+    WifiCancelPassword,
 }
+
+const WIFI_ROWS: usize = maxos_rt::abi::wifi::MAX_APS;
 
 const FIELDS: usize = 4;
 const ADDR: usize = 0;
@@ -66,6 +72,17 @@ pub struct NetIds {
     note: WidgetId,
     wifi_sub: WidgetId,
     wifi_state: WidgetId,
+    wifi_list: WidgetId,
+    wifi_rows: [WidgetId; WIFI_ROWS],
+    wifi_ssids: [WidgetId; WIFI_ROWS],
+    wifi_sigs: [WidgetId; WIFI_ROWS],
+    wifi_locks: [WidgetId; WIFI_ROWS],
+    wifi_secs: [WidgetId; WIFI_ROWS],
+    wifi_btns: [WidgetId; WIFI_ROWS],
+    wifi_pw_box: WidgetId,
+    wifi_pw_label: WidgetId,
+    wifi_pw_field: WidgetId,
+    wifi_msg: WidgetId,
 }
 
 /// Number of rows of the details block (see `detail_values`).
@@ -175,7 +192,57 @@ pub fn build(b: &mut Builder<'_, Msg>, ids: &mut NetIds) -> WidgetId {
                         b.label(tr("No Wi-Fi adapter"))
                             .dim()
                             .bind(&mut ids.wifi_state);
+                        b.button(tr("Refresh"))
+                            .on_click(Msg::Net(NetMsg::WifiRefresh));
                     });
+                ids.wifi_list = b.column().spacing(4).visible(false).children(|b| {
+                    b.separator();
+                    for k in 0..WIFI_ROWS {
+                        ids.wifi_rows[k] = b
+                            .row()
+                            .spacing(10)
+                            .min_height(34)
+                            .align_items(Align::Center)
+                            .visible(false)
+                            .children(|b| {
+                                b.icon(Icon::Wifi, 16).tone(Tone::Dim);
+                                b.label("").dim().small().width(38).bind(&mut ids.wifi_sigs[k]);
+                                b.label("").fill().bind(&mut ids.wifi_ssids[k]);
+                                b.icon(Icon::Lock, 14)
+                                    .tone(Tone::Dim)
+                                    .visible(false)
+                                    .bind(&mut ids.wifi_locks[k]);
+                                b.label("").dim().small().width(64).bind(&mut ids.wifi_secs[k]);
+                                b.button(tr("Connect"))
+                                    .on_click(Msg::Net(NetMsg::WifiConnect(k)))
+                                    .bind(&mut ids.wifi_btns[k]);
+                            });
+                    }
+                });
+                ids.wifi_pw_box = b.column().spacing(6).visible(false).children(|b| {
+                    b.separator();
+                    b.label("").small().bind(&mut ids.wifi_pw_label);
+                    b.row()
+                        .spacing(8)
+                        .align_items(Align::Center)
+                        .children(|b| {
+                            b.text_field("")
+                                .placeholder(tr("WPA2 password"))
+                                .width(220)
+                                .on_submit(Msg::Net(NetMsg::WifiSubmitPassword))
+                                .bind(&mut ids.wifi_pw_field);
+                            b.button(tr("Connect"))
+                                .primary()
+                                .on_click(Msg::Net(NetMsg::WifiSubmitPassword));
+                            b.button(tr("Cancel"))
+                                .on_click(Msg::Net(NetMsg::WifiCancelPassword));
+                        });
+                });
+                b.label("")
+                    .small()
+                    .wrap()
+                    .visible(false)
+                    .bind(&mut ids.wifi_msg);
             });
             ids.config = b.card().spacing(10).children(|b| {
                 b.heading(tr("Configuration"));
@@ -242,6 +309,10 @@ pub struct NetPage {
     tick: Option<SourceId>,
     /// The last status logged (one line per change, for automated checks).
     logged: String,
+    /// Cached scanned Wi-Fi APs: `(ssid, security)`.
+    wifi_aps: Vec<(String, u8)>,
+    /// Index in `wifi_aps` awaiting a WPA2 password.
+    wifi_pending: Option<usize>,
 }
 
 fn ip(a: Ipv4Addr) -> String {
@@ -280,6 +351,8 @@ impl NetPage {
             shown: false,
             tick: None,
             logged: String::new(),
+            wifi_aps: Vec::new(),
+            wifi_pending: None,
         }
     }
 
@@ -311,6 +384,14 @@ impl NetPage {
             NetMsg::Apply => self.apply(ui),
             NetMsg::Glyph(CanvasEvent::Resized(_)) => self.draw_glyph(ui),
             NetMsg::Glyph(_) => {}
+            NetMsg::WifiRefresh => self.refresh_wifi(ui),
+            NetMsg::WifiConnect(idx) => self.connect_wifi_row(ui, idx),
+            NetMsg::WifiSubmitPassword => self.submit_wifi_password(ui),
+            NetMsg::WifiCancelPassword => {
+                self.wifi_pending = None;
+                ui.set_text(self.ids.wifi_pw_field, "");
+                ui.set_visible(self.ids.wifi_pw_box, false);
+            }
         }
     }
 
@@ -357,41 +438,136 @@ impl NetPage {
         }
     }
 
-    fn refresh_wifi(&self, ui: &mut Ui<Msg>) {
+    fn refresh_wifi(&mut self, ui: &mut Ui<Msg>) {
         use maxos_rt::abi::wifi;
+        self.wifi_aps.clear();
         let Ok(wi) = net::wifi_info() else { return };
         if wi.flags & wifi::FLAG_PRESENT == 0 {
             ui.set_text(self.ids.wifi_sub, tr("No Wi-Fi adapter detected"));
             ui.set_text(self.ids.wifi_state, tr("No Wi-Fi adapter"));
+            ui.set_visible(self.ids.wifi_list, false);
+            ui.set_visible(self.ids.wifi_pw_box, false);
             return;
         }
         if wi.flags & wifi::FLAG_RF_KILL != 0 {
             ui.set_text(self.ids.wifi_sub, tr("Hardware RF-kill switch is on."));
             ui.set_text(self.ids.wifi_state, tr("Off"));
+            ui.set_visible(self.ids.wifi_list, false);
+            ui.set_visible(self.ids.wifi_pw_box, false);
             return;
         }
-        let n = wi.ap_count as usize;
-        if n == 0 {
+        let connected = wi.flags & wifi::FLAG_CONNECTED != 0;
+        let active_len = (wi.active_ssid_len as usize).min(32);
+        let active_ssid = core::str::from_utf8(&wi.active_ssid[..active_len]).unwrap_or("");
+        if connected && !active_ssid.is_empty() {
+            ui.set_text(
+                self.ids.wifi_sub,
+                &format!("Intel 7265 · {} · {}", mac_text(wi.mac), active_ssid),
+            );
+            ui.set_text(self.ids.wifi_state, tr("Connected"));
+        } else {
             ui.set_text(self.ids.wifi_sub, &format!("Intel 7265 · {}", mac_text(wi.mac)));
             ui.set_text(self.ids.wifi_state, tr("Ready"));
+        }
+
+        let n = (wi.ap_count as usize).min(WIFI_ROWS);
+        let mut shown_rows = 0usize;
+        for ap in wi.aps.iter().take(n) {
+            let len = (ap.ssid_len as usize).min(32);
+            let Ok(s) = core::str::from_utf8(&ap.ssid[..len]) else {
+                continue;
+            };
+            if s.is_empty() {
+                continue;
+            }
+            let k = shown_rows;
+            self.wifi_aps.push((String::from(s), ap.security));
+            let is_active = connected && s == active_ssid;
+            ui.set_text(self.ids.wifi_sigs[k], &format!("{}%", ap.signal.min(100)));
+            ui.set_text(self.ids.wifi_ssids[k], s);
+            ui.set_visible(self.ids.wifi_locks[k], ap.security != wifi::SEC_OPEN);
+            let sec_text = match ap.security {
+                wifi::SEC_OPEN => tr("Open"),
+                wifi::SEC_WPA2 => "WPA2",
+                _ => "WEP/WPA",
+            };
+            ui.set_text(self.ids.wifi_secs[k], sec_text);
+            ui.set_text(
+                self.ids.wifi_btns[k],
+                if is_active { tr("Connected") } else { tr("Connect") },
+            );
+            ui.set_enabled(self.ids.wifi_btns[k], !is_active);
+            ui.set_visible(self.ids.wifi_rows[k], true);
+            shown_rows += 1;
+        }
+        for k in shown_rows..WIFI_ROWS {
+            ui.set_visible(self.ids.wifi_rows[k], false);
+        }
+        ui.set_visible(self.ids.wifi_list, shown_rows > 0);
+    }
+
+    fn connect_wifi_row(&mut self, ui: &mut Ui<Msg>, idx: usize) {
+        use maxos_rt::abi::wifi;
+        let Some((ssid, sec)) = self.wifi_aps.get(idx).cloned() else {
+            return;
+        };
+        if sec == wifi::SEC_OPEN {
+            self.wifi_pending = None;
+            ui.set_visible(self.ids.wifi_pw_box, false);
+            self.do_wifi_connect(ui, &ssid, None);
+        } else {
+            self.wifi_pending = Some(idx);
+            ui.set_text(
+                self.ids.wifi_pw_label,
+                &tr_fmt("Enter password for {0}:", &[&ssid]),
+            );
+            ui.set_text(self.ids.wifi_pw_field, "");
+            ui.set_visible(self.ids.wifi_pw_box, true);
+            ui.set_visible(self.ids.wifi_msg, false);
+        }
+    }
+
+    fn submit_wifi_password(&mut self, ui: &mut Ui<Msg>) {
+        let Some(idx) = self.wifi_pending else { return };
+        let Some((ssid, _)) = self.wifi_aps.get(idx).cloned() else {
+            return;
+        };
+        let pw = ui.text(self.ids.wifi_pw_field).to_string();
+        if pw.len() < 8 || pw.len() > 63 {
+            ui.set_text(
+                self.ids.wifi_msg,
+                tr("WPA2 passphrase must be 8–63 characters."),
+            );
+            ui.set_visible(self.ids.wifi_msg, true);
             return;
         }
-        let mut names: Vec<String> = Vec::new();
-        for ap in wi.aps.iter().take(n.min(4)) {
-            let len = (ap.ssid_len as usize).min(32);
-            if let Ok(s) = core::str::from_utf8(&ap.ssid[..len])
-                && !s.is_empty()
-            {
-                names.push(String::from(s));
+        self.wifi_pending = None;
+        ui.set_visible(self.ids.wifi_pw_box, false);
+        self.do_wifi_connect(ui, &ssid, Some(&pw));
+    }
+
+    fn do_wifi_connect(&mut self, ui: &mut Ui<Msg>, ssid: &str, passphrase: Option<&str>) {
+        let res = match passphrase {
+            Some(pw) => net::wifi_connect_psk(ssid, pw),
+            None => net::wifi_connect(ssid),
+        };
+        match res {
+            Ok(()) => {
+                ui.set_text(
+                    self.ids.wifi_msg,
+                    &tr_fmt("Connected to {0}.", &[ssid]),
+                );
+                ui.set_visible(self.ids.wifi_msg, true);
+                self.refresh_wifi(ui);
+            }
+            Err(e) => {
+                ui.set_text(
+                    self.ids.wifi_msg,
+                    &tr_fmt("Wi-Fi connection failed: {0}.", &[net::error_text(e)]),
+                );
+                ui.set_visible(self.ids.wifi_msg, true);
             }
         }
-        let sub = if names.is_empty() {
-            format!("Intel 7265 · {} ({} APs)", mac_text(wi.mac), n)
-        } else {
-            format!("{} APs: {}", n, names.join(", "))
-        };
-        ui.set_text(self.ids.wifi_sub, &sub);
-        ui.set_text(self.ids.wifi_state, tr("Ready"));
     }
 
     fn may_configure(&self) -> bool {

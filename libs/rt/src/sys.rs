@@ -705,12 +705,16 @@ pub fn wifi_info(out: &mut maxos_abi::WifiInfo) -> Result<u64> {
 }
 
 pub fn wifi_connect(ssid: &str) -> Result<u64> {
+    wifi_connect_psk(ssid, "")
+}
+
+pub fn wifi_connect_psk(ssid: &str, passphrase: &str) -> Result<u64> {
     ret(raw(
         sys::WIFI_CONNECT,
         ssid.as_ptr() as u64,
         ssid.len() as u64,
-        0,
-        0,
+        passphrase.as_ptr() as u64,
+        passphrase.len() as u64,
         0,
         0,
     ))
