@@ -532,7 +532,7 @@ impl NetPage {
         let Some((ssid, _)) = self.wifi_aps.get(idx).cloned() else {
             return;
         };
-        let pw = ui.text(self.ids.wifi_pw_field).to_string();
+        let pw = String::from(ui.text(self.ids.wifi_pw_field));
         if pw.len() < 8 || pw.len() > 63 {
             ui.set_text(
                 self.ids.wifi_msg,

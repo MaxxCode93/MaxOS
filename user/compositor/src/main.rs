@@ -1225,20 +1225,18 @@ impl Compositor {
                             self.eng.push_notification(Notification::new(
                                 Icon::Wifi,
                                 tr("Wi-Fi"),
-                                alloc::format!("Connected to {}", ssid),
+                                &alloc::format!("Connected to {}", ssid),
                             ));
                         }
                         Err(e) => {
                             self.eng.push_notification(Notification::new(
                                 Icon::Warning,
                                 tr("Wi-Fi"),
-                                alloc::format!("Could not connect to {}: {:?}", ssid, e),
+                                &alloc::format!("Could not connect to {}: {:?}", ssid, e),
                             ));
                         }
                     }
-                    let mut st = self.eng.status();
-                    st.network = sample_network();
-                    self.eng.set_status(st);
+                    self.next_status = 0;
                 }
                 HostAction::DesktopNewFolder => {
                     if let Err(msg) = create_desktop_folder() {
