@@ -39,7 +39,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use maxos_gfx::{Canvas, Font, Size};
-use maxos_i18n::tr;
+use maxos_i18n::{tr, tr_fmt};
 use maxos_proto::Request;
 use maxos_rt::abi::{WaitItem, limits, obj, signals};
 use maxos_rt::display::{self, Display, Framebuffer};
@@ -1225,14 +1225,14 @@ impl Compositor {
                             self.eng.push_notification(Notification::new(
                                 Icon::Wifi,
                                 tr("Wi-Fi"),
-                                &alloc::format!("Connected to {}", ssid),
+                                &tr_fmt("Connected to {0}.", &[ssid.as_str()]),
                             ));
                         }
-                        Err(e) => {
+                        Err(_) => {
                             self.eng.push_notification(Notification::new(
                                 Icon::Warning,
                                 tr("Wi-Fi"),
-                                &alloc::format!("Could not connect to {}: {:?}", ssid, e),
+                                &tr_fmt("Could not connect to {0}.", &[ssid.as_str()]),
                             ));
                         }
                     }
