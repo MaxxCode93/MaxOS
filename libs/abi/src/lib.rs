@@ -92,6 +92,8 @@ pub mod sys {
     /// are never reused, so a stale pid cannot reach another process. Errors: `ACCESS` (no
     /// `OPEN_PROCESS`), `WRONG_TYPE`, `NOT_FOUND` (no such live process), `INVALID`, `LIMIT`.
     pub const PROCESS_OPEN: u64 = 17;
+    /// `process_identity(caps_out: *mut u64) -> user_id`.
+    pub const PROCESS_IDENTITY: u64 = 18;
 
     // ---- memory -----------------------------------------------------------------------------
     /// `vmo_create(size, flags) -> vmo_h`. Anonymous memory object of `size` bytes (rounded up
@@ -1370,6 +1372,9 @@ pub struct ReadResult {
     pub handles: u32,
 }
 
+/// `SpawnArgs::flags`: apply explicit `user_id`, `username` and `caps` (monotonically reduced).
+pub const SPAWN_WITH_IDENTITY: u32 = 1;
+
 /// `PROCESS_SPAWN` arguments.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -1389,8 +1394,18 @@ pub struct SpawnArgs {
     pub name_len: u64,
     /// CPU to pin the main thread to, or `CPU_ANY`.
     pub cpu: u32,
-    /// Must be 0 (reserved).
+    /// `0` or [`SPAWN_WITH_IDENTITY`].
     pub flags: u32,
+    /// Target `user_id` when `SPAWN_WITH_IDENTITY` is set.
+    pub user_id: u16,
+    /// Length of `username` slice when `SPAWN_WITH_IDENTITY` is set.
+    pub username_len: u8,
+    pub _pad: u8,
+    pub _pad2: u32,
+    /// UTF-8 username pointer when `SPAWN_WITH_IDENTITY` is set.
+    pub username: u64,
+    /// Capability mask requested for the child (`parent.caps & caps`).
+    pub caps: u64,
 }
 
 /// The block a new process's main thread receives a pointer to in `x0`. Lives at the top of

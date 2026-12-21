@@ -124,6 +124,9 @@ pub fn call(nr: u64, a: &[u64; 6]) -> SysResult {
             fs::volumes::eject_dev(&dev).map(|_| 0)
         }
         sys::FS_FORMAT => {
+            if !proc::current().has_cap(maxos_abi::caps::DISK_FORMAT) {
+                return Err(Error::ACCESS);
+            }
             let dev = path(a[0], a[1])?;
             let fs_kind = a[2] as u8;
             let label = if a[4] > 0 {
@@ -134,6 +137,9 @@ pub fn call(nr: u64, a: &[u64; 6]) -> SysResult {
             fs::volumes::format_dev_with(&dev, fs_kind, &label).map(|_| 0)
         }
         sys::FS_SET_LABEL => {
+            if !proc::current().has_cap(maxos_abi::caps::DISK_FORMAT) {
+                return Err(Error::ACCESS);
+            }
             let dev = path(a[0], a[1])?;
             let label = if a[3] > 0 {
                 path(a[2], a[3])?

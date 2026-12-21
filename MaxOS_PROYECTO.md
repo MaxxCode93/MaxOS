@@ -223,7 +223,14 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
 
 ---
 
+- **Sistema de usuarios y seguridad por capacidades (Hitos 1–2) — implementado ✅:**
+  - **Hito 1:** `pbkdf2_hmac_sha256` en `libs/crypto/src/kdf/pbkdf2.rs` (vectores RFC 7914 en verde), crate `libs/users` (`Role::Admin | Standard`, sin Invitado, usuario por defecto `admin` en `/Data/Users/admin`, verificación en tiempo constante con `ct::eq_bytes`, 5/5 tests) y persistencia atómica `/Data/Config/users.conf` en `libs/app/src/users.rs`.
+  - **Hito 2:** `user_id`, `username` y `caps: u64` (`maxos_abi::caps`) en `kernel/src/proc/mod.rs` con reducción estricta en `spawn` (`SPAWN_WITH_IDENTITY`, syscall `PROCESS_IDENTITY = 18`), aislamiento O(1) en `kernel/src/fs/mod.rs` + `ops.rs` (`users.conf` solo `USER_ADMIN`, `/Data/Users/<otro>` aislado, `/Data/Config/*` protegido) y comprobación de `TIME_SET` / `DISK_FORMAT` en syscalls.
+
+---
+
 ## 6. Siguiente paso (activo)
+0. **Sistema de usuarios y login (Hitos 3–5):** Hitos 1–2 listos en `main`; siguiente: **Hito 3** (`HOME`/`USER` dinámicos en userland), **Hito 4** (pantalla Login/Bloqueo `Win+L` y Cerrar sesión en `libs/wm` + `compositor`) y **Hito 5** (`Ajustes → Cuentas` + `i18n`).
 1. **Validación en hardware real (portátil Intel i3-1115G4 + USB):**
    - **Red física (LAN + Wi-Fi):** probar `e1000` (`8086:15fc` I219-V como `eth0`) con cable Ethernet y **Wi-Fi `iwm` (`8086:095a` Intel 7265D)** con W3–W5b (escaneo, conexión abierta, WPA2-PSK/CCMP + GTK), junto con `NetworkFlyout` y `Ajustes → Red`.
    - **Batería ACPI/EC:** en VirtualBox ya está confirmada en tiempo real; falta probar en el portátil físico (con y sin cargador, comparando con Windows) la corrección del parser AML en `kernel/src/drivers/acpi_bat.rs` (`PkgLength`, `Name` locales, `_BIX`, fallback EC). Si falla, extraer `maxos-usb.log` con `tools/read_usblog.ps1` y revisar `acpi:` / `ec:`. Confirmar también `test=acpi_` en QEMU/KVM.

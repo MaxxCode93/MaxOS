@@ -61,7 +61,8 @@ pub fn open(path: &str, flags: u32) -> KResult<(Arc<File>, u32)> {
     {
         return Err(Error::INVALID);
     }
-    let up = UserPath::parse(path)?;
+    let write_mode = flags & (vfs::WRITE | vfs::CREATE | vfs::TRUNC) != 0;
+    let up = if write_mode { UserPath::parse_write(path)? } else { UserPath::parse(path)? };
     let comps = up.comps();
     let excl = flags & vfs::EXCL != 0;
     // Every branch yields a node whose open is registered; from `File::open` on, the file
@@ -129,7 +130,7 @@ fn writable(fs: &Arc<dyn FileSystem>) -> KResult<()> {
 }
 
 pub fn mkdir(path: &str) -> KResult<()> {
-    let p = parent(&UserPath::parse(path)?).map_err(|e| {
+    let p = parent(&UserPath::parse_write(path)?).map_err(|e| {
         if e == Error::BUSY {
             Error::ALREADY_EXISTS
         } else {
@@ -142,20 +143,20 @@ pub fn mkdir(path: &str) -> KResult<()> {
 }
 
 pub fn unlink(path: &str) -> KResult<()> {
-    let p = parent(&UserPath::parse(path)?)?;
+    let p = parent(&UserPath::parse_write(path)?)?;
     writable(&p.fs)?;
     p.fs.unlink(&*p.dir, &p.name)
 }
 
 pub fn rmdir(path: &str) -> KResult<()> {
-    let p = parent(&UserPath::parse(path)?)?;
+    let p = parent(&UserPath::parse_write(path)?)?;
     writable(&p.fs)?;
     p.fs.rmdir(&*p.dir, &p.name)
 }
 
 pub fn rename(from: &str, to: &str) -> KResult<()> {
     // Both paths are checked before either is resolved.
-    let (from, to) = (UserPath::parse(from)?, UserPath::parse(to)?);
+    let (from, to) = (UserPath::parse_write(from)?, UserPath::parse_write(to)?);
     let s = parent(&from)?;
     let d = parent(&to)?;
     if s.fs_id != d.fs_id {
@@ -166,7 +167,7 @@ pub fn rename(from: &str, to: &str) -> KResult<()> {
 }
 
 pub fn stat(path: &str) -> KResult<Stat> {
-    let up = UserPath::parse(path)?;
+    let up = UserPath::parse_write(path)?;
     let comps = up.comps();
     let (fs, fs_id, skip) = mount_for(comps)?;
     let mut s = fs.stat_path(&comps[skip..])?;

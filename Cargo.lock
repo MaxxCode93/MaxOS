@@ -206,6 +206,7 @@ dependencies = [
  "maxos-proto",
  "maxos-rt",
  "maxos-ui",
+ "maxos-users",
 ]
 
 [[package]]
@@ -357,6 +358,14 @@ name = "maxos-ui"
 version = "0.1.0"
 dependencies = [
  "maxos-gfx",
+]
+
+[[package]]
+name = "maxos-users"
+version = "0.1.0"
+dependencies = [
+ "maxos-abi",
+ "maxos-crypto",
 ]
 
 [[package]]

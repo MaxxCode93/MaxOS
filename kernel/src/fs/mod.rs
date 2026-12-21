@@ -276,9 +276,54 @@ pub struct UserPath<'a> {
 
 impl<'a> UserPath<'a> {
     pub fn parse(path: &'a str) -> KResult<UserPath<'a>> {
+        Self::parse_mode(path, false)
+    }
+
+    pub fn parse_write(path: &'a str) -> KResult<UserPath<'a>> {
+        Self::parse_mode(path, true)
+    }
+
+    fn parse_mode(path: &'a str, write: bool) -> KResult<UserPath<'a>> {
         let comps = normalize(path)?;
         if in_secret_store(&comps) {
             return Err(Error::ACCESS);
+        }
+        if let Some(p) = crate::proc::try_current() {
+            // /Data/Config/users.conf is strictly restricted to USER_ADMIN for both read and write.
+            if comps.len() >= 3
+                && comps[0] == "Data"
+                && comps[1] == "Config"
+                && (comps[2] == "users.conf" || comps[2] == ".users.conf.tmp")
+                && !p.has_cap(maxos_abi::caps::USER_ADMIN)
+            {
+                return Err(Error::ACCESS);
+            }
+            // Writing /Data/Config/* requires FS_CONFIG.
+            if write
+                && comps.len() >= 2
+                && comps[0] == "Data"
+                && comps[1] == "Config"
+                && !p.has_cap(maxos_abi::caps::FS_CONFIG)
+            {
+                return Err(Error::ACCESS);
+            }
+            // /Data/Users/<target>/* requires FS_ALL_USERS or matching user + FS_HOME.
+            if comps.len() >= 3 && comps[0] == "Data" && comps[1] == "Users" {
+                let target = comps[2];
+                if !p.has_cap(maxos_abi::caps::FS_ALL_USERS) {
+                    if !p.has_cap(maxos_abi::caps::FS_HOME) || p.username() != target {
+                        return Err(Error::ACCESS);
+                    }
+                }
+            }
+            // Writing /Storage/* requires FS_STORAGE.
+            if write
+                && !comps.is_empty()
+                && comps[0] == "Storage"
+                && !p.has_cap(maxos_abi::caps::FS_STORAGE)
+            {
+                return Err(Error::ACCESS);
+            }
         }
         Ok(UserPath { comps })
     }

@@ -45,6 +45,7 @@ pub fn name(nr: u64) -> &'static str {
         sys::PROCESS_EXIT => "process_exit",
         sys::PROCESS_KILL => "process_kill",
         sys::PROCESS_OPEN => "process_open",
+        sys::PROCESS_IDENTITY => "process_identity",
         sys::THREAD_CREATE => "thread_create",
         sys::THREAD_EXIT => "thread_exit",
         sys::THREAD_YIELD => "thread_yield",

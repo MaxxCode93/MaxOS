@@ -94,10 +94,18 @@ pub struct Process {
     pub charge: Arc<Charge>,
     /// Creation time (ns since boot), for `ProcInfo::start_ns`.
     start_ns: u64,
+    user_id: u16,
+    username: [u8; 32],
+    username_len: usize,
+    caps: u64,
 }
 
 impl Process {
     pub fn new(name: &[u8], parent: u64) -> KResult<Arc<Self>> {
+        Self::new_with_identity(name, parent, 0, b"", maxos_abi::caps::ALL)
+    }
+
+    pub fn new_with_identity(name: &[u8], parent: u64, user_id: u16, uname: &[u8], caps: u64) -> KResult<Arc<Self>> {
         if crate::mm::frame::stats().free_pages < crate::object::vmo::RESERVE_PAGES + 64 {
             return Err(Error::NO_MEMORY);
         }
@@ -133,6 +141,15 @@ impl Process {
             threads_created: AtomicUsize::new(0),
             charge: Arc::new(Charge::new()),
             start_ns: crate::time::now_ns(),
+            user_id,
+            username: {
+                let mut u = [0u8; 32];
+                let l = uname.len().min(32);
+                u[..l].copy_from_slice(&uname[..l]);
+                u
+            },
+            username_len: uname.len().min(32),
+            caps,
         });
         ALL.lock().insert(p.pid, Arc::downgrade(&p));
         Ok(p)
@@ -140,6 +157,22 @@ impl Process {
 
     pub fn pid(&self) -> u64 {
         self.pid
+    }
+
+    pub fn user_id(&self) -> u16 {
+        self.user_id
+    }
+
+    pub fn username(&self) -> &str {
+        core::str::from_utf8(&self.username[..self.username_len]).unwrap_or("")
+    }
+
+    pub fn caps(&self) -> u64 {
+        self.caps
+    }
+
+    pub fn has_cap(&self, cap: u64) -> bool {
+        (self.caps & cap) == cap
     }
 
     pub fn name(&self) -> &str {
@@ -521,6 +554,11 @@ pub fn current_thread() -> Option<Arc<UserThread>> {
     sched::current().user().cloned()
 }
 
+/// Returns the current user process if running inside a user thread.
+pub fn try_current() -> Option<Arc<Process>> {
+    current_thread().map(|t| t.process.clone())
+}
+
 /// The current thread's process. Only valid in syscall / user-fault context.
 pub fn current() -> Arc<Process> {
     current_thread().expect("not a user thread").process.clone()
@@ -753,6 +791,7 @@ pub fn start_init() {
         name: None,
         parent: 0,
         cpu: None,
+        identity: None,
     }) {
         Ok(p) => info!("proc: started /bin/init (pid {})", p.pid()),
         Err(e) => warn!(

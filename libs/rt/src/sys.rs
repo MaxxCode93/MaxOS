@@ -102,6 +102,12 @@ pub fn object_wait_many(
     ))
 }
 
+pub fn process_identity() -> Result<(u16, u64)> {
+    let mut caps = 0u64;
+    let uid = ret(raw(sys::PROCESS_IDENTITY, &mut caps as *mut u64 as u64, 0, 0, 0, 0, 0))?;
+    Ok((uid as u16, caps))
+}
+
 pub fn process_spawn(args: &maxos_abi::SpawnArgs) -> Result<u32> {
     ret(raw(
         sys::PROCESS_SPAWN,

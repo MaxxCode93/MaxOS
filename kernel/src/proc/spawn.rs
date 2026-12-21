@@ -31,6 +31,7 @@ pub struct Request<'a> {
     pub name: Option<&'a [u8]>,
     pub parent: u64,
     pub cpu: Option<usize>,
+    pub identity: Option<(u16, &'a [u8], u64)>,
 }
 
 pub fn spawn(req: Request) -> KResult<Arc<Process>> {
@@ -45,7 +46,10 @@ pub fn spawn(req: Request) -> KResult<Arc<Process>> {
     let size = node.size() as usize;
     let default_name = req.path.rsplit('/').next().unwrap_or(req.path).as_bytes();
     let name = req.name.filter(|n| !n.is_empty()).unwrap_or(default_name);
-    let p = Process::new(name, req.parent)?;
+    let p = match req.identity {
+        Some((uid, uname, caps)) => Process::new_with_identity(name, req.parent, uid, uname, caps)?,
+        None => Process::new(name, req.parent)?,
+    };
 
     let read = |off: usize, buf: &mut [u8]| -> KResult<()> {
         match node.read_at(off as u64, buf)? {

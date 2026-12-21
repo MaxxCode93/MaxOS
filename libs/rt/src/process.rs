@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use maxos_abi::{CPU_ANY, ProcInfo, SpawnArgs, info, signals};
+use maxos_abi::{CPU_ANY, ProcInfo, SPAWN_WITH_IDENTITY, SpawnArgs, info, signals};
 
 use crate::error::Result;
 use crate::handle::{AsHandle, Handle, object_info};
@@ -109,6 +109,7 @@ pub struct Command<'a> {
     /// An argument equal to the environment marker, or holding a NUL (the separator of the
     /// startup blob), was given: refused at spawn rather than silently split.
     bad_arg: bool,
+    identity: Option<(u16, Vec<u8>, u64)>,
 }
 
 impl<'a> Command<'a> {
@@ -125,6 +126,7 @@ impl<'a> Command<'a> {
             env: crate::env::Changes::default(),
             stderr: None,
             bad_arg: false,
+            identity: None,
         }
     }
 
@@ -242,7 +244,13 @@ impl<'a> Command<'a> {
             name: self.name.as_ptr() as u64,
             name_len: self.name.len() as u64,
             cpu: self.cpu,
-            flags: 0,
+            flags: if self.identity.is_some() { SPAWN_WITH_IDENTITY } else { 0 },
+            user_id: self.identity.as_ref().map_or(0, |i| i.0),
+            username_len: self.identity.as_ref().map_or(0, |i| i.1.len().min(32) as u8),
+            _pad: 0,
+            _pad2: 0,
+            username: self.identity.as_ref().map_or(0, |i| i.1.as_ptr() as u64),
+            caps: self.identity.as_ref().map_or(0, |i| i.2),
         };
         let r = sys::process_spawn(&a);
         if r.is_ok() {
@@ -288,4 +296,9 @@ mod tests {
         // A marker inside a longer argument is harmless (it is not a separate element).
         assert!(Command::new("/bin/sh").arg("a\x1eb").validate().is_ok());
     }
+}
+
+/// Returns `(user_id, caps)` of the calling process from the kernel.
+pub fn identity() -> (u16, u64) {
+    sys::process_identity().unwrap_or((0, 0))
 }

@@ -46,6 +46,7 @@ pub fn call(nr: u64, a: &[u64; 6]) -> SysResult {
         sys::OBJECT_INFO => object_info(hv(a[0])?, a[1], a[2], a[3]),
         sys::OBJECT_WAIT_MANY => object_wait_many(a[0], a[1], a[2]),
         sys::PROCESS_SPAWN => process_spawn(a[0]),
+        sys::PROCESS_IDENTITY => process_identity(a[0]),
         sys::PROCESS_EXIT => process_exit(a[0] as i64),
         sys::PROCESS_KILL => process_kill(hv(a[0])?),
         sys::PROCESS_OPEN => process_open(hv(a[0])?, a[1], a[2]),
@@ -300,9 +301,17 @@ fn read_u32s(addr: u64, n: usize) -> KResult<Vec<u32>> {
     Ok(v)
 }
 
+fn process_identity(caps_out: u64) -> SysResult {
+    let p = proc::current();
+    if caps_out != 0 {
+        write_user(usize_arg(caps_out), &p.caps())?;
+    }
+    Ok(p.user_id() as u64)
+}
+
 fn process_spawn(args_ptr: u64) -> SysResult {
     let a: SpawnArgs = read_user(usize_arg(args_ptr))?;
-    if a.flags != 0 {
+    if a.flags & !maxos_abi::SPAWN_WITH_IDENTITY != 0 {
         return Err(Error::INVALID);
     }
     let path_len = usize_arg(a.path_len);
@@ -323,6 +332,27 @@ fn process_spawn(args_ptr: u64) -> SysResult {
     }
     let values = read_u32s(a.handles, nh)?;
     let p = proc::current();
+    let req_uname;
+    let (child_uid, child_uname, child_caps): (u16, &[u8], u64) =
+        if a.flags & maxos_abi::SPAWN_WITH_IDENTITY != 0 {
+            let ulen = (a.username_len as usize).min(32);
+            req_uname = if ulen > 0 {
+                copy_vec_from_user(usize_arg(a.username), ulen, 32)?
+            } else {
+                alloc::vec::Vec::new()
+            };
+            if req_uname.iter().any(|&b| b == 0 || b == b'/' || b == b'\\') {
+                return Err(Error::INVALID);
+            }
+            if a.user_id != p.user_id() || req_uname.as_slice() != p.username().as_bytes() {
+                if !p.has_cap(maxos_abi::caps::USER_ADMIN) {
+                    return Err(Error::ACCESS);
+                }
+            }
+            (a.user_id, req_uname.as_slice(), p.caps() & a.caps)
+        } else {
+            (p.user_id(), p.username().as_bytes(), p.caps())
+        };
     if !p.with_handles(|t| t.has_room(1)) {
         return Err(Error::LIMIT);
     }
@@ -334,6 +364,7 @@ fn process_spawn(args_ptr: u64) -> SysResult {
         name: Some(&name),
         parent: p.pid(),
         cpu: (a.cpu != CPU_ANY).then_some(a.cpu as usize),
+        identity: Some((child_uid, child_uname, child_caps)),
     })?;
     match p.add_handle(child.clone(), PROCESS_RIGHTS) {
         Ok(h) => Ok(h as u64),
