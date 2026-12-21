@@ -38,7 +38,7 @@
   - `cargo xtask test` a secas no vale para x86; usar siempre `cargo xtask x86 --selftest ...`.
 - **Opciones de kernel / UI útiles:** `--append "debug res=1280x800 ps2"`; `lang=es|en`; `smptest` / `maxcpus=N` / `nosmp`; `pci=nomsi`; `screenlog` / `screenpause=N`.
 - **VirtualBox:** EFI64, chipset **ICH9 obligatorio**, 1024 MiB, SATA (`maxos.vdi` p0, `data.vdi` p1), `--usbxhci on --mouse usbtablet --keyboard ps2`, COM1 → `maxos.log`, `GUI/Scale false`, `EfiGraphicsResolution` = `1280x800`.
-- **Portátil / USB (`~/mkvdi.sh`):** genera `/mnt/c/vm/maxos.img` (128 MiB) con `tools/maxlog.py` (`usblog=LBA,2048,ID`). Usar `"debug ps2"` (el splash es por defecto). Para leer `maxos-usb.log` desde Windows (PowerShell Admin), leer los sectores de la USB Kingston desde `$lba0 + 1` hasta `MAXOSLOG-v1`.
+- **Portátil / USB (`~/mkvdi.sh`):** genera `/mnt/c/vm/maxos.img` (128 MiB) con `tools/maxlog.py` (`usblog=LBA,2048,ID`). Usar `"debug ps2"` (el splash es por defecto). Para leer `maxos-usb.log` desde Windows (PowerShell Admin), usar `tools/read_usblog.ps1` (lee los sectores de la USB Kingston desde `$lba0 + 1` hasta `MAXOSLOG-v1`).
 
 ---
 
@@ -193,6 +193,12 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
   - `libs/wm/src/shell.rs`, `engine.rs`, `render.rs`, `input.rs`, `wm.rs`: `PanelHit::Clock` clickeable con `CalendarFlyout` (reloj en vivo con segundos, fecha completa, cuadrícula mensual `L M X J V S D`, botones `‹` / `›` / `Hoy` y botón `Ajustes de fecha y hora` → `/Apps/settings --page 5`).
   - `user/compositor/src/main.rs`, `user/settings/src/pages.rs`, `main.rs`, `libs/i18n/src/es.rs`: sincronización de reloj cada 1 s con el calendario abierto y tarjeta **Cambiar fecha y hora manualmente** (`AAAA-MM-DD`, `HH:MM:SS`, `Actual`, `Aplicar`) en Ajustes → Fecha y hora.
 
+- **NIC cableada Intel I219-V (`8086:15fc`) — implementado ✅ (`ce3246a`):**
+  - `kernel/src/drivers/e1000.rs`: activado `I219_TGL` (`0x15fc`) y registrado como `eth0` en `net::register`.
+
+- **Wi-Fi `iwm` W1–W3 (`8086:095a`/`095b`, Intel 7265D) — implementado ✅ (`99b5528`, `b154d34`):**
+  - `libs/iwm-fw` + `kernel/src/drivers/iwm.rs`: firmware TLV `iwlwifi-7265D-29.ucode`, bring-up W2/W3 activo por defecto (desactivable con `noiwm`), calibración `INIT`, carga de firmware `SEC_RT` y escaneo Wi-Fi.
+
 - **Wi-Fi `iwm` W3b (estado persistente + `WIFI_INFO` + integración UI) — implementado ✅:**
   - `libs/abi/src/lib.rs`, `kernel/src/drivers/iwm.rs`, `kernel/src/syscall/net.rs`, `libs/rt/src/sys.rs`, `net.rs`: syscall **`WIFI_INFO` (`155`)** con `WifiInfo`/`WifiAp` (`FLAG_PRESENT`, `FLAG_RF_KILL`, `FLAG_CONNECTED`, MAC y hasta 16 APs escaneados por `iwm`).
   - `user/compositor/src/main.rs`, `user/settings/src/network.rs`: `sample_network()` y la tarjeta Wi-Fi de Ajustes leen `maxos_rt::net::wifi_info()` en vivo (listando MAC, estado RF-kill y SSIDs en hardware real con Intel 7265, y «Sin adaptador Wi-Fi» en QEMU).
@@ -218,21 +224,14 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
 ---
 
 ## 6. Siguiente paso (activo)
-0. **Plan de identidad visual propia de MaxOS (U1–U5) — COMPLETADO ✅:**
-   - **U1 ✅** paleta/métricas, **U2 ✅** barra/Inicio/defaults, **U3 ✅** ventanas/título/modales, **U4 ✅** apps clave, **U5 ✅** personalización por usuario.
-   - Siguiente: validar en QEMU (con `--data`) y en el portátil físico.
-1. **Batería — siguiente validación:** VirtualBox confirmado por el autor, con porcentaje actualizado en tiempo real; verificar ahora en el portátil físico, con y sin cargador, comparando porcentaje y estado con Windows en el mismo equipo. Obtener el log `acpi:` / `ec:` si falla. El resultado de los self-tests `acpi_` no fue comunicado; si se necesita ejecutarlos en WSL con KVM: `cargo xtask x86 --selftest --append "test=acpi_" --cpu host --qemu "-enable-kvm" --run`. Conservar el disco Data existente.
-1. **Batería y porcentaje real genérico (cualquier PC/portátil x86_64) — corrección pendiente de probar en el portátil:**
-   - Base en `boot/efi/src/main.rs` (`acpi,rsdp` en `/chosen`), `kernel/src/drivers/acpi_bat.rs` (tablas → namespace AML → evaluador acotado de `_STA`, `_BIF`/`_BIX`, `_BST`, `_PSR`) y `kernel/src/drivers/ec.rs`.
-   - **Causa de que no se viera en el portátil:** el parser AML calculaba mal el final de cada bloque (`PkgLength` ya incluye sus propios bytes: era `p + pb + plen`, ahora `p + plen`), así que se perdían los dispositivos vecinos (`BAT0`, `AC`, `EC`) y se corrompía el opcode siguiente a cada `Package`/`Buffer`.
-   - **Corrección:** `PkgLength` bien calculado; el intérprete admite `Name` locales de método, `Store(x, Index(PKG, n))`, `DerefOf`; ya no depende de `_STA`; `_BIX` si `_BIF` viene a cero; porcentaje con valores sin recortar; solo se acepta una lectura ACPI verosímil y, si no, se usa la lectura directa del EC (offsets de la DSDT del portátil). `init` y las primeras lecturas dejan líneas `acpi:` / `ec:`.
-   - 3 tests de host (`bst_bif_with_local_names_and_index_stores`, `zeros_are_rejected`, `adjacent_devices_are_all_found`) pasaron con un `_BST`/`_BIF` ensamblados a mano.
-   - **Pendiente:** compilar en WSL y probar en el portátil con `"debug ps2"` y `usblog`; si sigue sin verse, mirar las líneas `acpi:` (dispositivos hallados, `_STA`/`_BST`/`_BIF` crudos) y `ec: battery read through ...`.
-2. **Validación en QEMU / hardware real** de la integración `Archivos` ↔ Escritorio y atajos Windows (`18ef9ba`).
+1. **Validación en hardware real (portátil Intel i3-1115G4 + USB):**
+   - **Red física (LAN + Wi-Fi):** probar `e1000` (`8086:15fc` I219-V como `eth0`) con cable Ethernet y **Wi-Fi `iwm` (`8086:095a` Intel 7265D)** con W3–W5b (escaneo, conexión abierta, WPA2-PSK/CCMP + GTK), junto con `NetworkFlyout` y `Ajustes → Red`.
+   - **Batería ACPI/EC:** en VirtualBox ya está confirmada en tiempo real; falta probar en el portátil físico (con y sin cargador, comparando con Windows) la corrección del parser AML en `kernel/src/drivers/acpi_bat.rs` (`PkgLength`, `Name` locales, `_BIX`, fallback EC). Si falla, extraer `maxos-usb.log` con `tools/read_usblog.ps1` y revisar `acpi:` / `ec:`. Confirmar también `test=acpi_` en QEMU/KVM.
+   - **Fecha/Hora, CMOS RTC y escritorio:** comprobar persistencia manual en CMOS RTC (`0x70/0x71`), steppers/reloj analógico en Ajustes, tooltips de bandeja, personalización U1–U5 (`/Data/Users/Max/.personalization.conf`), Escritorio seguro/cómodo (Fases 1–2) e integración `Archivos` ↔ Escritorio en QEMU (`--data`) y en el portátil.
 
 ---
 
 ## 7. Preguntas abiertas
 - **Hardware real:** ¿traerán otros PCs `_PRT` con métodos AML (`If`/`LNKx`) o múltiples puentes PCI no cubiertos por el parser actual? ¿Funcionan teclado USB y hub USB físicos en el portátil?
 - **VirtualBox / QEMU:** vigilar si vuelve a aparecer el bloqueo puntual del cursor PS/2 en QEMU GTK o `compositor: needs the display and input handles` al final de `maxos.log` en VirtualBox.
-- **Portátil:** NIC `8086:15fc` y Wi-Fi `8086:095a` aún sin driver; `console_output_keeps_interrupt_latency_low` y `net_works_without_large_free_blocks` pueden saltar por timing de `irqwatch` en anfitriones lentos.
+- **Self-tests:** `console_output_keeps_interrupt_latency_low` y `net_works_without_large_free_blocks` pueden saltar por timing de `irqwatch` en anfitriones lentos.
