@@ -106,7 +106,6 @@ pub static ES: &[(&str, &str)] = &[
     ("Clear scrollback", "Borrar el historial"),
     ("Click to open calendar", "Haz clic para abrir el calendario"),
     ("Click to switch layout", "Haz clic para cambiar la distribución"),
-    ("Clock", "Reloj"),
     ("Close", "Cerrar"),
     ("Close (Escape)", "Cerrar (Esc)"),
     ("Compact taskbar", "Barra de tareas compacta"),
