@@ -1819,3 +1819,48 @@ pub mod image {
     pub const ENTRY_SIZE: usize = core::mem::size_of::<Entry>();
     const _: () = assert!(HEADER_SIZE == 48 && ENTRY_SIZE == 32);
 }
+
+/// Per-process capability bitmask (monotonically reduced on spawn).
+pub mod caps {
+    /// Read/write inside the process's own `/Data/Users/<user>` directory.
+    pub const FS_HOME: u64 = 1 << 0;
+    /// Read/write external/removable storage under `/Storage`.
+    pub const FS_STORAGE: u64 = 1 << 1;
+    /// Read/write system configuration under `/Data/Config` (excluding `users.conf`).
+    pub const FS_CONFIG: u64 = 1 << 2;
+    /// Read/write any user directory under `/Data/Users`.
+    pub const FS_ALL_USERS: u64 = 1 << 3;
+    /// Read/write `/Data/Config/users.conf` and manage user accounts.
+    pub const USER_ADMIN: u64 = 1 << 4;
+    /// Configure network interfaces and Wi-Fi.
+    pub const NET_ADMIN: u64 = 1 << 5;
+    /// Inspect/terminate other processes.
+    pub const PROC_ADMIN: u64 = 1 << 6;
+    /// Control system services (`sshd`, etc.).
+    pub const SERVICE_CTL: u64 = 1 << 7;
+    /// Set system wall clock / CMOS RTC.
+    pub const TIME_SET: u64 = 1 << 8;
+    /// Format or erase disks/partitions.
+    pub const DISK_FORMAT: u64 = 1 << 9;
+    /// Access protected secret store (e.g. Agent API keys).
+    pub const SECRETS: u64 = 1 << 10;
+    /// Power off or reboot the machine.
+    pub const POWER: u64 = 1 << 11;
+
+    /// Capabilities granted to a Standard user session.
+    pub const STANDARD_USER: u64 = FS_HOME | FS_STORAGE | POWER;
+
+    /// Capabilities granted to an Admin user session.
+    pub const ALL: u64 = FS_HOME
+        | FS_STORAGE
+        | FS_CONFIG
+        | FS_ALL_USERS
+        | USER_ADMIN
+        | NET_ADMIN
+        | PROC_ADMIN
+        | SERVICE_CTL
+        | TIME_SET
+        | DISK_FORMAT
+        | SECRETS
+        | POWER;
+}

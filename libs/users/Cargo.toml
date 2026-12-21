@@ -1,0 +1,8 @@
+[package]
+name = "maxos-users"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+maxos-abi = { workspace = true }
+maxos-crypto = { workspace = true }

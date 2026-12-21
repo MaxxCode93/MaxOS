@@ -9,3 +9,4 @@ maxos-proto = { workspace = true }
 maxos-ui = { workspace = true }
 maxos-gfx = { workspace = true }
 maxos-i18n = { workspace = true }
+maxos-users = { workspace = true }

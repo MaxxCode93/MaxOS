@@ -3,7 +3,7 @@
 //! Layout:
 //! - `/MaxOS/`   -> system base (read-only image: `Config/`, `Fonts/`)
 //! - `/Apps/`    -> system and user applications
-//! - `/Data/`    -> persistent read-write disk (`Users/Max/`, `Config/`, `Temp/`)
+//! - `/Data/`    -> persistent read-write disk (`Users/admin/`, `Config/`, `Temp/`)
 //! - `/Storage/` -> extra disks, partitions and USB drives
 
 /// System folder inside the read-only image (`Config/`, `Fonts/`).
@@ -33,9 +33,9 @@ pub const STORAGE_DIR: &str = "/Storage";
 /// User profiles root.
 pub const USERS_DIR: &str = "/Data/Users";
 /// Default single-user home directory.
-pub const DEFAULT_USER_HOME: &str = "/Data/Users/Max";
+pub const DEFAULT_USER_HOME: &str = "/Data/Users/admin";
 /// User trash directory inside `DEFAULT_USER_HOME`.
-pub const TRASH_DIR: &str = "/Data/Users/Max/.Trash";
+pub const TRASH_DIR: &str = "/Data/Users/admin/.Trash";
 /// Temporary files directory.
 pub const TMP_DIR: &str = "/Data/Temp";
 
@@ -62,8 +62,9 @@ pub const HOSTS_CONF: &str = "/MaxOS/Config/hosts";
 pub const SSL_ROOTS: &str = "/MaxOS/Config/ssl/roots.bin";
 
 pub const DESKTOP_CONF: &str = "/Data/Config/desktop.conf";
+pub const USERS_CONF: &str = "/Data/Config/users.conf";
 /// Per-user personalization preferences (theme, wallpaper, accent, desktop icons, taskbar).
-pub const USER_PERSONALIZATION_CONF: &str = "/Data/Users/Max/.personalization.conf";
+pub const USER_PERSONALIZATION_CONF: &str = "/Data/Users/admin/.personalization.conf";
 pub const NET_CONF: &str = "/Data/Config/net.conf";
 pub const SSHD_CONF: &str = "/Data/Config/sshd.conf";
 pub const DRIVE_NAMES_CONF: &str = "/Data/Config/drive_names.conf";
