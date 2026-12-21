@@ -489,49 +489,61 @@ fn date_time(b: &mut Builder<'_, Msg>, ids: &mut Ids, s: &Settings) -> WidgetId 
                     tr("November"),
                     tr("December"),
                 ];
-                setting_row(b, tr("Date"), tr("Month, day and year"), |b| {
-                    b.row().spacing(6).align_items(Align::Center).children(|b| {
+                b.column().spacing(6).children(|b| {
+                    b.label(tr("Date")).dim().small();
+                    b.row().spacing(12).align_items(Align::Center).children(|b| {
                         b.dropdown(&months, 0)
-                            .width(120)
+                            .width(136)
                             .on_select(Msg::DtMonth)
                             .bind(&mut ids.dt_month);
-                        b.button("\u{2212}").on_click(Msg::DtStep { field: 1, delta: -1 });
-                        b.label("01")
-                            .width(28)
-                            .text_align(TextAlign::Center)
-                            .bind(&mut ids.dt_day_lbl);
-                        b.button("+").on_click(Msg::DtStep { field: 1, delta: 1 });
-                        b.button("\u{2212}").on_click(Msg::DtStep { field: 0, delta: -1 });
-                        b.label("2026")
-                            .width(46)
-                            .text_align(TextAlign::Center)
-                            .bind(&mut ids.dt_year_lbl);
-                        b.button("+").on_click(Msg::DtStep { field: 0, delta: 1 });
+                        b.row().spacing(4).align_items(Align::Center).children(|b| {
+                            b.button("\u{2212}").on_click(Msg::DtStep { field: 1, delta: -1 });
+                            b.label("01")
+                                .width(26)
+                                .text_align(TextAlign::Center)
+                                .bind(&mut ids.dt_day_lbl);
+                            b.button("+").on_click(Msg::DtStep { field: 1, delta: 1 });
+                        });
+                        b.row().spacing(4).align_items(Align::Center).children(|b| {
+                            b.button("\u{2212}").on_click(Msg::DtStep { field: 0, delta: -1 });
+                            b.label("2026")
+                                .width(44)
+                                .text_align(TextAlign::Center)
+                                .bind(&mut ids.dt_year_lbl);
+                            b.button("+").on_click(Msg::DtStep { field: 0, delta: 1 });
+                        });
                     });
                 });
                 b.separator();
-                setting_row(b, tr("Time"), tr("Hour, minute and second (24-hour)"), |b| {
-                    b.row().spacing(6).align_items(Align::Center).children(|b| {
-                        b.button("\u{2212}").on_click(Msg::DtStep { field: 2, delta: -1 });
-                        b.label("00")
-                            .width(28)
-                            .text_align(TextAlign::Center)
-                            .bind(&mut ids.dt_hour_lbl);
-                        b.button("+").on_click(Msg::DtStep { field: 2, delta: 1 });
+                b.column().spacing(6).children(|b| {
+                    b.label(tr("Time")).dim().small();
+                    b.row().spacing(8).align_items(Align::Center).children(|b| {
+                        b.row().spacing(4).align_items(Align::Center).children(|b| {
+                            b.button("\u{2212}").on_click(Msg::DtStep { field: 2, delta: -1 });
+                            b.label("00")
+                                .width(26)
+                                .text_align(TextAlign::Center)
+                                .bind(&mut ids.dt_hour_lbl);
+                            b.button("+").on_click(Msg::DtStep { field: 2, delta: 1 });
+                        });
                         b.label(":");
-                        b.button("\u{2212}").on_click(Msg::DtStep { field: 3, delta: -1 });
-                        b.label("00")
-                            .width(28)
-                            .text_align(TextAlign::Center)
-                            .bind(&mut ids.dt_min_lbl);
-                        b.button("+").on_click(Msg::DtStep { field: 3, delta: 1 });
+                        b.row().spacing(4).align_items(Align::Center).children(|b| {
+                            b.button("\u{2212}").on_click(Msg::DtStep { field: 3, delta: -1 });
+                            b.label("00")
+                                .width(26)
+                                .text_align(TextAlign::Center)
+                                .bind(&mut ids.dt_min_lbl);
+                            b.button("+").on_click(Msg::DtStep { field: 3, delta: 1 });
+                        });
                         b.label(":");
-                        b.button("\u{2212}").on_click(Msg::DtStep { field: 4, delta: -1 });
-                        b.label("00")
-                            .width(28)
-                            .text_align(TextAlign::Center)
-                            .bind(&mut ids.dt_sec_lbl);
-                        b.button("+").on_click(Msg::DtStep { field: 4, delta: 1 });
+                        b.row().spacing(4).align_items(Align::Center).children(|b| {
+                            b.button("\u{2212}").on_click(Msg::DtStep { field: 4, delta: -1 });
+                            b.label("00")
+                                .width(26)
+                                .text_align(TextAlign::Center)
+                                .bind(&mut ids.dt_sec_lbl);
+                            b.button("+").on_click(Msg::DtStep { field: 4, delta: 1 });
+                        });
                     });
                 });
                 b.separator();
