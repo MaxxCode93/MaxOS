@@ -726,7 +726,7 @@ impl App for SettingsApp {
 impl SettingsApp {
     fn sync_dt_ui(&self, ui: &mut Ui<Msg>) {
         let (y, m, d, h, min, s) = self.dt_edit;
-        ui.set_selected(self.ids.dt_month, (m.saturating_sub(1) as usize).min(11));
+        ui.set_selected(self.ids.dt_month, Some((m.saturating_sub(1) as usize).min(11)));
         ui.set_text(self.ids.dt_day_lbl, &alloc::format!("{:02}", d));
         ui.set_text(self.ids.dt_year_lbl, &alloc::format!("{:04}", y));
         ui.set_text(self.ids.dt_hour_lbl, &alloc::format!("{:02}", h));
