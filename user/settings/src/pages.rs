@@ -43,6 +43,7 @@ pub struct Ids {
     pub dt_hour_lbl: WidgetId,
     pub dt_min_lbl: WidgetId,
     pub dt_sec_lbl: WidgetId,
+    pub dt_ampm_btn: WidgetId,
     pub dt_preview: WidgetId,
     pub dt_status: WidgetId,
     pub volumes: WidgetId,
@@ -451,40 +452,60 @@ fn date_time(b: &mut Builder<'_, Msg>, ids: &mut Ids, s: &Settings) -> WidgetId 
                         .align_items(Align::Center)
                         .children(|b| {
                             b.row().spacing(4).align_items(Align::Center).children(|b| {
-                                b.button("\u{2212}").on_click(Msg::DtStep { field: 2, delta: -1 });
+                                b.button("+").on_click(Msg::DtStep { field: 2, delta: 1 });
                                 b.label("00")
                                     .width(26)
                                     .text_align(TextAlign::Center)
                                     .bind(&mut ids.dt_hour_lbl);
-                                b.button("+").on_click(Msg::DtStep { field: 2, delta: 1 });
+                                b.button("\u{2212}").on_click(Msg::DtStep { field: 2, delta: -1 });
                             });
                             b.label(":");
                             b.row().spacing(4).align_items(Align::Center).children(|b| {
-                                b.button("\u{2212}").on_click(Msg::DtStep { field: 3, delta: -1 });
+                                b.button("+").on_click(Msg::DtStep { field: 3, delta: 1 });
                                 b.label("00")
                                     .width(26)
                                     .text_align(TextAlign::Center)
                                     .bind(&mut ids.dt_min_lbl);
-                                b.button("+").on_click(Msg::DtStep { field: 3, delta: 1 });
+                                b.button("\u{2212}").on_click(Msg::DtStep { field: 3, delta: -1 });
                             });
                             b.label(":");
                             b.row().spacing(4).align_items(Align::Center).children(|b| {
-                                b.button("\u{2212}").on_click(Msg::DtStep { field: 4, delta: -1 });
+                                b.button("+").on_click(Msg::DtStep { field: 4, delta: 1 });
                                 b.label("00")
                                     .width(26)
                                     .text_align(TextAlign::Center)
                                     .bind(&mut ids.dt_sec_lbl);
-                                b.button("+").on_click(Msg::DtStep { field: 4, delta: 1 });
+                                b.button("\u{2212}").on_click(Msg::DtStep { field: 4, delta: -1 });
                             });
-                            b.spacer();
+                            b.button("AM")
+                                .visible(!s.clock_24h)
+                                .on_click(Msg::DtToggleAmPm)
+                                .bind(&mut ids.dt_ampm_btn);
+                        });
+                    b.row()
+                        .spacing(10)
+                        .min_height(36)
+                        .align_items(Align::Center)
+                        .children(|b| {
+                            b.column().spacing(2).fill().children(|b| {
+                                b.label("").small().bind(&mut ids.dt_preview);
+                                b.label("").small().dim().wrap().bind(&mut ids.dt_status);
+                            });
                             b.button(tr("Current")).on_click(Msg::FillDateTime);
                             b.button(tr("Apply")).primary().on_click(Msg::ApplyDateTime);
                         });
-                    b.row().spacing(10).children(|b| {
-                        b.label("").small().bind(&mut ids.dt_preview);
-                        b.label("").small().dim().wrap().fill().bind(&mut ids.dt_status);
-                    });
                 });
+                b.separator();
+                setting_row(
+                    b,
+                    tr("24-hour time"),
+                    tr("Off: 12-hour time with AM and PM."),
+                    |b| {
+                        b.switch(s.clock_24h)
+                            .on_toggle(Msg::Clock24)
+                            .bind(&mut ids.clock24);
+                    },
+                );
             });
             b.card().children(|b| {
                 b.heading(tr("Time zone"));
@@ -526,19 +547,6 @@ fn date_time(b: &mut Builder<'_, Msg>, ids: &mut Ids, s: &Settings) -> WidgetId 
                         .on_change(Msg::Offset)
                         .bind(&mut ids.offset);
                     });
-            });
-            b.card().children(|b| {
-                b.heading(tr("Clock"));
-                setting_row(
-                    b,
-                    tr("24-hour time"),
-                    tr("Off: 12-hour time with AM and PM."),
-                    |b| {
-                        b.switch(s.clock_24h)
-                            .on_toggle(Msg::Clock24)
-                            .bind(&mut ids.clock24);
-                    },
-                );
             });
         },
     )

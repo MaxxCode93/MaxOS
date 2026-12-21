@@ -87,6 +87,7 @@ pub enum Msg {
     Offset(f32),
     Clock24(bool),
     FillDateTime,
+    DtToggleAmPm,
     DtClock(CanvasEvent),
     DtCal(CanvasEvent),
     DtStep { field: u8, delta: i32 },
@@ -694,8 +695,19 @@ impl App for SettingsApp {
                     self.set(Setting::TzMinutes(m));
                 }
             }
-            Msg::Clock24(on) => self.set(Setting::Clock24h(on)),
+            Msg::Clock24(on) => {
+                self.set(Setting::Clock24h(on));
+                self.settings.clock_24h = on;
+                self.sync_dt_ui(ui);
+                self.redraw_clock(ui);
+            }
             Msg::FillDateTime => self.fill_date_time(ui),
+            Msg::DtToggleAmPm => {
+                self.dt_edit.3 = (self.dt_edit.3 + 12) % 24;
+                self.dt_dirty = true;
+                self.sync_dt_ui(ui);
+                self.redraw_clock(ui);
+            }
             Msg::DtClock(ev) => self.clock_event(ui, ev),
             Msg::DtCal(ev) => self.cal_event(ui, ev),
             Msg::DtStep { field, delta } => {
@@ -766,13 +778,26 @@ impl App for SettingsApp {
 impl SettingsApp {
     fn sync_dt_ui(&self, ui: &mut Ui<Msg>) {
         let (y, m, d, h, min, s) = self.dt_edit;
-        ui.set_text(self.ids.dt_hour_lbl, &alloc::format!("{:02}", h));
+        let h24 = self.settings.clock_24h;
+        ui.set_visible(self.ids.dt_ampm_btn, !h24);
+        if h24 {
+            ui.set_text(self.ids.dt_hour_lbl, &alloc::format!("{:02}", h));
+            ui.set_text(
+                self.ids.dt_preview,
+                &alloc::format!("{:04}-{:02}-{:02} \u{b7} {:02}:{:02}:{:02}", y, m, d, h, min, s),
+            );
+        } else {
+            let h12 = (h + 11) % 12 + 1;
+            let ap = if h < 12 { "AM" } else { "PM" };
+            ui.set_text(self.ids.dt_hour_lbl, &alloc::format!("{:02}", h12));
+            ui.set_text(self.ids.dt_ampm_btn, ap);
+            ui.set_text(
+                self.ids.dt_preview,
+                &alloc::format!("{:04}-{:02}-{:02} \u{b7} {}:{:02}:{:02} {}", y, m, d, h12, min, s, ap),
+            );
+        }
         ui.set_text(self.ids.dt_min_lbl, &alloc::format!("{:02}", min));
         ui.set_text(self.ids.dt_sec_lbl, &alloc::format!("{:02}", s));
-        ui.set_text(
-            self.ids.dt_preview,
-            &alloc::format!("{:04}-{:02}-{:02} \u{b7} {:02}:{:02}:{:02}", y, m, d, h, min, s),
-        );
     }
 
     fn fill_date_time(&mut self, ui: &mut Ui<Msg>) {
