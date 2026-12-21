@@ -679,15 +679,15 @@ impl Dev {
         // Also enable DATA_QID (queue 0, AC_BE FIFO 2) for W4 management/data TX.
         self.nic.write(HBUS_TARG_WRPTR, (DATA_QID as u32) << 8);
         self.nic
-            .prph_write(PRPH_SCD_QUEUE_STATUS_BITS + 4 * DATA_QID, 0x0008_0000);
+            .prph_write(PRPH_SCD_QUEUE_STATUS_BITS + 4 * DATA_QID as u32, 0x0008_0000);
         self.nic.prph_clear(PRPH_SCD_AGGR_SEL, 1 << DATA_QID);
-        self.nic.prph_write(PRPH_SCD_QUEUE_RDPTR + 4 * DATA_QID, 0);
+        self.nic.prph_write(PRPH_SCD_QUEUE_RDPTR + 4 * DATA_QID as u32, 0);
         self.nic.mem_write(
             self.scd_base + 0x600 + DATA_QID as u32 * 8,
             &[0, 0x0040_0040],
         );
         self.nic.prph_write(
-            PRPH_SCD_QUEUE_STATUS_BITS + 4 * DATA_QID,
+            PRPH_SCD_QUEUE_STATUS_BITS + 4 * DATA_QID as u32,
             0x017f_0000 | 0x10 | 0x8 | DATA_FIFO,
         );
         self.nic.prph_set(PRPH_SCD_EN_CTRL, 1 << DATA_QID);
@@ -1237,7 +1237,7 @@ fn ccmp_aad_and_nonce(hdr: &[u8], addr2: &[u8; 6], pn: u64, priority: u8) -> ([u
     (aad, nonce)
 }
 
-fn send_eapol_frame(dev: &mut IwmDev, bssid: &[u8; 6], mac: &[u8; 6], seq: &mut u16, eapol: &[u8]) {
+fn send_eapol_frame(dev: &mut Dev, bssid: &[u8; 6], mac: &[u8; 6], seq: &mut u16, eapol: &[u8]) {
     let mut f = [0u8; 512];
     let s = *seq;
     *seq = seq.wrapping_add(1) & 0x0fff;
@@ -1255,7 +1255,7 @@ fn send_eapol_frame(dev: &mut IwmDev, bssid: &[u8; 6], mac: &[u8; 6], seq: &mut 
 
 /// Executes the IEEE 802.11i 4-way EAPOL-Key handshake and returns the 16-byte TK.
 fn eapol_4way_handshake(
-    dev: &mut IwmDev,
+    dev: &mut Dev,
     bssid: &[u8; 6],
     mac: &[u8; 6],
     ssid: &str,
