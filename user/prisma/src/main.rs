@@ -343,7 +343,7 @@ impl Prisma {
             .is_some_and(|i| i + 1 < self.siblings.len());
         let can_trash = self.path.as_deref().is_some_and(|p| {
             p.starts_with(maxos_rt::abi::paths::DATA_DIR)
-                && !p.starts_with(maxos_rt::abi::paths::TRASH_DIR)
+                && !p.starts_with(&maxos_rt::env::trash_dir())
         });
         ui.set_enabled(self.prev_btn, has_prev);
         ui.set_enabled(self.next_btn, has_next);
@@ -461,7 +461,7 @@ impl Prisma {
             .as_deref()
             .map(parent_dir)
             .map(String::from)
-            .unwrap_or_else(|| format!("{}/Pictures", maxos_rt::abi::paths::DEFAULT_USER_HOME));
+            .unwrap_or_else(|| format!("{}/Pictures", maxos_rt::env::home()));
         self.dialogs.file(
             ui,
             FileDialog::open()

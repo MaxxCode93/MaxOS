@@ -199,6 +199,12 @@ impl<'a> Command<'a> {
     }
 
     /// Pins the main thread to `cpu`.
+    /// Restricts the child to `user_id`, `username` and `caps` (monotonically reduced by the kernel).
+    pub fn identity(mut self, user_id: u16, username: &str, caps: u64) -> Self {
+        self.identity = Some((user_id, username.as_bytes().to_vec(), caps));
+        self
+    }
+
     pub fn cpu(mut self, cpu: u32) -> Self {
         self.cpu = cpu;
         self

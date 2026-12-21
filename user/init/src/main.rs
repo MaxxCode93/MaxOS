@@ -345,7 +345,7 @@ fn ensure_user_home() {
         return;
     }
     let home = maxos_rt::abi::paths::DEFAULT_USER_HOME;
-    for sub in ["", "Desktop", "Documents", "Downloads", "Pictures", "Music"] {
+    for sub in ["", "Desktop", "Documents", "Downloads", "Pictures", "Music", ".Trash"] {
         let path = if sub.is_empty() {
             alloc::string::String::from(home)
         } else {

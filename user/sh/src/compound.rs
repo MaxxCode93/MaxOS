@@ -633,7 +633,7 @@ impl Env for Shell {
             }
             "LINENO" => sh::expand::push_i64(&mut self.special, self.line as i64),
             "PWD" => self.special.push_str(&maxos_rt::env::current_dir()),
-            "HOME" => self.special.push_str(crate::shell::home()),
+            "HOME" => self.special.push_str(&crate::shell::home()),
             "SHELL" => self.special.push_str(maxos_rt::abi::paths::BIN_SHELL),
             "USER" => self.special.push_str("max"),
             "TMPDIR" => {

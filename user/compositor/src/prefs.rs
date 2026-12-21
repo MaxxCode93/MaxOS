@@ -42,7 +42,8 @@ pub fn load<'a>(args: impl Iterator<Item = &'a str>) -> (Settings, Store) {
         Err(Error::NOT_FOUND) => (None, None),
         Err(e) => (None, Some(e)),
     };
-    let (user_bytes, user_note) = match fs::read(prefs::USER_PATH) {
+    let user_conf = maxos_rt::env::personalization_conf();
+    let (user_bytes, user_note) = match fs::read(&user_conf) {
         Ok(b) => (Some(b), None),
         Err(Error::NOT_FOUND) => (None, None),
         Err(e) => (None, Some(e)),
@@ -254,8 +255,10 @@ fn write_both(
         write_logged(prefs::PATH, text, last)?;
     }
     if let Some(text) = user {
-        let _ = fs::create_dir_all(maxos_rt::abi::paths::DEFAULT_USER_HOME);
-        write_logged(prefs::USER_PATH, text, last)?;
+        let user_home = maxos_rt::env::home();
+        let _ = fs::create_dir_all(&user_home);
+        let user_conf = maxos_rt::env::personalization_conf();
+        write_logged(&user_conf, text, last)?;
     }
     Ok(())
 }

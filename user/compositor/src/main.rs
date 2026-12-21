@@ -138,6 +138,9 @@ struct Compositor {
     opts: Options,
     eng: Engine,
     store: prefs::Store,
+    #[allow(dead_code)]
+    user_store: maxos_app::users::UserStore,
+    active_user: maxos_app::users::UserRecord,
     theme_probe: Option<ThemeProbe>,
     display: Display,
     input: InputQueue,
@@ -180,7 +183,7 @@ struct Compositor {
 }
 
 fn desktop_dir() -> String {
-    alloc::format!("{}/Desktop", maxos_rt::abi::paths::DEFAULT_USER_HOME)
+    alloc::format!("{}/Desktop", maxos_rt::env::home())
 }
 
 fn desktop_stamp() -> Option<(u64, u64)> {
@@ -190,7 +193,7 @@ fn desktop_stamp() -> Option<(u64, u64)> {
 }
 
 fn trash_stamp() -> Option<(u64, u64)> {
-    maxos_rt::fs::metadata(maxos_rt::abi::paths::TRASH_DIR)
+    maxos_rt::fs::metadata(&maxos_rt::env::trash_dir())
         .ok()
         .map(|m| (m.mtime, m.size))
 }
@@ -309,18 +312,16 @@ fn build_desktop_icons() -> Vec<DesktopEntry> {
         cell: cell_for("__this_pc__"),
         badge: false,
     });
-    let user_name = maxos_rt::abi::paths::DEFAULT_USER_HOME
-        .rsplit('/')
-        .next()
-        .unwrap_or("Max");
+    let user_home = maxos_rt::env::home();
+    let user_name = maxos_rt::env::user();
     out.push(DesktopEntry {
         id: String::from("__user_home__"),
-        label: String::from(user_name),
+        label: user_name,
         icon: Icon::User,
         command: alloc::format!(
             "{} {}",
             maxos_rt::abi::paths::BIN_FILES,
-            quote_arg(maxos_rt::abi::paths::DEFAULT_USER_HOME)
+            quote_arg(&user_home)
         ),
         path: None,
         kind: DesktopItemKind::UserFolder,
@@ -334,7 +335,7 @@ fn build_desktop_icons() -> Vec<DesktopEntry> {
         command: alloc::format!(
             "{} {}",
             maxos_rt::abi::paths::BIN_FILES,
-            maxos_rt::abi::paths::TRASH_DIR
+            &maxos_rt::env::trash_dir()
         ),
         path: None,
         kind: DesktopItemKind::Trash,
@@ -652,6 +653,15 @@ fn main() -> i32 {
     };
     let t_setup = Instant::now().as_nanos();
     let (apps, grants) = options::load_apps();
+    let user_store = maxos_app::users::load_or_init();
+    let active_user = user_store
+        .users
+        .first()
+        .cloned()
+        .unwrap_or_else(|| maxos_app::users::UserStore::default_admin().users.remove(0));
+    let _ = maxos_rt::env::set_var("USER", &active_user.username);
+    let _ = maxos_rt::env::set_var("HOME", &active_user.home);
+    let _ = maxos_app::users::ensure_home_dirs(&active_user.home);
     let (settings, store) = prefs::load(process::args().skip(1));
     // A persisted (or `res=`) mode other than the boot mode: switch before the first frame.
     let boot = maxos_proto::Resolution::new(info.width as u16, info.height as u16);
@@ -760,6 +770,8 @@ fn main() -> i32 {
         opts,
         eng,
         store,
+        user_store,
+        active_user,
         theme_probe: None,
         display,
         input,
@@ -1217,7 +1229,8 @@ impl Compositor {
                 }
                 HostAction::Launch { command } => {
                     let hs = self.grant(&command);
-                    launch(&command, hs)
+                    let caps = self.app_caps(&command);
+                    launch(&command, hs, &self.active_user, caps)
                 }
                 HostAction::WifiConnect { ssid } => {
                     match maxos_rt::net::wifi_connect(&ssid) {
@@ -1522,6 +1535,38 @@ impl Compositor {
     /// duplicate with exactly `BASIC | SECRETS` (so no other right travels with it into the
     /// terminal and the program it runs), and for `services` a write-only duplicate of
     /// init's service-control channel. None for other commands.
+    fn app_caps(&self, command: &str) -> u64 {
+        use maxos_rt::abi::caps;
+        let bin = split_command_args(command).into_iter().next().unwrap_or_default();
+        let mut req = match bin.as_str() {
+            "/Apps/calc" | "/Apps/about" | "/Apps/widgets" => 0,
+            "/Apps/settings" => {
+                caps::FS_HOME | caps::FS_STORAGE | caps::FS_CONFIG | caps::USER_ADMIN | caps::TIME_SET
+            }
+            "/Apps/files" => caps::FS_HOME | caps::FS_STORAGE | caps::FS_ALL_USERS | caps::DISK_FORMAT,
+            _ => caps::FS_HOME | caps::FS_STORAGE,
+        };
+        if let Some(g) = self
+            .grants
+            .iter()
+            .find(|g| g.command == command || bin == g.command)
+        {
+            if g.caps & options::caps::PROCESS != 0 {
+                req |= caps::PROC_ADMIN;
+            }
+            if g.caps & options::caps::NETWORK != 0 {
+                req |= caps::NET_ADMIN;
+            }
+            if g.caps & options::caps::SERVICES != 0 {
+                req |= caps::SERVICE_CTL;
+            }
+            if g.caps & options::caps::SECRETS != 0 {
+                req |= caps::SECRETS;
+            }
+        }
+        req & self.active_user.allowed_caps()
+    }
+
     fn grant(&self, command: &str) -> Vec<Handle> {
         use maxos_rt::abi::rights;
         let mut out = Vec::new();
@@ -1530,10 +1575,11 @@ impl Compositor {
             return out;
         };
         let mut r = 0;
-        if g.caps & options::caps::PROCESS != 0 {
+        let allowed = self.active_user.allowed_caps();
+        if g.caps & options::caps::PROCESS != 0 && (allowed & maxos_rt::abi::caps::PROC_ADMIN) != 0 {
             r |= rights::OPEN_PROCESS;
         }
-        if g.caps & options::caps::NETWORK != 0 {
+        if g.caps & options::caps::NETWORK != 0 && (allowed & maxos_rt::abi::caps::NET_ADMIN) != 0 {
             r |= rights::NET_ADMIN;
         }
         if r != 0
@@ -1622,12 +1668,21 @@ fn sample_network() -> maxos_wm::NetworkStatus {
 
 /// Starts an app: `command` is a path followed by whitespace-separated arguments; `caps` are
 /// passed as startup handles.
-fn launch(command: &str, caps: Vec<Handle>) {
+fn launch(
+    command: &str,
+    handles: Vec<Handle>,
+    user: &maxos_app::users::UserRecord,
+    app_caps: u64,
+) {
     let args = split_command_args(command);
     let Some((path, rest)) = args.split_first() else { return };
     let t = Instant::now().as_nanos();
     let mut cmd = Command::new(path).args(rest.iter().map(String::as_str));
-    for h in caps {
+    cmd = cmd
+        .env("USER", &user.username)
+        .env("HOME", &user.home)
+        .identity(user.id, &user.username, app_caps);
+    for h in handles {
         cmd = cmd.handle(h);
     }
     match cmd.spawn() {

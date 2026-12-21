@@ -137,13 +137,15 @@ pub fn default_bit(name: &str) -> u8 {
 pub const TMPDIR: &str = maxos_rt::abi::paths::TMP_DIR;
 
 /// `$HOME` unless set: where the shell starts and `cd` without arguments goes.
-pub fn home() -> &'static str {
-    if fs::metadata(maxos_rt::abi::paths::DEFAULT_USER_HOME).is_ok_and(|m| m.is_dir()) {
-        maxos_rt::abi::paths::DEFAULT_USER_HOME
-    } else if fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir()) {
-        maxos_rt::abi::paths::DATA_DIR
+pub fn home() -> alloc::string::String {
+    let h = maxos_rt::env::home();
+    if fs::metadata(&h).is_ok_and(|m| m.is_dir()) {
+        return h;
+    }
+    if fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir()) {
+        alloc::string::String::from(maxos_rt::abi::paths::DATA_DIR)
     } else {
-        "/"
+        alloc::string::String::from("/")
     }
 }
 

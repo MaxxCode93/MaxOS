@@ -222,6 +222,41 @@ pub fn remove_var(key: &str) {
     with(|e| e.vars.retain(|(k, _)| k != key));
 }
 
+/// Active user's home directory (`HOME` env var, falling back to `DEFAULT_USER_HOME`).
+pub fn home() -> String {
+    if let Some(h) = var("HOME")
+        && h.starts_with('/')
+    {
+        return h;
+    }
+    String::from(crate::abi::paths::DEFAULT_USER_HOME)
+}
+
+/// Active username (`USER` env var, falling back to `"admin"`).
+pub fn user() -> String {
+    if let Some(u) = var("USER")
+        && !u.is_empty()
+    {
+        return u;
+    }
+    String::from("admin")
+}
+
+/// Active user's Trash directory (`<HOME>/.Trash`).
+pub fn trash_dir() -> String {
+    alloc::format!("{}/.Trash", home())
+}
+
+/// Active user's personalization config (`<HOME>/.personalization.conf`).
+pub fn personalization_conf() -> String {
+    alloc::format!("{}/.personalization.conf", home())
+}
+
+/// Active user's Files preferences (`<HOME>/.files.conf`).
+pub fn files_conf() -> String {
+    alloc::format!("{}/.files.conf", home())
+}
+
 /// What [`crate::process::Command`] changes in the environment it passes.
 #[derive(Default)]
 pub(crate) struct Changes {

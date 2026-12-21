@@ -320,7 +320,8 @@ static LAST_DIR: Mutex<Option<String>> = Mutex::new(None);
 
 /// Home: `DEFAULT_USER_HOME` (created on first use when `DATA_DIR` is writable), else `DATA_DIR`, else `/`.
 pub fn home_dir() -> String {
-    let home = maxos_rt::abi::paths::DEFAULT_USER_HOME;
+    let home_owned = maxos_rt::env::home();
+    let home = home_owned.as_str();
     let data = maxos_rt::abi::paths::DATA_DIR;
     if fs::metadata(home).is_ok_and(|m| m.is_dir())
         || (fs::metadata(data).is_ok_and(|m| m.is_dir() && !m.read_only())

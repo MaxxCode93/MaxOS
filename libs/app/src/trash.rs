@@ -3,26 +3,28 @@
 use alloc::format;
 use alloc::string::String;
 
-use maxos_rt::abi::paths::{DATA_DIR, DEFAULT_USER_HOME, TRASH_DIR};
+use maxos_rt::abi::paths::DATA_DIR;
+use maxos_rt::env;
 use maxos_rt::{Error, fs};
 
 fn meta_dir() -> String {
-    format!("{TRASH_DIR}/.meta")
+    format!("{}/.meta", env::trash_dir())
 }
 
 fn meta_path(id: &str) -> String {
-    format!("{TRASH_DIR}/.meta/{id}.info")
+    format!("{}/.meta/{id}.info", env::trash_dir())
 }
 
 /// True if `path` is inside the Trash directory itself.
 pub fn is_in_trash(path: &str) -> bool {
-    path == TRASH_DIR || path.starts_with("/Data/Users/Max/.Trash/")
+    let t = env::trash_dir();
+    path == t || (path.starts_with(&t) && path.as_bytes().get(t.len()) == Some(&b'/'))
 }
 
 /// True if `path` lives on `/Data` and can be moved to the Trash rather than deleted immediately.
 pub fn is_trashable(path: &str) -> bool {
     let data_prefix = format!("{DATA_DIR}/");
-    path.starts_with(&data_prefix) && !is_in_trash(path) && path != DEFAULT_USER_HOME
+    path.starts_with(&data_prefix) && !is_in_trash(path) && path != env::home()
 }
 
 fn is_internal_meta(name: &str) -> bool {
@@ -31,7 +33,7 @@ fn is_internal_meta(name: &str) -> bool {
 
 /// Number of user items currently in the Trash (ignoring `.meta`).
 pub fn count() -> usize {
-    let Ok(rd) = fs::read_dir(TRASH_DIR) else {
+    let Ok(rd) = fs::read_dir(&env::trash_dir()) else {
         return 0;
     };
     rd.flatten().filter(|e| !is_internal_meta(&e.name)).count()
@@ -67,10 +69,11 @@ pub fn move_to_trash(path: &str) -> Result<String, Error> {
     if !is_trashable(path) {
         return Err(Error::INVALID);
     }
-    fs::create_dir_all(TRASH_DIR)?;
+    let t = env::trash_dir();
+    fs::create_dir_all(&t)?;
     fs::create_dir_all(&meta_dir())?;
     let name = path.rsplit('/').next().unwrap_or("item");
-    let dst = unique_path_in(TRASH_DIR, name);
+    let dst = unique_path_in(&t, name);
     let id = dst.rsplit('/').next().unwrap_or(name);
     fs::rename(path, &dst)?;
     let info = format!("origin={path}\nname={name}\n");
@@ -97,11 +100,12 @@ pub fn origin_of(id: &str) -> Option<String> {
 
 /// Restores trashed entry `id` back to its original location (or `DEFAULT_USER_HOME`).
 pub fn restore(id: &str) -> Result<String, Error> {
-    let src = format!("{TRASH_DIR}/{id}");
-    let origin = origin_of(id).unwrap_or_else(|| format!("{DEFAULT_USER_HOME}/{id}"));
+    let src = format!("{}/{id}", env::trash_dir());
+    let home_owned = env::home();
+    let origin = origin_of(id).unwrap_or_else(|| format!("{home_owned}/{id}"));
     let parent = match origin.rfind('/') {
         Some(i) if i > 0 => &origin[..i],
-        _ => DEFAULT_USER_HOME,
+        _ => &home_owned,
     };
     let name = origin.rsplit('/').next().unwrap_or(id);
     fs::create_dir_all(parent)?;
@@ -113,7 +117,7 @@ pub fn restore(id: &str) -> Result<String, Error> {
 
 /// Permanently deletes one entry `id` from the Trash and removes its metadata.
 pub fn delete_permanently(id: &str) -> Result<(), Error> {
-    let src = format!("{TRASH_DIR}/{id}");
+    let src = format!("{}/{id}", env::trash_dir());
     let meta = fs::metadata(&src)?;
     if meta.is_dir() {
         fs::remove_dir_all(&src)?;
@@ -126,7 +130,7 @@ pub fn delete_permanently(id: &str) -> Result<(), Error> {
 
 /// Permanently deletes every item inside the Trash.
 pub fn empty() -> Result<(), Error> {
-    let Ok(rd) = fs::read_dir(TRASH_DIR) else {
+    let Ok(rd) = fs::read_dir(&env::trash_dir()) else {
         return Ok(());
     };
     for e in rd.flatten() {

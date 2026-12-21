@@ -12,12 +12,12 @@ use maxos_rt::fs;
 use maxos_ui::{Icon, ListModel, Row, Tone};
 
 /// Where the user's files live (on the persistent disk).
-pub const HOME: &str = maxos_rt::abi::paths::DEFAULT_USER_HOME;
+pub fn home() -> String { maxos_rt::env::home() }
 
 /// The virtual «This PC» location (B3/V3b): not a path, the drive cards.
 pub const THIS_PC: &str = "this-pc:";
 /// User trash folder.
-pub const TRASH_DIR: &str = maxos_rt::abi::paths::TRASH_DIR;
+pub fn trash_dir() -> String { maxos_rt::env::trash_dir() }
 
 /// Folders created in a new home folder (and shown as favourites).
 pub const STANDARD: [(&str, Icon); 5] = [
@@ -31,19 +31,20 @@ pub const STANDARD: [(&str, Icon); 5] = [
 /// Creates `/data/home` and its standard folders if the data disk is there and they are
 /// missing. Returns whether the home folder exists afterwards.
 pub fn ensure_home() -> bool {
-    if fs::metadata(HOME).is_ok_and(|m| m.is_dir()) {
+    let home_dir = home();
+    if fs::metadata(&home_dir).is_ok_and(|m| m.is_dir()) {
         return true;
     }
     if !fs::metadata(maxos_rt::abi::paths::DATA_DIR).is_ok_and(|m| m.is_dir() && !m.read_only()) {
         return false;
     }
-    if fs::create_dir_all(HOME).is_err() {
+    if fs::create_dir_all(&home_dir).is_err() {
         return false;
     }
     for (name, _) in STANDARD {
-        let _ = fs::create_dir(&join(HOME, name));
+        let _ = fs::create_dir(&join(&home_dir, name));
     }
-    maxos_rt::println!("files: created the home folder {}", HOME);
+    maxos_rt::println!("files: created the home folder {}", home_dir);
     true
 }
 
@@ -107,11 +108,12 @@ pub struct Places(pub Vec<Place>);
 
 impl Places {
     pub fn favourites(home: bool) -> Places {
+        let home_dir = self::home();
         let mut v = Vec::new();
         v.push(Place {
             name: String::from(tr("Home")),
             icon: Icon::Home,
-            path: String::from(HOME),
+            path: home_dir.clone(),
             dev: String::new(),
             available: home,
         });
@@ -119,15 +121,15 @@ impl Places {
             v.push(Place {
                 name: String::from(name),
                 icon,
-                path: join(HOME, name),
+                path: join(&home_dir, name),
                 dev: String::new(),
-                available: home && fs::exists(&join(HOME, name)),
+                available: home && fs::exists(&join(&home_dir, name)),
             });
         }
         v.push(Place {
             name: String::from(tr("Trash")),
             icon: Icon::Trash,
-            path: String::from(TRASH_DIR),
+            path: trash_dir(),
             dev: String::new(),
             available: home,
         });

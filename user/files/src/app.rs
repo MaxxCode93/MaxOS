@@ -31,7 +31,7 @@ use crate::tree::{TAct, Tree};
 use crate::errors;
 use crate::jobs::{self, Job, LoadState, SizeState, Waker};
 use crate::ops::{self, OpKind, OpState};
-use crate::places::{self, HOME, Places, THIS_PC, TRASH_DIR};
+use crate::places::{self, Places, THIS_PC};
 use crate::view::{self, SIDEBAR_W, W};
 
 /// The text editor, by convention: `/bin/editor <path>`.
@@ -305,7 +305,7 @@ fn quoted(s: &str) -> String {
 const FILES_PREFS_NAME: &str = ".files.conf";
 
 fn load_files_prefs() -> (bool, bool) {
-    let path = format!("{}/{FILES_PREFS_NAME}", maxos_rt::abi::paths::DEFAULT_USER_HOME);
+    let path = maxos_rt::env::files_conf();
     let Ok(text) = fs::read_to_string(&path) else {
         return (false, false);
     };
@@ -325,7 +325,8 @@ fn load_files_prefs() -> (bool, bool) {
 }
 
 fn save_files_prefs(hidden: bool, system: bool) {
-    let home = maxos_rt::abi::paths::DEFAULT_USER_HOME;
+    let home_owned = places::home();
+    let home = home_owned.as_str();
     if !fs::metadata(home).is_ok_and(|m| m.is_dir() && !m.read_only()) {
         return;
     }
@@ -344,9 +345,9 @@ fn display_name(path: &str) -> &str {
         p if p == maxos_rt::abi::paths::SYSTEM_DIR => tr("System"),
         p if p == maxos_rt::abi::paths::APPS_DIR => tr("Programs"),
         p if p == maxos_rt::abi::paths::DATA_DIR => tr("Data disk"),
-        HOME => tr("Home"),
+        p if p == places::home() => tr("Home"),
         THIS_PC => tr("This PC"),
-        p if p == TRASH_DIR => tr("Trash"),
+        p if p == places::trash_dir() => tr("Trash"),
         p => file_name(p),
     }
 }
@@ -436,14 +437,15 @@ impl Files {
         let mut note = None;
         let target = match start {
             Some(p) if p == THIS_PC => String::from(THIS_PC),
-            Some(p) if p == TRASH_DIR => {
-                let _ = fs::create_dir_all(TRASH_DIR);
-                String::from(TRASH_DIR)
+            Some(p) if p == places::trash_dir() => {
+                let t = places::trash_dir();
+                let _ = fs::create_dir_all(&t);
+                t
             }
             Some(p) => {
                 // A relative path is taken from the working directory, like every
                 // command-line program does (`files home` typed in `/data`).
-                let p = resolve(&maxos_rt::env::current_dir(), HOME, &p);
+                let p = resolve(&maxos_rt::env::current_dir(), &places::home(), &p);
                 match fs::metadata(&p) {
                     Ok(m) if m.is_dir() => p,
                     Ok(_) => {
@@ -458,7 +460,7 @@ impl Files {
                             &[quoted(&p).as_str(), errors::reason(e).as_str()],
                         ));
                         if home {
-                            String::from(HOME)
+                            String::from(&places::home())
                         } else {
                             String::from("/")
                         }
@@ -567,8 +569,9 @@ impl Files {
         if cwd == THIS_PC {
             return out;
         }
-        if cwd == TRASH_DIR {
-            out.push((String::from(tr("Trash")), String::from(TRASH_DIR)));
+        let t = places::trash_dir();
+        if cwd == t {
+            out.push((String::from(tr("Trash")), t));
             return out;
         }
         let mut best: Option<(&str, &str)> = None;
@@ -858,8 +861,8 @@ impl Files {
             l.show_hidden = old.show_hidden;
             ui.set_list_model(self.w.list, l);
         }
-        if self.cwd == TRASH_DIR {
-            let _ = fs::create_dir_all(TRASH_DIR);
+        if self.cwd == places::trash_dir() {
+            let _ = fs::create_dir_all(&self.cwd);
         }
         let stamp = dir_stamp(&self.cwd);
         self.stamp = stamp;
@@ -1300,7 +1303,7 @@ impl Files {
 
     fn folder_menu(&mut self, ui: &mut Ui<Msg>, at: Point) {
         let rw = !self.ro;
-        if self.cwd == TRASH_DIR {
+        if self.cwd == places::trash_dir() {
             let items = vec![
                 MenuItem::new(tr("Empty trash"), Msg::Cmd(Cmd::EmptyTrash))
                     .icon(Icon::Trash)
@@ -1508,7 +1511,7 @@ impl Files {
                 self.delete_dialog(ui, sel);
             }
             Cmd::Restore => {
-                if self.cwd != TRASH_DIR {
+                if self.cwd != places::trash_dir() {
                     return;
                 }
                 let sel = self.selection(ui);
@@ -1525,7 +1528,7 @@ impl Files {
                 self.start_load(ui, true, Vec::new());
             }
             Cmd::EmptyTrash => {
-                if self.cwd != TRASH_DIR || self.read_only(ui) {
+                if self.cwd != places::trash_dir() || self.read_only(ui) {
                     return;
                 }
                 if let Err(e) = maxos_app::trash::empty() {
@@ -1545,7 +1548,7 @@ impl Files {
                 if sel.is_empty() {
                     return;
                 }
-                let desktop = join(HOME, "Desktop");
+                let desktop = join(&places::home(), "Desktop");
                 if let Err(e) = fs::create_dir_all(&desktop) {
                     self.info(ui, &errors::failed("create", "Desktop", e), true);
                     return;
@@ -2118,7 +2121,7 @@ impl Files {
         if k != Some(0) {
             return;
         }
-        if self.cwd == TRASH_DIR {
+        if self.cwd == places::trash_dir() {
             for (path, _) in &items {
                 if let Some(id) = path.rsplit('/').next() {
                     let _ = maxos_app::trash::delete_permanently(id);
@@ -2676,7 +2679,7 @@ impl Files {
             ui.focus(self.w.pc);
             return;
         }
-        let p = resolve(&self.cwd, HOME, &input);
+        let p = resolve(&self.cwd, &places::home(), &input);
         match fs::metadata(&p) {
             Ok(m) if m.is_dir() => {
                 self.go(ui, p, true, Vec::new());
