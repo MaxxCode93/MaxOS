@@ -253,6 +253,10 @@ impl SettingsApp {
             self.dt_edit = (t.year, t.month, t.day, t.hour, t.minute, t.second);
             self.sync_dt_ui(ui);
             self.redraw_clock(ui);
+        } else if self.drag.is_none() {
+            self.dt_edit.5 = t.second;
+            self.sync_dt_ui(ui);
+            self.redraw_clock(ui);
         }
         if today != self.today {
             self.today = today;
@@ -811,6 +815,7 @@ impl SettingsApp {
             Ok(()) => {
                 ui.set_text(self.ids.dt_status, tr("Date and time updated."));
                 self.dt_dirty = false;
+                self.tick_gen = self.tick_gen.wrapping_add(1);
                 self.tick(ui);
                 self.redraw_clock(ui);
                 self.redraw_cal(ui);
@@ -874,6 +879,20 @@ impl SettingsApp {
                 button: MouseButton::Left,
                 ..
             } => {
+                if !self.settings.clock_24h
+                    && datepick::clock_ampm_rect(
+                        self.clock_size.w,
+                        self.clock_size.h,
+                        ui.theme().scale,
+                    )
+                    .contains(pos)
+                {
+                    self.dt_edit.3 = (self.dt_edit.3 + 12) % 24;
+                    self.dt_dirty = true;
+                    self.sync_dt_ui(ui);
+                    self.redraw_clock(ui);
+                    return;
+                }
                 self.drag = datepick::clock_grab(self.clock_size.w, self.clock_size.h, pos);
                 if let Some(hand) = self.drag {
                     self.apply_clock_pos(ui, hand, pos);

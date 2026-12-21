@@ -242,6 +242,14 @@ fn dir(turn: f32) -> PointF {
     Transform::rotate(turn * core::f32::consts::TAU).apply(PointF::new(0.0, -1.0))
 }
 
+/// Bounding rectangle (in canvas pixels) of the clickable AM/PM pill when 12-hour mode is active.
+pub fn clock_ampm_rect(w: i32, h: i32, k: Scale) -> Rect {
+    let side = w.min(h) as f32;
+    let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
+    let r = side / 2.0 - k.pxf(2.0);
+    Rect::new(cx as i32 - k.px(20), (cy + r * 0.28) as i32, k.px(40), k.px(18))
+}
+
 /// Draws an analog clock showing `h:m:s`. `edited` colours the hands that will be applied.
 pub fn draw_clock(d: &mut CanvasDraw<'_>, h: u32, m: u32, s: u32, edited: bool, h24: bool) {
     let size = d.size();
@@ -281,8 +289,10 @@ pub fn draw_clock(d: &mut CanvasDraw<'_>, h: u32, m: u32, s: u32, edited: bool, 
     }
     if !h24 {
         let ap = if h < 12 { "AM" } else { "PM" };
-        let box_ = Rect::new(cx as i32 - k.px(20), (cy + r * 0.28) as i32, k.px(40), k.px(18));
-        centered(d, TextRole::Small, box_, ap, col.text_dim);
+        let box_ = clock_ampm_rect(size.w, size.h, k);
+        d.canvas.fill_rounded_rect(box_, k.pxf(6.0), col.control_hover);
+        d.canvas.stroke_rounded_rect(box_, k.pxf(6.0), t.line() as f32, col.border);
+        centered(d, TextRole::Small, box_, ap, if edited { col.accent } else { col.text });
     }
 
     let hand_c = if edited { col.accent } else { col.text };
