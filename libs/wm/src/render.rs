@@ -404,9 +404,8 @@ impl Engine {
             render_calendar_flyout(cf, &st, &look, glyphs, icons);
         }
         if self.net_tooltip.open && self.net_tooltip.dirty {
-            let st = self.status;
             let (tt, glyphs) = (&mut self.net_tooltip, &mut self.glyphs);
-            render_network_tooltip(tt, &st, &look, glyphs);
+            render_network_tooltip(tt, &look, glyphs);
         }
         for i in 0..self.toasts.visible.len() {
             if self.toasts.visible[i].dirty {

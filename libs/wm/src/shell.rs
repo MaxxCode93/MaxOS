@@ -1755,7 +1755,7 @@ pub(crate) fn battery_tooltip_lines(bat: &crate::Battery) -> (String, String) {
     (title, sub)
 }
 
-/// Returns `(title, subtitle)` for the taskbar CPU/RAM status tooltip.
+/// Returns `(title, subtitle)` for the taskbar CPU/RAM status tooltip (side by side).
 pub(crate) fn status_tooltip_lines(st: &crate::Status) -> (String, String) {
     let cpu = st.cpu.min(100);
     let used_mib = st.mem_used / (1024 * 1024);
@@ -1763,22 +1763,26 @@ pub(crate) fn status_tooltip_lines(st: &crate::Status) -> (String, String) {
     let mem_pct = (st.mem_used.min(st.mem_total).saturating_mul(100))
         .checked_div(st.mem_total)
         .unwrap_or(0);
-    let title = alloc::format!("CPU: {}%", cpu);
-    let sub = if total_mib > 0 {
-        alloc::format!("RAM: {} / {} MiB ({}%)", used_mib, total_mib, mem_pct)
+    let line = if total_mib > 0 {
+        alloc::format!(
+            "CPU: {}%  \u{b7}  RAM: {} / {} MiB ({}%)",
+            cpu, used_mib, total_mib, mem_pct
+        )
     } else {
-        alloc::format!("RAM: {}%", mem_pct)
+        alloc::format!("CPU: {}%  \u{b7}  RAM: {}%", cpu, mem_pct)
     };
-    (title, sub)
+    (line, String::new())
 }
 
-/// Compact hover tooltip anchored above a right-tray panel item (`Network`, `Battery`, `Status`).
+/// Compact hover tooltip anchored above a right-tray panel item.
 pub(crate) struct NetworkTooltip {
     pub open: bool,
     pub hit: PanelHit,
     pub rect: Rect,
     pub cache: Surface<'static>,
     pub dirty: bool,
+    pub l1: String,
+    pub l2: String,
 }
 
 impl NetworkTooltip {
@@ -1789,6 +1793,8 @@ impl NetworkTooltip {
             rect: Rect::EMPTY,
             cache: Surface::new(0, 0),
             dirty: true,
+            l1: String::new(),
+            l2: String::new(),
         }
     }
 
@@ -1804,15 +1810,17 @@ impl NetworkTooltip {
     ) {
         let s1 = style(look, 12.5, look.ui.colors.text);
         let s2 = style(look, 11.5, look.ui.colors.text_dim);
-        let tw = (measure(&s1, l1).max(measure(&s2, l2)) as i32 + s.px(24)).clamp(s.px(150), s.px(320));
-        let th = s.px(48);
+        let tw = (measure(&s1, l1).max(measure(&s2, l2)) as i32 + s.px(24)).clamp(s.px(110), s.px(360));
+        let th = if l2.is_empty() { s.px(32) } else { s.px(48) };
         let anchor_cx = panel.x + anchor_local.x + anchor_local.w / 2;
         let x = (anchor_cx - tw / 2).clamp(panel.x, (panel.right() - tw).max(panel.x));
         let y = (panel.y - s.px(8) - th).max(s.px(8));
         let _ = screen;
         let r = Rect::new(x, y, tw, th);
-        if r != self.rect {
+        if r != self.rect || self.l1 != l1 || self.l2 != l2 {
             self.rect = r;
+            self.l1 = String::from(l1);
+            self.l2 = String::from(l2);
             self.dirty = true;
         }
     }
@@ -1820,7 +1828,6 @@ impl NetworkTooltip {
 
 pub(crate) fn render_network_tooltip(
     tt: &mut NetworkTooltip,
-    st: &crate::Status,
     look: &Look,
     g: &mut GlyphCache,
 ) {
@@ -1833,14 +1840,6 @@ pub(crate) fn render_network_tooltip(
         tt.cache = Surface::new(size.w, size.h);
     }
     let colors = look.ui.colors;
-    let (l1, l2) = match tt.hit {
-        PanelHit::Battery => match st.battery {
-            Some(ref b) => battery_tooltip_lines(b),
-            None => (String::from(tr("Battery")), String::new()),
-        },
-        PanelHit::Status => status_tooltip_lines(st),
-        _ => network_tooltip_lines(&st.network),
-    };
     let mut c = tt.cache.canvas();
     c.clear(Color::TRANSPARENT);
     let (px, pxf) = (|v: i32| look.px(v), |v: f32| look.pxf(v));
@@ -1850,8 +1849,12 @@ pub(crate) fn render_network_tooltip(
     let s1 = style(look, 12.5, colors.text);
     let s2 = style(look, 11.5, colors.text_dim);
     let max_w = (size.w - px(20)) as f32;
-    draw_text_elided(&mut c, g, &s1, Point::new(px(10), baseline(&s1, px(6), px(18))), &l1, max_w);
-    draw_text_elided(&mut c, g, &s2, Point::new(px(10), baseline(&s2, px(24), px(18))), &l2, max_w);
+    if tt.l2.is_empty() {
+        draw_text_elided(&mut c, g, &s1, Point::new(px(10), baseline(&s1, 0, size.h)), &tt.l1, max_w);
+    } else {
+        draw_text_elided(&mut c, g, &s1, Point::new(px(10), baseline(&s1, px(6), px(18))), &tt.l1, max_w);
+        draw_text_elided(&mut c, g, &s2, Point::new(px(10), baseline(&s2, px(24), px(18))), &tt.l2, max_w);
+    }
 }
 
 /// Active tab inside [`NetworkFlyout`].

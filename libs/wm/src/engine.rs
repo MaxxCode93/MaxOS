@@ -1146,6 +1146,34 @@ impl Engine {
                     let (l1, l2) = status_tooltip_lines(&self.status);
                     Some((PanelHit::Status, self.panel.status_rect(), l1, l2))
                 }
+                Some(PanelHit::Layout) => Some((
+                    PanelHit::Layout,
+                    self.panel.layout_rect(),
+                    alloc::format!("{}: {}", maxos_i18n::tr("Keyboard"), self.layout().short_name()),
+                    alloc::string::String::from(maxos_i18n::tr("Click to switch layout")),
+                )),
+                Some(PanelHit::Clock) => Some((
+                    PanelHit::Clock,
+                    self.panel.clock_rect(),
+                    alloc::string::String::from(maxos_i18n::tr("Date & time")),
+                    alloc::string::String::from(maxos_i18n::tr("Click to open calendar")),
+                )),
+                Some(PanelHit::Bell) => Some((
+                    PanelHit::Bell,
+                    self.panel.bell_rect(),
+                    alloc::string::String::from(maxos_i18n::tr("Notifications")),
+                    if self.dnd {
+                        alloc::string::String::from(maxos_i18n::tr("Do not disturb"))
+                    } else {
+                        alloc::string::String::from(maxos_i18n::tr("Open notification center"))
+                    },
+                )),
+                Some(PanelHit::Power) => Some((
+                    PanelHit::Power,
+                    self.panel.power_btn(),
+                    alloc::string::String::from(maxos_i18n::tr("Power")),
+                    alloc::string::String::from(maxos_i18n::tr("Sleep, restart or shut down")),
+                )),
                 _ => None,
             }
         };
