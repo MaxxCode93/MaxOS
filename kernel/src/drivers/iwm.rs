@@ -19,7 +19,7 @@ use crate::sync::SpinLock;
 use crate::{info, warn};
 use maxos_abi::{wifi, WifiAp, WifiInfo};
 
-const DATA_QID: usize = 0;
+const DATA_QID: usize = 1;
 const DATA_FIFO: u32 = 2; // AC_BE
 
 struct DevSlot(Option<Dev>);
