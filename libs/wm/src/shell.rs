@@ -238,7 +238,7 @@ impl Panel {
             return None;
         }
         let c = self.clock_rect();
-        Some(Rect::new(c.x - self.px(4 + 68), self.y0(), self.px(68), self.px(P_BTN)))
+        Some(Rect::new(c.x - self.px(4 + 78), self.y0(), self.px(78), self.px(P_BTN)))
     }
     /// Network item, always visible between the layout chip / status meters and battery (or clock).
     pub fn network_rect(&self) -> Rect {
