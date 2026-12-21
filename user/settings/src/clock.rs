@@ -106,24 +106,28 @@ pub fn date_text(t: &DateTime) -> String {
         tr("Saturday"),
         tr("Sunday"),
     ];
-    let months = [
-        tr("January"),
-        tr("February"),
-        tr("March"),
-        tr("April"),
-        tr("May"),
-        tr("June"),
-        tr("July"),
-        tr("August"),
-        tr("September"),
-        tr("October"),
-        tr("November"),
-        tr("December"),
-    ];
     tr_fmt("{0} {1} {2} {3}", &[
         days[t.weekday as usize % 7],
         &format!("{}", t.day),
-        months[(t.month as usize + 11) % 12],
+        month_name(t.month),
         &format!("{}", t.year),
     ])
+}
+
+/// Translated name of month `m` (1 = January).
+pub fn month_name(m: u32) -> &'static str {
+    match m {
+        1 => tr("January"),
+        2 => tr("February"),
+        3 => tr("March"),
+        4 => tr("April"),
+        5 => tr("May"),
+        6 => tr("June"),
+        7 => tr("July"),
+        8 => tr("August"),
+        9 => tr("September"),
+        10 => tr("October"),
+        11 => tr("November"),
+        _ => tr("December"),
+    }
 }

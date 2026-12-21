@@ -209,7 +209,7 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
 - **Wi-Fi `iwm` W5b (GTK + AES Key Wrap RFC 3394) y rediseño interactivo de Fecha y hora — implementado ✅:**
   - `libs/crypto/src/cipher/aes_kw.rs`: `aes_key_unwrap_128` (RFC 3394 con verificación en tiempo constante del IV `0xa6..a6`).
   - `kernel/src/drivers/iwm.rs`: extracción de la **GTK** desde el *Key Data* cifrado de EAPOL M3 (`extract_gtk_kde`) y descifrado CCMP multicast/broadcast en `IwmNet::receive` con `gtk_rx_pn` independiente.
-  - `user/settings/src/pages.rs`, `main.rs`: tarjeta **Cambiar fecha y hora manualmente** rediseñada estilo Windows con selector de mes (`dropdown`), steppers `−`/`+` para día, año, hora, minuto y segundo, vista previa en vivo, botón **Actual** y **Aplicar**.
+  - `user/settings/src/datepick.rs`, `clock.rs`, `pages.rs`, `main.rs`: tarjeta **Cambiar fecha y hora manualmente** rediseñada con reloj analógico interactivo (manecillas arrastrables), calendario mensual clickeable (`Hoy`, `‹`, `›`, días), steppers `−`/`+` para hora/minuto/segundo, vista previa en vivo y botón **Aplicar**.
 
 - **CMOS RTC persistente + tooltips de Batería y CPU/RAM en barra — implementado ✅:**
   - `kernel/src/drivers/rtc.rs`: `set_wall_ns()` persiste fecha/hora manual en los puertos CMOS `0x70/0x71` (`write_cmos`) respetando BCD/binario y formato 12/24h.

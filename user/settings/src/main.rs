@@ -18,6 +18,7 @@
 extern crate alloc;
 
 mod clock;
+mod datepick;
 mod network;
 mod pages;
 mod preview;
@@ -86,7 +87,8 @@ pub enum Msg {
     Offset(f32),
     Clock24(bool),
     FillDateTime,
-    DtMonth(usize),
+    DtClock(CanvasEvent),
+    DtCal(CanvasEvent),
     DtStep { field: u8, delta: i32 },
     ApplyDateTime,
     Refresh,
@@ -125,6 +127,19 @@ struct SettingsApp {
     remote: remote::RemotePage,
     dialogs: Dialogs<Msg>,
     dt_edit: (u32, u32, u32, u32, u32, u32),
+    /// The picker was changed by hand: it stops following the live clock until Apply/Current.
+    dt_dirty: bool,
+    /// Month shown by the calendar (year, month).
+    cal_view: (u32, u32),
+    cal_hover: Option<datepick::CalHit>,
+    cal_focus: bool,
+    /// Today's local date, for the calendar.
+    today: Option<(u32, u32, u32)>,
+    /// Canvas sizes in pixels, for hit testing.
+    cal_size: Size,
+    clock_size: Size,
+    /// The clock hand being dragged.
+    drag: Option<datepick::Hand>,
 }
 
 impl SettingsApp {
@@ -161,6 +176,14 @@ impl SettingsApp {
             remote,
             dialogs: Dialogs::new(),
             dt_edit: (2026, 1, 1, 12, 0, 0),
+            dt_dirty: false,
+            cal_view: (2026, 1),
+            cal_hover: None,
+            cal_focus: false,
+            today: None,
+            cal_size: Size::new(0, 0),
+            clock_size: Size::new(0, 0),
+            drag: None,
         };
         a.net.init(ui);
         a.remote.init(ui);
@@ -222,6 +245,19 @@ impl SettingsApp {
             &clock::time_text(&t, self.settings.clock_24h),
         );
         ui.set_text(self.ids.date, &clock::date_text(&t));
+        let today = Some((t.year, t.month, t.day));
+        if !self.dt_dirty {
+            if self.dt_edit.0 != t.year || self.dt_edit.1 != t.month {
+                self.cal_view = (t.year, t.month);
+            }
+            self.dt_edit = (t.year, t.month, t.day, t.hour, t.minute, t.second);
+            self.sync_dt_ui(ui);
+            self.redraw_clock(ui);
+        }
+        if today != self.today {
+            self.today = today;
+            self.redraw_cal(ui);
+        }
         let into = ns / 1_000_000 % 1000;
         ui.after(1000 - into + 2, Msg::Tick(self.tick_gen));
     }
@@ -656,22 +692,18 @@ impl App for SettingsApp {
             }
             Msg::Clock24(on) => self.set(Setting::Clock24h(on)),
             Msg::FillDateTime => self.fill_date_time(ui),
-            Msg::DtMonth(idx) => {
-                self.dt_edit.1 = ((idx as u32) + 1).clamp(1, 12);
-                let max_d = days_in_month(self.dt_edit.0, self.dt_edit.1);
-                self.dt_edit.2 = self.dt_edit.2.clamp(1, max_d);
-                self.sync_dt_ui(ui);
-            }
+            Msg::DtClock(ev) => self.clock_event(ui, ev),
+            Msg::DtCal(ev) => self.cal_event(ui, ev),
             Msg::DtStep { field, delta } => {
                 match field {
                     0 => {
                         let y = (self.dt_edit.0 as i32 + delta).clamp(1970, 2099) as u32;
                         self.dt_edit.0 = y;
-                        let max_d = days_in_month(y, self.dt_edit.1);
+                        let max_d = datepick::days_in_month(y, self.dt_edit.1);
                         self.dt_edit.2 = self.dt_edit.2.clamp(1, max_d);
                     }
                     1 => {
-                        let max_d = days_in_month(self.dt_edit.0, self.dt_edit.1) as i32;
+                        let max_d = datepick::days_in_month(self.dt_edit.0, self.dt_edit.1) as i32;
                         let d = ((self.dt_edit.2 as i32 - 1 + delta).rem_euclid(max_d) + 1) as u32;
                         self.dt_edit.2 = d;
                     }
@@ -680,7 +712,11 @@ impl App for SettingsApp {
                     4 => self.dt_edit.5 = (self.dt_edit.5 as i32 + delta).rem_euclid(60) as u32,
                     _ => {}
                 }
+                self.dt_dirty = true;
+                self.cal_view = (self.dt_edit.0, self.dt_edit.1);
                 self.sync_dt_ui(ui);
+                self.redraw_clock(ui);
+                self.redraw_cal(ui);
             }
             Msg::ApplyDateTime => self.apply_date_time(ui),
             Msg::Refresh => self.refresh_storage(ui),
@@ -726,9 +762,6 @@ impl App for SettingsApp {
 impl SettingsApp {
     fn sync_dt_ui(&self, ui: &mut Ui<Msg>) {
         let (y, m, d, h, min, s) = self.dt_edit;
-        ui.set_selected(self.ids.dt_month, Some((m.saturating_sub(1) as usize).min(11)));
-        ui.set_text(self.ids.dt_day_lbl, &alloc::format!("{:02}", d));
-        ui.set_text(self.ids.dt_year_lbl, &alloc::format!("{:04}", y));
         ui.set_text(self.ids.dt_hour_lbl, &alloc::format!("{:02}", h));
         ui.set_text(self.ids.dt_min_lbl, &alloc::format!("{:02}", min));
         ui.set_text(self.ids.dt_sec_lbl, &alloc::format!("{:02}", s));
@@ -742,7 +775,13 @@ impl SettingsApp {
         let Ok(ns) = maxos_rt::time::wall_clock_ns() else { return };
         let t = clock::local(ns, self.settings.tz_minutes);
         self.dt_edit = (t.year, t.month, t.day, t.hour, t.minute, t.second);
+        self.dt_dirty = false;
+        self.drag = None;
+        self.cal_view = (t.year, t.month);
+        self.today = Some((t.year, t.month, t.day));
         self.sync_dt_ui(ui);
+        self.redraw_clock(ui);
+        self.redraw_cal(ui);
         ui.set_text(self.ids.dt_status, "");
     }
 
@@ -771,24 +810,172 @@ impl SettingsApp {
         match maxos_rt::time::set_wall_clock_ns(utc_ns as u64) {
             Ok(()) => {
                 ui.set_text(self.ids.dt_status, tr("Date and time updated."));
+                self.dt_dirty = false;
                 self.tick(ui);
+                self.redraw_clock(ui);
+                self.redraw_cal(ui);
             }
             Err(_) => {
                 ui.set_text(self.ids.dt_status, tr("Could not update the system clock."));
             }
         }
     }
-}
 
-fn days_in_month(year: u32, month: u32) -> u32 {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => {
-            let leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
-            if leap { 29 } else { 28 }
+    fn redraw_clock(&mut self, ui: &mut Ui<Msg>) {
+        let (_, _, _, h, m, s) = self.dt_edit;
+        let edited = self.dt_dirty;
+        let h24 = self.settings.clock_24h;
+        ui.draw_canvas(self.ids.dt_clock, |d| {
+            datepick::draw_clock(d, h, m, s, edited, h24);
+        });
+    }
+
+    fn redraw_cal(&mut self, ui: &mut Ui<Msg>) {
+        let view = datepick::CalView {
+            year: self.cal_view.0,
+            month: self.cal_view.1,
+            selected: (self.dt_edit.0, self.dt_edit.1, self.dt_edit.2),
+            today: self.today,
+            hover: self.cal_hover,
+            focused: self.cal_focus,
+        };
+        ui.draw_canvas(self.ids.dt_cal, |d| {
+            datepick::draw_calendar(d, &view);
+        });
+    }
+
+    fn apply_clock_pos(&mut self, ui: &mut Ui<Msg>, hand: datepick::Hand, pos: Point) {
+        let Some(tick) = datepick::clock_position(self.clock_size.w, self.clock_size.h, pos) else {
+            return;
+        };
+        match hand {
+            datepick::Hand::Hour => {
+                let h12 = (tick / 5) % 12;
+                let pm = self.dt_edit.3 >= 12;
+                self.dt_edit.3 = h12 + if pm { 12 } else { 0 };
+            }
+            datepick::Hand::Minute => {
+                self.dt_edit.4 = tick % 60;
+            }
         }
-        _ => 30,
+        self.dt_dirty = true;
+        self.sync_dt_ui(ui);
+        self.redraw_clock(ui);
+    }
+
+    fn clock_event(&mut self, ui: &mut Ui<Msg>, ev: CanvasEvent) {
+        match ev {
+            CanvasEvent::Resized(sz) => {
+                self.clock_size = sz;
+                self.redraw_clock(ui);
+            }
+            CanvasEvent::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.drag = datepick::clock_grab(self.clock_size.w, self.clock_size.h, pos);
+                if let Some(hand) = self.drag {
+                    self.apply_clock_pos(ui, hand, pos);
+                }
+            }
+            CanvasEvent::PointerMove {
+                pos,
+                dragging: true,
+            } => {
+                if let Some(hand) = self.drag {
+                    self.apply_clock_pos(ui, hand, pos);
+                }
+            }
+            CanvasEvent::PointerUp {
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.drag = None;
+            }
+            _ => {}
+        }
+    }
+
+    fn cal_event(&mut self, ui: &mut Ui<Msg>, ev: CanvasEvent) {
+        match ev {
+            CanvasEvent::Resized(sz) => {
+                self.cal_size = sz;
+                self.redraw_cal(ui);
+            }
+            CanvasEvent::Focus(f) => {
+                self.cal_focus = f;
+                self.redraw_cal(ui);
+            }
+            CanvasEvent::PointerLeave => {
+                if self.cal_hover.take().is_some() {
+                    self.redraw_cal(ui);
+                }
+            }
+            CanvasEvent::PointerMove { pos, .. } => {
+                let hit = datepick::cal_hit(
+                    self.cal_size.w,
+                    self.cal_size.h,
+                    ui.theme().scale,
+                    self.cal_view.0,
+                    self.cal_view.1,
+                    pos,
+                );
+                if hit != self.cal_hover {
+                    self.cal_hover = hit;
+                    self.redraw_cal(ui);
+                }
+            }
+            CanvasEvent::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => {
+                let Some(hit) = datepick::cal_hit(
+                    self.cal_size.w,
+                    self.cal_size.h,
+                    ui.theme().scale,
+                    self.cal_view.0,
+                    self.cal_view.1,
+                    pos,
+                ) else {
+                    return;
+                };
+                match hit {
+                    datepick::CalHit::Prev => {
+                        self.cal_view = datepick::add_months(self.cal_view.0, self.cal_view.1, -1);
+                        self.redraw_cal(ui);
+                    }
+                    datepick::CalHit::Next => {
+                        self.cal_view = datepick::add_months(self.cal_view.0, self.cal_view.1, 1);
+                        self.redraw_cal(ui);
+                    }
+                    datepick::CalHit::Today => {
+                        if let Some((y, m, d)) = self.today {
+                            self.cal_view = (y, m);
+                            self.dt_edit.0 = y;
+                            self.dt_edit.1 = m;
+                            self.dt_edit.2 = d;
+                            self.dt_dirty = true;
+                            self.sync_dt_ui(ui);
+                            self.redraw_cal(ui);
+                            self.redraw_clock(ui);
+                        }
+                    }
+                    datepick::CalHit::Day(y, m, d) => {
+                        self.cal_view = (y, m);
+                        self.dt_edit.0 = y;
+                        self.dt_edit.1 = m;
+                        self.dt_edit.2 = d;
+                        self.dt_dirty = true;
+                        self.sync_dt_ui(ui);
+                        self.redraw_cal(ui);
+                        self.redraw_clock(ui);
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 }
 

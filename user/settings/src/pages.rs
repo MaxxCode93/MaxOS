@@ -11,6 +11,7 @@ use maxos_i18n::tr;
 use maxos_ui::*;
 
 use crate::clock;
+use crate::datepick;
 use crate::{Msg, SECTIONS};
 
 /// Widgets the app changes after building.
@@ -37,9 +38,8 @@ pub struct Ids {
     pub offset: WidgetId,
     pub offset_value: WidgetId,
     pub clock24: WidgetId,
-    pub dt_month: WidgetId,
-    pub dt_day_lbl: WidgetId,
-    pub dt_year_lbl: WidgetId,
+    pub dt_clock: WidgetId,
+    pub dt_cal: WidgetId,
     pub dt_hour_lbl: WidgetId,
     pub dt_min_lbl: WidgetId,
     pub dt_sec_lbl: WidgetId,
@@ -401,20 +401,93 @@ fn date_time(b: &mut Builder<'_, Msg>, ids: &mut Ids, s: &Settings) -> WidgetId 
         tr("Date & time"),
         tr("The panel clock and every app use this time zone."),
         |b| {
-            b.card().spacing(4).children(|b| {
+            // The clock and the calendar side by side, like a desktop clock flyout: what they
+            // show is what Apply sets. They follow the live time until something is changed.
+            b.card().spacing(12).children(|b| {
                 b.row()
-                    .spacing(16)
+                    .spacing(20)
+                    .align_items(Align::Start)
+                    .children(|b| {
+                        b.column()
+                            .spacing(4)
+                            .width(196)
+                            .align_items(Align::Center)
+                            .children(|b| {
+                                b.canvas(Color::TRANSPARENT)
+                                    .size(datepick::CLOCK_SIDE, datepick::CLOCK_SIDE)
+                                    .cursor(CursorShape::Pointer)
+                                    .tooltip(tr("Drag the hands to set the time"))
+                                    .on_event(Msg::DtClock)
+                                    .bind(&mut ids.dt_clock);
+                                b.label("--:--:--")
+                                    .role(TextRole::Title)
+                                    .text_align(TextAlign::Center)
+                                    .bind(&mut ids.time);
+                                b.label("")
+                                    .text_align(TextAlign::Center)
+                                    .wrap()
+                                    .bind(&mut ids.date);
+                                b.caption(&clock::zone_caption(s.tz_minutes))
+                                    .text_align(TextAlign::Center)
+                                    .bind(&mut ids.zone_caption);
+                            });
+                        b.canvas(Color::TRANSPARENT)
+                            .height(datepick::CAL_H)
+                            .min_width(238)
+                            .fill()
+                            .focusable()
+                            .cursor(CursorShape::Pointer)
+                            .on_event(Msg::DtCal)
+                            .bind(&mut ids.dt_cal);
+                    });
+                b.separator();
+                b.row()
+                    .spacing(12)
                     .align_items(Align::Center)
                     .children(|b| {
-                        b.icon(Icon::Clock, 40).tone(Tone::Accent);
                         b.column().spacing(2).fill().children(|b| {
-                            b.label("--:--:--")
-                                .role(TextRole::Title)
-                                .bind(&mut ids.time);
-                            b.label("").bind(&mut ids.date);
-                            b.caption(&clock::zone_caption(s.tz_minutes))
-                                .bind(&mut ids.zone_caption);
+                            b.label(tr("Set date and time manually"));
+                            b.caption(tr("Pick a day, drag the clock hands or use the buttons, then press Apply."))
+                                .wrap();
                         });
+                        b.row().spacing(4).align_items(Align::Center).children(|b| {
+                            b.button("\u{2212}").on_click(Msg::DtStep { field: 2, delta: -1 });
+                            b.label("00")
+                                .width(26)
+                                .text_align(TextAlign::Center)
+                                .bind(&mut ids.dt_hour_lbl);
+                            b.button("+").on_click(Msg::DtStep { field: 2, delta: 1 });
+                        });
+                        b.label(":");
+                        b.row().spacing(4).align_items(Align::Center).children(|b| {
+                            b.button("\u{2212}").on_click(Msg::DtStep { field: 3, delta: -1 });
+                            b.label("00")
+                                .width(26)
+                                .text_align(TextAlign::Center)
+                                .bind(&mut ids.dt_min_lbl);
+                            b.button("+").on_click(Msg::DtStep { field: 3, delta: 1 });
+                        });
+                        b.label(":");
+                        b.row().spacing(4).align_items(Align::Center).children(|b| {
+                            b.button("\u{2212}").on_click(Msg::DtStep { field: 4, delta: -1 });
+                            b.label("00")
+                                .width(26)
+                                .text_align(TextAlign::Center)
+                                .bind(&mut ids.dt_sec_lbl);
+                            b.button("+").on_click(Msg::DtStep { field: 4, delta: 1 });
+                        });
+                    });
+                b.row()
+                    .spacing(10)
+                    .min_height(38)
+                    .align_items(Align::Center)
+                    .children(|b| {
+                        b.column().spacing(2).fill().children(|b| {
+                            b.label("").small().bind(&mut ids.dt_preview);
+                            b.label("").small().dim().wrap().bind(&mut ids.dt_status);
+                        });
+                        b.button(tr("Current")).on_click(Msg::FillDateTime);
+                        b.button(tr("Apply")).primary().on_click(Msg::ApplyDateTime);
                     });
             });
             b.card().children(|b| {
@@ -470,95 +543,6 @@ fn date_time(b: &mut Builder<'_, Msg>, ids: &mut Ids, s: &Settings) -> WidgetId 
                             .bind(&mut ids.clock24);
                     },
                 );
-            });
-            b.card().spacing(10).children(|b| {
-                b.heading(tr("Set date and time manually"));
-                b.caption(tr("Adjust the system clock using your current time zone."))
-                    .wrap();
-                let months = [
-                    tr("January"),
-                    tr("February"),
-                    tr("March"),
-                    tr("April"),
-                    tr("May"),
-                    tr("June"),
-                    tr("July"),
-                    tr("August"),
-                    tr("September"),
-                    tr("October"),
-                    tr("November"),
-                    tr("December"),
-                ];
-                b.column().spacing(6).children(|b| {
-                    b.label(tr("Date")).dim().small();
-                    b.row().spacing(12).align_items(Align::Center).children(|b| {
-                        b.dropdown(&months, 0)
-                            .width(136)
-                            .on_select(Msg::DtMonth)
-                            .bind(&mut ids.dt_month);
-                        b.row().spacing(4).align_items(Align::Center).children(|b| {
-                            b.button("\u{2212}").on_click(Msg::DtStep { field: 1, delta: -1 });
-                            b.label("01")
-                                .width(26)
-                                .text_align(TextAlign::Center)
-                                .bind(&mut ids.dt_day_lbl);
-                            b.button("+").on_click(Msg::DtStep { field: 1, delta: 1 });
-                        });
-                        b.row().spacing(4).align_items(Align::Center).children(|b| {
-                            b.button("\u{2212}").on_click(Msg::DtStep { field: 0, delta: -1 });
-                            b.label("2026")
-                                .width(44)
-                                .text_align(TextAlign::Center)
-                                .bind(&mut ids.dt_year_lbl);
-                            b.button("+").on_click(Msg::DtStep { field: 0, delta: 1 });
-                        });
-                    });
-                });
-                b.separator();
-                b.column().spacing(6).children(|b| {
-                    b.label(tr("Time")).dim().small();
-                    b.row().spacing(8).align_items(Align::Center).children(|b| {
-                        b.row().spacing(4).align_items(Align::Center).children(|b| {
-                            b.button("\u{2212}").on_click(Msg::DtStep { field: 2, delta: -1 });
-                            b.label("00")
-                                .width(26)
-                                .text_align(TextAlign::Center)
-                                .bind(&mut ids.dt_hour_lbl);
-                            b.button("+").on_click(Msg::DtStep { field: 2, delta: 1 });
-                        });
-                        b.label(":");
-                        b.row().spacing(4).align_items(Align::Center).children(|b| {
-                            b.button("\u{2212}").on_click(Msg::DtStep { field: 3, delta: -1 });
-                            b.label("00")
-                                .width(26)
-                                .text_align(TextAlign::Center)
-                                .bind(&mut ids.dt_min_lbl);
-                            b.button("+").on_click(Msg::DtStep { field: 3, delta: 1 });
-                        });
-                        b.label(":");
-                        b.row().spacing(4).align_items(Align::Center).children(|b| {
-                            b.button("\u{2212}").on_click(Msg::DtStep { field: 4, delta: -1 });
-                            b.label("00")
-                                .width(26)
-                                .text_align(TextAlign::Center)
-                                .bind(&mut ids.dt_sec_lbl);
-                            b.button("+").on_click(Msg::DtStep { field: 4, delta: 1 });
-                        });
-                    });
-                });
-                b.separator();
-                b.row()
-                    .spacing(10)
-                    .min_height(38)
-                    .align_items(Align::Center)
-                    .children(|b| {
-                        b.column().spacing(2).fill().children(|b| {
-                            b.label("").small().bind(&mut ids.dt_preview);
-                            b.label("").small().dim().wrap().bind(&mut ids.dt_status);
-                        });
-                        b.button(tr("Current")).on_click(Msg::FillDateTime);
-                        b.button(tr("Apply")).primary().on_click(Msg::ApplyDateTime);
-                    });
             });
         },
     )
