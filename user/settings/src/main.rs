@@ -1026,7 +1026,7 @@ impl SettingsApp {
 fn main() -> i32 {
     maxos_app::run(
         WindowOptions::new("Settings", 800, 560)
-            .min_size(640, 440)
+            .min_size(720, 500)
             .app("Settings", Icon::Settings),
         SettingsApp::new,
     )

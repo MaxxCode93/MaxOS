@@ -14,7 +14,7 @@ use crate::clock;
 /// Logical height of the calendar canvas (header + weekday row + 6 weeks).
 pub const CAL_H: i32 = 264;
 /// Logical side of the clock canvas.
-pub const CLOCK_SIDE: i32 = 176;
+pub const CLOCK_SIDE: i32 = 152;
 
 const HEAD_H: i32 = 40;
 const WD_H: i32 = 26;

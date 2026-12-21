@@ -406,12 +406,12 @@ fn date_time(b: &mut Builder<'_, Msg>, ids: &mut Ids, s: &Settings) -> WidgetId 
             // show is what Apply sets. They follow the live time until something is changed.
             b.card().spacing(12).children(|b| {
                 b.row()
-                    .spacing(20)
+                    .spacing(14)
                     .align_items(Align::Start)
                     .children(|b| {
                         b.column()
                             .spacing(4)
-                            .width(196)
+                            .width(168)
                             .align_items(Align::Center)
                             .children(|b| {
                                 b.canvas(Color::TRANSPARENT)
@@ -434,7 +434,7 @@ fn date_time(b: &mut Builder<'_, Msg>, ids: &mut Ids, s: &Settings) -> WidgetId 
                             });
                         b.canvas(Color::TRANSPARENT)
                             .height(datepick::CAL_H)
-                            .min_width(238)
+                            .min_width(220)
                             .fill()
                             .focusable()
                             .cursor(CursorShape::Pointer)
