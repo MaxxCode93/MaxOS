@@ -37,8 +37,13 @@ pub struct Ids {
     pub offset: WidgetId,
     pub offset_value: WidgetId,
     pub clock24: WidgetId,
-    pub dt_date: WidgetId,
-    pub dt_time: WidgetId,
+    pub dt_month: WidgetId,
+    pub dt_day_lbl: WidgetId,
+    pub dt_year_lbl: WidgetId,
+    pub dt_hour_lbl: WidgetId,
+    pub dt_min_lbl: WidgetId,
+    pub dt_sec_lbl: WidgetId,
+    pub dt_preview: WidgetId,
     pub dt_status: WidgetId,
     pub volumes: WidgetId,
     pub disk_box: WidgetId,
@@ -466,24 +471,68 @@ fn date_time(b: &mut Builder<'_, Msg>, ids: &mut Ids, s: &Settings) -> WidgetId 
                     },
                 );
             });
-            b.card().spacing(8).children(|b| {
+            b.card().spacing(10).children(|b| {
                 b.heading(tr("Set date and time manually"));
                 b.caption(tr("Adjust the system clock using your current time zone."))
                     .wrap();
-                setting_row(b, tr("Date"), tr("Format: YYYY-MM-DD"), |b| {
-                    b.text_field("")
-                        .placeholder("2026-12-20")
-                        .width(160)
-                        .on_submit(Msg::ApplyDateTime)
-                        .bind(&mut ids.dt_date);
+                let months = [
+                    tr("January"),
+                    tr("February"),
+                    tr("March"),
+                    tr("April"),
+                    tr("May"),
+                    tr("June"),
+                    tr("July"),
+                    tr("August"),
+                    tr("September"),
+                    tr("October"),
+                    tr("November"),
+                    tr("December"),
+                ];
+                setting_row(b, tr("Date"), tr("Month, day and year"), |b| {
+                    b.row().spacing(6).align_items(Align::Center).children(|b| {
+                        b.dropdown(&months, 0)
+                            .width(120)
+                            .on_select(Msg::DtMonth)
+                            .bind(&mut ids.dt_month);
+                        b.button("\u{2212}").on_click(Msg::DtStep { field: 1, delta: -1 });
+                        b.label("01")
+                            .width(28)
+                            .text_align(TextAlign::Center)
+                            .bind(&mut ids.dt_day_lbl);
+                        b.button("+").on_click(Msg::DtStep { field: 1, delta: 1 });
+                        b.button("\u{2212}").on_click(Msg::DtStep { field: 0, delta: -1 });
+                        b.label("2026")
+                            .width(46)
+                            .text_align(TextAlign::Center)
+                            .bind(&mut ids.dt_year_lbl);
+                        b.button("+").on_click(Msg::DtStep { field: 0, delta: 1 });
+                    });
                 });
                 b.separator();
-                setting_row(b, tr("Time"), tr("Format: HH:MM:SS (24-hour)"), |b| {
-                    b.text_field("")
-                        .placeholder("14:30:00")
-                        .width(160)
-                        .on_submit(Msg::ApplyDateTime)
-                        .bind(&mut ids.dt_time);
+                setting_row(b, tr("Time"), tr("Hour, minute and second (24-hour)"), |b| {
+                    b.row().spacing(6).align_items(Align::Center).children(|b| {
+                        b.button("\u{2212}").on_click(Msg::DtStep { field: 2, delta: -1 });
+                        b.label("00")
+                            .width(28)
+                            .text_align(TextAlign::Center)
+                            .bind(&mut ids.dt_hour_lbl);
+                        b.button("+").on_click(Msg::DtStep { field: 2, delta: 1 });
+                        b.label(":");
+                        b.button("\u{2212}").on_click(Msg::DtStep { field: 3, delta: -1 });
+                        b.label("00")
+                            .width(28)
+                            .text_align(TextAlign::Center)
+                            .bind(&mut ids.dt_min_lbl);
+                        b.button("+").on_click(Msg::DtStep { field: 3, delta: 1 });
+                        b.label(":");
+                        b.button("\u{2212}").on_click(Msg::DtStep { field: 4, delta: -1 });
+                        b.label("00")
+                            .width(28)
+                            .text_align(TextAlign::Center)
+                            .bind(&mut ids.dt_sec_lbl);
+                        b.button("+").on_click(Msg::DtStep { field: 4, delta: 1 });
+                    });
                 });
                 b.separator();
                 b.row()
@@ -491,7 +540,10 @@ fn date_time(b: &mut Builder<'_, Msg>, ids: &mut Ids, s: &Settings) -> WidgetId 
                     .min_height(38)
                     .align_items(Align::Center)
                     .children(|b| {
-                        b.label("").small().dim().wrap().fill().bind(&mut ids.dt_status);
+                        b.column().spacing(2).fill().children(|b| {
+                            b.label("").small().bind(&mut ids.dt_preview);
+                            b.label("").small().dim().wrap().bind(&mut ids.dt_status);
+                        });
                         b.button(tr("Current")).on_click(Msg::FillDateTime);
                         b.button(tr("Apply")).primary().on_click(Msg::ApplyDateTime);
                     });

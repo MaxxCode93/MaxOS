@@ -41,6 +41,10 @@ struct W4Conn {
     tk: [u8; 16],
     tx_pn: u64,
     rx_pn: u64,
+    gtk_set: bool,
+    gtk_id: u8,
+    gtk: [u8; 16],
+    gtk_rx_pn: u64,
 }
 
 static W4_CONN: SpinLock<W4Conn> = SpinLock::new(W4Conn {
@@ -55,6 +59,10 @@ static W4_CONN: SpinLock<W4Conn> = SpinLock::new(W4Conn {
     tk: [0; 16],
     tx_pn: 1,
     rx_pn: 0,
+    gtk_set: false,
+    gtk_id: 0,
+    gtk: [0; 16],
+    gtk_rx_pn: 0,
 });
 
 struct IwmNet;
@@ -1253,7 +1261,32 @@ fn send_eapol_frame(dev: &mut Dev, bssid: &[u8; 6], mac: &[u8; 6], seq: &mut u16
     dev.send_tx_frame(0, 0x0000_000a, &f[..32 + n]);
 }
 
-/// Executes the IEEE 802.11i 4-way EAPOL-Key handshake and returns the 16-byte TK.
+/// Extracts the 16-byte GTK and Key ID from unwrapped IEEE 802.11i Key Data Elements (KDEs).
+fn extract_gtk_kde(kd: &[u8]) -> Option<([u8; 16], u8)> {
+    let mut off = 0usize;
+    while off + 2 <= kd.len() {
+        let tag = kd[off];
+        if tag == 0xdd {
+            let len = kd[off + 1] as usize;
+            if off + 2 + len > kd.len() {
+                break;
+            }
+            // GTK KDE: OUI 00:0f:ac, type 0x01, key_id/tx(1B), reserved(1B), GTK(16B) -> len >= 22
+            if len >= 22 && kd[off + 2..off + 6] == [0x00, 0x0f, 0xac, 0x01] {
+                let key_id = kd[off + 6] & 0x03;
+                let mut gtk = [0u8; 16];
+                gtk.copy_from_slice(&kd[off + 8..off + 24]);
+                return Some((gtk, key_id));
+            }
+            off += 2 + len;
+        } else {
+            break;
+        }
+    }
+    None
+}
+
+/// Executes the IEEE 802.11i 4-way EAPOL-Key handshake and returns `(tk, Option<(gtk, gtk_id)>)`.
 fn eapol_4way_handshake(
     dev: &mut Dev,
     bssid: &[u8; 6],
@@ -1261,7 +1294,7 @@ fn eapol_4way_handshake(
     ssid: &str,
     passphrase: &str,
     seq: &mut u16,
-) -> KResult<[u8; 16]> {
+) -> KResult<([u8; 16], Option<([u8; 16], u8)>)> {
     use maxos_crypto::kdf::{wpa2_pmk, wpa2_prf512};
     use maxos_crypto::mac::hmac::HmacSha1;
 
@@ -1318,8 +1351,10 @@ fn eapol_4way_handshake(
 
     let ptk = wpa2_prf512(&pmk, bssid, mac, &anonce, &snonce);
     let mut kck = [0u8; 16];
+    let mut kek = [0u8; 16];
     let mut tk = [0u8; 16];
     kck.copy_from_slice(&ptk[0..16]);
+    kek.copy_from_slice(&ptk[16..32]);
     tk.copy_from_slice(&ptk[32..48]);
 
     // Build and send M2 (99 + 22 = 121 bytes EAPOL).
@@ -1340,6 +1375,7 @@ fn eapol_4way_handshake(
 
     // Wait for M3 (Pairwise=1, Install=1, Ack=1, MIC=1 -> 0x01c8).
     let mut replay3 = [0u8; 8];
+    let mut gtk_out: Option<([u8; 16], u8)> = None;
     let mut got_m3 = false;
     for _ in 0..2000 {
         dev.rx_drain(|pkt| {
@@ -1375,6 +1411,17 @@ fn eapol_4way_handshake(
                 let calc = HmacSha1::mac(&kck, &check[..eapol.len()]).into_bytes();
                 if maxos_crypto::ct::eq_bytes(&calc[..16], &eapol[81..97]).into_bool() {
                     replay3.copy_from_slice(&eapol[9..17]);
+                    let kd_len = u16::from_be_bytes([eapol[97], eapol[98]]) as usize;
+                    if (key_info & 0x1000) != 0 && kd_len >= 24 && 99 + kd_len <= eapol.len() {
+                        let mut unwrapped = [0u8; 512];
+                        if let Ok(plen) = maxos_crypto::cipher::aes_key_unwrap_128(
+                            &kek,
+                            &eapol[99..99 + kd_len],
+                            &mut unwrapped,
+                        ) {
+                            gtk_out = extract_gtk_kde(&unwrapped[..plen]);
+                        }
+                    }
                     got_m3 = true;
                 }
             }
@@ -1400,7 +1447,7 @@ fn eapol_4way_handshake(
     m4[81..97].copy_from_slice(&mic4[..16]);
     send_eapol_frame(dev, bssid, mac, seq, &m4);
 
-    Ok(tk)
+    Ok((tk, gtk_out))
 }
 
 /// Associates the Intel 7265D to an open Wi-Fi network matching `ssid` and registers `wlan0`.
@@ -1573,10 +1620,10 @@ pub fn connect(ssid: &str, passphrase: Option<&str>) -> KResult<()> {
 
     // 9. W5: 4-way EAPOL-Key handshake when WPA2-PSK.
     let mut seq = 1u16;
-    let tk = if use_wpa2 {
+    let (tk, gtk_opt) = if use_wpa2 {
         eapol_4way_handshake(dev, &target.bssid, &mac, ssid, passphrase.unwrap(), &mut seq)?
     } else {
-        [0u8; 16]
+        ([0u8; 16], None)
     };
 
     {
@@ -1589,6 +1636,16 @@ pub fn connect(ssid: &str, passphrase: Option<&str>) -> KResult<()> {
         c.tk = tk;
         c.tx_pn = 1;
         c.rx_pn = 0;
+        if let Some((gtk, gid)) = gtk_opt {
+            c.gtk_set = true;
+            c.gtk_id = gid;
+            c.gtk = gtk;
+            c.gtk_rx_pn = 0;
+        } else {
+            c.gtk_set = false;
+            c.gtk = [0u8; 16];
+            c.gtk_rx_pn = 0;
+        }
     }
     {
         let mut w = WIFI.lock();
@@ -1644,21 +1701,24 @@ impl NetDevice for IwmNet {
             let protected = (fc & 0x4000) != 0;
             let mut dec_buf = [0u8; 1600];
             let plain: &[u8] = if protected {
+                let ccmp_hdr = &frame[hdr_len..hdr_len + 8];
+                let key_id = (ccmp_hdr[3] >> 6) & 0x03;
+                let is_mcast = (frame[4] & 1) != 0;
                 let c = W4_CONN.lock();
                 if !c.ccmp || frame.len() < hdr_len + 8 + 8 + 8 {
                     return;
                 }
-                let tk = c.tk;
-                let rx_pn = c.rx_pn;
+                let use_gtk = (is_mcast || key_id != 0) && c.gtk_set;
+                let key = if use_gtk { c.gtk } else { c.tk };
+                let prev_pn = if use_gtk { c.gtk_rx_pn } else { c.rx_pn };
                 drop(c);
-                let ccmp_hdr = &frame[hdr_len..hdr_len + 8];
                 let pn = ((ccmp_hdr[7] as u64) << 40)
                     | ((ccmp_hdr[6] as u64) << 32)
                     | ((ccmp_hdr[5] as u64) << 24)
                     | ((ccmp_hdr[4] as u64) << 16)
                     | ((ccmp_hdr[1] as u64) << 8)
                     | (ccmp_hdr[0] as u64);
-                if pn <= rx_pn {
+                if pn <= prev_pn {
                     W4_CONN.lock().rx_drop += 1;
                     return;
                 }
@@ -1676,14 +1736,19 @@ impl NetDevice for IwmNet {
                 addr2.copy_from_slice(&frame[10..16]);
                 let prio = if subtype & 0x8 != 0 { frame[24] & 0x0f } else { 0 };
                 let (aad, nonce) = ccmp_aad_and_nonce(&frame[..24], &addr2, pn, prio);
-                if maxos_crypto::aead::Aes128Ccm::new(&tk)
+                if maxos_crypto::aead::Aes128Ccm::new(&key)
                     .open_in_place(&nonce, &aad, &mut dec_buf[..plen], &tag)
                     .is_err()
                 {
                     W4_CONN.lock().rx_drop += 1;
                     return;
                 }
-                W4_CONN.lock().rx_pn = pn;
+                let mut c = W4_CONN.lock();
+                if use_gtk {
+                    c.gtk_rx_pn = pn;
+                } else {
+                    c.rx_pn = pn;
+                }
                 &dec_buf[..plen]
             } else {
                 if frame.len() < hdr_len + 8 {

@@ -2,7 +2,9 @@
 //! encryption only, for AES-GCM).
 
 pub mod aes;
+pub mod aes_kw;
 pub mod chacha20;
 
 pub use aes::{Aes128, Aes256};
+pub use aes_kw::aes_key_unwrap_128;
 pub use chacha20::{ChaCha20, ChaCha20Legacy};

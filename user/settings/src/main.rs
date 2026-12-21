@@ -86,6 +86,8 @@ pub enum Msg {
     Offset(f32),
     Clock24(bool),
     FillDateTime,
+    DtMonth(usize),
+    DtStep { field: u8, delta: i32 },
     ApplyDateTime,
     Refresh,
     OpenAbout,
@@ -122,6 +124,7 @@ struct SettingsApp {
     net: network::NetPage,
     remote: remote::RemotePage,
     dialogs: Dialogs<Msg>,
+    dt_edit: (u32, u32, u32, u32, u32, u32),
 }
 
 impl SettingsApp {
@@ -157,6 +160,7 @@ impl SettingsApp {
             net,
             remote,
             dialogs: Dialogs::new(),
+            dt_edit: (2026, 1, 1, 12, 0, 0),
         };
         a.net.init(ui);
         a.remote.init(ui);
@@ -652,6 +656,32 @@ impl App for SettingsApp {
             }
             Msg::Clock24(on) => self.set(Setting::Clock24h(on)),
             Msg::FillDateTime => self.fill_date_time(ui),
+            Msg::DtMonth(idx) => {
+                self.dt_edit.1 = ((idx as u32) + 1).clamp(1, 12);
+                let max_d = days_in_month(self.dt_edit.0, self.dt_edit.1);
+                self.dt_edit.2 = self.dt_edit.2.clamp(1, max_d);
+                self.sync_dt_ui(ui);
+            }
+            Msg::DtStep { field, delta } => {
+                match field {
+                    0 => {
+                        let y = (self.dt_edit.0 as i32 + delta).clamp(1970, 2099) as u32;
+                        self.dt_edit.0 = y;
+                        let max_d = days_in_month(y, self.dt_edit.1);
+                        self.dt_edit.2 = self.dt_edit.2.clamp(1, max_d);
+                    }
+                    1 => {
+                        let max_d = days_in_month(self.dt_edit.0, self.dt_edit.1) as i32;
+                        let d = ((self.dt_edit.2 as i32 - 1 + delta).rem_euclid(max_d) + 1) as u32;
+                        self.dt_edit.2 = d;
+                    }
+                    2 => self.dt_edit.3 = (self.dt_edit.3 as i32 + delta).rem_euclid(24) as u32,
+                    3 => self.dt_edit.4 = (self.dt_edit.4 as i32 + delta).rem_euclid(60) as u32,
+                    4 => self.dt_edit.5 = (self.dt_edit.5 as i32 + delta).rem_euclid(60) as u32,
+                    _ => {}
+                }
+                self.sync_dt_ui(ui);
+            }
             Msg::ApplyDateTime => self.apply_date_time(ui),
             Msg::Refresh => self.refresh_storage(ui),
             Msg::Resolution(i) => {
@@ -694,27 +724,30 @@ impl App for SettingsApp {
 }
 
 impl SettingsApp {
-    fn fill_date_time(&self, ui: &mut Ui<Msg>) {
+    fn sync_dt_ui(&self, ui: &mut Ui<Msg>) {
+        let (y, m, d, h, min, s) = self.dt_edit;
+        ui.set_selected(self.ids.dt_month, (m.saturating_sub(1) as usize).min(11));
+        ui.set_text(self.ids.dt_day_lbl, &alloc::format!("{:02}", d));
+        ui.set_text(self.ids.dt_year_lbl, &alloc::format!("{:04}", y));
+        ui.set_text(self.ids.dt_hour_lbl, &alloc::format!("{:02}", h));
+        ui.set_text(self.ids.dt_min_lbl, &alloc::format!("{:02}", min));
+        ui.set_text(self.ids.dt_sec_lbl, &alloc::format!("{:02}", s));
+        ui.set_text(
+            self.ids.dt_preview,
+            &alloc::format!("{:04}-{:02}-{:02} \u{b7} {:02}:{:02}:{:02}", y, m, d, h, min, s),
+        );
+    }
+
+    fn fill_date_time(&mut self, ui: &mut Ui<Msg>) {
         let Ok(ns) = maxos_rt::time::wall_clock_ns() else { return };
         let t = clock::local(ns, self.settings.tz_minutes);
-        let ds = alloc::format!("{:04}-{:02}-{:02}", t.year, t.month, t.day);
-        let ts = alloc::format!("{:02}:{:02}:{:02}", t.hour, t.minute, t.second);
-        ui.set_text(self.ids.dt_date, &ds);
-        ui.set_text(self.ids.dt_time, &ts);
+        self.dt_edit = (t.year, t.month, t.day, t.hour, t.minute, t.second);
+        self.sync_dt_ui(ui);
         ui.set_text(self.ids.dt_status, "");
     }
 
     fn apply_date_time(&mut self, ui: &mut Ui<Msg>) {
-        let d_raw = ui.text(self.ids.dt_date);
-        let t_raw = ui.text(self.ids.dt_time);
-        let Some((year, month, day)) = parse_ymd(d_raw.trim()) else {
-            ui.set_text(self.ids.dt_status, tr("Invalid date: use YYYY-MM-DD."));
-            return;
-        };
-        let Some((hour, minute, second)) = parse_hms(t_raw.trim()) else {
-            ui.set_text(self.ids.dt_status, tr("Invalid time: use HH:MM:SS."));
-            return;
-        };
+        let (year, month, day, hour, minute, second) = self.dt_edit;
         let local_dt = maxos_rt::time::DateTime {
             year,
             month,
@@ -747,29 +780,16 @@ impl SettingsApp {
     }
 }
 
-fn parse_ymd(s: &str) -> Option<(u32, u32, u32)> {
-    let mut it = s.split('-');
-    let y = it.next()?.parse::<u32>().ok()?;
-    let m = it.next()?.parse::<u32>().ok()?;
-    let d = it.next()?.parse::<u32>().ok()?;
-    if it.next().is_some() {
-        return None;
+fn days_in_month(year: u32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            let leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+            if leap { 29 } else { 28 }
+        }
+        _ => 30,
     }
-    Some((y, m, d))
-}
-
-fn parse_hms(s: &str) -> Option<(u32, u32, u32)> {
-    let mut it = s.split(':');
-    let h = it.next()?.parse::<u32>().ok()?;
-    let m = it.next()?.parse::<u32>().ok()?;
-    let sec = match it.next() {
-        Some(v) => v.parse::<u32>().ok()?,
-        None => 0,
-    };
-    if it.next().is_some() {
-        return None;
-    }
-    Some((h, m, sec))
 }
 
 fn main() -> i32 {
