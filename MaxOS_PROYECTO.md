@@ -206,14 +206,14 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
   - `libs/crypto/src/`: `hash/sha1.rs` (`Sha1` + `HmacSha1`), `kdf/pbkdf2.rs` (`pbkdf2_hmac_sha1`, `wpa2_pmk`, `wpa2_prf512`) y `aead/aes_ccm.rs` (`Aes128Ccm` 13B nonce / 8B MIC).
   - `kernel/src/drivers/iwm.rs`, `kernel/src/syscall/net.rs`, `libs/rt/src/`: `WIFI_CONNECT` ampliado con `(pass_ptr, pass_len)` opcional en `a[2..4]`, RSN IE en *Association Request*, **4-way handshake EAPOL-Key** (M1→M2→M3→M4 con MIC HMAC-SHA1) y cifrado/descifrado **CCMP (AES-128-CCM)** por software en `IwmNet` con control de replay (`tx_pn`/`rx_pn`).
 
-- **Wi-Fi `iwm` W5b (GTK + AES Key Wrap RFC 3394) y rediseño interactivo de Fecha y hora — implementado ✅:**
+- **Wi-Fi `iwm` W5b (GTK + AES Key Wrap RFC 3394), separación `DATA_QID=1` y rediseño interactivo de Fecha y hora — implementado ✅:**
   - `libs/crypto/src/cipher/aes_kw.rs`: `aes_key_unwrap_128` (RFC 3394 con verificación en tiempo constante del IV `0xa6..a6`).
-  - `kernel/src/drivers/iwm.rs`: extracción de la **GTK** desde el *Key Data* cifrado de EAPOL M3 (`extract_gtk_kde`) y descifrado CCMP multicast/broadcast en `IwmNet::receive` con `gtk_rx_pn` independiente.
-  - `user/settings/src/datepick.rs`, `clock.rs`, `pages.rs`, `main.rs`: tarjeta **Cambiar fecha y hora manualmente** rediseñada con reloj analógico interactivo (manecillas arrastrables), calendario mensual clickeable (`Hoy`, `‹`, `›`, días), steppers `−`/`+` para hora/minuto/segundo, vista previa en vivo y botón **Aplicar**.
+  - `kernel/src/drivers/iwm.rs`: `DATA_QID = 1` separado de `CMD_QID = 0` (corrigiendo el timeout en W2/W3), extracción de la **GTK** desde el *Key Data* cifrado de EAPOL M3 (`extract_gtk_kde`) y descifrado CCMP multicast/broadcast en `IwmNet::receive` con `gtk_rx_pn` independiente.
+  - `user/settings/src/datepick.rs`, `clock.rs`, `pages.rs`, `main.rs`: tarjeta **Cambiar fecha y hora manualmente** rediseñada con reloj analógico interactivo (manecillas arrastrables, pastilla `AM/PM` clickeable en modo 12 h y segundero vivo), calendario mensual clickeable (`Hoy`, `‹`, `›`, días), steppers verticales `+`/`−` para hora/minuto/segundo, switch 12/24 h integrado, vista previa en vivo, botón **Actual** / **Aplicar** y `.min_size(720, 500)` para evitar desbordes.
 
-- **CMOS RTC persistente + tooltips de Batería y CPU/RAM en barra — implementado ✅:**
-  - `kernel/src/drivers/rtc.rs`: `set_wall_ns()` persiste fecha/hora manual en los puertos CMOS `0x70/0x71` (`write_cmos`) respetando BCD/binario y formato 12/24h.
-  - `libs/wm/src/shell.rs`, `engine.rs`, `render.rs`: hover tooltip en la bandeja derecha extendido a `PanelHit::Battery` (porcentaje y estado de carga) y `PanelHit::Status` (`CPU %` y `RAM MiB / %`).
+- **CMOS RTC persistente + tooltips completos en bandeja derecha y ajuste de batería — implementado ✅:**
+  - `kernel/src/drivers/rtc.rs`: `set_wall_ns()` persiste fecha/hora manual en los puertos CMOS `0x70/0x71` (`write_cmos`) respetando BCD/binario y formato 12/24 h.
+  - `libs/wm/src/shell.rs`, `engine.rs`, `render.rs`: `battery_rect()` ampliado a `78 px` para que `100%` quepa completo; hover tooltips añadidos para **Batería**, **CPU/RAM** (en una sola línea), **Teclado**, **Reloj**, **Notificaciones** y **Energía**, con catálogo ES actualizado en `libs/i18n/src/es.rs`.
 
 ---
 

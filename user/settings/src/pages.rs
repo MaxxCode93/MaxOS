@@ -448,31 +448,30 @@ fn date_time(b: &mut Builder<'_, Msg>, ids: &mut Ids, s: &Settings) -> WidgetId 
                         .wrap();
                     b.row()
                         .spacing(8)
-                        .min_height(36)
                         .align_items(Align::Center)
                         .children(|b| {
-                            b.row().spacing(4).align_items(Align::Center).children(|b| {
+                            b.column().spacing(2).align_items(Align::Center).children(|b| {
                                 b.button("+").on_click(Msg::DtStep { field: 2, delta: 1 });
                                 b.label("00")
-                                    .width(26)
+                                    .width(32)
                                     .text_align(TextAlign::Center)
                                     .bind(&mut ids.dt_hour_lbl);
                                 b.button("\u{2212}").on_click(Msg::DtStep { field: 2, delta: -1 });
                             });
                             b.label(":");
-                            b.row().spacing(4).align_items(Align::Center).children(|b| {
+                            b.column().spacing(2).align_items(Align::Center).children(|b| {
                                 b.button("+").on_click(Msg::DtStep { field: 3, delta: 1 });
                                 b.label("00")
-                                    .width(26)
+                                    .width(32)
                                     .text_align(TextAlign::Center)
                                     .bind(&mut ids.dt_min_lbl);
                                 b.button("\u{2212}").on_click(Msg::DtStep { field: 3, delta: -1 });
                             });
                             b.label(":");
-                            b.row().spacing(4).align_items(Align::Center).children(|b| {
+                            b.column().spacing(2).align_items(Align::Center).children(|b| {
                                 b.button("+").on_click(Msg::DtStep { field: 4, delta: 1 });
                                 b.label("00")
-                                    .width(26)
+                                    .width(32)
                                     .text_align(TextAlign::Center)
                                     .bind(&mut ids.dt_sec_lbl);
                                 b.button("\u{2212}").on_click(Msg::DtStep { field: 4, delta: -1 });
