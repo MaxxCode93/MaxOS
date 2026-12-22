@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MaxOS — Mockups UI de Login y Bloqueo</title>
+<style>
+  :root {
+    --bg-app: #070a0e;
+    --bar: #0f151c;
+    --border: rgba(255,255,255,0.10);
+    --mint: #32dfc0;
+    --mint-bright: #3cf2d0;
+    --text: #eef3f7;
+    --muted: #8fa1b3;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg-app);
+    color: var(--text);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 20px;
+    background: var(--bar);
+    border-bottom: 1px solid var(--border);
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 600;
+    font-size: 14px;
+    letter-spacing: .2px;
+  }
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .tab {
+    background: rgba(255,255,255,0.04);
+    color: var(--muted);
+    border: 1px solid var(--border);
+    padding: 7px 13px;
+    border-radius: 8px;
+    font-size: 13px;
+    cursor: pointer;
+    transition: all .15s ease;
+  }
+  .tab:hover { color: var(--text); border-color: rgba(50,223,192,0.45); }
+  .tab.active {
+    background: rgba(50,223,192,0.14);
+    color: var(--mint-bright);
+    border-color: var(--mint);
+    font-weight: 600;
+  }
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .pill-btn {
+    background: rgba(255,255,255,0.06);
+    color: var(--text);
+    border: 1px solid var(--border);
+    padding: 6px 11px;
+    border-radius: 8px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .pill-btn:hover { border-color: var(--mint); }
+  .stage-wrap {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    gap: 12px;
+  }
+  .desc-bar {
+    max-width: 1040px;
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .desc-bar strong { color: var(--text); }
+  .screen {
+    width: 100%;
+    max-width: 1040px;
+    aspect-ratio: 16 / 10;
+    border-radius: 14px;
+    overflow: hidden;
+    position: relative;
+    border: 1px solid rgba(50,223,192,0.22);
+    box-shadow: 0 24px 70px rgba(0,0,0,0.65);
+    transition: background .25s ease, color .25s ease;
+  }
+  /* Themes inside the simulated MaxOS screen */
+  .screen.dark {
+    --s-bg: radial-gradient(circle at 50% 35%, #13222b 0%, #0b0f14 68%, #070a0e 100%);
+    --s-card: rgba(21, 28, 34, 0.86);
+    --s-card-solid: #151c22;
+    --s-surface: rgba(255,255,255,0.06);
+    --s-border: rgba(255,255,255,0.12);
+    --s-accent: #32dfc0;
+    --s-accent-text: #06211c;
+    --s-text: #eef4f7;
+    --s-muted: #93a6b8;
+    --s-input: #0e1317;
+    --s-danger: #f87171;
+    background: var(--s-bg);
+    color: var(--s-text);
+  }
+  .screen.light {
+    --s-bg: radial-gradient(circle at 50% 30%, #f4fbfb 0%, #dceceb 65%, #c5dedc 100%);
+    --s-card: rgba(255, 255, 255, 0.86);
+    --s-card-solid: #ffffff;
+    --s-surface: rgba(15, 23, 42, 0.05);
+    --s-border: rgba(15, 23, 42, 0.12);
+    --s-accent: #0d9488;
+    --s-accent-text: #ffffff;
+    --s-text: #0f172a;
+    --s-muted: #475569;
+    --s-input: #f2f6f7;
+    --s-danger: #dc2626;
+    background: var(--s-bg);
+    color: var(--s-text);
+  }
+  .watermark-m {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0.14;
+  }
+  .avatar {
+    border-radius: 999px;
+    display: grid;
+    place-items: center;
+    font-weight: 700;
+    background: linear-gradient(135deg, var(--s-accent), #2563eb);
+    color: #fff;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.28);
+    flex-shrink: 0;
+  }
+  .avatar.std { background: linear-gradient(135deg, #6366f1, #ec4899); }
+  .badge {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--s-border);
+    color: var(--s-accent);
+    background: rgba(50,223,192,0.10);
+  }
+  .badge.std { color: var(--s-muted); background: var(--s-surface); }
+  .input-row {
+    display: flex;
+    align-items: center;
+    background: var(--s-input);
+    border: 1.5px solid var(--s-border);
+    border-radius: 8px;
+    padding: 4px 6px 4px 12px;
+    gap: 6px;
+    width: 100%;
+  }
+  .input-row:focus-within { border-color: var(--s-accent); }
+  .input-row input {
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--s-text);
+    font-size: 14px;
+    flex: 1;
+    min-width: 0;
+  }
+  .icon-btn {
+    background: transparent;
+    border: none;
+    color: var(--s-muted);
+    cursor: pointer;
+    padding: 5px 7px;
+    border-radius: 6px;
+    font-size: 12px;
+  }
+  .icon-btn:hover { background: var(--s-surface); color: var(--s-text); }
+  .go-btn {
+    background: var(--s-accent);
+    color: var(--s-accent-text);
+    border: none;
+    border-radius: 6px;
+    padding: 7px 12px;
+    font-weight: 700;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .error-msg {
+    font-size: 12px;
+    color: var(--s-danger);
+    min-height: 16px;
+    text-align: center;
+  }
+  .ok-msg {
+    font-size: 12px;
+    color: var(--s-accent);
+    min-height: 16px;
+    text-align: center;
+  }
+  .bottom-tray {
+    position: absolute;
+    left: 20px;
+    right: 20px;
+    bottom: 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 12px;
+    color: var(--s-muted);
+    z-index: 4;
+  }
+  .tray-pills { display: flex; gap: 8px; align-items: center; }
+  .tray-pill {
+    background: var(--s-card);
+    border: 1px solid var(--s-border);
+    color: var(--s-text);
+    padding: 6px 11px;
+    border-radius: 8px;
+    font-size: 12px;
+    cursor: pointer;
+    backdrop-filter: blur(8px);
+  }
+  .tray-pill:hover { border-color: var(--s-accent); }
+
+  /* Proposal A */
+  .prop-a {
+    position: relative;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 20px;
+    padding: 28px;
+    z-index: 2;
+  }
+  .clock-big { text-align: center; }
+  .clock-big .time { font-size: 56px; font-weight: 300; letter-spacing: -1px; line-height: 1; }
+  .clock-big .date { font-size: 14px; color: var(--s-muted); margin-top: 6px; }
+  .card-a {
+    width: 340px;
+    background: var(--s-card);
+    border: 1px solid var(--s-border);
+    border-radius: 12px;
+    padding: 22px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    backdrop-filter: blur(12px);
+    box-shadow: 0 18px 45px rgba(0,0,0,0.28);
+  }
+  .user-switcher {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .u-chip {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 10px 5px 6px;
+    border-radius: 999px;
+    background: var(--s-surface);
+    border: 1px solid var(--s-border);
+    color: var(--s-muted);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .u-chip.active {
+    border-color: var(--s-accent);
+    color: var(--s-text);
+    background: rgba(50,223,192,0.12);
+  }
+
+  /* Proposal B */
+  .prop-b {
+    position: relative;
+    height: 100%;
+    display: grid;
+    grid-template-columns: 280px 1fr;
+    z-index: 2;
+  }
+  .b-sidebar {
+    background: var(--s-card);
+    border-right: 1px solid var(--s-border);
+    padding: 24px 18px 64px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    backdrop-filter: blur(12px);
+  }
+  .b-logo { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; }
+  .b-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+  .b-user {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    cursor: pointer;
+    background: transparent;
+    color: var(--s-text);
+    text-align: left;
+  }
+  .b-user:hover { background: var(--s-surface); }
+  .b-user.active {
+    background: rgba(50,223,192,0.12);
+    border-color: var(--s-accent);
+  }
+  .b-main {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 32px;
+    gap: 22px;
+  }
+  .b-form { width: 320px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+
+  /* Proposal C */
+  .prop-c {
+    position: relative;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    z-index: 2;
+  }
+  .node-pulse {
+    width: 14px;
+    height: 14px;
+    border-radius: 999px;
+    background: var(--s-accent);
+    box-shadow: 0 0 0 8px rgba(50,223,192,0.16), 0 0 24px var(--s-accent);
+    animation: pulse 2.2s infinite ease-in-out;
+  }
+  @keyframes pulse {
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50% { transform: scale(1.25); opacity: 0.75; }
+  }
+  .c-card {
+    width: 310px;
+    background: var(--s-card);
+    border: 1px solid rgba(50,223,192,0.35);
+    border-radius: 12px;
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    backdrop-filter: blur(12px);
+  }
+
+  /* Proposal D: Elevation modal */
+  .desktop-fake {
+    position: relative;
+    height: 100%;
+    padding: 24px;
+    z-index: 2;
+  }
+  .fake-win {
+    width: 480px;
+    height: 290px;
+    background: var(--s-card-solid);
+    border: 1px solid var(--s-border);
+    border-radius: 12px;
+    margin: 20px auto;
+    padding: 16px;
+    opacity: 0.45;
+  }
+  .scrim {
+    position: absolute;
+    inset: 0;
+    background: rgba(5, 8, 12, 0.58);
+    display: grid;
+    place-items: center;
+    z-index: 3;
+  }
+  .uac-modal {
+    width: 380px;
+    background: var(--s-card-solid);
+    border: 1.5px solid var(--s-accent);
+    border-radius: 12px;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    box-shadow: 0 24px 60px rgba(0,0,0,0.48);
+  }
+  .uac-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+  .btn-sec {
+    background: var(--s-surface);
+    color: var(--s-text);
+    border: 1px solid var(--s-border);
+    border-radius: 8px;
+    padding: 7px 14px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <div class="brand">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+        <path d="M4 18V6L12 13L20 6V18" stroke="#3CF2D0" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="12" cy="13" r="2.6" fill="#3CF2D0"/>
+      </svg>
+      <span>MaxOS — Propuestas UI Login &amp; Seguridad</span>
+    </div>
+    <div class="tabs">
+      <button class="tab active" onclick="setView('A', this)">A · Obsidian Aurora</button>
+      <button class="tab" onclick="setView('B', this)">B · Split Horizon</button>
+      <button class="tab" onclick="setView('C', this)">C · Minimal Node</button>
+      <button class="tab" onclick="setView('D', this)">D · Elevación Admin</button>
+    </div>
+    <div class="controls">
+      <button class="pill-btn" onclick="toggleTheme()" id="themeBtn">Tema: Oscuro</button>
+      <button class="pill-btn" onclick="toggleLockMode()" id="modeBtn">Modo: Login</button>
+    </div>
+  </div>
+
+  <div class="stage-wrap">
+    <div class="desc-bar">
+      <div id="descText"><strong>Propuesta A (Obsidian Aurora):</strong> Reloj protagonista + tarjeta translúcida centrada + selector horizontal de usuarios.</div>
+      <div>Prueba escribir clave <code>1234</code> (o vacío para <code>admin</code>)</div>
+    </div>
+
+    <div class="screen dark" id="screen">
+      <div class="watermark-m">
+        <svg width="420" height="300" viewBox="0 0 240 180" fill="none">
+          <path d="M32 146V34L120 102L208 34V146" stroke="#3CF2D0" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="120" cy="102" r="14" fill="#3CF2D0"/>
+        </svg>
+      </div>
+      <div id="stageContent" style="height:100%;"></div>
+      <div class="bottom-tray">
+        <div class="tray-pills">
+          <span class="tray-pill">⌨ LATAM · ES</span>
+          <span class="tray-pill" id="capsHint">🔒 Capacidades: Admin</span>
+        </div>
+        <div class="tray-pills">
+          <button class="tray-pill" onclick="alertAction('Reiniciando MaxOS...')">↻ Reiniciar</button>
+          <button class="tray-pill" onclick="alertAction('Apagando MaxOS...')">⏻ Apagar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+  const users = [
+    { id: 1, username: 'admin', name: 'Admin', role: 'Admin', initials: 'AD', pass: '', std: false },
+    { id: 2, username: 'maria', name: 'María', role: 'Estándar', initials: 'MA', pass: '1234', std: true },
+    { id: 3, username: 'carlos', name: 'Carlos', role: 'Admin', initials: 'CA', pass: '1234', std: false }
+  ];
+  let view = 'A';
+  let dark = true;
+  let lockMode = false;
+  let activeUser = 0;
+  let showPw = false;
+  let statusMsg = '';
+  let statusOk = false;
+  let cExpanded = true;
+
+  function setView(v, el) {
+    view = v; statusMsg = '';
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    if (el) el.classList.add('active');
+    const descs = {
+      A: '<strong>Propuesta A (Obsidian Aurora):</strong> Reloj protagonista + tarjeta translúcida centrada + selector horizontal de usuarios. Muy rápida de implementar en <code>libs/wm</code>.',
+      B: '<strong>Propuesta B (Split Horizon):</strong> Barra lateral fija con lista de cuentas y roles + zona principal limpia. Ideal para varios usuarios.',
+      C: '<strong>Propuesta C (Minimal Node):</strong> Enlazada directamente con el splash del nodo turquesa; compacta y elegante para bloqueo <code>Win+L</code>.',
+      D: '<strong>Propuesta D (Elevación Admin Zero-Trust):</strong> Diálogo seguro en el compositor cuando un usuario Estándar intenta cambiar Red, Cuentas o Formatear.'
+    };
+    document.getElementById('descText').innerHTML = descs[v];
+    render();
+  }
+
+  function toggleTheme() {
+    dark = !dark;
+    const scr = document.getElementById('screen');
+    scr.className = 'screen ' + (dark ? 'dark' : 'light');
+    document.getElementById('themeBtn').textContent = 'Tema: ' + (dark ? 'Oscuro' : 'Claro');
+  }
+
+  function toggleLockMode() {
+    lockMode = !lockMode;
+    document.getElementById('modeBtn').textContent = 'Modo: ' + (lockMode ? 'Bloqueo (Win+L)' : 'Login');
+    render();
+  }
+
+  function selectUser(idx) {
+    activeUser = idx;
+    statusMsg = '';
+    render();
+  }
+
+  function togglePw() {
+    showPw = !showPw;
+    render();
+  }
+
+  function tryLogin() {
+    const inp = document.getElementById('pwInput');
+    const val = inp ? inp.value : '';
+    const u = users[activeUser];
+    if (val === u.pass) {
+      statusOk = true;
+      statusMsg = '✓ Sesión iniciada como ' + u.name + ' (' + u.role + ')';
+    } else {
+      statusOk = false;
+      statusMsg = 'Contraseña incorrecta (prueba "' + (u.pass || 'vacío') + '")';
+    }
+    render();
+  }
+
+  function alertAction(msg) {
+    statusOk = true;
+    statusMsg = msg;
+    render();
+  }
+
+  function render() {
+    const u = users[activeUser];
+    document.getElementById('capsHint').textContent = u.std
+      ? '🛡 Capacidades: Estándar (solo su HOME)'
+      : '🛡 Capacidades: Admin (total)';
+
+    const chips = users.map((us, i) => `
+      <button class="u-chip ${i === activeUser ? 'active' : ''}" onclick="selectUser(${i})">
+        <span class="avatar ${us.std ? 'std' : ''}" style="width:20px;height:20px;font-size:10px;">${us.initials}</span>
+        <span>${us.name}</span>
+      </button>
+    `).join('');
+
+    const pwBox = `
+      <div class="input-row">
+        <input id="pwInput" type="${showPw ? 'text' : 'password'}" placeholder="${u.pass ? 'Contraseña…' : 'Sin contraseña — pulsa Entrar'}" onkeydown="if(event.key==='Enter') tryLogin()"/>
+        <button class="icon-btn" onclick="togglePw()" title="Mostrar/ocultar">${showPw ? '🙈' : '👁'}</button>
+        <button class="go-btn" onclick="tryLogin()">→</button>
+      </div>
+      <div class="${statusOk ? 'ok-msg' : 'error-msg'}">${statusMsg}</div>
+    `;
+
+    let html = '';
+    if (view === 'A') {
+      html = `
+        <div class="prop-a">
+          <div class="clock-big">
+            <div class="time">10:42</div>
+            <div class="date">Lunes, 21 de diciembre · ${lockMode ? 'Sesión bloqueada' : 'Iniciar sesión'}</div>
+          </div>
+          <div class="card-a">
+            <div class="avatar ${u.std ? 'std' : ''}" style="width:64px;height:64px;font-size:22px;">${u.initials}</div>
+            <div style="text-align:center;">
+              <div style="font-weight:600;font-size:17px;">${u.name}</div>
+              <div style="margin-top:4px;"><span class="badge ${u.std ? 'std' : ''}">${u.role}</span></div>
+            </div>
+            ${pwBox}
+          </div>
+          ${lockMode ? '' : `<div class="user-switcher">${chips}</div>`}
+        </div>`;
+    } else if (view === 'B') {
+      const sideList = users.map((us, i) => `
+        <button class="b-user ${i === activeUser ? 'active' : ''}" onclick="selectUser(${i})">
+          <div class="avatar ${us.std ? 'std' : ''}" style="width:36px;height:36px;font-size:13px;">${us.initials}</div>
+          <div>
+            <div style="font-weight:600;font-size:13px;">${us.name}</div>
+            <div style="font-size:11px;color:var(--s-muted);">${us.role} · @${us.username}</div>
+          </div>
+        </button>
+      `).join('');
+      html = `
+        <div class="prop-b">
+          <div class="b-sidebar">
+            <div class="b-logo">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                <path d="M4 18V6L12 13L20 6V18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                <circle cx="12" cy="13" r="2.6" fill="#3CF2D0"/>
+              </svg>
+              <span>MaxOS</span>
+            </div>
+            <div style="font-size:11px;color:var(--s-muted);text-transform:uppercase;letter-spacing:.7px;margin-top:6px;">Cuentas</div>
+            <div class="b-list">${sideList}</div>
+          </div>
+          <div class="b-main">
+            <div class="clock-big">
+              <div class="time">10:42</div>
+              <div class="date">Lunes, 21 de diciembre</div>
+            </div>
+            <div class="b-form">
+              <div class="avatar ${u.std ? 'std' : ''}" style="width:72px;height:72px;font-size:24px;">${u.initials}</div>
+              <div style="font-size:18px;font-weight:600;">${lockMode ? 'Desbloquear a ' + u.name : 'Bienvenido, ' + u.name}</div>
+              ${pwBox}
+            </div>
+          </div>
+        </div>`;
+    } else if (view === 'C') {
+      html = `
+        <div class="prop-c">
+          <div class="node-pulse"></div>
+          <div class="clock-big">
+            <div class="time" style="font-size:50px;">10:42</div>
+            <div class="date">MaxOS · ${u.name} (${u.role})</div>
+          </div>
+          <div class="c-card">
+            ${pwBox}
+            ${lockMode ? '' : `<div class="user-switcher" style="margin-top:2px;">${chips}</div>`}
+          </div>
+        </div>`;
+    } else {
+      html = `
+        <div class="desktop-fake">
+          <div class="fake-win">
+            <div style="font-weight:600;margin-bottom:8px;">Ajustes → Red e Internet</div>
+            <div style="font-size:12px;color:var(--s-muted);">Usuario Estándar (María) — sin permiso CAP_NET_ADMIN</div>
+          </div>
+          <div class="scrim">
+            <div class="uac-modal">
+              <div style="display:flex;align-items:center;gap:10px;">
+                <div class="avatar" style="width:36px;height:36px;font-size:14px;">🛡</div>
+                <div>
+                  <div style="font-weight:600;font-size:15px;">Autorización de Administrador</div>
+                  <div style="font-size:12px;color:var(--s-muted);">Ajustes solicita permiso puntual: <code>CAP_NET_ADMIN</code></div>
+                </div>
+              </div>
+              <div style="font-size:12px;color:var(--s-muted);">Introduce la clave de <strong>Admin</strong> para autorizar solo esta acción:</div>
+              <div class="input-row">
+                <input type="password" placeholder="Contraseña de Admin…"/>
+              </div>
+              <div class="uac-btns">
+                <button class="btn-sec" onclick="alertAction('Acción denegada')">Cancelar</button>
+                <button class="go-btn" style="padding:7px 14px;border-radius:8px;" onclick="alertAction('Permiso concedido puntualmente')">Autorizar</button>
+              </div>
+            </div>
+          </div>
+        </div>`;
+    }
+    document.getElementById('stageContent').innerHTML = html;
+  }
+
+  render();
+</script>
+</body>
+</html>

@@ -231,7 +231,15 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
 ---
 
 ## 6. Siguiente paso (activo)
-0. **Sistema de usuarios y login (Hitos 4–5):** Hitos 1–3 listos en `main`; siguiente: **Hito 4** (pantalla Login/Bloqueo `Win+L`, Cerrar sesión y diálogo de elevación Admin en `libs/wm` + `compositor`) y **Hito 5** (`Ajustes → Cuentas` + `i18n`).
+0. **Sistema de usuarios y login — Hitos 1–3 listos ✅, diseño aprobado, faltan Hitos 4–5:**
+   - **Diseño aprobado por el autor:** **Mockup 1 (Propuesta A · «Obsidian Aurora»)** para Login y Bloqueo (`Win+L`) + **Propuesta D (Elevación Admin Zero-Trust)** para autorización puntual de usuarios Estándar. Referencia interactiva guardada en [`docs/branding/maxos-login-mock.html`](docs/branding/maxos-login-mock.html) (sin Invitado; usuario por defecto `admin` en `/Data/Users/admin`).
+   - **Hito 4 (siguiente — pantalla de Login, Bloqueo `Win+L`, Cerrar sesión y Elevación Admin):**
+     - `libs/wm`: añadir `SessionState` (`Login`, `Active`, `Locked`), módulo `lock.rs` con la UI de Propuesta A (reloj/fecha grande, tarjeta translúcida centrada `radius_large` 12 px, avatar con iniciales, badge `Admin`/`Estándar`, selector horizontal de usuarios, campo de contraseña con mostrar/ocultar + `Enter`, feedback de error, teclado `LATAM`/`EN` y menú de energía Reiniciar/Apagar), y diálogo modal seguro de **Elevación Admin** (Propuesta D) cuando un usuario Estándar solicite una operación privilegiada.
+     - `libs/wm` + `user/compositor`: interceptar 100 % del input cuando `SessionState != Active`; atajo `Win+L` para bloquear sin cerrar ventanas; pie del menú Inicio con usuario activo + **Bloquear** + **Cerrar sesión**; al cerrar sesión o cambiar de usuario, cerrar procesos/ventanas del usuario anterior, actualizar `active_user`, `USER`/`HOME`, recargar `.personalization.conf`, `Desktop/`, `.Trash/` y `should_show_login()` (auto-login solo si `admin` único, sin clave y `autologin=true`, o flag de boot `autologin`).
+   - **Hito 5 (`Ajustes → Cuentas` + `i18n` + validación):**
+     - `user/settings`: nueva página **Cuentas** (ver perfil/rol/home, establecer/cambiar/quitar contraseña, cambiar nombre visible, auto-login, y para `Admin` crear/eliminar usuarios o cambiar rol con las reglas de `maxos-users`).
+     - `libs/i18n`: traducciones completas ES/EN verificadas con `cargo test -p maxos-i18n`.
+     - Validación en QEMU con `--data` (crear 2.º usuario Estándar, cerrar sesión, entrar como Estándar y verificar que `users.conf`, `/Data/Users/admin`, `CLOCK_SET_WALL` y `FS_FORMAT` devuelven `ACCESS`; probar `Win+L` y persistencia tras reinicio).
 1. **Validación en hardware real (portátil Intel i3-1115G4 + USB):**
    - **Red física (LAN + Wi-Fi):** probar `e1000` (`8086:15fc` I219-V como `eth0`) con cable Ethernet y **Wi-Fi `iwm` (`8086:095a` Intel 7265D)** con W3–W5b (escaneo, conexión abierta, WPA2-PSK/CCMP + GTK), junto con `NetworkFlyout` y `Ajustes → Red`.
    - **Batería ACPI/EC:** en VirtualBox ya está confirmada en tiempo real; falta probar en el portátil físico (con y sin cargador, comparando con Windows) la corrección del parser AML en `kernel/src/drivers/acpi_bat.rs` (`PkgLength`, `Name` locales, `_BIX`, fallback EC). Si falla, extraer `maxos-usb.log` con `tools/read_usblog.ps1` y revisar `acpi:` / `ec:`. Confirmar también `test=acpi_` en QEMU/KVM.
