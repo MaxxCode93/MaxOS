@@ -1231,7 +1231,7 @@ impl Compositor {
         if let Some(layout) = maxos_wm::Layout::from_code(&settings.layout) {
             self.eng.set_layout(layout);
         }
-        if let Some(scale) = maxos_wm::Scale::new(settings.scale) {
+        if let Some(scale) = maxos_ui::Scale::new(settings.scale) {
             self.eng.set_scale(scale);
         }
         let lang = if settings.language == "en" {
