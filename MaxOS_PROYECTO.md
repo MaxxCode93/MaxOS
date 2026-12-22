@@ -263,6 +263,9 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
    - **Hito W-B7 — Motor JavaScript `no_std` + DOM Bridge (`libs/browser-js`) — implementado ✅ (pendiente de prueba en QEMU):**
      - Portado `suhteevah/js-lite` (MIT/Apache-2.0) a `#![no_std]` en `libs/browser-js` (`maxos-browser-js`) con puente DOM vivo (`dom_bridge.rs`) conectado a `maxos-browser-dom` y `maxos-browser-html` (`document.getElementById`, `querySelector`/`All`, `createElement`, `appendChild`, `innerHTML`, `textContent`, `style.*`, `setAttribute`/`getAttribute`, `window`, `DOMContentLoaded`).
      - Integrado en `user/browser/src/html_render.rs` para ejecutar `<script>` inline en orden antes del cascade/layout (`cargo test -p maxos-browser-js`: 30/30 en verde; `cargo check -p browser` limpio).
+   - **Hito W-B8 — Navegación real, atajos, enlaces, scrollbar, scripts externos y limpieza — implementado ✅:**
+     - `user/browser`: búsquedas URL-encoded (`&`, `#`, `?`, UTF-8), escape HTML en Modo lectura, páginas internas `vela://history` y `vela://bookmarks`, enlaces `#seccion` (`anchors`), `target="_blank"` / clic central / `Ctrl+clic` en nueva pestaña, cursor `CursorShape::Pointer` en `libs/ui`, barra de desplazamiento vertical clickeable, atajos globales (`Ctrl+L/T/W/R`, `F5`, `Alt+←/→`, `Ctrl+Tab`, `Home`/`End`/`Espacio`), restauración de `scroll_y` en historial, descargas sin sobrescribir, `view-source:`, enlaces relativos locales, `<meta refresh>` y descarga de `<script src>` externos.
+     - Eliminado archivo basura `user/terminal/src/format!(exited with code {c}),`.
 
 1. **Sistema de usuarios y login — validación final en QEMU con `--data`:**
    - Probar `/Apps/profile` como **Estándar** (cambio de contraseña pidiendo la actual) y como **Admin**, `Ajustes → Cuentas` (solo Admin), aislamiento de `<HOME>/.personalization.conf` vs `/Data/Config/desktop.conf`, `Win+L`, elevación Admin y tooltips en barra de tareas.

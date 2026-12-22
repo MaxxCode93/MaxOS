@@ -23,15 +23,21 @@ use maxos_i18n::{tr, tr_fmt};
 use maxos_ui::*;
 
 use html_render::{
-    Document, InputHit, LayoutDoc, LinkHit, build_form_submit_url, collect_image_urls,
-    layout_document, layout_plain, layout_reader, paint_layout, parse_html,
+    Document, InputHit, LayoutDoc, LinkHit, apply_external_scripts, build_form_submit_url,
+    collect_image_urls, layout_document, layout_plain, layout_reader, paint_layout, parse_html,
+    parse_html_with_local,
 };
-use net::{CssFetchHandle, FetchHandle, FetchOutcome, ImageFetchHandle, start_css_fetch, start_fetch, start_image_fetch};
+use net::{
+    CssFetchHandle, FetchHandle, FetchOutcome, ImageFetchHandle, ScriptFetchHandle,
+    start_css_fetch, start_fetch, start_image_fetch, start_script_fetch,
+};
 use storage::{Bookmark, load_bookmarks, load_history, record_history, save_bookmarks};
 
 maxos_rt::entry!(main);
 
 const NEWTAB_URL: &str = "vela://newtab";
+const HISTORY_URL: &str = "vela://history";
+const BOOKMARKS_URL: &str = "vela://bookmarks";
 const QUICK_LINKS: &[(&str, &str)] = &[
     ("Example Domain", "https://example.com"),
     ("CERN First Web", "http://info.cern.ch"),
@@ -45,6 +51,10 @@ enum Msg {
     Forward,
     ReloadOrStop,
     Home,
+    FocusUrl,
+    NewTab,
+    CloseTab,
+    NextTab,
     SubmitUrl,
     ToggleBookmark,
     ToggleReader,
@@ -76,8 +86,9 @@ struct Tab {
     id: u32,
     title: String,
     url: String,
-    history: Vec<String>,
+    history: Vec<(String, i32)>,
     hist_idx: usize,
+    pending_scroll: Option<i32>,
     reader_mode: bool,
     zoom_pct: u16,
     scroll_y: i32,
@@ -94,8 +105,9 @@ impl Tab {
             id,
             title: String::from(tr("New Tab")),
             url: String::from(NEWTAB_URL),
-            history: vec![String::from(NEWTAB_URL)],
+            history: vec![(String::from(NEWTAB_URL), 0)],
             hist_idx: 0,
+            pending_scroll: None,
             reader_mode: false,
             zoom_pct: 100,
             scroll_y: 0,
@@ -148,7 +160,11 @@ impl Tab {
             _ => return,
         };
         self.max_scroll_y = (doc.content_h - view_h).max(0);
-        self.scroll_y = self.scroll_y.clamp(0, self.max_scroll_y);
+        if let Some(ps) = self.pending_scroll.take() {
+            self.scroll_y = ps.clamp(0, self.max_scroll_y);
+        } else {
+            self.scroll_y = self.scroll_y.clamp(0, self.max_scroll_y);
+        }
         self.layout = Some(doc);
         self.layout_key = key;
     }
@@ -180,6 +196,9 @@ struct VelaApp {
     css_queue: Vec<String>,
     css_fetches: Vec<CssFetchHandle>,
     css_cache: Vec<(String, String)>,
+    script_queue: Vec<(u32, String)>,
+    script_fetches: Vec<(u32, ScriptFetchHandle)>,
+    script_cache: Vec<(String, String)>,
     bookmarks: Vec<Bookmark>,
     history: Vec<Bookmark>,
     pending_img_relayout: bool,
@@ -191,7 +210,22 @@ struct VelaApp {
     card_rects: Vec<(Rect, String)>,
     card_hover: Option<usize>,
     link_hover: Option<String>,
+    last_cursor: CursorShape,
     view_size: Size,
+}
+
+fn encode_query_component(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(*b as char),
+            b' ' => out.push('+'),
+            _ => {
+                let _ = core::fmt::Write::write_fmt(&mut out, format_args!("%{:02X}", b));
+            }
+        }
+    }
+    out
 }
 
 fn normalize_input(raw: &str) -> String {
@@ -199,10 +233,14 @@ fn normalize_input(raw: &str) -> String {
     if s.is_empty() || s == NEWTAB_URL {
         return String::from(NEWTAB_URL);
     }
+    if s == HISTORY_URL || s == BOOKMARKS_URL {
+        return String::from(s);
+    }
     if s.starts_with("http://")
         || s.starts_with("https://")
         || s.starts_with("vela://")
         || s.starts_with("file://")
+        || s.starts_with("view-source:")
         || s.starts_with('/')
     {
         return String::from(s);
@@ -210,13 +248,19 @@ fn normalize_input(raw: &str) -> String {
     if !s.contains(' ') && s.contains('.') {
         return format!("https://{s}");
     }
-    let q = s.replace(' ', "+");
+    let q = encode_query_component(s);
     format!("https://lite.duckduckgo.com/lite/?q={q}")
 }
 
 fn title_for_url(url: &str) -> String {
     if url == NEWTAB_URL {
         return String::from(tr("New Tab"));
+    }
+    if url == HISTORY_URL {
+        return String::from(tr("History"));
+    }
+    if url == BOOKMARKS_URL {
+        return String::from(tr("Bookmarks"));
     }
     let stripped = url
         .strip_prefix("https://")
@@ -586,6 +630,34 @@ impl VelaApp {
             });
         });
 
+        ui.on_key(|key, mods, focused| {
+            let ctrl = mods.ctrl;
+            let alt = mods.alt;
+            if ctrl && matches!(key, Key::Char('l') | Key::Char('L')) {
+                return Some(Msg::FocusUrl);
+            }
+            if ctrl && matches!(key, Key::Char('t') | Key::Char('T')) {
+                return Some(Msg::NewTab);
+            }
+            if ctrl && matches!(key, Key::Char('w') | Key::Char('W')) {
+                return Some(Msg::CloseTab);
+            }
+            if (ctrl && matches!(key, Key::Char('r') | Key::Char('R'))) || key == Key::F(5) {
+                return Some(Msg::ReloadOrStop);
+            }
+            if ctrl && key == Key::Tab {
+                return Some(Msg::NextTab);
+            }
+            if alt && key == Key::Left {
+                return Some(Msg::Back);
+            }
+            if alt && key == Key::Right {
+                return Some(Msg::Forward);
+            }
+            let _ = focused;
+            None
+        });
+
         let mut app = Self {
             cx: cx.clone(),
             ids,
@@ -599,6 +671,9 @@ impl VelaApp {
             css_queue: Vec::new(),
             css_fetches: Vec::new(),
             css_cache: Vec::new(),
+            script_queue: Vec::new(),
+            script_fetches: Vec::new(),
+            script_cache: Vec::new(),
             bookmarks: load_bookmarks(),
             history: load_history(),
             pending_img_relayout: false,
@@ -610,6 +685,7 @@ impl VelaApp {
             card_rects: Vec::new(),
             card_hover: None,
             link_hover: None,
+            last_cursor: CursorShape::Default,
             view_size: Size::new(920, 520),
         };
         app.sync_ui(ui);
@@ -625,11 +701,15 @@ impl VelaApp {
                 true
             }
         });
+        self.script_queue.retain(|(tid, _)| *tid != tab_id);
+        self.script_fetches.retain(|(tid, _)| *tid != tab_id);
         if self.fetches.is_empty()
             && self.img_fetches.is_empty()
             && self.img_queue.is_empty()
             && self.css_fetches.is_empty()
             && self.css_queue.is_empty()
+            && self.script_fetches.is_empty()
+            && self.script_queue.is_empty()
         {
             if let Some(t) = self.poll_timer.take() {
                 self.cx.cancel(t);
@@ -638,6 +718,14 @@ impl VelaApp {
     }
 
     fn pump_queues(&mut self) {
+        while self.script_fetches.len() < 2 && !self.script_queue.is_empty() {
+            let (tid, u) = self.script_queue.remove(0);
+            if !self.script_cache.iter().any(|(x, _)| x == &u)
+                && !self.script_fetches.iter().any(|(_, f)| f.url == u)
+            {
+                self.script_fetches.push((tid, start_script_fetch(u)));
+            }
+        }
         while self.css_fetches.len() < 2 && !self.css_queue.is_empty() {
             let u = self.css_queue.remove(0);
             if !self.css_cache.iter().any(|(x, _)| x == &u)
@@ -654,31 +742,150 @@ impl VelaApp {
                 self.img_fetches.push(start_image_fetch(u));
             }
         }
-        if (!self.fetches.is_empty() || !self.img_fetches.is_empty() || !self.css_fetches.is_empty())
+        if (!self.fetches.is_empty()
+            || !self.img_fetches.is_empty()
+            || !self.css_fetches.is_empty()
+            || !self.script_fetches.is_empty())
             && self.poll_timer.is_none()
         {
             self.poll_timer = Some(self.cx.every(50, Msg::PollNet));
         }
     }
 
+    fn build_internal_list_html(title: &str, items: &[Bookmark], empty_msg: &str) -> String {
+        let mut h = format!(
+            "<html><head><style>body{{max-width:780px;margin:28px auto;padding:0 20px;font-family:sans-serif;}}h1{{margin-bottom:8px;}}nav{{margin-bottom:16px;font-size:13px;}}ul{{list-style:none;padding:0;}}li{{padding:10px 12px;margin:6px 0;border-radius:8px;border:1px solid #8884;}}small{{display:block;opacity:0.7;font-size:12px;margin-top:2px;}}</style></head><body><h1>{title}</h1><nav><a href=\"vela://newtab\">New Tab</a> · <a href=\"vela://bookmarks\">Bookmarks</a> · <a href=\"vela://history\">History</a></nav>"
+        );
+        if items.is_empty() {
+            h.push_str("<p>");
+            h.push_str(empty_msg);
+            h.push_str("</p>");
+        } else {
+            h.push_str("<ul>");
+            for b in items {
+                h.push_str("<li><a href=\"");
+                for ch in b.url.chars() {
+                    match ch {
+                        '&' => h.push_str("&amp;"),
+                        '<' => h.push_str("&lt;"),
+                        '>' => h.push_str("&gt;"),
+                        '"' => h.push_str("&quot;"),
+                        _ => h.push(ch),
+                    }
+                }
+                h.push_str("\">");
+                for ch in b.title.chars() {
+                    match ch {
+                        '&' => h.push_str("&amp;"),
+                        '<' => h.push_str("&lt;"),
+                        '>' => h.push_str("&gt;"),
+                        _ => h.push(ch),
+                    }
+                }
+                h.push_str("</a><small>");
+                for ch in b.url.chars() {
+                    match ch {
+                        '&' => h.push_str("&amp;"),
+                        '<' => h.push_str("&lt;"),
+                        '>' => h.push_str("&gt;"),
+                        _ => h.push(ch),
+                    }
+                }
+                h.push_str("</small></li>");
+            }
+            h.push_str("</ul>");
+        }
+        h.push_str("</body></html>");
+        h
+    }
+
+    fn scroll_to_fragment(&mut self, ui: &mut Ui<Msg>, frag: &str) -> bool {
+        let name = frag.strip_prefix('#').unwrap_or(frag);
+        if name.is_empty() {
+            return false;
+        }
+        let target_y = {
+            let tab = &self.tabs[self.active];
+            tab.layout.as_ref().and_then(|d| d.anchors.get(name).copied())
+        };
+        if let Some(y) = target_y {
+            let tab = &mut self.tabs[self.active];
+            tab.scroll_y = y.clamp(0, tab.max_scroll_y);
+            self.redraw_view(ui);
+            return true;
+        }
+        false
+    }
+
+    fn open_in_new_tab(&mut self, ui: &mut Ui<Msg>, url: String) {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.tabs.push(Tab::new(id));
+        self.active = self.tabs.len() - 1;
+        self.navigate(ui, url, true);
+    }
+
     fn navigate(&mut self, ui: &mut Ui<Msg>, url: String, push_history: bool) {
+        if url.starts_with('#') {
+            self.scroll_to_fragment(ui, &url);
+            return;
+        }
+        if let Some((base_part, frag)) = url.split_once('#') {
+            let cur_base = self.tabs[self.active].url.split('#').next().unwrap_or("");
+            if !frag.is_empty() && base_part == cur_base {
+                if self.scroll_to_fragment(ui, frag) {
+                    return;
+                }
+            }
+        }
+
         let tab_id = self.tabs[self.active].id;
         self.cancel_tab_fetch(tab_id);
 
         let tab = &mut self.tabs[self.active];
         if push_history && tab.url != url {
+            let cur_idx = tab.hist_idx;
+            if let Some(entry) = tab.history.get_mut(cur_idx) {
+                entry.1 = tab.scroll_y;
+            }
             tab.history.truncate(tab.hist_idx + 1);
-            tab.history.push(url.clone());
+            tab.history.push((url.clone(), 0));
             tab.hist_idx = tab.history.len() - 1;
+            tab.pending_scroll = None;
         }
         tab.url = url.clone();
         tab.title = title_for_url(&url);
         tab.scroll_y = 0;
         tab.max_scroll_y = 0;
+        tab.focused_node = None;
         tab.invalidate_layout();
 
         if url == NEWTAB_URL {
             tab.content = PageContent::NewTab;
+            self.sync_ui(ui);
+            return;
+        }
+        if url == HISTORY_URL || url == BOOKMARKS_URL {
+            let html = if url == HISTORY_URL {
+                Self::build_internal_list_html(tr("History"), &self.history, "No history yet.")
+            } else {
+                Self::build_internal_list_html(tr("Bookmarks"), &self.bookmarks, "No bookmarks yet.")
+            };
+            let doc = parse_html(&html, None);
+            let mut ex = maxos_html::Extractor::new(
+                maxos_html::Kind::Html,
+                maxos_html::Options::default(),
+                Some("utf-8"),
+            );
+            ex.push(html.as_bytes());
+            let reader = ex.finish();
+            tab.content = PageContent::Html {
+                doc,
+                reader,
+                base_url: None,
+                status: 200,
+                cut: false,
+            };
             self.sync_ui(ui);
             return;
         }
@@ -705,10 +912,28 @@ impl VelaApp {
                 tab.title = title.clone();
                 record_history(&mut self.history, &final_url, &title);
                 let base_url = url::request(&final_url).ok();
-                let doc = parse_html(&html, base_url.as_ref());
+                let local_path = if base_url.is_none() && (final_url.starts_with('/') || final_url.starts_with("file://")) {
+                    Some(final_url.as_str())
+                } else {
+                    None
+                };
+                let doc = parse_html_with_local(&html, base_url.as_ref(), local_path);
+                let refresh_target = doc.meta_refresh.clone();
                 let css_urls = doc.stylesheet_urls.clone();
                 let img_urls = collect_image_urls(&doc);
+                let script_urls = doc.script_urls.clone();
                 tab.content = PageContent::Html { doc, reader, base_url, status, cut };
+                for su in script_urls {
+                    if let Some((_, cached_js)) = self.script_cache.iter().find(|(u, _)| u == &su).cloned() {
+                        if let PageContent::Html { doc, base_url, .. } = &mut self.tabs[idx].content {
+                            apply_external_scripts(doc, base_url.as_ref(), &[cached_js]);
+                        }
+                    } else if !self.script_fetches.iter().any(|(t, f)| *t == tab_id && f.url == su)
+                        && !self.script_queue.iter().any(|(t, u)| *t == tab_id && u == &su)
+                    {
+                        self.script_queue.push((tab_id, su));
+                    }
+                }
                 for cu in css_urls {
                     if !self.css_cache.iter().any(|(u, _)| u == &cu)
                         && !self.css_fetches.iter().any(|f| f.url == cu)
@@ -726,6 +951,12 @@ impl VelaApp {
                     }
                 }
                 self.pump_queues();
+                if let Some(target) = refresh_target {
+                    if idx == self.active && target != final_url {
+                        self.navigate(ui, target, true);
+                        return;
+                    }
+                }
             }
             FetchOutcome::PlainText { final_url, text } => {
                 tab.url = final_url.clone();
@@ -873,6 +1104,16 @@ impl App for VelaApp {
                     self.fetches.remove(i);
                 }
 
+                let mut script_done = Vec::new();
+                for (i, (tid, f)) in self.script_fetches.iter().enumerate() {
+                    if let Some(res) = f.poll() {
+                        script_done.push((i, *tid, f.url.clone(), res));
+                    }
+                }
+                for &(i, _, _, _) in script_done.iter().rev() {
+                    self.script_fetches.remove(i);
+                }
+
                 let mut css_done = Vec::new();
                 for (i, f) in self.css_fetches.iter().enumerate() {
                     if let Some(res) = f.poll() {
@@ -898,6 +1139,39 @@ impl App for VelaApp {
                     self.apply_outcome(ui, tid, out);
                 }
                 let mut relayout_css = false;
+                for (_, tid, u, res) in script_done {
+                    if let Some(js_text) = res {
+                        if self.script_cache.len() >= 64 {
+                            self.script_cache.remove(0);
+                        }
+                        self.script_cache.push((u, js_text.clone()));
+                        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tid) {
+                            if let PageContent::Html { doc, base_url, .. } = &mut t.content {
+                                apply_external_scripts(doc, base_url.as_ref(), &[js_text]);
+                                for cu in &doc.stylesheet_urls {
+                                    if !self.css_cache.iter().any(|(x, _)| x == cu)
+                                        && !self.css_fetches.iter().any(|f| &f.url == cu)
+                                        && !self.css_queue.iter().any(|x| x == cu)
+                                    {
+                                        self.css_queue.push(cu.clone());
+                                    }
+                                }
+                                for iu in collect_image_urls(doc) {
+                                    if !self.img_cache.iter().any(|(x, _)| x == &iu)
+                                        && !self.img_fetches.iter().any(|f| f.url == iu)
+                                        && !self.img_queue.iter().any(|x| x == &iu)
+                                    {
+                                        self.img_queue.push(iu);
+                                    }
+                                }
+                                t.invalidate_layout();
+                                if t.id == self.tabs[self.active].id {
+                                    relayout_css = true;
+                                }
+                            }
+                        }
+                    }
+                }
                 for (_, u, res) in css_done {
                     if let Some(css_text) = res {
                         if self.css_cache.len() >= 64 {
@@ -918,7 +1192,10 @@ impl App for VelaApp {
                 }
                 self.pump_queues();
                 self.poll_ticks = self.poll_ticks.wrapping_add(1);
-                let queues_empty = self.fetches.is_empty() && self.img_fetches.is_empty() && self.css_fetches.is_empty();
+                let queues_empty = self.fetches.is_empty()
+                    && self.img_fetches.is_empty()
+                    && self.css_fetches.is_empty()
+                    && self.script_fetches.is_empty();
                 if queues_empty {
                     if let Some(t) = self.poll_timer.take() {
                         self.cx.cancel(t);
@@ -934,31 +1211,71 @@ impl App for VelaApp {
                 }
             }
             Msg::Back => {
-                let next_url = {
+                let next_entry = {
                     let tab = &mut self.tabs[self.active];
                     if tab.hist_idx > 0 {
+                        let cur = tab.hist_idx;
+                        if let Some(e) = tab.history.get_mut(cur) {
+                            e.1 = tab.scroll_y;
+                        }
                         tab.hist_idx -= 1;
-                        Some(tab.history[tab.hist_idx].clone())
+                        let entry = tab.history[tab.hist_idx].clone();
+                        tab.pending_scroll = Some(entry.1);
+                        Some(entry.0)
                     } else {
                         None
                     }
                 };
-                if let Some(u) = next_url {
+                if let Some(u) = next_entry {
                     self.navigate(ui, u, false);
                 }
             }
             Msg::Forward => {
-                let next_url = {
+                let next_entry = {
                     let tab = &mut self.tabs[self.active];
                     if tab.hist_idx + 1 < tab.history.len() {
+                        let cur = tab.hist_idx;
+                        if let Some(e) = tab.history.get_mut(cur) {
+                            e.1 = tab.scroll_y;
+                        }
                         tab.hist_idx += 1;
-                        Some(tab.history[tab.hist_idx].clone())
+                        let entry = tab.history[tab.hist_idx].clone();
+                        tab.pending_scroll = Some(entry.1);
+                        Some(entry.0)
                     } else {
                         None
                     }
                 };
-                if let Some(u) = next_url {
+                if let Some(u) = next_entry {
                     self.navigate(ui, u, false);
+                }
+            }
+            Msg::FocusUrl => {
+                ui.focus(self.ids.url_field);
+            }
+            Msg::NewTab => {
+                let id = self.next_id;
+                self.next_id += 1;
+                self.tabs.push(Tab::new(id));
+                self.active = self.tabs.len() - 1;
+                self.sync_ui(ui);
+                ui.focus(self.ids.url_field);
+            }
+            Msg::CloseTab => {
+                if self.tabs.len() > 1 {
+                    let tid = self.tabs[self.active].id;
+                    self.cancel_tab_fetch(tid);
+                    self.tabs.remove(self.active);
+                    if self.active >= self.tabs.len() {
+                        self.active = self.tabs.len() - 1;
+                    }
+                    self.sync_ui(ui);
+                }
+            }
+            Msg::NextTab => {
+                if self.tabs.len() > 1 {
+                    self.active = (self.active + 1) % self.tabs.len();
+                    self.sync_ui(ui);
                 }
             }
             Msg::ReloadOrStop => {
@@ -1086,7 +1403,7 @@ impl App for VelaApp {
                         self.redraw_view(ui);
                     }
                 }
-                CanvasEvent::KeyDown { key, .. } => {
+                CanvasEvent::KeyDown { key, mods } => {
                     if let Some(nid) = self.tabs[self.active].focused_node {
                         match key {
                             Key::Backspace => {
@@ -1114,16 +1431,25 @@ impl App for VelaApp {
                             _ => {}
                         }
                     }
-                    let step = match key {
-                        Key::Down => 48,
-                        Key::Up => -48,
-                        Key::PageDown => (self.view_size.h - 60).max(120),
-                        Key::PageUp => -(self.view_size.h - 60).max(120),
-                        _ => 0,
+                    let next_opt = {
+                        let tab = &self.tabs[self.active];
+                        match key {
+                            Key::Down => Some((tab.scroll_y + 48).clamp(0, tab.max_scroll_y)),
+                            Key::Up => Some((tab.scroll_y - 48).clamp(0, tab.max_scroll_y)),
+                            Key::PageDown => Some((tab.scroll_y + (self.view_size.h - 60).max(120)).clamp(0, tab.max_scroll_y)),
+                            Key::PageUp => Some((tab.scroll_y - (self.view_size.h - 60).max(120)).clamp(0, tab.max_scroll_y)),
+                            Key::Char(' ') => {
+                                let pg = (self.view_size.h - 60).max(120);
+                                let delta = if mods.shift { -pg } else { pg };
+                                Some((tab.scroll_y + delta).clamp(0, tab.max_scroll_y))
+                            }
+                            Key::Home => Some(0),
+                            Key::End => Some(tab.max_scroll_y),
+                            _ => None,
+                        }
                     };
-                    if step != 0 {
+                    if let Some(next) = next_opt {
                         let tab = &mut self.tabs[self.active];
-                        let next = (tab.scroll_y + step).clamp(0, tab.max_scroll_y);
                         if next != tab.scroll_y {
                             tab.scroll_y = next;
                             self.redraw_view(ui);
@@ -1159,8 +1485,10 @@ impl App for VelaApp {
                     }
                 }
                 CanvasEvent::PointerMove { pos, .. } => {
+                    let want_cursor;
                     if matches!(self.tabs[self.active].content, PageContent::NewTab) {
                         let h = self.card_rects.iter().position(|(r, _)| r.contains(pos));
+                        want_cursor = if h.is_some() { CursorShape::Pointer } else { CursorShape::Default };
                         if h != self.card_hover {
                             self.card_hover = h;
                             let st = match h {
@@ -1172,6 +1500,14 @@ impl App for VelaApp {
                         }
                     } else {
                         let href = self.link_at(pos).map(|l| l.href.clone());
+                        let over_input = self.input_at(pos).is_some();
+                        want_cursor = if href.is_some() {
+                            CursorShape::Pointer
+                        } else if over_input {
+                            CursorShape::Text
+                        } else {
+                            CursorShape::Default
+                        };
                         if href != self.link_hover {
                             self.link_hover = href;
                             let st = self
@@ -1181,8 +1517,16 @@ impl App for VelaApp {
                             ui.set_text(self.ids.status_label, st);
                         }
                     }
+                    if want_cursor != self.last_cursor {
+                        self.last_cursor = want_cursor;
+                        ui.set_cursor(self.ids.view_canvas, want_cursor);
+                    }
                 }
                 CanvasEvent::PointerLeave => {
+                    if self.last_cursor != CursorShape::Default {
+                        self.last_cursor = CursorShape::Default;
+                        ui.set_cursor(self.ids.view_canvas, CursorShape::Default);
+                    }
                     if self.card_hover.take().is_some() {
                         ui.set_text(self.ids.status_label, tr("Ready"));
                         self.redraw_view(ui);
@@ -1191,13 +1535,33 @@ impl App for VelaApp {
                         ui.set_text(self.ids.status_label, &self.tabs[self.active].url);
                     }
                 }
-                CanvasEvent::PointerDown { pos, button: MouseButton::Left, .. } => {
+                CanvasEvent::PointerDown { pos, button: MouseButton::Middle, .. } => {
+                    if matches!(self.tabs[self.active].content, PageContent::NewTab) {
+                        if let Some(i) = self.card_rects.iter().position(|(r, _)| r.contains(pos)) {
+                            let target = self.card_rects[i].1.clone();
+                            self.open_in_new_tab(ui, target);
+                        }
+                    } else if let Some(hit) = self.link_at(pos).cloned() {
+                        self.open_in_new_tab(ui, hit.href);
+                    }
+                }
+                CanvasEvent::PointerDown { pos, button: MouseButton::Left, mods } => {
                     if matches!(self.tabs[self.active].content, PageContent::NewTab) {
                         if let Some(i) = self.card_rects.iter().position(|(r, _)| r.contains(pos)) {
                             let target = self.card_rects[i].1.clone();
                             self.card_hover = None;
-                            self.navigate(ui, target, true);
+                            if mods.ctrl {
+                                self.open_in_new_tab(ui, target);
+                            } else {
+                                self.navigate(ui, target, true);
+                            }
                         }
+                    } else if pos.x >= self.view_size.w - 14 && self.tabs[self.active].max_scroll_y > 0 {
+                        let tab = &mut self.tabs[self.active];
+                        let vh = self.view_size.h.max(1);
+                        let ratio = (pos.y as f32 / vh as f32).clamp(0.0, 1.0);
+                        tab.scroll_y = (ratio * tab.max_scroll_y as f32) as i32;
+                        self.redraw_view(ui);
                     } else if let Some(ih) = self.input_at(pos).cloned() {
                         if ih.is_submit {
                             self.submit_focused_form(ui, ih.node);
@@ -1209,7 +1573,11 @@ impl App for VelaApp {
                     } else if let Some(hit) = self.link_at(pos).cloned() {
                         self.tabs[self.active].focused_node = None;
                         self.link_hover = None;
-                        self.navigate(ui, hit.href, true);
+                        if hit.new_tab || mods.ctrl {
+                            self.open_in_new_tab(ui, hit.href);
+                        } else {
+                            self.navigate(ui, hit.href, true);
+                        }
                     } else if self.tabs[self.active].focused_node.take().is_some() {
                         self.tabs[self.active].invalidate_layout();
                         self.redraw_view(ui);

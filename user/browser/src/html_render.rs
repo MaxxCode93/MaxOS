@@ -22,15 +22,19 @@ use maxos_ui::Theme;
 
 pub struct Document {
     pub dom: dom::Document,
+    pub local_path: Option<String>,
     pub inline_sheets: Vec<bcss::Stylesheet>,
     pub stylesheet_urls: Vec<String>,
     pub image_urls: Vec<(NodeId, String)>,
+    pub script_urls: Vec<String>,
+    pub meta_refresh: Option<String>,
 }
 
 #[derive(Clone)]
 pub struct LinkHit {
     pub rect: Rect,
     pub href: String,
+    pub new_tab: bool,
 }
 
 #[derive(Clone)]
@@ -46,16 +50,27 @@ pub struct LayoutDoc {
     pub content_h: i32,
     pub links: Vec<LinkHit>,
     pub inputs: Vec<InputHit>,
+    pub anchors: BTreeMap<String, i32>,
     pub node_images: BTreeMap<NodeId, Arc<Surface<'static>>>,
 }
 
-fn resolve_url(base_url: Option<&Url>, raw: &str) -> Option<String> {
+fn resolve_url(base_url: Option<&Url>, local_path: Option<&str>, raw: &str) -> Option<String> {
     let s = raw.trim();
-    if s.is_empty() || s.starts_with('#') || s.starts_with("javascript:") {
+    if s.is_empty() || s.starts_with("javascript:") {
         return None;
     }
-    if s.starts_with("data:") {
+    if s.starts_with('#') || s.starts_with("data:") {
         return Some(String::from(s));
+    }
+    if base_url.is_none() {
+        if let Some(lp) = local_path {
+            if !s.starts_with("http://") && !s.starts_with("https://") && !s.starts_with("file://") && !s.starts_with('/') {
+                let dir = lp.strip_prefix("file://").unwrap_or(lp);
+                let dir = dir.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+                return Some(if dir.is_empty() { format!("/{s}") } else { format!("{dir}/{s}") });
+            }
+            return Some(String::from(s));
+        }
     }
     if s.starts_with('/') || s.starts_with("file://") {
         if let Some(base) = base_url {
@@ -75,9 +90,12 @@ fn pick_srcset_url(srcset: &str) -> Option<&str> {
 fn collect_dom_resources(
     dom_doc: &dom::Document,
     base_url: Option<&Url>,
+    local_path: Option<&str>,
     inline_sheets: &mut Vec<bcss::Stylesheet>,
     stylesheet_urls: &mut Vec<String>,
     image_urls: &mut Vec<(NodeId, String)>,
+    script_urls: &mut Vec<String>,
+    meta_refresh: &mut Option<String>,
 ) {
     let base_str = base_url.map(|u| format!("{u}"));
     let len = dom_doc.len();
@@ -88,6 +106,33 @@ fn collect_dom_resources(
             continue;
         };
         match el.tag.as_str() {
+            "meta" => {
+                if meta_refresh.is_none()
+                    && el.attrs.get("http-equiv").is_some_and(|h| h.eq_ignore_ascii_case("refresh"))
+                {
+                    if let Some(content) = el.attrs.get("content") {
+                        let lower = content.to_ascii_lowercase();
+                        if let Some(pos) = lower.find("url=") {
+                            let raw_u = content[pos + 4..].trim().trim_matches('"').trim_matches('\'');
+                            if let Some(resolved) = resolve_url(base_url, local_path, raw_u) {
+                                *meta_refresh = Some(resolved);
+                            }
+                        }
+                    }
+                }
+            }
+            "script" => {
+                if let Some(src) = el.attrs.get("src") {
+                    if let Some(resolved) = resolve_url(base_url, local_path, src) {
+                        if !resolved.starts_with("data:") && !resolved.starts_with('#')
+                            && !script_urls.iter().any(|u| u == &resolved)
+                            && script_urls.len() < 8
+                        {
+                            script_urls.push(resolved);
+                        }
+                    }
+                }
+            }
             "style" => {
                 let mut css_text = String::new();
                 for &ch in &node.children {
@@ -110,8 +155,8 @@ fn collect_dom_resources(
                     .is_some_and(|r| r.split_whitespace().any(|w| w.eq_ignore_ascii_case("stylesheet")));
                 if is_stylesheet {
                     if let Some(href) = el.attrs.get("href") {
-                        if let Some(resolved) = resolve_url(base_url, href) {
-                            if !resolved.starts_with("data:")
+                        if let Some(resolved) = resolve_url(base_url, local_path, href) {
+                            if !resolved.starts_with("data:") && !resolved.starts_with('#')
                                 && !stylesheet_urls.iter().any(|u| u == &resolved)
                             {
                                 stylesheet_urls.push(resolved);
@@ -133,8 +178,10 @@ fn collect_dom_resources(
                             .and_then(|ss| pick_srcset_url(ss))
                     });
                 if let Some(raw) = raw_src {
-                    if let Some(resolved) = resolve_url(base_url, raw) {
-                        image_urls.push((nid, resolved));
+                    if let Some(resolved) = resolve_url(base_url, local_path, raw) {
+                        if !resolved.starts_with('#') {
+                            image_urls.push((nid, resolved));
+                        }
                     }
                 }
             }
@@ -166,29 +213,66 @@ fn collect_inline_scripts(dom_doc: &dom::Document) -> Vec<String> {
     scripts
 }
 
-pub fn parse_html(html: &str, base_url: Option<&Url>) -> Document {
+pub fn parse_html_with_local(html: &str, base_url: Option<&Url>, local_path: Option<&str>) -> Document {
     let mut dom = bhtml::parse(html);
     let scripts = collect_inline_scripts(&dom);
     if !scripts.is_empty() {
-        let url_str = base_url.map(|u| format!("{u}")).unwrap_or_default();
+        let url_str = base_url.map(|u| format!("{u}")).unwrap_or_else(|| String::from(local_path.unwrap_or("")));
         bjs::execute_dom_scripts(&mut dom, &scripts, &url_str);
     }
     let mut inline_sheets = Vec::new();
     let mut stylesheet_urls = Vec::new();
     let mut image_urls = Vec::new();
+    let mut script_urls = Vec::new();
+    let mut meta_refresh = None;
     collect_dom_resources(
         &dom,
         base_url,
+        local_path,
         &mut inline_sheets,
         &mut stylesheet_urls,
         &mut image_urls,
+        &mut script_urls,
+        &mut meta_refresh,
     );
     Document {
         dom,
+        local_path: local_path.map(String::from),
         inline_sheets,
         stylesheet_urls,
         image_urls,
+        script_urls,
+        meta_refresh,
     }
+}
+
+pub fn parse_html(html: &str, base_url: Option<&Url>) -> Document {
+    parse_html_with_local(html, base_url, None)
+}
+
+pub fn apply_external_scripts(doc: &mut Document, base_url: Option<&Url>, scripts: &[String]) {
+    if scripts.is_empty() {
+        return;
+    }
+    let url_str = base_url
+        .map(|u| format!("{u}"))
+        .unwrap_or_else(|| doc.local_path.clone().unwrap_or_default());
+    bjs::execute_dom_scripts(&mut doc.dom, scripts, &url_str);
+    doc.inline_sheets.clear();
+    doc.stylesheet_urls.clear();
+    doc.image_urls.clear();
+    let mut dummy_scripts = Vec::new();
+    let mut dummy_refresh = None;
+    collect_dom_resources(
+        &doc.dom,
+        base_url,
+        doc.local_path.as_deref(),
+        &mut doc.inline_sheets,
+        &mut doc.stylesheet_urls,
+        &mut doc.image_urls,
+        &mut dummy_scripts,
+        &mut dummy_refresh,
+    );
 }
 
 pub fn collect_image_urls(doc: &Document) -> Vec<String> {
@@ -226,14 +310,23 @@ impl<'a> TextMeasurer for GfxMeasurer<'a> {
     }
 }
 
-fn find_href_for_node(dom_doc: &dom::Document, mut nid: NodeId, base_url: Option<&Url>) -> Option<String> {
+fn find_href_for_node(
+    dom_doc: &dom::Document,
+    mut nid: NodeId,
+    base_url: Option<&Url>,
+    local_path: Option<&str>,
+) -> Option<(String, bool)> {
     loop {
         let node = dom_doc.get(nid);
         if let NodeData::Element(el) = &node.data {
             if el.tag == "a" {
                 if let Some(href) = el.attrs.get("href") {
-                    if let Some(resolved) = resolve_url(base_url, href) {
-                        return Some(resolved);
+                    if let Some(resolved) = resolve_url(base_url, local_path, href) {
+                        let new_tab = el
+                            .attrs
+                            .get("target")
+                            .is_some_and(|t| t.eq_ignore_ascii_case("_blank"));
+                        return Some((resolved, new_tab));
                     }
                 }
             }
@@ -274,8 +367,10 @@ fn collect_hits_and_height(
     bx: &LayoutBox,
     dom_doc: &dom::Document,
     base_url: Option<&Url>,
+    local_path: Option<&str>,
     links: &mut Vec<LinkHit>,
     inputs: &mut Vec<InputHit>,
+    anchors: &mut BTreeMap<String, i32>,
     max_y: &mut f32,
 ) {
     let bb = bx.dimensions.border_box();
@@ -284,6 +379,20 @@ fn collect_hits_and_height(
         *max_y = bottom;
     }
     if let Some(nid) = bx.node {
+        if let NodeData::Element(el) = &dom_doc.get(nid).data {
+            if let Some(id) = el.id() {
+                if !id.is_empty() {
+                    anchors.entry(String::from(id)).or_insert(bb.y.max(0.0) as i32);
+                }
+            }
+            if el.tag == "a" {
+                if let Some(name) = el.attrs.get("name") {
+                    if !name.is_empty() {
+                        anchors.entry(name.clone()).or_insert(bb.y.max(0.0) as i32);
+                    }
+                }
+            }
+        }
         if bb.width > 0.0 && bb.height > 0.0 {
             if let Some((in_nid, is_submit)) = find_input_for_node(dom_doc, nid) {
                 if !inputs.iter().any(|h| h.node == in_nid) {
@@ -297,18 +406,19 @@ fn collect_hits_and_height(
         }
         if bx.dimensions.content.width > 0.0 && bx.dimensions.content.height > 0.0 {
             if matches!(bx.content, BoxContent::Text(_) | BoxContent::Image(_)) {
-                if let Some(href) = find_href_for_node(dom_doc, nid, base_url) {
+                if let Some((href, new_tab)) = find_href_for_node(dom_doc, nid, base_url, local_path) {
                     let cr = bx.dimensions.content;
                     links.push(LinkHit {
                         rect: Rect::new(cr.x as i32, cr.y as i32, (cr.width as i32).max(4), (cr.height as i32).max(4)),
                         href,
+                        new_tab,
                     });
                 }
             }
         }
     }
     for ch in &bx.children {
-        collect_hits_and_height(ch, dom_doc, base_url, links, inputs, max_y);
+        collect_hits_and_height(ch, dom_doc, base_url, local_path, links, inputs, anchors, max_y);
     }
 }
 
@@ -365,8 +475,18 @@ pub fn layout_document(
 
     let mut links = Vec::new();
     let mut inputs = Vec::new();
+    let mut anchors = BTreeMap::new();
     let mut max_y = 0.0f32;
-    collect_hits_and_height(&root, &doc.dom, base_url, &mut links, &mut inputs, &mut max_y);
+    collect_hits_and_height(
+        &root,
+        &doc.dom,
+        base_url,
+        doc.local_path.as_deref(),
+        &mut links,
+        &mut inputs,
+        &mut anchors,
+        &mut max_y,
+    );
 
     if (zoom - 1.0).abs() > 0.01 {
         for l in &mut links {
@@ -385,6 +505,9 @@ pub fn layout_document(
                 (ih.rect.h as f32 * zoom) as i32,
             );
         }
+        for y in anchors.values_mut() {
+            *y = (*y as f32 * zoom) as i32;
+        }
     }
 
     let default_bg = if root_dark {
@@ -401,6 +524,7 @@ pub fn layout_document(
         content_h: (max_y * zoom) as i32 + t.px(32),
         links,
         inputs,
+        anchors,
         node_images,
     }
 }
@@ -440,7 +564,7 @@ pub fn build_form_submit_url(dom_doc: &dom::Document, control: NodeId, base_url:
     let action_url = if raw_action.is_empty() {
         base_url.map(|u| format!("{u}"))?
     } else {
-        resolve_url(base_url, raw_action)?
+        resolve_url(base_url, None, raw_action)?
     };
 
     let mut params: Vec<String> = Vec::new();
@@ -490,33 +614,45 @@ fn find_page_bg(bx: &LayoutBox) -> Option<Color> {
     None
 }
 
+fn escape_html_text(s: &str, out: &mut String) {
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            _ => out.push(ch),
+        }
+    }
+}
+
 pub fn layout_reader(page: &Page, width: i32, view_h: i32, zoom_pct: u16, t: &Theme) -> LayoutDoc {
     let mut html = String::from("<html><head><style>body{max-width:780px;margin:24px auto;padding:0 20px;font-family:sans-serif;line-height:1.55;}h1,h2,h3{margin:16px 0 8px;}p{margin:8px 0;}hr{border:none;border-top:1px solid #8884;margin:14px 0;}</style></head><body>");
     if let Some(title) = &page.title {
         if !title.is_empty() {
             html.push_str("<h1>");
-            html.push_str(title);
+            escape_html_text(title, &mut html);
             html.push_str("</h1><hr>");
         }
     }
     for line in page.text.lines() {
         if let Some(h) = line.strip_prefix("### ") {
             html.push_str("<h3>");
-            html.push_str(h);
+            escape_html_text(h, &mut html);
             html.push_str("</h3>");
         } else if let Some(h) = line.strip_prefix("## ") {
             html.push_str("<h2>");
-            html.push_str(h);
+            escape_html_text(h, &mut html);
             html.push_str("</h2>");
         } else if let Some(h) = line.strip_prefix("# ") {
             html.push_str("<h1>");
-            html.push_str(h);
+            escape_html_text(h, &mut html);
             html.push_str("</h1>");
         } else if line.trim().is_empty() {
             html.push_str("<br>");
         } else {
             html.push_str("<p>");
-            html.push_str(line);
+            escape_html_text(line, &mut html);
             html.push_str("</p>");
         }
     }
@@ -524,11 +660,11 @@ pub fn layout_reader(page: &Page, width: i32, view_h: i32, zoom_pct: u16, t: &Th
         html.push_str("<hr><h3>Links</h3><ul>");
         for (n, link_url) in &page.links {
             html.push_str("<li><a href=\"");
-            html.push_str(link_url);
+            escape_html_text(link_url, &mut html);
             html.push_str("\">[");
             html.push_str(&format!("{n}"));
             html.push_str("] ");
-            html.push_str(link_url);
+            escape_html_text(link_url, &mut html);
             html.push_str("</a></li>");
         }
         html.push_str("</ul>");
@@ -737,4 +873,20 @@ pub fn paint_layout(
     c.clear(doc.page_bg);
     let zoom = (zoom_pct as f32 / 100.0).max(0.5);
     paint_box(c, g, t, &doc.root, &doc.node_images, zoom, scroll_y, view_h);
+
+    if doc.content_h > view_h && view_h > 20 {
+        let vw = c.size().w;
+        let sb_w = t.px(6).max(4);
+        let track = Rect::new(vw - sb_w - t.px(2), t.px(2), sb_w, view_h - t.px(4));
+        let thumb_h = ((view_h as i64 * track.h as i64) / doc.content_h.max(1) as i64)
+            .clamp(t.px(24) as i64, track.h as i64) as i32;
+        let max_scroll = (doc.content_h - view_h).max(1);
+        let thumb_y = track.y + ((scroll_y as i64 * (track.h - thumb_h) as i64) / max_scroll as i64) as i32;
+        c.fill_rounded_rect(track, sb_w as f32 * 0.5, Color::rgba(128, 128, 128, 35));
+        c.fill_rounded_rect(
+            Rect::new(track.x, thumb_y, track.w, thumb_h),
+            sb_w as f32 * 0.5,
+            Color::rgba(128, 128, 128, 130),
+        );
+    }
 }

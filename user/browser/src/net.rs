@@ -84,6 +84,17 @@ impl CssFetchHandle {
     }
 }
 
+pub struct ScriptFetchHandle {
+    pub url: String,
+    pub result: Arc<Mutex<Option<Option<String>>>>,
+}
+
+impl ScriptFetchHandle {
+    pub fn poll(&self) -> Option<Option<String>> {
+        self.result.lock().take()
+    }
+}
+
 pub fn start_image_fetch(raw_url: String) -> ImageFetchHandle {
     let result = Arc::new(Mutex::new(None));
     let r2 = result.clone();
@@ -132,6 +143,28 @@ pub fn start_css_fetch(raw_url: String) -> CssFetchHandle {
     }
 
     CssFetchHandle {
+        url: raw_url,
+        result,
+    }
+}
+
+pub fn start_script_fetch(raw_url: String) -> ScriptFetchHandle {
+    let result = Arc::new(Mutex::new(None));
+    let r2 = result.clone();
+    let url_for_thread = raw_url.clone();
+
+    let res = thread::Builder::new()
+        .stack_size(128 * 1024)
+        .spawn(move || {
+            let js = fetch_css_text(&url_for_thread);
+            *r2.lock() = Some(js);
+        });
+
+    if res.is_err() {
+        *result.lock() = Some(None);
+    }
+
+    ScriptFetchHandle {
         url: raw_url,
         result,
     }
@@ -277,11 +310,44 @@ fn filename_from_url(url: &str) -> String {
     }
 }
 
+fn unique_download_path(dir: &str, fname: &str) -> String {
+    let first = format!("{dir}/{fname}");
+    if fs::metadata(&first).is_err() {
+        return first;
+    }
+    let (stem, ext) = match fname.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s, Some(e)),
+        _ => (fname, None),
+    };
+    for idx in 1..1000u32 {
+        let candidate = match ext {
+            Some(e) => format!("{dir}/{stem} ({idx}).{e}"),
+            None => format!("{dir}/{stem} ({idx})"),
+        };
+        if fs::metadata(&candidate).is_err() {
+            return candidate;
+        }
+    }
+    first
+}
+
 fn run_fetch(raw_url: &str, cancel: &Arc<AtomicBool>) -> FetchOutcome {
     if cancel.load(Ordering::Relaxed) {
         return FetchOutcome::Error {
             message: String::from("Cancelled"),
         };
+    }
+
+    if let Some(target) = raw_url.strip_prefix("view-source:") {
+        match run_fetch(target, cancel) {
+            FetchOutcome::Html { html, .. } => {
+                return FetchOutcome::PlainText {
+                    final_url: String::from(raw_url),
+                    text: html,
+                };
+            }
+            other => return other,
+        }
     }
 
     if raw_url.starts_with('/') || raw_url.starts_with("file://") {
@@ -417,7 +483,7 @@ fn run_fetch(raw_url: &str, cancel: &Arc<AtomicBool>) -> FetchOutcome {
     let dl_dir = format!("{}/Downloads", env::home());
     let _ = fs::create_dir_all(&dl_dir);
     let fname = filename_from_url(&final_url);
-    let dst = format!("{dl_dir}/{fname}");
+    let dst = unique_download_path(&dl_dir, &fname);
     match fs::write(&dst, &body) {
         Ok(()) => FetchOutcome::Downloaded {
             final_url,

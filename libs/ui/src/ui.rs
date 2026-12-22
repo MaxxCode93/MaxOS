@@ -814,6 +814,16 @@ impl<M: Clone + 'static> Ui<M> {
         (self.core.focused != NIL).then(|| self.core.id(self.core.focused))
     }
 
+    /// Sets the cursor shape for a canvas widget and updates the active cursor.
+    pub fn set_cursor(&mut self, id: WidgetId, cursor: crate::event::CursorShape) {
+        if let Some(i) = self.core.index(id) {
+            if let crate::widgets::Kind::Canvas(cw) = &mut self.core.nodes[i].kind {
+                cw.cursor = cursor;
+            }
+            self.core.update_cursor();
+        }
+    }
+
     /// The model of a list, if it is a `T`.
     pub fn list_model<T: ListModel>(&self, id: WidgetId) -> Option<&T> {
         match self.kind(id)? {
