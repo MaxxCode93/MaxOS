@@ -1,0 +1,4 @@
+[package]
+name = "maxos-browser-dom"
+version.workspace = true
+edition.workspace = true

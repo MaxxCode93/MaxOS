@@ -25,7 +25,7 @@ use html_render::{
     Document, LayoutDoc, LinkHit, collect_image_urls, layout_document, layout_plain, layout_reader,
     paint_layout, parse_html,
 };
-use net::{FetchHandle, FetchOutcome, ImageFetchHandle, start_fetch, start_image_fetch};
+use net::{CssFetchHandle, FetchHandle, FetchOutcome, ImageFetchHandle, start_css_fetch, start_fetch, start_image_fetch};
 use storage::{Bookmark, load_bookmarks, load_history, record_history, save_bookmarks};
 
 maxos_rt::entry!(main);
@@ -62,6 +62,8 @@ enum PageContent {
         doc: Document,
         reader: Page,
         base_url: Option<Url>,
+        status: u16,
+        cut: bool,
     },
     PlainText(String),
     Image(Surface<'static>),
@@ -125,20 +127,21 @@ impl Tab {
         view_h: i32,
         t: &Theme,
         images: &[(String, Arc<Surface<'static>>)],
+        external_css: &[(String, String)],
     ) {
         let key = (width, self.zoom_pct, self.reader_mode);
         if self.layout.is_some() && self.layout_key == key {
             return;
         }
         let doc = match &self.content {
-            PageContent::Html { doc, reader, base_url } => {
+            PageContent::Html { doc, reader, base_url, .. } => {
                 if self.reader_mode {
-                    layout_reader(reader, width, self.zoom_pct, t)
+                    layout_reader(reader, width, view_h, self.zoom_pct, t)
                 } else {
-                    layout_document(doc, base_url.as_ref(), images, width, self.zoom_pct, t)
+                    layout_document(doc, base_url.as_ref(), images, external_css, width, view_h, self.zoom_pct, t)
                 }
             }
-            PageContent::PlainText(txt) => layout_plain(txt, width, self.zoom_pct, t),
+            PageContent::PlainText(txt) => layout_plain(txt, width, view_h, self.zoom_pct, t),
             _ => return,
         };
         self.max_scroll_y = (doc.content_h - view_h).max(0);
@@ -168,8 +171,12 @@ struct VelaApp {
     active: usize,
     next_id: u32,
     fetches: Vec<FetchHandle>,
+    img_queue: Vec<String>,
     img_fetches: Vec<ImageFetchHandle>,
     img_cache: Vec<(String, Arc<Surface<'static>>)>,
+    css_queue: Vec<String>,
+    css_fetches: Vec<CssFetchHandle>,
+    css_cache: Vec<(String, String)>,
     bookmarks: Vec<Bookmark>,
     history: Vec<Bookmark>,
     poll_timer: Option<SourceId>,
@@ -366,6 +373,7 @@ fn draw_viewport(
     g: &mut GlyphCache,
     tab: &mut Tab,
     images: &[(String, Arc<Surface<'static>>)],
+    external_css: &[(String, String)],
     bookmarks: &[Bookmark],
     card_hover: Option<usize>,
     card_rects: &mut Vec<(Rect, String)>,
@@ -479,9 +487,9 @@ fn draw_viewport(
             c.blit(&surf.view(), surf.bounds(), Point::new(x, y), BlitMode::Over);
         }
         PageContent::Html { .. } | PageContent::PlainText(_) => {
-            tab.ensure_layout(size.w, size.h, t, images);
+            tab.ensure_layout(size.w, size.h, t, images, external_css);
             if let Some(doc) = &tab.layout {
-                paint_layout(c, g, t, doc, tab.scroll_y, size.h);
+                paint_layout(c, g, t, doc, tab.zoom_pct, tab.scroll_y, size.h);
             }
         }
     }
@@ -580,8 +588,12 @@ impl VelaApp {
             active: 0,
             next_id: 2,
             fetches: Vec::new(),
+            img_queue: Vec::new(),
             img_fetches: Vec::new(),
             img_cache: Vec::new(),
+            css_queue: Vec::new(),
+            css_fetches: Vec::new(),
+            css_cache: Vec::new(),
             bookmarks: load_bookmarks(),
             history: load_history(),
             poll_timer: None,
@@ -606,10 +618,39 @@ impl VelaApp {
                 true
             }
         });
-        if self.fetches.is_empty() && self.img_fetches.is_empty() {
+        if self.fetches.is_empty()
+            && self.img_fetches.is_empty()
+            && self.img_queue.is_empty()
+            && self.css_fetches.is_empty()
+            && self.css_queue.is_empty()
+        {
             if let Some(t) = self.poll_timer.take() {
                 self.cx.cancel(t);
             }
+        }
+    }
+
+    fn pump_queues(&mut self) {
+        while self.css_fetches.len() < 4 && !self.css_queue.is_empty() {
+            let u = self.css_queue.remove(0);
+            if !self.css_cache.iter().any(|(x, _)| x == &u)
+                && !self.css_fetches.iter().any(|f| f.url == u)
+            {
+                self.css_fetches.push(start_css_fetch(u));
+            }
+        }
+        while self.img_fetches.len() < 6 && !self.img_queue.is_empty() {
+            let u = self.img_queue.remove(0);
+            if !self.img_cache.iter().any(|(x, _)| x == &u)
+                && !self.img_fetches.iter().any(|f| f.url == u)
+            {
+                self.img_fetches.push(start_image_fetch(u));
+            }
+        }
+        if (!self.fetches.is_empty() || !self.img_fetches.is_empty() || !self.css_fetches.is_empty())
+            && self.poll_timer.is_none()
+        {
+            self.poll_timer = Some(self.cx.every(50, Msg::PollNet));
         }
     }
 
@@ -652,28 +693,32 @@ impl VelaApp {
         tab.invalidate_layout();
         tab.scroll_y = 0;
         match outcome {
-            FetchOutcome::Html { final_url, title, html, reader } => {
+            FetchOutcome::Html { final_url, title, html, reader, status, cut } => {
                 tab.url = final_url.clone();
                 tab.title = title.clone();
                 record_history(&mut self.history, &final_url, &title);
-                let doc = parse_html(&html);
                 let base_url = url::request(&final_url).ok();
-                let img_urls = collect_image_urls(&doc, base_url.as_ref());
-                tab.content = PageContent::Html { doc, reader, base_url };
-                for iu in img_urls {
-                    if self.img_cache.iter().any(|(u, _)| u == &iu)
-                        || self.img_fetches.iter().any(|f| f.url == iu)
+                let doc = parse_html(&html, base_url.as_ref());
+                let css_urls = doc.stylesheet_urls.clone();
+                let img_urls = collect_image_urls(&doc);
+                tab.content = PageContent::Html { doc, reader, base_url, status, cut };
+                for cu in css_urls {
+                    if !self.css_cache.iter().any(|(u, _)| u == &cu)
+                        && !self.css_fetches.iter().any(|f| f.url == cu)
+                        && !self.css_queue.iter().any(|u| u == &cu)
                     {
-                        continue;
-                    }
-                    if self.img_fetches.len() >= 8 {
-                        break;
-                    }
-                    self.img_fetches.push(start_image_fetch(iu));
-                    if self.poll_timer.is_none() {
-                        self.poll_timer = Some(self.cx.every(50, Msg::PollNet));
+                        self.css_queue.push(cu);
                     }
                 }
+                for iu in img_urls {
+                    if !self.img_cache.iter().any(|(u, _)| u == &iu)
+                        && !self.img_fetches.iter().any(|f| f.url == iu)
+                        && !self.img_queue.iter().any(|u| u == &iu)
+                    {
+                        self.img_queue.push(iu);
+                    }
+                }
+                self.pump_queues();
             }
             FetchOutcome::PlainText { final_url, text } => {
                 tab.url = final_url.clone();
@@ -749,13 +794,14 @@ impl VelaApp {
         let tab = &mut self.tabs[self.active];
         let hover = self.card_hover;
         let images = &self.img_cache;
+        let external_css = &self.css_cache;
         let bookmarks = &self.bookmarks;
         let mut cards = Vec::new();
         let mut drawn_sz = self.view_size;
         ui.draw_canvas(self.ids.view_canvas, |d| {
             let sz = d.size();
             drawn_sz = sz;
-            draw_viewport(&mut d.canvas, sz, d.theme, d.glyphs, tab, images, bookmarks, hover, &mut cards);
+            draw_viewport(&mut d.canvas, sz, d.theme, d.glyphs, tab, images, external_css, bookmarks, hover, &mut cards);
         });
         self.view_size = drawn_sz;
         self.card_rects = cards;
@@ -785,6 +831,16 @@ impl App for VelaApp {
                     self.fetches.remove(i);
                 }
 
+                let mut css_done = Vec::new();
+                for (i, f) in self.css_fetches.iter().enumerate() {
+                    if let Some(res) = f.poll() {
+                        css_done.push((i, f.url.clone(), res));
+                    }
+                }
+                for &(i, _, _) in css_done.iter().rev() {
+                    self.css_fetches.remove(i);
+                }
+
                 let mut img_done = Vec::new();
                 for (i, f) in self.img_fetches.iter().enumerate() {
                     if let Some(res) = f.poll() {
@@ -795,25 +851,35 @@ impl App for VelaApp {
                     self.img_fetches.remove(i);
                 }
 
-                if self.fetches.is_empty() && self.img_fetches.is_empty() {
+                for (_, tid, out) in done {
+                    self.apply_outcome(ui, tid, out);
+                }
+                let mut relayout = false;
+                for (_, u, res) in css_done {
+                    if let Some(css_text) = res {
+                        if self.css_cache.len() >= 64 {
+                            self.css_cache.remove(0);
+                        }
+                        self.css_cache.push((u, css_text));
+                        relayout = true;
+                    }
+                }
+                for (_, u, res) in img_done {
+                    if let Some(surf) = res {
+                        if self.img_cache.len() >= 128 {
+                            self.img_cache.remove(0);
+                        }
+                        self.img_cache.push((u, surf));
+                        relayout = true;
+                    }
+                }
+                self.pump_queues();
+                if self.fetches.is_empty() && self.img_fetches.is_empty() && self.css_fetches.is_empty() {
                     if let Some(t) = self.poll_timer.take() {
                         self.cx.cancel(t);
                     }
                 }
-                for (_, tid, out) in done {
-                    self.apply_outcome(ui, tid, out);
-                }
-                let mut img_added = false;
-                for (_, u, res) in img_done {
-                    if let Some(surf) = res {
-                        if self.img_cache.len() >= 64 {
-                            self.img_cache.remove(0);
-                        }
-                        self.img_cache.push((u, surf));
-                        img_added = true;
-                    }
-                }
-                if img_added {
+                if relayout {
                     self.tabs[self.active].invalidate_layout();
                     self.redraw_view(ui);
                 }

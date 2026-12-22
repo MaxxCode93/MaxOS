@@ -256,6 +256,10 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
    - **Hito W-B5 — Marcadores, historial por usuario y validación — implementado ✅ (pendiente de prueba en QEMU/hardware):**
      - `user/browser/src/storage.rs`: persistencia atómica en `<HOME>/.bookmarks.conf` y `<HOME>/.history.conf` (aislados por usuario), botón `★` en la barra y marcadores en la página de **Nueva pestaña**.
      - Validación en QEMU con red (`--userland --gui`) y pruebas en hardware real (Wi-Fi/Ethernet).
+   - **Hito W-B6 — Motor web completo `no_std` (HTML5, CSS3, Flexbox/Grid/Tablas, CSS externo y colas completas) — implementado ✅ (pendiente de compilación/prueba en QEMU):**
+     - Portado el motor de `lucid-softworks/browser` (MIT) a `#![no_std]` en 5 crates propios: `libs/browser-dom`, `libs/browser-css`, `libs/browser-html`, `libs/browser-style` y `libs/browser-layout` (sin límites de 12k nodos ni 32 KiB/256 reglas CSS; soporte de `@media`, variables CSS, cascada completa, Flexbox, Grid, tablas `<table>`, floats y widgets de formulario).
+     - `user/browser/src/net.rs`, `html_render.rs`, `main.rs`: descarga asíncrona de hojas CSS externas (`<link rel="stylesheet">`, hasta 4 en paralelo), cola completa de todas las imágenes (`src`, `data-src`, `srcset`, `data:image/...;base64`, hasta 6 en paralelo y caché de 128), límites ampliados (8 MiB HTML / 2 MiB CSS / 4 MiB imagen), `<noscript>` visible y `GfxMeasurer` + pintado completo sobre `maxos_gfx::Canvas` (`border-radius`, `overflow` clip, widgets).
+     - Validado en host con `cargo test -p maxos-browser-dom -p maxos-browser-css -p maxos-browser-html -p maxos-browser-layout` (todos en verde) y `cargo check -p browser`.
 
 1. **Sistema de usuarios y login — validación final en QEMU con `--data`:**
    - Probar `/Apps/profile` como **Estándar** (cambio de contraseña pidiendo la actual) y como **Admin**, `Ajustes → Cuentas` (solo Admin), aislamiento de `<HOME>/.personalization.conf` vs `/Data/Config/desktop.conf`, `Win+L`, elevación Admin y tooltips en barra de tareas.

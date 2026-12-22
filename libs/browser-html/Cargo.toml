@@ -1,0 +1,7 @@
+[package]
+name = "maxos-browser-html"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+maxos-browser-dom = { workspace = true }

@@ -1,0 +1,1270 @@
+#[allow(unused_imports)]
+use alloc::boxed::Box;
+#[allow(unused_imports)]
+use alloc::format;
+#[allow(unused_imports)]
+use alloc::string::{String, ToString};
+#[allow(unused_imports)]
+use alloc::vec;
+#[allow(unused_imports)]
+use alloc::vec::Vec;
+#[allow(unused_imports)]
+use crate::fmath::F32Ext;
+#[allow(unused_imports)]
+use maxos_browser_dom as dom;
+#[allow(unused_imports)]
+use maxos_browser_style as style;
+use crate::*;
+use alloc::collections::BTreeMap as HashMap;
+
+// ---------------------------------------------------------------------------------------------
+// Block layout
+// ---------------------------------------------------------------------------------------------
+
+/// Remove a leading list-item `Marker` child from `boxx` (if present), boxed. `#[inline(never)]`
+/// so its locals don't enlarge the recursive `layout_block` stack frame.
+#[inline(never)]
+pub(crate) fn take_marker(boxx: &mut LayoutBox) -> Option<Box<LayoutBox>> {
+    if matches!(
+        boxx.children.first().map(|c| &c.content),
+        Some(BoxContent::Marker(_))
+    ) {
+        Some(Box::new(boxx.children.remove(0)))
+    } else {
+        None
+    }
+}
+
+/// Position a previously-extracted list-item marker `mb` to the LEFT of the box's content origin
+/// (`x`, `y`) — in the list's left padding — and re-insert it as the first child for painting.
+/// `#[inline(never)]` to keep `layout_block`'s frame small. The `mb` is taken boxed (despite
+/// clippy's `boxed_local`) deliberately: it's the boxed `Option<Box<LayoutBox>>` held in the
+/// deeply-recursive `layout_block` frame, so keeping it boxed avoids inflating that frame.
+#[inline(never)]
+#[allow(clippy::boxed_local)]
+pub(crate) fn place_marker(
+    boxx: &mut LayoutBox,
+    mut mb: Box<LayoutBox>,
+    x: f32,
+    y: f32,
+    measurer: &dyn TextMeasurer,
+) {
+    if let BoxContent::Marker(text) = &mb.content {
+        let fs = if mb.style.font_size > 0.0 {
+            mb.style.font_size
+        } else {
+            16.0
+        };
+        let fam = mb.style.font_family.as_deref();
+        let mw = measurer.text_width(text, fs, mb.style.bold, fam);
+        let gap = (fs * 0.5).max(4.0);
+        let lh = mb
+            .style
+            .line_height
+            .unwrap_or_else(|| measurer.line_height(fs, fam));
+        mb.dimensions.content = Rect {
+            x: (x - mw - gap).max(0.0),
+            y,
+            width: mw,
+            height: lh,
+        };
+    }
+    boxx.children.insert(0, *mb);
+}
+
+/// Lay out a block box (or anonymous/root block) given its containing block's content rect.
+/// Fills `boxx.dimensions.content` (position + width + height) and recurses. Dispatches to the
+/// flex / grid algorithm when this box establishes such a formatting context.
+/// Resolve `auto` horizontal margins (CSS 2.2 §10.3.3) once the used width is known: with an explicit
+/// width the free space goes to the auto margin(s), split evenly to center when both are auto (the
+/// `margin: 0 auto` idiom). Persists the resolved margins (and `used_margins` for getComputedStyle).
+/// `#[inline(never)]` so it doesn't bloat the recursive `layout_block` frame.
+/// Distribute `free` horizontal space to the `auto` left/right margins (CSS 2.2 §10.3.3/§10.3.7):
+/// both auto → split evenly (center); one auto → it takes all of `free`; neither → unchanged.
+/// `margin_auto` is `[top, right, bottom, left]`.
+pub(crate) fn distribute_auto_margins(margin: &mut Edges, margin_auto: [bool; 4], free: f32) {
+    match (margin_auto[3], margin_auto[1]) {
+        (true, true) => {
+            let half = (free * 0.5).max(0.0);
+            margin.left = half;
+            margin.right = (free - half).max(0.0);
+        }
+        (true, false) => margin.left = (free - margin.right).max(0.0),
+        (false, true) => margin.right = (free - margin.left).max(0.0),
+        (false, false) => {}
+    }
+}
+
+#[inline(never)]
+pub(crate) fn resolve_block_margins(
+    boxx: &mut LayoutBox,
+    styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+    containing_width: f32,
+    content_width: f32,
+    has_explicit_width: bool,
+) {
+    let border = boxx.dimensions.border;
+    let padding = boxx.dimensions.padding;
+    let mut margin = boxx.dimensions.margin;
+    let margin_auto = style_of(boxx, styles)
+        .map(|cs| cs.margin_auto)
+        .unwrap_or([false; 4]);
+    if has_explicit_width {
+        let free = containing_width
+            - content_width
+            - border.left
+            - border.right
+            - padding.left
+            - padding.right;
+        distribute_auto_margins(&mut margin, margin_auto, free);
+        boxx.dimensions.margin = margin;
+    }
+    boxx.used_margins = Some([margin.top, margin.right, margin.bottom, margin.left]);
+}
+
+pub(crate) fn layout_block(
+    boxx: &mut LayoutBox,
+    containing: Rect,
+    ctx: Ctx,
+    styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+    measurer: &dyn TextMeasurer,
+) {
+    // A drawn form widget is replaced-like: its content size was fixed at build time. Place it like
+    // an image (origin inside the containing block) and don't run block/inline formatting (which
+    // would zero its pre-set height).
+    if matches!(boxx.content, BoxContent::Widget(_) | BoxContent::Image(_)) {
+        size_iframe(boxx, containing, styles);
+        layout_image_box(boxx, containing);
+        return;
+    }
+
+    let mut margin = boxx.dimensions.margin;
+    let border = boxx.dimensions.border;
+    let padding = boxx.dimensions.padding;
+
+    // Explicit sizing comes from the box's DOM node's computed style (percentage width resolves
+    // against the containing block's content width).
+    let explicit_w = resolved_width(boxx, styles, containing.width);
+    // A definite height: an explicit px height, or a percentage height resolved against the
+    // containing block's content height — but only when THAT is definite (a parent with an explicit/
+    // percentage height threads its content height in via `containing.height`; an auto-height parent
+    // passes 0, so the percentage stays auto). This is what lets `height: 100%` fill a sized parent.
+    let explicit_h = explicit_height(boxx, styles).or_else(|| {
+        style_of(boxx, styles)
+            .and_then(|cs| cs.height_pct)
+            .filter(|_| containing.height > 0.0)
+            .map(|p| p * containing.height)
+    });
+
+    // Content width: containing content width minus this box's horizontal margin+border+padding,
+    // unless an explicit width is set. With `box-sizing: border-box`, an explicit width INCLUDES
+    // padding+border, so subtract them to get the content width.
+    let horizontal =
+        margin.left + margin.right + border.left + border.right + padding.left + padding.right;
+    let border_box = box_sizing_of(boxx, styles) == maxos_browser_style::BoxSizing::BorderBox;
+    let pb_h = padding.left + padding.right + border.left + border.right;
+    let content_width = match explicit_w {
+        Some(w) if border_box => (w - pb_h).max(0.0),
+        Some(w) => w,
+        None => (containing.width - horizontal).max(0.0),
+    };
+    // Clamp the used width to min-width / max-width (resolved against the containing block).
+    let content_width = clamp_width(boxx, content_width, containing.width, styles);
+
+    // Resolve `auto` horizontal margins now the used width is known (in a non-inlined helper so this
+    // recursive frame stays small). Re-read the (possibly centered) margin for positioning.
+    resolve_block_margins(
+        boxx,
+        styles,
+        containing.width,
+        content_width,
+        explicit_w.is_some(),
+    );
+    margin = boxx.dimensions.margin;
+
+    // Position: content origin sits inside the containing block, offset by left edges.
+    let x = containing.x + margin.left + border.left + padding.left;
+    let y = containing.y + margin.top + border.top + padding.top;
+
+    // Definite content height (box-sizing aware): `border-box` heights include padding+border, so
+    // strip them. Set on the content rect now — BEFORE laying out children — so a percentage-height
+    // child resolves against this box's definite height (threaded as the child's `containing.height`).
+    let pb_v = padding.top + padding.bottom + border.top + border.bottom;
+    let definite_content_h = explicit_h
+        .map(|h| if border_box { (h - pb_v).max(0.0) } else { h })
+        .or_else(|| {
+            let cs = style_of(boxx, styles)?;
+            let ratio = cs.aspect_ratio.filter(|ratio| *ratio > 0.0)?;
+            explicit_w?;
+            Some(if border_box && !cs.aspect_ratio_auto {
+                ((content_width + pb_h) / ratio - pb_v).max(0.0)
+            } else {
+                (content_width / ratio).max(0.0)
+            })
+        });
+    boxx.dimensions.content = Rect {
+        x,
+        y,
+        width: content_width,
+        height: definite_content_h.unwrap_or(0.0),
+    };
+
+    // List-item marker: pull a leading `Marker` child out of normal flow so it doesn't flow into the
+    // content as a word. Positioned (in `place_marker`) once content height is known. Boxed +
+    // `#[inline(never)]` helpers so the recursive `layout_block` frame stays small.
+    let marker: Option<Box<LayoutBox>> = take_marker(boxx);
+
+    // If this box is positioned (relative/absolute/fixed/sticky), it becomes the containing
+    // block for its absolutely-positioned descendants. Update the context's `positioned` rect to
+    // this box's padding box for children.
+    let mut child_ctx = ctx.for_children(boxx, styles);
+    if !matches!(position_of(boxx, styles), maxos_browser_style::Position::Static) {
+        child_ctx.positioned = boxx.dimensions.padding_box();
+    }
+    if style_of(boxx, styles).is_some_and(|cs| cs.overflow_scrollport) {
+        child_ctx.scrollport = Some(boxx.dimensions.content);
+    }
+
+    // Dispatch on the display mode of this box.
+    let display = display_of(boxx, styles);
+    let content_hidden = style_of(boxx, styles).is_some_and(|cs| {
+        cs.extra_properties
+            .get("content-visibility")
+            .is_some_and(|v| v == "hidden")
+    });
+    let content_height = if content_hidden {
+        0.0
+    } else {
+        match display {
+            maxos_browser_style::Display::Flex | maxos_browser_style::Display::InlineFlex => {
+                layout_flex(boxx, child_ctx, styles, measurer)
+            }
+            maxos_browser_style::Display::Grid | maxos_browser_style::Display::InlineGrid => {
+                layout_grid(boxx, child_ctx, styles, measurer)
+            }
+            maxos_browser_style::Display::Table => layout_table(boxx, child_ctx, styles, measurer),
+            _ if style_of(boxx, styles)
+                .and_then(|cs| cs.column_count)
+                .is_some() =>
+            {
+                layout_multicol(boxx, child_ctx, styles, measurer)
+            }
+            _ => {
+                // Block / inline-block / (anonymous, root): normal block-or-inline formatting.
+                let any_block = boxx.children.iter().any(|c| {
+                    matches!(c.content, BoxContent::Block | BoxContent::Anonymous)
+                        || (matches!(c.content, BoxContent::Image(_) | BoxContent::Widget(_))
+                            && image_is_block(c, styles))
+                });
+                if any_block {
+                    layout_block_children(boxx, child_ctx, styles, measurer)
+                } else if !boxx.children.is_empty() {
+                    let align = text_align_of(boxx.node, styles);
+                    let indent = text_indent_of(boxx.node, styles);
+                    layout_inline_children(boxx, align, indent, child_ctx, styles, measurer)
+                } else {
+                    0.0
+                }
+            }
+        }
+    };
+
+    // A definite height (explicit px or resolved percentage, box-sizing already applied) wins over the
+    // content-derived height.
+    let final_height = definite_content_h.unwrap_or_else(|| {
+        style_of(boxx, styles)
+            .filter(|cs| cs.contain_height)
+            .and_then(|cs| cs.contain_intrinsic_height)
+            .unwrap_or(content_height)
+    });
+    // Clamp the used height to min-height / max-height (% against the containing block height).
+    let final_height = clamp_height(boxx, final_height, containing.height, styles);
+    boxx.dimensions.content.height = final_height;
+
+    // Position the list-item marker (if any) in the left padding, aligned with the first line.
+    if let Some(mb) = marker {
+        place_marker(boxx, mb, x, y, measurer);
+    }
+
+    // Resolve any out-of-flow children now that this box's geometry (and thus the containing
+    // block for absolutes) is known. `child_ctx.positioned` was captured before this box's height
+    // was resolved, so recompute the padding box here — otherwise `bottom`/`right` anchoring would
+    // see a zero-height/zero-width containing block.
+    let resolve_ctx = if !matches!(position_of(boxx, styles), maxos_browser_style::Position::Static) {
+        Ctx {
+            positioned: boxx.dimensions.padding_box(),
+            ..child_ctx
+        }
+    } else {
+        child_ctx
+    };
+    resolve_out_of_flow(boxx, resolve_ctx, styles, measurer);
+
+    // Apply a `position: relative` offset (after normal flow, without affecting siblings).
+    apply_relative_offset(boxx, containing, ctx.scrollport, styles);
+}
+
+#[derive(Default)]
+struct CollapsingMargin {
+    largest_positive: f32,
+    smallest_negative: f32,
+}
+
+impl CollapsingMargin {
+    fn add(&mut self, margin: f32) {
+        self.largest_positive = self.largest_positive.max(margin);
+        self.smallest_negative = self.smallest_negative.min(margin);
+    }
+
+    fn value(&self) -> f32 {
+        self.largest_positive + self.smallest_negative
+    }
+
+    fn replace(&mut self, margin: f32) {
+        *self = Self::default();
+        self.add(margin);
+    }
+}
+
+fn margin_collapses_through(boxx: &LayoutBox) -> bool {
+    let d = boxx.dimensions;
+    d.content.height.abs() <= f32::EPSILON
+        && [
+            d.padding.top,
+            d.padding.bottom,
+            d.border.top,
+            d.border.bottom,
+        ]
+        .into_iter()
+        .all(|v| v.abs() <= f32::EPSILON)
+        && boxx.children.is_empty()
+}
+
+/// Lay out a block's block-level children top-to-bottom. Returns the total content height.
+/// Adjacent vertical margins collapse, including both margins of an empty block. Out-of-flow
+/// children are skipped here (they take no space) and resolved later.
+pub(crate) fn layout_block_children(
+    boxx: &mut LayoutBox,
+    ctx: Ctx,
+    styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+    measurer: &dyn TextMeasurer,
+) -> f32 {
+    let content = boxx.dimensions.content;
+    let parent_align = text_align_of(boxx.node, styles);
+    // `text-indent` applies to the first formatted line of the block container — i.e. the first
+    // in-flow inline (anonymous) box. Tracked so later anonymous boxes aren't re-indented.
+    let parent_indent = text_indent_of(boxx.node, styles);
+    let mut indent_unused = parent_indent != 0.0;
+    // Fieldset `<legend>`: laid out inside the block-start border region rather than in normal flow.
+    // The remaining content is shifted down by however much the legend's margin box exceeds the
+    // block-start border (CSS rendering of fieldsets), so e.g. a 20px legend over a 10px border pushes
+    // the content down 10px. The legend is skipped in the flow loop below and excluded from baselines.
+    let mut content_offset = 0.0f32;
+    if let Some(li) = boxx
+        .children
+        .iter()
+        .position(|c| c.style.is_legend && !is_out_of_flow(c, styles))
+    {
+        let containing = Rect {
+            x: content.x,
+            y: content.y,
+            width: content.width,
+            height: 0.0,
+        };
+        grow_stack(|| layout_block(&mut boxx.children[li], containing, ctx, styles, measurer));
+        let lh = boxx.children[li].dimensions.margin_box().height;
+        content_offset = (lh - boxx.dimensions.border.top).max(0.0);
+    }
+    let mut collapse_anchor = content.y + content_offset;
+    let mut pending_margin = CollapsingMargin::default();
+    let mut cursor_y = collapse_anchor;
+    // Floats placed by this container (its own block formatting context). Empty for the common
+    // float-free page, in which case every helper below is a cheap no-op and the flow is unchanged.
+    let mut floats = FloatCtx::new(content.x, content.x + content.width);
+    for child in &mut boxx.children {
+        if is_out_of_flow(child, styles) {
+            continue; // resolved separately; takes no space in flow
+        }
+        if child.style.is_legend {
+            continue; // already laid out in the block-start border above
+        }
+
+        let float = float_of(child, styles);
+        let clear = clear_of(child, styles);
+
+        if float != maxos_browser_style::Float::None {
+            // `clear` drops a float below the relevant earlier floats before it's placed.
+            let start_y = if floats.is_empty() {
+                cursor_y
+            } else {
+                floats.clear_to(clear, cursor_y)
+            };
+            layout_float_child(
+                child,
+                content,
+                start_y,
+                float,
+                &mut floats,
+                ctx,
+                styles,
+                measurer,
+            );
+            // A float doesn't advance normal flow, but a `clear` on it still moves the pen down so
+            // following in-flow content starts below the cleared floats.
+            cursor_y = cursor_y.max(start_y);
+            continue;
+        }
+
+        let collapsible = matches!(child.content, BoxContent::Block)
+            && !child_is_inline_level(child, styles)
+            && clear == maxos_browser_style::Clear::None;
+        let child_top_margin = child.dimensions.margin.top;
+        if collapsible {
+            pending_margin.add(child_top_margin);
+            cursor_y = collapse_anchor + pending_margin.value() - child_top_margin;
+        } else {
+            cursor_y = collapse_anchor + pending_margin.value();
+        }
+        if !floats.is_empty() {
+            cursor_y = floats.clear_to(clear, cursor_y);
+        }
+
+        // In-flow content stacks below previous siblings. A block-level box keeps the container's
+        // FULL content width beside floats (per CSS, only its line boxes shorten — narrowing the box
+        // would wrongly re-resolve a percentage `width` against the reduced band). But inline-level
+        // content (inline-block/-flex/-grid, or an anonymous box holding inline content) flows
+        // *beside* earlier floats, so we narrow its containing rect to the float band at this y.
+        let containing = if !floats.is_empty() && child_is_inline_level(child, styles) {
+            // Query the band over a nominal 1px height at the top so a float starting exactly at this
+            // y is detected; the inline content then begins at the band's left edge.
+            let (l, r) = floats.band(cursor_y, 1.0);
+            Rect {
+                x: l,
+                y: cursor_y,
+                width: (r - l).max(0.0),
+                height: 0.0,
+            }
+        } else {
+            // Each child's containing block is this box's content rect, positioned so the child
+            // stacks below previous siblings (the running y); the child adds its own top
+            // margin/border/padding inside layout_block. `content.height` carries this box's definite
+            // height (0 when auto) so a percentage-height child can resolve against it.
+            Rect {
+                x: content.x,
+                y: cursor_y,
+                width: content.width,
+                height: content.height,
+            }
+        };
+        match &child.content {
+            BoxContent::Block => {
+                grow_stack(|| layout_block(child, containing, ctx, styles, measurer))
+            }
+            BoxContent::Image(_) | BoxContent::Widget(_) => {
+                size_iframe(child, containing, styles);
+                layout_image_box(child, containing)
+            }
+            BoxContent::Anonymous => {
+                // Anonymous blocks inherit the establishing block's text-align; the first one also
+                // carries the block's `text-indent` (consumed so siblings aren't re-indented).
+                let indent = if indent_unused {
+                    indent_unused = false;
+                    parent_indent
+                } else {
+                    0.0
+                };
+                layout_anonymous(
+                    child,
+                    containing,
+                    parent_align,
+                    indent,
+                    ctx,
+                    styles,
+                    measurer,
+                )
+            }
+            _ => {
+                let indent = if indent_unused {
+                    indent_unused = false;
+                    parent_indent
+                } else {
+                    0.0
+                };
+                layout_anonymous(
+                    child,
+                    containing,
+                    parent_align,
+                    indent,
+                    ctx,
+                    styles,
+                    measurer,
+                );
+            }
+        }
+        if collapsible && margin_collapses_through(child) {
+            pending_margin.add(child.dimensions.margin.bottom);
+            cursor_y = collapse_anchor + pending_margin.value();
+        } else if collapsible {
+            // Use the normal-flow position, not the box's final y: relative/sticky positioning may
+            // have visually shifted its geometry but must not move following siblings.
+            collapse_anchor = cursor_y + child_top_margin + child.dimensions.border_box().height;
+            pending_margin.replace(child.dimensions.margin.bottom);
+            cursor_y = collapse_anchor + pending_margin.value();
+        } else {
+            collapse_anchor = cursor_y + child.dimensions.margin_box().height;
+            pending_margin = CollapsingMargin::default();
+            cursor_y = collapse_anchor;
+        }
+    }
+    // The container must be tall enough to contain its floats (it owns their formatting context).
+    floats.max_bottom(cursor_y) - content.y
+}
+
+/// Lay out a multi-column container (`column-count` set): distribute its in-flow block children
+/// into N side-by-side columns and stack each column's children vertically. A child with
+/// `break-before: column` (or a preceding `break-after: column`) starts the next column. The
+/// container's height is the tallest column. (Mid-content fragmentation and column balancing aren't
+/// modeled — content is placed column-by-column following explicit breaks, which covers the common
+/// "one block per column" case.)
+pub(crate) fn layout_multicol(
+    boxx: &mut LayoutBox,
+    ctx: Ctx,
+    styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+    measurer: &dyn TextMeasurer,
+) -> f32 {
+    let content = boxx.dimensions.content;
+    let cs = style_of(boxx, styles).cloned().unwrap_or_default();
+    let n = cs.column_count.unwrap_or(1).max(1) as usize;
+    let gap = cs.column_gap;
+    let col_width = ((content.width - gap * n.saturating_sub(1) as f32) / n as f32).max(0.0);
+    let mut col_y: Vec<f32> = vec![content.y; n];
+    let mut col_top = content.y; // top of the current column row (resets after a column-spanning box)
+    let mut col = 0usize;
+    let mut prev_break_after = false;
+    for child in &mut boxx.children {
+        if is_out_of_flow(child, styles) {
+            continue;
+        }
+        let ccs = style_of(child, styles).cloned().unwrap_or_default();
+        if ccs.column_span_all {
+            // Full-width box below the current column row; content after it begins a fresh row.
+            let row_bottom = col_y.iter().cloned().fold(col_top, f32::max);
+            let containing = Rect {
+                x: content.x,
+                y: row_bottom,
+                width: content.width,
+                height: 0.0,
+            };
+            grow_stack(|| layout_block(child, containing, ctx, styles, measurer));
+            let span_bottom = row_bottom + child.dimensions.margin_box().height;
+            col_y = vec![span_bottom; n];
+            col_top = span_bottom;
+            col = 0;
+            prev_break_after = false;
+            continue;
+        }
+        if prev_break_after || (ccs.break_before_column && col_y[col] > col_top) {
+            col = (col + 1).min(n - 1);
+        }
+        let cx = content.x + col as f32 * (col_width + gap);
+        let containing = Rect {
+            x: cx,
+            y: col_y[col],
+            width: col_width,
+            height: 0.0,
+        };
+        grow_stack(|| layout_block(child, containing, ctx, styles, measurer));
+        col_y[col] += child.dimensions.margin_box().height;
+        prev_break_after = ccs.break_after_column;
+    }
+    resolve_out_of_flow(boxx, ctx, styles, measurer);
+    (col_y.iter().cloned().fold(content.y, f32::max) - content.y).max(0.0)
+}
+
+/// Whether an in-flow child is inline-level — so it flows beside floats (within the float band)
+/// rather than spanning the container's full content width. Anonymous boxes hold inline content;
+/// `inline-block`/`inline-flex`/`inline-grid` are inline-level atomic boxes.
+fn child_is_inline_level(
+    child: &LayoutBox,
+    styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+) -> bool {
+    if matches!(child.content, BoxContent::Anonymous) {
+        return true;
+    }
+    matches!(
+        display_of(child, styles),
+        maxos_browser_style::Display::InlineBlock | maxos_browser_style::Display::InlineFlex | maxos_browser_style::Display::InlineGrid
+    )
+}
+
+/// Lay out and place one floated child within `content` (the container's content rect), no higher
+/// than `start_y`. Sizes the float (explicit/percentage `width`, else shrink-to-fit), lays out its
+/// subtree, then positions its margin box via the [`FloatCtx`] (packing beside earlier floats and
+/// wrapping down when a row is full).
+#[allow(clippy::too_many_arguments)]
+fn layout_float_child(
+    child: &mut LayoutBox,
+    content: Rect,
+    start_y: f32,
+    side: maxos_browser_style::Float,
+    floats: &mut FloatCtx,
+    ctx: Ctx,
+    styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+    measurer: &dyn TextMeasurer,
+) {
+    // Hand `layout_block` a containing rect whose width makes it resolve the float's used width
+    // correctly, then reposition the result.
+    //   * explicit / percentage `width`: pass the container's FULL content width so `layout_block`'s
+    //     own `width` resolution matches (a percentage resolves against the containing block, not
+    //     the reduced float band — passing a narrowed width would apply the percentage twice).
+    //   * `auto` width: floats shrink-to-fit, which `layout_block` doesn't do, so pass a containing
+    //     width equal to the shrink-to-fit margin-box width and let it fill that.
+    let size_width = match resolved_width(child, styles, content.width) {
+        Some(_) => content.width,
+        None => {
+            let b = child.dimensions.border;
+            let p = child.dimensions.padding;
+            let m = child.dimensions.margin;
+            let own_edges = p.left + p.right + b.left + b.right;
+            let h_edges = own_edges + m.left + m.right;
+            let intrinsic = (intrinsic_width(child, styles, measurer) - own_edges).max(0.0);
+            let avail = (content.width - h_edges).max(0.0);
+            intrinsic.min(avail) + h_edges
+        }
+    };
+    let size_rc = Rect {
+        x: content.x,
+        y: start_y,
+        width: size_width,
+        height: 0.0,
+    };
+    grow_stack(|| layout_block(child, size_rc, ctx, styles, measurer));
+    let mb = child.dimensions.margin_box();
+    // Place the margin box and slide the whole subtree from its tentative origin to the slot.
+    let (fx, fy) = floats.place(mb.width, mb.height, start_y, side);
+    shift_subtree(child, fx - mb.x, fy - mb.y);
+}
+
+/// Resolve a child browsing context's percentage viewport dimensions against its container.
+pub(crate) fn size_iframe(
+    boxx: &mut LayoutBox,
+    containing: Rect,
+    styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+) {
+    if !boxx.style.is_iframe {
+        return;
+    }
+    let Some(cs) = style_of(boxx, styles) else {
+        return;
+    };
+    let border_box = cs.box_sizing == maxos_browser_style::BoxSizing::BorderBox;
+    if let Some(pct) = cs.width_pct {
+        let edges = if border_box {
+            cs.padding.left + cs.padding.right + cs.border.left + cs.border.right
+        } else {
+            0.0
+        };
+        boxx.dimensions.content.width = (containing.width * pct - edges).max(0.0);
+    }
+    if let Some(pct) = cs.height_pct.filter(|_| containing.height > 0.0) {
+        let edges = if border_box {
+            cs.padding.top + cs.padding.bottom + cs.border.top + cs.border.bottom
+        } else {
+            0.0
+        };
+        boxx.dimensions.content.height = (containing.height * pct - edges).max(0.0);
+    }
+}
+
+/// Position a replaced (image) box within `containing`. The content size was pre-computed at
+/// box-tree build time (from CSS width/height and/or the intrinsic size); here we only place the
+/// content origin inside the containing block, offset by the box's own margin/border/padding.
+pub(crate) fn layout_image_box(boxx: &mut LayoutBox, containing: Rect) {
+    let m = boxx.dimensions.margin;
+    let b = boxx.dimensions.border;
+    let p = boxx.dimensions.padding;
+    let x = containing.x + m.left + b.left + p.left;
+    let y = containing.y + m.top + b.top + p.top;
+    boxx.dimensions.content.x = x;
+    boxx.dimensions.content.y = y;
+    // width/height already set at build time; leave them.
+}
+
+/// The (right-edge x, top y) of the last line of inline content in `b`'s subtree, or `None` when
+/// `b` holds no inline content. Used as the static-position origin for an absolutely-positioned box
+/// that follows inline text among its siblings (CSS 2.2 §10.3.7): such a box's hypothetical in-flow
+/// position is immediately after the preceding inline content, not at the container's top-left.
+fn inline_end_position(b: &LayoutBox) -> Option<(f32, f32)> {
+    fn visit(b: &LayoutBox, best: &mut Option<(f32, f32)>) {
+        let is_inline_leaf = matches!(
+            b.content,
+            BoxContent::Text(_)
+                | BoxContent::Image(_)
+                | BoxContent::Widget(_)
+                | BoxContent::Caret
+                | BoxContent::Marker(_)
+        );
+        if is_inline_leaf {
+            let r = b.dimensions.border_box();
+            let cand = (r.x + r.width, r.y);
+            // Prefer the lowest line (largest y); within the same line, the furthest-right edge.
+            let take = match *best {
+                Some((bx, by)) => {
+                    cand.1 > by + 0.01 || ((cand.1 - by).abs() <= 0.01 && cand.0 > bx)
+                }
+                None => true,
+            };
+            if take {
+                *best = Some(cand);
+            }
+        }
+        for c in &b.children {
+            visit(c, best);
+        }
+    }
+    let mut best = None;
+    visit(b, &mut best);
+    best
+}
+
+/// Resolve out-of-flow (absolute / fixed) children of `boxx`: size and position them against
+/// their containing block, then lay out their own children.
+pub(crate) fn resolve_out_of_flow(
+    boxx: &mut LayoutBox,
+    ctx: Ctx,
+    styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+    measurer: &dyn TextMeasurer,
+) {
+    // The out-of-flow box's static position (used for the resolved value when both opposite insets
+    // are `auto`) is its hypothetical in-flow origin — approximated by this parent's content-box
+    // top-left. Captured before the loop so each child sees the same parent content rect.
+    let parent_content = boxx.dimensions.content;
+    let is_grid_parent = matches!(
+        display_of(boxx, styles),
+        maxos_browser_style::Display::Grid | maxos_browser_style::Display::InlineGrid
+    );
+    // If this box is a flex container, abspos children take their static position from its
+    // justify-content / align-items (resolved per child's align-self) rather than the top-left.
+    let flex_parent: Option<maxos_browser_style::ComputedStyle> = match display_of(boxx, styles) {
+        maxos_browser_style::Display::Flex | maxos_browser_style::Display::InlineFlex => style_of(boxx, styles).cloned(),
+        _ => None,
+    };
+    let flex_align_for =
+        |child: &LayoutBox| -> Option<(bool, bool, maxos_browser_style::JustifyContent, maxos_browser_style::AlignSelf)> {
+            let pcs = flex_parent.as_ref()?;
+            let is_row = matches!(
+                pcs.flex_direction,
+                maxos_browser_style::FlexDirection::Row | maxos_browser_style::FlexDirection::RowReverse
+            );
+            let reverse = matches!(
+                pcs.flex_direction,
+                maxos_browser_style::FlexDirection::RowReverse | maxos_browser_style::FlexDirection::ColumnReverse
+            );
+            let self_align = style_of(child, styles)
+                .map(|c| c.align_self)
+                .unwrap_or(maxos_browser_style::AlignSelf::Auto);
+            let align = match self_align {
+                maxos_browser_style::AlignSelf::Auto => crate::flex::align_items_to_self(pcs.align_items),
+                other => other,
+            };
+            Some((is_row, reverse, pcs.justify_content, align))
+        };
+    // Tracks where in-flow inline content among the siblings ended, so an abspos that follows it
+    // gets the static x/y immediately after that content (e.g. `12345<span style=position:absolute>`
+    // sits after "12345", not at the container origin). Reset by a real block, which starts a line.
+    let mut inline_cursor: Option<(f32, f32)> = None;
+    for i in 0..boxx.children.len() {
+        match position_of(&boxx.children[i], styles) {
+            maxos_browser_style::Position::Absolute => {
+                let fa = flex_align_for(&boxx.children[i]);
+                let grid_cb = is_grid_parent
+                    .then(|| {
+                        crate::grid::abspos_grid_containing_block(boxx, &boxx.children[i], styles)
+                    })
+                    .flatten();
+                let cb = grid_cb.unwrap_or(ctx.positioned);
+                let static_rect = grid_cb.unwrap_or(parent_content);
+                let child = &mut boxx.children[i];
+                layout_out_of_flow(
+                    child,
+                    cb,
+                    static_rect,
+                    inline_cursor,
+                    fa,
+                    ctx,
+                    styles,
+                    measurer,
+                );
+            }
+            maxos_browser_style::Position::Fixed => {
+                let fa = flex_align_for(&boxx.children[i]);
+                let child = &mut boxx.children[i];
+                layout_out_of_flow(
+                    child,
+                    ctx.viewport,
+                    parent_content,
+                    inline_cursor,
+                    fa,
+                    ctx,
+                    styles,
+                    measurer,
+                );
+            }
+            // In-flow sibling (static / relative / sticky): advance the inline cursor past its
+            // inline content; a real block box resets it (the next abspos would start a new line).
+            _ => match &boxx.children[i].content {
+                BoxContent::Block => inline_cursor = None,
+                _ => {
+                    if let Some(end) = inline_end_position(&boxx.children[i]) {
+                        inline_cursor = Some(end);
+                    }
+                }
+            },
+        }
+    }
+}
+
+/// Offset of a flex item's margin box within `free` cross-axis space, for the resolved `align`.
+fn flex_align_offset(align: maxos_browser_style::AlignSelf, free: f32) -> f32 {
+    match align {
+        maxos_browser_style::AlignSelf::FlexEnd => free,
+        maxos_browser_style::AlignSelf::Center => free / 2.0,
+        _ => 0.0, // FlexStart / Stretch / Baseline / Auto → start
+    }
+}
+
+/// Offset of a single flex item's margin box within `free` main-axis space, for `justify`. With a
+/// single (abspos) box, the distributed values collapse to start/center/end.
+fn flex_justify_offset(justify: maxos_browser_style::JustifyContent, free: f32, reverse: bool) -> f32 {
+    let off = match justify {
+        maxos_browser_style::JustifyContent::FlexEnd => free,
+        maxos_browser_style::JustifyContent::Center
+        | maxos_browser_style::JustifyContent::SpaceAround
+        | maxos_browser_style::JustifyContent::SpaceEvenly => free / 2.0,
+        // FlexStart / SpaceBetween → start
+        _ => 0.0,
+    };
+    if reverse {
+        free - off
+    } else {
+        off
+    }
+}
+
+/// Lay out an out-of-flow box against `cb` (its containing block rect = padding box of the
+/// nearest positioned ancestor, or the viewport). Insets resolve the position; size comes from
+/// explicit width/height or content.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn layout_out_of_flow(
+    boxx: &mut LayoutBox,
+    cb: Rect,
+    parent_content: Rect,
+    // Static-position origin from preceding inline siblings `(x, y)`, when this box follows inline
+    // content. Overrides `cb`/`parent_content` for the axis (or axes) whose insets are both `auto`.
+    inline_static: Option<(f32, f32)>,
+    // When the containing block is a flex container, its `(is_row, reverse, justify-content,
+    // resolved align-self)` — the abspos box's static position is then aligned within the container
+    // per those properties (CSS Flexbox §4.1 abspos static position), instead of pinned to the top
+    // -left. `None` for a non-flex containing block.
+    flex_align: Option<(bool, bool, maxos_browser_style::JustifyContent, maxos_browser_style::AlignSelf)>,
+    ctx: Ctx,
+    styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+    measurer: &dyn TextMeasurer,
+) {
+    let cs = match style_of(boxx, styles) {
+        Some(cs) => cs.clone(),
+        None => return,
+    };
+    let mut margin = boxx.dimensions.margin;
+    let border = boxx.dimensions.border;
+    let padding = boxx.dimensions.padding;
+    let horizontal =
+        margin.left + margin.right + border.left + border.right + padding.left + padding.right;
+
+    // Replaced content (<img>/<canvas>/<svg>/form widget) has an intrinsic size already resolved
+    // at build time (CSS width/height + intrinsic dims + aspect ratio, via `image_content_size`).
+    // Out-of-flow layout must preserve those dimensions: treating the box as a container would
+    // size width from `intrinsic_width` (0 for a childless box) and height from children (also 0),
+    // leaving the element invisible — this is why absolutely-positioned images didn't render.
+    let replaced = matches!(boxx.content, BoxContent::Image(_) | BoxContent::Widget(_));
+    let (replaced_w, replaced_h) = (
+        boxx.dimensions.content.width,
+        boxx.dimensions.content.height,
+    );
+
+    // Resolve insets against the containing block. Percentage (and percentage-bearing `calc()`)
+    // insets can't be resolved at cascade time because their basis — the containing block's
+    // extent on the relevant axis — isn't known until now, so they're carried symbolically in
+    // `*_spec` and resolved here: left/right against `cb.width`, top/bottom against `cb.height`.
+    // Fall back to the pre-resolved px field for any path that set only it (e.g. the `inset`
+    // shorthand, which stores absolute lengths directly without a spec).
+    let deferred = |name: &str| {
+        let expression = cs.extra_properties.get(name)?;
+        maxos_browser_style::eval_with_container_height(expression, cs.font_size, Some(ctx.query_height))
+    };
+    let inset_left = deferred("left")
+        .or_else(|| cs.left_spec.resolve_px(cb.width))
+        .or(cs.left);
+    let inset_right = deferred("right")
+        .or_else(|| cs.right_spec.resolve_px(cb.width))
+        .or(cs.right);
+    let inset_top = deferred("top")
+        .or_else(|| cs.top_spec.resolve_px(cb.height))
+        .or(cs.top);
+    let inset_bottom = deferred("bottom")
+        .or_else(|| cs.bottom_spec.resolve_px(cb.height))
+        .or(cs.bottom);
+
+    let specified_w = deferred("width")
+        .or(cs.width)
+        .or_else(|| cs.width_pct.map(|p| (cb.width * p).max(0.0)));
+    let specified_h = deferred("height").or(cs.height).or_else(|| {
+        cs.height_pct
+            .filter(|_| cb.height > 0.0)
+            .map(|p| (cb.height * p).max(0.0))
+    });
+    let own_h_edges = padding.left + padding.right + border.left + border.right;
+    let own_v_edges = padding.top + padding.bottom + border.top + border.bottom;
+    let border_box = cs.box_sizing == maxos_browser_style::BoxSizing::BorderBox;
+    let explicit_w = specified_w.map(|width| {
+        if border_box {
+            (width - own_h_edges).max(0.0)
+        } else {
+            width
+        }
+    });
+    let explicit_h = specified_h.map(|height| {
+        if border_box {
+            (height - own_v_edges).max(0.0)
+        } else {
+            height
+        }
+    });
+
+    // Opposing definite insets give a non-replaced auto-height box
+    // a definite height before percentage descendants are laid out.
+    let explicit_h = explicit_h
+        .or_else(|| {
+            if replaced {
+                return None;
+            }
+            Some(
+                (cb.height - inset_top? - inset_bottom? - margin.top - margin.bottom - own_v_edges)
+                    .max(0.0),
+            )
+        })
+        .map(|h| clamp_height(boxx, h, cb.height, styles));
+
+    // Content width:
+    //   * explicit `width` wins;
+    //   * `left` AND `right` both set with no width => stretch to fill between them;
+    //   * otherwise shrink-to-fit to the box's intrinsic (max-content) width, exactly like the
+    //     inline-block path. `intrinsic_width` returns the border-box width (content + padding +
+    //     border), so we strip the box's own horizontal padding/border back off to get content.
+    let content_width = if replaced {
+        replaced_w
+    } else if let Some(w) = explicit_w {
+        w
+    } else if let (Some(height), Some(ratio)) = (explicit_h, cs.aspect_ratio) {
+        if border_box && !cs.aspect_ratio_auto {
+            ((height + own_v_edges) * ratio - own_h_edges).max(0.0)
+        } else {
+            (height * ratio).max(0.0)
+        }
+    } else if let (Some(l), Some(r)) = (inset_left, inset_right) {
+        (cb.width - l - r - horizontal).max(0.0)
+    } else {
+        let intrinsic = intrinsic_width(boxx, styles, measurer);
+        let own_edges = padding.left + padding.right + border.left + border.right;
+        // Never wider than the containing block's available content width.
+        let avail = (cb.width - horizontal).max(0.0);
+        (intrinsic - own_edges).max(0.0).min(avail)
+    };
+    // Clamp to min/max-width against the containing block.
+    let content_width = clamp_width(boxx, content_width, cb.width, styles);
+
+    // Over-constrained box (left, right AND width all set) with auto margin(s): the leftover inline
+    // space goes to the auto margin(s) (CSS 2.2 §10.3.7) — centering when both are auto. Otherwise
+    // auto margins stay 0 (the style crate already resolved them so).
+    if let (Some(l), Some(r)) = (inset_left, inset_right) {
+        if explicit_w.is_some() && (cs.margin_auto[1] || cs.margin_auto[3]) {
+            let free = cb.width
+                - l
+                - r
+                - content_width
+                - border.left
+                - border.right
+                - padding.left
+                - padding.right;
+            distribute_auto_margins(&mut margin, cs.margin_auto, free);
+            boxx.dimensions.margin = margin;
+        }
+    }
+    boxx.used_margins = Some([margin.top, margin.right, margin.bottom, margin.left]);
+
+    // Tentative content origin: relative to the containing block's top-left, offset by insets.
+    // The insets address the box's *margin* box edge; we then add the box's own left/top edges.
+    // Margin-box width, used to align the box's static position inside a flex containing block.
+    let margin_box_w = content_width + horizontal;
+    let border_left_x = if let Some(l) = inset_left {
+        cb.x + l + margin.left
+    } else if let Some(r) = inset_right {
+        cb.x + cb.width - r - (content_width + horizontal) + margin.left
+    } else if let Some((is_row, reverse, justify, align)) = flex_align {
+        // Flex static position (horizontal axis = main for a row container, cross for a column).
+        let free = (cb.width - margin_box_w).max(0.0);
+        let off = if is_row {
+            flex_justify_offset(justify, free, reverse)
+        } else {
+            flex_align_offset(align, free)
+        };
+        cb.x + off
+    } else {
+        // Both horizontal insets auto → static position: after preceding inline content if any.
+        inline_static.map(|(x, _)| x).unwrap_or(cb.x)
+    };
+    let border_top_y = if let Some(t) = inset_top {
+        cb.y + t
+    } else if let Some(b) = inset_bottom {
+        cb.y + cb.height - b // adjusted after height is known below
+    } else {
+        inline_static.map(|(_, y)| y).unwrap_or(cb.y)
+    };
+
+    let x = border_left_x + margin.left + border.left + padding.left;
+    let y = border_top_y + margin.top + border.top + padding.top;
+    boxx.dimensions.content = Rect {
+        x,
+        y,
+        width: content_width,
+        height: explicit_h.unwrap_or(0.0),
+    };
+
+    // This box is itself positioned, so it's the containing block for its abs descendants.
+    let child_ctx = Ctx {
+        positioned: boxx.dimensions.padding_box(),
+        ..ctx.for_children(boxx, styles)
+    };
+
+    let display = display_of(boxx, styles);
+    let content_height = if replaced {
+        // Replaced box: its height is the build-time intrinsic height, not derived from children.
+        replaced_h
+    } else {
+        match display {
+            maxos_browser_style::Display::Flex | maxos_browser_style::Display::InlineFlex => {
+                layout_flex(boxx, child_ctx, styles, measurer)
+            }
+            maxos_browser_style::Display::Grid | maxos_browser_style::Display::InlineGrid => {
+                layout_grid(boxx, child_ctx, styles, measurer)
+            }
+            _ => {
+                let any_block = boxx.children.iter().any(|c| {
+                    matches!(c.content, BoxContent::Block | BoxContent::Anonymous)
+                        || (matches!(c.content, BoxContent::Image(_) | BoxContent::Widget(_))
+                            && image_is_block(c, styles))
+                });
+                if any_block {
+                    layout_block_children(boxx, child_ctx, styles, measurer)
+                } else if !boxx.children.is_empty() {
+                    let align = text_align_of(boxx.node, styles);
+                    let indent = text_indent_of(boxx.node, styles);
+                    layout_inline_children(boxx, align, indent, child_ctx, styles, measurer)
+                } else {
+                    0.0
+                }
+            }
+        }
+    };
+    // For replaced content the build-time height already honors CSS `height`; otherwise CSS
+    // `height` overrides the content-derived height.
+    let final_height = if replaced {
+        content_height
+    } else {
+        explicit_h.unwrap_or(content_height)
+    };
+    let final_height = clamp_height(boxx, final_height, cb.height, styles);
+    boxx.dimensions.content.height = final_height;
+
+    // If positioned by `bottom` (no `top`), re-anchor now that height is known.
+    if inset_top.is_none() {
+        if let Some(b) = inset_bottom {
+            let new_border_top = cb.y + cb.height
+                - b
+                - (final_height
+                    + margin.top
+                    + margin.bottom
+                    + border.top
+                    + border.bottom
+                    + padding.top
+                    + padding.bottom);
+            let new_y = new_border_top + margin.top + border.top + padding.top;
+            shift_subtree(boxx, 0.0, new_y - boxx.dimensions.content.y);
+        }
+    }
+    // Flex static position on the vertical axis (cross for a row container, main for a column), now
+    // that the height is known. Only when both vertical insets are `auto`.
+    if inset_top.is_none() && inset_bottom.is_none() {
+        if let Some((is_row, reverse, justify, align)) = flex_align {
+            let margin_box_h = final_height
+                + margin.top
+                + margin.bottom
+                + border.top
+                + border.bottom
+                + padding.top
+                + padding.bottom;
+            let free = (cb.height - margin_box_h).max(0.0);
+            let off = if is_row {
+                flex_align_offset(align, free)
+            } else {
+                flex_justify_offset(justify, free, reverse)
+            };
+            let new_y = cb.y + off + margin.top + border.top + padding.top;
+            shift_subtree(boxx, 0.0, new_y - boxx.dimensions.content.y);
+        }
+    }
+    // Similarly for `right` with no `left` already handled above for x.
+
+    // Record the CSSOM *used* inset values. For each axis, a set side resolves to the offset from
+    // the containing block edge to the box's margin-box edge; when BOTH opposite sides are `auto`
+    // the box sits at its static position, so the used value is measured from the static origin
+    // (the parent's content-box top-left) instead of the laid-out (cb-origin) position.
+    let mb = boxx.dimensions.margin_box();
+    let (vert_auto, horiz_auto) = (
+        (inset_top.is_none() && inset_bottom.is_none()),
+        (inset_left.is_none() && inset_right.is_none()),
+    );
+    // Vertical: margin-box top relative to cb top (or static origin when both auto — preceding
+    // inline content if any, else the parent content-box edge).
+    let mb_top = if vert_auto {
+        inline_static.map(|(_, y)| y).unwrap_or(parent_content.y)
+    } else {
+        mb.y
+    };
+    let mb_left = if horiz_auto {
+        inline_static.map(|(x, _)| x).unwrap_or(parent_content.x)
+    } else {
+        mb.x
+    };
+    let used_top = mb_top - cb.y;
+    let used_left = mb_left - cb.x;
+    let used_bottom = (cb.y + cb.height) - (mb_top + mb.height);
+    let used_right = (cb.x + cb.width) - (mb_left + mb.width);
+    boxx.used_insets = Some([used_top, used_right, used_bottom, used_left]);
+
+    // Recompute the containing block for nested absolutes now that this box's height (and any
+    // `bottom` re-anchor shift) is final.
+    let resolve_ctx = Ctx {
+        positioned: boxx.dimensions.padding_box(),
+        ..ctx.for_children(boxx, styles)
+    };
+    resolve_out_of_flow(boxx, resolve_ctx, styles, measurer);
+}
+
+/// Apply relative or sticky positioning to `boxx` and its whole subtree without affecting siblings.
+pub(crate) fn apply_relative_offset(
+    boxx: &mut LayoutBox,
+    containing: Rect,
+    scrollport: Option<Rect>,
+    styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+) {
+    let cs = match style_of(boxx, styles) {
+        Some(cs) => cs,
+        None => return,
+    };
+    if !matches!(
+        cs.position,
+        maxos_browser_style::Position::Relative | maxos_browser_style::Position::Sticky
+    ) {
+        return;
+    }
+    // Percentage insets resolve against the containing block (width for left/right, height for
+    // top/bottom); `*_spec` carries them symbolically until now. Fall back to the pre-resolved px
+    // field for any path that set only it (e.g. the `inset` shorthand).
+    let inset_containing = if cs.position == maxos_browser_style::Position::Sticky {
+        scrollport.unwrap_or(containing)
+    } else {
+        containing
+    };
+    let left = cs.left_spec.resolve_px(inset_containing.width).or(cs.left);
+    let right = cs
+        .right_spec
+        .resolve_px(inset_containing.width)
+        .or(cs.right);
+    let top = cs.top_spec.resolve_px(inset_containing.height).or(cs.top);
+    let bottom = cs
+        .bottom_spec
+        .resolve_px(inset_containing.height)
+        .or(cs.bottom);
+    let (dx, dy) = if cs.position == maxos_browser_style::Position::Sticky {
+        let margin_box = boxx.dimensions.margin_box();
+        let dx = if let Some(left) = left {
+            (inset_containing.x + left - margin_box.x)
+                .max(0.0)
+                .min(containing.x + containing.width - margin_box.x - margin_box.width)
+        } else if let Some(right) = right {
+            (inset_containing.x + inset_containing.width
+                - right
+                - (margin_box.x + margin_box.width))
+                .min(0.0)
+                .max(containing.x - margin_box.x)
+        } else {
+            0.0
+        };
+        let dy = if let Some(top) = top {
+            (inset_containing.y + top - margin_box.y)
+                .max(0.0)
+                .min(containing.y + containing.height - margin_box.y - margin_box.height)
+        } else if let Some(bottom) = bottom {
+            (inset_containing.y + inset_containing.height
+                - bottom
+                - (margin_box.y + margin_box.height))
+                .min(0.0)
+                .max(containing.y - margin_box.y)
+        } else {
+            0.0
+        };
+        (dx, dy)
+    } else {
+        (
+            left.or_else(|| right.map(|r| -r)).unwrap_or(0.0),
+            top.or_else(|| bottom.map(|b| -b)).unwrap_or(0.0),
+        )
+    };
+    if dx != 0.0 || dy != 0.0 {
+        shift_subtree(boxx, dx, dy);
+    }
+}
+
+/// Translate a box and all its descendants by (dx, dy).
+pub(crate) fn shift_subtree(boxx: &mut LayoutBox, dx: f32, dy: f32) {
+    boxx.dimensions.content.x += dx;
+    boxx.dimensions.content.y += dy;
+    for c in &mut boxx.children {
+        shift_subtree(c, dx, dy);
+    }
+}
+
+/// An anonymous block: same geometry rules as a block but with zero margins/border/padding and
+/// inline-only children.
+pub(crate) fn layout_anonymous(
+    boxx: &mut LayoutBox,
+    containing: Rect,
+    align: TextAlignLocal,
+    text_indent: f32,
+    ctx: Ctx,
+    styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+    measurer: &dyn TextMeasurer,
+) {
+    boxx.dimensions.margin = Edges::default();
+    boxx.dimensions.border = Edges::default();
+    boxx.dimensions.padding = Edges::default();
+    boxx.dimensions.content = Rect {
+        x: containing.x,
+        y: containing.y,
+        width: containing.width,
+        height: 0.0,
+    };
+    let h = layout_inline_children(boxx, align, text_indent, ctx, styles, measurer);
+    boxx.dimensions.content.height = h;
+}

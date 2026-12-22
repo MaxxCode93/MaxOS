@@ -1,0 +1,12 @@
+[package]
+name = "maxos-browser-style"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+maxos-browser-css = { workspace = true }
+maxos-browser-dom = { workspace = true }
+maxos-html = { workspace = true }
+
+[dev-dependencies]
+maxos-browser-html = { workspace = true }

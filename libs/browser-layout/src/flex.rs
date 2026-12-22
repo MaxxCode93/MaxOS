@@ -1,0 +1,1118 @@
+#[allow(unused_imports)]
+use alloc::boxed::Box;
+#[allow(unused_imports)]
+use alloc::format;
+#[allow(unused_imports)]
+use alloc::string::{String, ToString};
+#[allow(unused_imports)]
+use alloc::vec;
+#[allow(unused_imports)]
+use alloc::vec::Vec;
+#[allow(unused_imports)]
+use crate::fmath::F32Ext;
+#[allow(unused_imports)]
+use maxos_browser_dom as dom;
+#[allow(unused_imports)]
+use maxos_browser_style as style;
+use crate::*;
+use alloc::collections::BTreeMap as HashMap;
+
+// ---------------------------------------------------------------------------------------------
+// Flexbox layout
+// ---------------------------------------------------------------------------------------------
+
+/// Lay out the flex items of `boxx` (a flex container whose content rect is already positioned
+/// and width-sized). Returns the container's content height. Supports row/column (+ reverse),
+/// wrap, gap, flex-grow/shrink/basis, justify-content, align-items/align-self.
+pub(crate) fn layout_flex(
+    boxx: &mut LayoutBox,
+    ctx: Ctx,
+    styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+    measurer: &dyn TextMeasurer,
+) -> f32 {
+    let height = explicit_height(boxx, styles).map(|h| {
+        if box_sizing_of(boxx, styles) == maxos_browser_style::BoxSizing::BorderBox {
+            let d = &boxx.dimensions;
+            (h - d.padding.top - d.padding.bottom - d.border.top - d.border.bottom).max(0.0)
+        } else {
+            h
+        }
+    });
+    layout_flex_with_height(boxx, ctx, styles, measurer, height)
+}
+
+fn layout_flex_with_height(
+    boxx: &mut LayoutBox,
+    ctx: Ctx,
+    styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+    measurer: &dyn TextMeasurer,
+    definite_height: Option<f32>,
+) -> f32 {
+    let cs = style_of(boxx, styles).cloned().unwrap_or_default();
+    let content = boxx.dimensions.content;
+    let is_row = matches!(
+        cs.flex_direction,
+        maxos_browser_style::FlexDirection::Row | maxos_browser_style::FlexDirection::RowReverse
+    );
+    let reverse = matches!(
+        cs.flex_direction,
+        maxos_browser_style::FlexDirection::RowReverse | maxos_browser_style::FlexDirection::ColumnReverse
+    );
+    // The flex main axis is physically horizontal only when the container's writing mode agrees with
+    // the flex-direction: a `row` in horizontal-tb, or a `column` in a vertical writing mode. So in a
+    // vertical writing mode the axes swap. (`^` since exactly one of the two flips the axis.)
+    let vertical_wm = matches!(
+        cs.writing_mode,
+        maxos_browser_style::WritingMode::VerticalRl | maxos_browser_style::WritingMode::VerticalLr
+    );
+    let main_horizontal = is_row ^ vertical_wm;
+    let main_gap = if main_horizontal {
+        cs.column_gap
+    } else {
+        cs.row_gap
+    };
+    let cross_gap = if main_horizontal {
+        cs.row_gap
+    } else {
+        cs.column_gap
+    };
+
+    // The main-axis available size. For row this is content width; for column we use explicit
+    // height if set, else a large value (single line) — content drives the height.
+    let main_avail = if main_horizontal {
+        content.width
+    } else {
+        definite_height.unwrap_or(f32::INFINITY)
+    };
+    let cross_container = if main_horizontal {
+        definite_height // None → derived from lines
+    } else {
+        Some(content.width)
+    };
+
+    // Collect in-flow item indices (skip out-of-flow), ordered by `order` then source order.
+    let mut items: Vec<usize> = boxx
+        .children
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| !is_out_of_flow(c, styles))
+        .map(|(i, _)| i)
+        .collect();
+    items.sort_by_key(|&i| order_of(&boxx.children[i], styles));
+
+    // Compute each item's base main size + cross size + flex factors.
+    struct Item {
+        idx: usize,
+        hyp_main: f32, // base main size after clamping (no min/max here → == base)
+        grow: f32,
+        shrink: f32,
+        cross: f32,
+        // box-edge sums along each axis (margin+border+padding)
+        main_edges: f32,
+        cross_edges: f32,
+        align: maxos_browser_style::AlignSelf,
+    }
+    let mut metas: Vec<Item> = Vec::new();
+    for &i in &items {
+        let child = &boxx.children[i];
+        let ccs = style_of(child, styles).cloned().unwrap_or_default();
+        // Previous layout passes can leave used auto margins on the box.
+        let mut m = child.dimensions.margin;
+        if !main_horizontal {
+            if ccs.margin_auto[3] {
+                m.left = 0.0;
+            }
+            if ccs.margin_auto[1] {
+                m.right = 0.0;
+            }
+        }
+        let b = child.dimensions.border;
+        let p = child.dimensions.padding;
+        let (main_edges, cross_edges) = if main_horizontal {
+            (
+                m.left + m.right + b.left + b.right + p.left + p.right,
+                m.top + m.bottom + b.top + b.bottom + p.top + p.bottom,
+            )
+        } else {
+            (
+                m.top + m.bottom + b.top + b.bottom + p.top + p.bottom,
+                m.left + m.right + b.left + b.right + p.left + p.right,
+            )
+        };
+        // Base main size (content-box): flex-basis (px, then percentage of the container main size),
+        // else explicit main size, else intrinsic.
+        let base_content = if let Some(fb) = ccs.flex_basis {
+            fb
+        } else if let Some(pct) = ccs.flex_basis_pct.filter(|_| main_avail.is_finite()) {
+            (main_avail * pct - main_edges).max(0.0)
+        } else if main_horizontal {
+            ccs.width.unwrap_or_else(|| {
+                (intrinsic_width(child, styles, measurer) - (p.left + p.right + b.left + b.right))
+                    .max(0.0)
+            })
+        } else {
+            ccs.height
+                .unwrap_or_else(|| intrinsic_cross_height(child, styles, measurer))
+        };
+        let base_main = base_content + main_edges;
+        // Cross base size (content-box) for the item.
+        let cross_content = if main_horizontal {
+            ccs.height
+                .unwrap_or_else(|| intrinsic_cross_height(child, styles, measurer))
+        } else {
+            let edges = p.left + p.right + b.left + b.right;
+            match resolved_width(child, styles, content.width) {
+                Some(w) if ccs.box_sizing == maxos_browser_style::BoxSizing::BorderBox => (w - edges).max(0.0),
+                Some(w) => w,
+                None => (intrinsic_width(child, styles, measurer) - edges).max(0.0),
+            }
+        };
+        metas.push(Item {
+            idx: i,
+            hyp_main: base_main,
+            grow: ccs.flex_grow,
+            shrink: ccs.flex_shrink,
+            cross: cross_content + cross_edges,
+            main_edges,
+            cross_edges,
+            align: ccs.align_self,
+        });
+    }
+
+    // Break into flex lines (wrap if enabled and overflow).
+    let wrap = !matches!(cs.flex_wrap, maxos_browser_style::FlexWrap::NoWrap);
+    let mut lines: Vec<Vec<usize>> = Vec::new(); // indices into `metas`
+    if wrap && main_avail.is_finite() {
+        let mut line: Vec<usize> = Vec::new();
+        let mut used = 0.0f32;
+        for (mi, m) in metas.iter().enumerate() {
+            let add = if line.is_empty() {
+                m.hyp_main
+            } else {
+                main_gap + m.hyp_main
+            };
+            if !line.is_empty() && used + add > main_avail {
+                lines.push(core::mem::take(&mut line));
+                used = m.hyp_main;
+                line.push(mi);
+            } else {
+                used += add;
+                line.push(mi);
+            }
+        }
+        if !line.is_empty() {
+            lines.push(line);
+        }
+    } else {
+        lines.push((0..metas.len()).collect());
+    }
+
+    // Resolve each line: distribute free space, position along main & cross axes.
+    let mut cross_cursor = if main_horizontal {
+        content.y
+    } else {
+        content.x
+    };
+    let mut line_cross_sizes: Vec<f32> = Vec::new();
+    // First pass to know total cross used (for container sizing); we position as we go.
+    let main_start = if main_horizontal {
+        content.x
+    } else {
+        content.y
+    };
+
+    // Determine final main container size for positioning.
+    let main_box = if main_avail.is_finite() {
+        main_avail
+    } else {
+        // single line, shrink-to-fit: sum of bases + gaps
+        let sum: f32 = metas.iter().map(|m| m.hyp_main).sum::<f32>()
+            + main_gap * (metas.len().saturating_sub(1) as f32);
+        sum
+    };
+
+    for line in &lines {
+        // Total base main size on this line.
+        let n = line.len();
+        let total_base: f32 = line.iter().map(|&mi| metas[mi].hyp_main).sum();
+        let total_gap = main_gap * (n.saturating_sub(1) as f32);
+        let free = main_box - total_base - total_gap;
+
+        // Distribute free space: grow if positive, shrink if negative.
+        let mut sizes: Vec<f32> = line.iter().map(|&mi| metas[mi].hyp_main).collect();
+        if free > 0.0 {
+            let total_grow: f32 = line.iter().map(|&mi| metas[mi].grow).sum();
+            if total_grow > 0.0 {
+                for (k, &mi) in line.iter().enumerate() {
+                    sizes[k] += free * (metas[mi].grow / total_grow);
+                }
+            }
+        } else if free < 0.0 {
+            // Shrink is weighted by each item's *scaled* shrink factor (flex-shrink × base size), per
+            // CSS Flexbox §9.7: a larger item gives up proportionally more space. Distributing the
+            // deficit by raw flex-shrink alone over-shrinks small items to zero and leaves large ones
+            // overflowing (e.g. Wikipedia's 55%/45% columns).
+            let total_scaled: f32 = line
+                .iter()
+                .map(|&mi| metas[mi].shrink * metas[mi].hyp_main)
+                .sum();
+            if total_scaled > 0.0 {
+                for (k, &mi) in line.iter().enumerate() {
+                    let scaled = metas[mi].shrink * metas[mi].hyp_main;
+                    sizes[k] += free * (scaled / total_scaled);
+                    if sizes[k] < 0.0 {
+                        sizes[k] = 0.0;
+                    }
+                }
+            }
+        }
+
+        let used_main: f32 = sizes.iter().sum::<f32>() + total_gap;
+        let leftover = (main_box - used_main).max(0.0);
+
+        // justify-content: leading offset + spacing between items.
+        let (mut pos, between_extra) = match cs.justify_content {
+            maxos_browser_style::JustifyContent::FlexStart => (0.0, 0.0),
+            maxos_browser_style::JustifyContent::FlexEnd => (leftover, 0.0),
+            maxos_browser_style::JustifyContent::Center => (leftover / 2.0, 0.0),
+            maxos_browser_style::JustifyContent::SpaceBetween => {
+                if n > 1 {
+                    (0.0, leftover / (n - 1) as f32)
+                } else {
+                    (0.0, 0.0)
+                }
+            }
+            maxos_browser_style::JustifyContent::SpaceAround => {
+                let each = if n > 0 { leftover / n as f32 } else { 0.0 };
+                (each / 2.0, each)
+            }
+            maxos_browser_style::JustifyContent::SpaceEvenly => {
+                let each = leftover / (n + 1) as f32;
+                (each, each)
+            }
+        };
+
+        // Order items along main axis (reverse handled by iterating in reverse).
+        let order_iter: Vec<usize> = if reverse {
+            line.iter().rev().cloned().collect()
+        } else {
+            line.to_vec()
+        };
+        // sizes are indexed by position in `line`; build a lookup.
+        let size_of = |mi: usize| -> f32 {
+            let k = line.iter().position(|&x| x == mi).unwrap();
+            sizes[k]
+        };
+
+        // ---- Pass A: lay out each item's contents at its constrained main size so we learn the
+        // height (row) / extent each item actually occupies. The intrinsic estimate in `metas`
+        // is only a single line of text; wrapped content can be taller, and a nested
+        // flex/grid/block child can be much taller. We use the real laid-out height to size the
+        // line cross extent (row) and so the next item / line clears it. Without this, a flex
+        // item that reported one line but wrapped to three would let the following sibling sit on
+        // top of it (the observed vertical overlap).
+        let mut actual_cross: Vec<f32> = vec![0.0; metas.len()]; // per-meta, item margin-box cross
+        let mut actual_laid: Vec<f32> = vec![0.0; metas.len()]; // per-meta, content height laid out
+                                                                // For `align-*: [first|last] baseline`: each participating item's baseline as an offset from
+                                                                // its cross-start margin edge. Only well-defined for a (horizontal) row container — see below.
+        let mut item_baseline: Vec<Option<f32>> = vec![None; metas.len()];
+        for &mi in line {
+            let item_main = size_of(mi);
+            let meta = &metas[mi];
+            // The final pass needs the original structure (not already-flattened table rows
+            // or inline fragments). Measure and read baselines from a scratch subtree.
+            let mut probe = boxx.children[meta.idx].clone();
+            let child = &mut probe;
+            // Tentatively size the content box so contents lay out at the right main extent.
+            let content_main = (item_main - meta.main_edges).max(0.0);
+            if main_horizontal {
+                child.dimensions.content.width = content_main;
+                child.dimensions.content.height = (meta.cross - meta.cross_edges).max(0.0);
+            } else {
+                child.dimensions.content.height = content_main;
+                child.dimensions.content.width = (meta.cross - meta.cross_edges).max(0.0);
+            }
+            let laid = layout_flex_item_contents(child, ctx, styles, measurer);
+            actual_laid[mi] = laid;
+            // The item's cross-axis margin-box extent: explicit cross size if set, else the
+            // greater of the single-line estimate and what the contents actually needed.
+            let has_explicit_cross = if main_horizontal {
+                explicit_height(child, styles).is_some()
+            } else {
+                resolved_width(child, styles, content.width).is_some()
+            };
+            let cross_extent = if has_explicit_cross {
+                meta.cross
+            } else if main_horizontal {
+                (laid + meta.cross_edges).max(meta.cross)
+            } else {
+                // Vertical container: cross is the width. The intrinsic estimate (`meta.cross`) misses
+                // inline-block / atomic content (`intrinsic_width` only counts text + block children),
+                // so fall back to the actually laid-out margin-box width.
+                child.dimensions.margin_box().width.max(meta.cross)
+            };
+            actual_cross[mi] = if main_horizontal {
+                row_cross_size(child, styles, cross_extent, definite_height)
+            } else {
+                cross_extent
+            };
+
+            // Record the item's baseline if it participates in baseline alignment. Only meaningful
+            // when the item's baseline is parallel to the cross axis — for a ROW container that's the
+            // usual case; for a COLUMN container the baseline is perpendicular to the cross axis and
+            // the spec falls back to start alignment, so we leave it `None`.
+            let resolved = match metas[mi].align {
+                maxos_browser_style::AlignSelf::Auto => align_items_to_self(cs.align_items),
+                other => other,
+            };
+            if main_horizontal
+                && matches!(
+                    resolved,
+                    maxos_browser_style::AlignSelf::Baseline | maxos_browser_style::AlignSelf::LastBaseline
+                )
+            {
+                let last = matches!(resolved, maxos_browser_style::AlignSelf::LastBaseline);
+                item_baseline[mi] = Some(flex_item_baseline(child, last, vertical_wm, styles));
+            }
+        }
+
+        // The line's reference baseline = the largest item baseline; baseline-aligned items then
+        // shift so their baselines coincide there.
+        let ref_baseline: Option<f32> = item_baseline
+            .iter()
+            .filter_map(|b| *b)
+            .fold(None, |acc, b| Some(acc.map_or(b, |a: f32| a.max(b))));
+
+        // Cross size of this line = max actual item cross size, but if the container has an
+        // explicit cross size and this is a single line, the line fills the container's cross
+        // extent (so alignment / stretch are measured against the container box).
+        let content_cross: f32 = line.iter().map(|&mi| actual_cross[mi]).fold(0.0, f32::max);
+        let line_cross: f32 = match cross_container {
+            Some(c) if !wrap => c,
+            Some(c) if lines.len() == 1 => c.max(content_cross),
+            _ => content_cross,
+        };
+
+        // ---- Pass B: position each item now that the line cross size is known. For column flex
+        // the per-item main extent grows to the laid-out height too, so items stack without
+        // overlap; track the running main `pos` from the actual sizes.
+        let mut col_pos = pos; // running main position for column (uses actual main extents)
+        for &mi in &order_iter {
+            let item_main = size_of(mi);
+            let meta = &metas[mi];
+            // Cross placement within the line.
+            let align = match meta.align {
+                maxos_browser_style::AlignSelf::Auto => align_items_to_self(cs.align_items),
+                other => other,
+            };
+            // Cross-axis auto margins absorb free space before alignment. A
+            // definite width also prevents stretching in a column.
+            let child = &boxx.children[meta.idx];
+            let auto_inline = !main_horizontal
+                && style_of(child, styles).is_some_and(|s| s.margin_auto[1] || s.margin_auto[3]);
+            let align = if auto_inline
+                || (!main_horizontal
+                    && align == maxos_browser_style::AlignSelf::Stretch
+                    && resolved_width(child, styles, content.width).is_some())
+            {
+                maxos_browser_style::AlignSelf::FlexStart
+            } else {
+                align
+            };
+            let this_cross = actual_cross[mi];
+            let item_cross_outer = match align {
+                maxos_browser_style::AlignSelf::Stretch if main_horizontal => row_cross_size(
+                    &boxx.children[meta.idx],
+                    styles,
+                    line_cross,
+                    definite_height,
+                ),
+                maxos_browser_style::AlignSelf::Stretch => line_cross,
+                _ => this_cross,
+            };
+            let cross_off = match align {
+                maxos_browser_style::AlignSelf::FlexStart
+                | maxos_browser_style::AlignSelf::Stretch
+                | maxos_browser_style::AlignSelf::Auto => 0.0,
+                maxos_browser_style::AlignSelf::FlexEnd => line_cross - this_cross,
+                maxos_browser_style::AlignSelf::Center => (line_cross - this_cross) / 2.0,
+                // Baseline: shift the item down so its baseline meets the line's reference baseline.
+                // Falls back to start when this item has no cross-axis baseline (e.g. a column
+                // container — see Pass A, where `item_baseline` stays `None`).
+                maxos_browser_style::AlignSelf::Baseline | maxos_browser_style::AlignSelf::LastBaseline => {
+                    match (ref_baseline, item_baseline[mi]) {
+                        (Some(r), Some(b)) => (r - b).max(0.0),
+                        _ => 0.0,
+                    }
+                }
+            };
+            let cross_off = if matches!(align, maxos_browser_style::AlignSelf::Stretch) {
+                0.0
+            } else {
+                cross_off
+            };
+
+            // For column flex the main extent is the laid-out height (so the next item clears it).
+            let main_extent = if main_horizontal {
+                item_main
+            } else {
+                let has_explicit_main = explicit_height(&boxx.children[meta.idx], styles).is_some();
+                if has_explicit_main
+                    || (main_avail.is_finite()
+                        && style_of(&boxx.children[meta.idx], styles)
+                            .is_some_and(|cs| cs.overflow_scrollport))
+                {
+                    item_main
+                } else {
+                    let laid_main = actual_laid[mi] + meta.main_edges;
+                    laid_main.max(item_main)
+                }
+            };
+
+            // Compute the child's margin-box origin in (main, cross) then map to (x, y).
+            let cur_main = if main_horizontal { pos } else { col_pos };
+            let main_origin = main_start + cur_main;
+            let cross_origin = cross_cursor + cross_off;
+
+            // Place the child. content size along main = item_main - main_edges; along cross =
+            // item_cross_outer - cross_edges.
+            let child = &mut boxx.children[meta.idx];
+            if auto_inline {
+                resolve_block_margins(
+                    child,
+                    styles,
+                    line_cross,
+                    (item_cross_outer - meta.cross_edges).max(0.0),
+                    true,
+                );
+            }
+            let m = child.dimensions.margin;
+            let b = child.dimensions.border;
+            let p = child.dimensions.padding;
+            let content_main = (item_main - meta.main_edges).max(0.0);
+            let content_cross = (item_cross_outer - meta.cross_edges).max(0.0);
+
+            let (cx, cy, cw, ch) = if main_horizontal {
+                (
+                    main_origin + m.left + b.left + p.left,
+                    cross_origin + m.top + b.top + p.top,
+                    content_main,
+                    content_cross,
+                )
+            } else {
+                (
+                    cross_origin + m.left + b.left + p.left,
+                    main_origin + m.top + b.top + p.top,
+                    content_cross,
+                    (main_extent - meta.main_edges).max(0.0),
+                )
+            };
+            child.dimensions.content = Rect {
+                x: cx,
+                y: cy,
+                width: cw,
+                height: ch,
+            };
+
+            // Re-lay out contents at the final position so descendant boxes are correctly placed.
+            // A definite flex main size, or stretch into a definite cross size, becomes the
+            // nested flex container's available height. Do not replace it with intrinsic content.
+            let child_height = if (main_horizontal && explicit_height(child, styles).is_some())
+                || (!main_horizontal && main_avail.is_finite())
+                || (main_horizontal
+                    && matches!(align, maxos_browser_style::AlignSelf::Stretch)
+                    && cross_container.is_some())
+            {
+                Some(ch)
+            } else {
+                None
+            };
+            // A stretched row item uses the final line height for its own
+            // alignment even when the outer row was intrinsically sized.
+            let final_height = if main_horizontal
+                && (align == maxos_browser_style::AlignSelf::Stretch
+                    || style_of(child, styles).is_some_and(|s| s.min_height.is_some()))
+            {
+                Some(ch)
+            } else {
+                child_height
+            };
+            layout_item_contents_with_height(child, ctx, styles, measurer, final_height);
+
+            if main_horizontal {
+                pos += item_main + main_gap + between_extra;
+            } else {
+                col_pos += main_extent + main_gap + between_extra;
+            }
+        }
+        if !main_horizontal {
+            pos = col_pos;
+        }
+        let _ = pos;
+
+        line_cross_sizes.push(line_cross);
+        cross_cursor += line_cross + cross_gap;
+    }
+
+    // Container cross size = explicit, else sum of line cross sizes + gaps.
+    let total_cross: f32 = line_cross_sizes.iter().sum::<f32>()
+        + cross_gap * (line_cross_sizes.len().saturating_sub(1) as f32);
+    if main_horizontal {
+        definite_height.unwrap_or(total_cross)
+    } else {
+        // column: height is the main size used.
+        let used = line_cross_sizes; // not used here
+        let _ = used;
+        // main extent = bottom-most item; recompute from positions:
+        let mut max_bottom = content.y;
+        for c in &boxx.children {
+            if !is_out_of_flow(c, styles) {
+                max_bottom =
+                    max_bottom.max(c.dimensions.margin_box().y + c.dimensions.margin_box().height);
+            }
+        }
+        definite_height.unwrap_or((max_bottom - content.y).max(0.0))
+    }
+}
+
+/// The `order` of a flex item.
+pub(crate) fn order_of(
+    boxx: &LayoutBox,
+    styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+) -> i32 {
+    style_of(boxx, styles).map(|cs| cs.order).unwrap_or(0)
+}
+
+/// The first (or `last`) baseline of a laid-out flex item, as an offset DOWN from the item's
+/// margin-box top edge (for a row container). Per CSS Flexbox §8.3 the baseline propagates from the
+/// item's startmost/endmost in-flow descendant: we descend the first (or last) in-flow child until a
+/// leaf, then take a text leaf's alphabetic baseline (≈ 0.8·font-size below its top, matching the
+/// painter) or, for an atomic leaf (inline-block / replaced / empty box), its bottom margin edge —
+/// which is the synthesized baseline of a box with no in-flow line. This yields the exact values the
+/// flex-baseline reftests expect (e.g. an `inline-block; height:1em` span contributes a `1em`
+/// baseline, and a nested flex container contributes its first/last item's baseline).
+fn flex_item_baseline(
+    item: &LayoutBox,
+    last: bool,
+    container_vertical: bool,
+    styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+) -> f32 {
+    fn leaf_baseline_abs(
+        b: &LayoutBox,
+        last: bool,
+        styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+    ) -> f32 {
+        if let BoxContent::Text(_) | BoxContent::Marker(_) = &b.content {
+            return b.dimensions.content.y + b.style.font_size * 0.8;
+        }
+        // A fieldset `<legend>` is laid out in the border, and a table `<caption>` is outside the
+        // table grid — neither contributes to the box's baseline (a table's baseline is its rows').
+        let skip = |c: &&LayoutBox| -> bool {
+            c.style.is_legend
+                || matches!(
+                    style_of(c, styles).map(|s| s.display),
+                    Some(maxos_browser_style::Display::TableCaption)
+                )
+        };
+        let bcs = style_of(b, styles);
+        let dir = bcs.map(|cs| cs.flex_direction);
+        let is_flex = matches!(
+            bcs.map(|cs| cs.display),
+            Some(maxos_browser_style::Display::Flex | maxos_browser_style::Display::InlineFlex)
+        );
+        let main_rev = matches!(
+            dir,
+            Some(maxos_browser_style::FlexDirection::RowReverse | maxos_browser_style::FlexDirection::ColumnReverse)
+        );
+        let kids: Vec<&LayoutBox> = b.children.iter().filter(|c| !skip(c)).collect();
+        let next: Option<&LayoutBox> = if is_flex && !kids.is_empty() {
+            // The first (last) baseline comes from the item in the cross-start (cross-end) flex line,
+            // main-start (main-end) within it. Items are in main order per line in source order, so we
+            // split into lines at each main-position reset, then pick the right line/item — making
+            // wrap, wrap-reverse and *-reverse fall out from the laid-out positions.
+            let is_row = matches!(
+                dir,
+                Some(maxos_browser_style::FlexDirection::Row | maxos_browser_style::FlexDirection::RowReverse)
+            );
+            let main_key = |c: &LayoutBox| -> f32 {
+                let m = if is_row {
+                    c.dimensions.content.x
+                } else {
+                    c.dimensions.content.y
+                };
+                if main_rev {
+                    -m
+                } else {
+                    m
+                }
+            };
+            let mut lines: Vec<Vec<&LayoutBox>> = vec![Vec::new()];
+            let mut prev = f32::MIN;
+            for &c in &kids {
+                let k = main_key(c);
+                if k < prev - 0.01 {
+                    lines.push(Vec::new());
+                }
+                lines.last_mut().expect("a line").push(c);
+                prev = k;
+            }
+            let wrap_rev = matches!(
+                bcs.map(|cs| cs.flex_wrap),
+                Some(maxos_browser_style::FlexWrap::WrapReverse)
+            );
+            // Cross-start line for first baseline (cross-end for last); `wrap-reverse` stacks lines in
+            // reverse cross order, so the cross-start line is then the last source line.
+            let li = if last ^ wrap_rev { lines.len() - 1 } else { 0 };
+            let line = &lines[li];
+            // Within the line, the main-start (main-end) item — `*-reverse` lays items against source
+            // order, so flip there, exactly as the single-line baseline did.
+            if last ^ main_rev {
+                line.last().copied()
+            } else {
+                line.first().copied()
+            }
+        } else if last {
+            kids.into_iter().next_back()
+        } else {
+            kids.into_iter().next()
+        };
+        match next {
+            // A childless box is the leaf (atomic / empty), whose synthesized baseline is its bottom
+            // margin edge.
+            Some(c) => leaf_baseline_abs(c, last, styles),
+            None => b.dimensions.margin_box().y + b.dimensions.margin_box().height,
+        }
+    }
+    // A vertical-writing-mode item's alphabetic baseline runs horizontally (perpendicular to a
+    // vertical cross axis), so it can't be propagated as-is. Two cases:
+    //   * orthogonal to the container (horizontal-tb container): synthesize from the margin box — the
+    //     alphabetic baseline sits at the margin-box end (bottom) edge.
+    //   * parallel to the container (vertical container, so the cross axis is the item's own inline
+    //     axis): use the central baseline — the middle of the margin box.
+    if matches!(
+        style_of(item, styles).map(|cs| cs.writing_mode),
+        Some(maxos_browser_style::WritingMode::VerticalRl | maxos_browser_style::WritingMode::VerticalLr)
+    ) {
+        let h = item.dimensions.margin_box().height;
+        return if container_vertical { h / 2.0 } else { h };
+    }
+    let top = item.dimensions.margin_box().y;
+    // A table's baseline is its first (or last) row's baseline: among the cells of that row (grouped
+    // by their top edge), the deepest first-line baseline. Captions are excluded.
+    if matches!(
+        style_of(item, styles).map(|cs| cs.display),
+        Some(maxos_browser_style::Display::Table)
+    ) {
+        if let Some(b) = table_baseline(item, last, styles) {
+            return b - top;
+        }
+    }
+    // A grid's baseline is its first (or last) grid row's shared baseline: among the items in that row
+    // that participate in baseline alignment, the deepest first-line baseline.
+    if matches!(
+        style_of(item, styles).map(|cs| cs.display),
+        Some(maxos_browser_style::Display::Grid | maxos_browser_style::Display::InlineGrid)
+    ) {
+        if let Some(b) = grid_baseline(item, last, styles) {
+            return b - top;
+        }
+    }
+    // `-webkit-line-clamp: N` truncates the box to N lines, so its *last* baseline is the Nth line's
+    // baseline, not its true final line's.
+    if last {
+        if let Some(n) = style_of(item, styles).and_then(|cs| cs.line_clamp) {
+            if let Some(b) = nth_line_baseline(item, n, styles) {
+                return b - top;
+            }
+        }
+        // A multi-column box's last baseline is its lowest line across all columns (the bottom of the
+        // tallest column), not its source-last child — `nth_line_baseline` with a huge N returns that.
+        if style_of(item, styles).is_some_and(|cs| cs.column_count.is_some()) {
+            if let Some(b) = nth_line_baseline(item, u32::MAX, styles) {
+                return b - top;
+            }
+        }
+    }
+    let mut abs = leaf_baseline_abs(item, last, styles);
+    // A scroll container (overflow != visible) clamps its propagated baseline to its own border box:
+    // content scrolled or pushed (e.g. a negative margin) out of the scrollport doesn't drag the
+    // baseline outside the box — it pins to the near border edge instead (CSS scroll-container
+    // baselines).
+    // Only when the height is constrained (explicit height/block-size) — otherwise the box grows to
+    // fit its content, so the baseline is already inside it and the border box can't be trusted (e.g.
+    // a `-webkit-line-clamp` box, whose used height the engine doesn't compute).
+    if item.style.clips_overflow && style_of(item, styles).is_some_and(|cs| cs.height.is_some()) {
+        let bb = item.dimensions.border_box();
+        abs = abs.clamp(bb.y, bb.y + bb.height);
+    }
+    abs - top
+}
+
+/// The absolute (document-space) baseline of the Nth line of `item` (1-indexed, clamped to the line
+/// count) — used for a `-webkit-line-clamp` box's last baseline. Lines are split by forced breaks;
+/// each line's baseline is the lowest of its leaves' baselines (text alphabetic, else the leaf's
+/// bottom margin edge). `None` if the box has no leaves.
+/// The absolute baseline of a table's first (or `last`) row: the cells are grouped into rows by their
+/// top edge, and the chosen row's baseline is the deepest first-line baseline among its cells (cells
+/// with `vertical-align: baseline` share that line). Captions are excluded. `None` if no cells.
+/// The absolute baseline of a grid's first (or `last`) row: among the in-flow items in that row
+/// (grouped by border-box top) that participate in baseline alignment — i.e. whose resolved
+/// `align-self` is `[first|last] baseline`, not start/center/end/stretch — the deepest first-line
+/// baseline. `None` if no such item.
+fn grid_baseline(
+    item: &LayoutBox,
+    last: bool,
+    styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+) -> Option<f32> {
+    let parent_align = style_of(item, styles)
+        .map(|cs| cs.align_items)
+        .unwrap_or(maxos_browser_style::AlignItems::Stretch);
+    let mut rows: Vec<(f32, f32)> = Vec::new();
+    for c in &item.children {
+        if is_out_of_flow(c, styles) {
+            continue;
+        }
+        let self_align = style_of(c, styles)
+            .map(|cs| cs.align_self)
+            .unwrap_or(maxos_browser_style::AlignSelf::Auto);
+        let resolved = match self_align {
+            maxos_browser_style::AlignSelf::Auto => align_items_to_self(parent_align),
+            other => other,
+        };
+        if !matches!(
+            resolved,
+            maxos_browser_style::AlignSelf::Baseline | maxos_browser_style::AlignSelf::LastBaseline
+        ) {
+            continue;
+        }
+        if let Some(bl) = nth_line_baseline(c, 1, styles) {
+            rows.push((c.dimensions.border_box().y, bl));
+        }
+    }
+    let row_top = if last {
+        rows.iter().map(|r| r.0).fold(f32::MIN, f32::max)
+    } else {
+        rows.iter().map(|r| r.0).fold(f32::MAX, f32::min)
+    };
+    rows.iter()
+        .filter(|r| (r.0 - row_top).abs() < 0.5)
+        .map(|r| r.1)
+        .fold(None, |acc, b| Some(acc.map_or(b, |a: f32| a.max(b))))
+}
+
+fn table_baseline(
+    item: &LayoutBox,
+    last: bool,
+    styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+) -> Option<f32> {
+    fn collect(
+        b: &LayoutBox,
+        styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+        out: &mut Vec<(f32, f32)>,
+    ) {
+        match style_of(b, styles).map(|cs| cs.display) {
+            Some(maxos_browser_style::Display::TableCaption) => {}
+            Some(maxos_browser_style::Display::TableCell) => {
+                // First-line baseline if the cell has content; otherwise the content-box bottom (the
+                // synthesized baseline of an empty cell).
+                let cbottom = b.dimensions.content.y + b.dimensions.content.height;
+                let bl = if b.children.is_empty() {
+                    cbottom
+                } else {
+                    nth_line_baseline(b, 1, styles).unwrap_or(cbottom)
+                };
+                // Key on the cell's border-box top (the row position) — cells in one row share it even
+                // when their differing borders give their content boxes different tops.
+                out.push((b.dimensions.border_box().y, bl));
+            }
+            _ => {
+                for c in &b.children {
+                    collect(c, styles, out);
+                }
+            }
+        }
+    }
+    let mut cells: Vec<(f32, f32)> = Vec::new();
+    collect(item, styles, &mut cells);
+    let row_top = if last {
+        cells.iter().map(|c| c.0).fold(f32::MIN, f32::max)
+    } else {
+        cells.iter().map(|c| c.0).fold(f32::MAX, f32::min)
+    };
+    cells
+        .iter()
+        .filter(|c| (c.0 - row_top).abs() < 0.5)
+        .map(|c| c.1)
+        .fold(None, |acc, b| Some(acc.map_or(b, |a: f32| a.max(b))))
+}
+
+pub(crate) fn nth_line_baseline(
+    item: &LayoutBox,
+    n: u32,
+    styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+) -> Option<f32> {
+    // Collect each leaf as `(top, baseline)`. A `-webkit-box` line-clamp box stacks its lines as flex
+    // items / block children (distinct `y`), while a plain block stacks them as inline lines — both
+    // give one leaf-group per visual line when grouped by top edge, so we don't rely on line breaks.
+    // `<caption>` subtrees are skipped (they're outside a table's grid / baseline).
+    fn walk(
+        b: &LayoutBox,
+        styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+        out: &mut Vec<(f32, f32)>,
+    ) {
+        if matches!(
+            style_of(b, styles).map(|cs| cs.display),
+            Some(maxos_browser_style::Display::TableCaption)
+        ) {
+            return;
+        }
+        match &b.content {
+            BoxContent::LineBreak => {}
+            BoxContent::Text(_) | BoxContent::Marker(_) => {
+                out.push((
+                    b.dimensions.content.y,
+                    b.dimensions.content.y + b.style.font_size * 0.8,
+                ));
+            }
+            _ if b.children.is_empty() => {
+                let mb = b.dimensions.margin_box();
+                out.push((mb.y, mb.y + mb.height));
+            }
+            _ => {
+                for c in &b.children {
+                    walk(c, styles, out);
+                }
+            }
+        }
+    }
+    let mut leaves: Vec<(f32, f32)> = Vec::new();
+    walk(item, styles, &mut leaves);
+    if leaves.is_empty() {
+        return None;
+    }
+    // Group leaves into visual lines by top edge (sorted top-to-bottom); each line's baseline is the
+    // lowest of its leaves'.
+    leaves.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(core::cmp::Ordering::Equal));
+    let mut lines: Vec<f32> = Vec::new();
+    let mut cur_top = f32::MIN;
+    for (top, bl) in leaves {
+        if lines.is_empty() || (top - cur_top).abs() > 0.5 {
+            lines.push(bl);
+            cur_top = top;
+        } else {
+            let last = lines.last_mut().expect("a line");
+            *last = last.max(bl);
+        }
+    }
+    let idx = (n as usize).min(lines.len()).saturating_sub(1);
+    Some(lines[idx])
+}
+
+/// Map a container's `align-items` to the equivalent per-item `align-self`.
+pub(crate) fn align_items_to_self(a: maxos_browser_style::AlignItems) -> maxos_browser_style::AlignSelf {
+    match a {
+        maxos_browser_style::AlignItems::Stretch => maxos_browser_style::AlignSelf::Stretch,
+        maxos_browser_style::AlignItems::FlexStart => maxos_browser_style::AlignSelf::FlexStart,
+        maxos_browser_style::AlignItems::FlexEnd => maxos_browser_style::AlignSelf::FlexEnd,
+        maxos_browser_style::AlignItems::Center => maxos_browser_style::AlignSelf::Center,
+        maxos_browser_style::AlignItems::Baseline => maxos_browser_style::AlignSelf::Baseline,
+        maxos_browser_style::AlignItems::LastBaseline => maxos_browser_style::AlignSelf::LastBaseline,
+    }
+}
+
+/// Clamp a row item's outer height in its specified box-sizing coordinate system.
+fn row_cross_size(
+    child: &LayoutBox,
+    styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+    outer: f32,
+    basis: Option<f32>,
+) -> f32 {
+    let Some(cs) = style_of(child, styles) else {
+        return outer;
+    };
+    let d = &child.dimensions;
+    let margins = d.margin.top + d.margin.bottom;
+    let edges = d.padding.top + d.padding.bottom + d.border.top + d.border.bottom;
+    let outside = if cs.box_sizing == maxos_browser_style::BoxSizing::BorderBox {
+        margins
+    } else {
+        margins + edges
+    };
+    let height = cs.height.unwrap_or(outer - outside);
+    (clamp_height(child, height, basis.unwrap_or(0.), styles) + outside).max(margins + edges)
+}
+
+/// An intrinsic cross-axis height estimate for a flex item (single line of text or explicit).
+pub(crate) fn intrinsic_cross_height(
+    boxx: &LayoutBox,
+    styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+    measurer: &dyn TextMeasurer,
+) -> f32 {
+    if matches!(boxx.content, BoxContent::Image(_) | BoxContent::Widget(_)) {
+        return boxx.dimensions.content.height;
+    }
+    if let Some(h) = explicit_height(boxx, styles) {
+        return h;
+    }
+    // Vertical writing mode: the physical height (a row flex item's cross extent) is the INLINE size
+    // — the longest line's inline extent (inline-block / replaced heights summed per line, lines split
+    // by forced breaks) — not a single horizontal line-height.
+    if matches!(
+        style_of(boxx, styles).map(|cs| cs.writing_mode),
+        Some(maxos_browser_style::WritingMode::VerticalRl | maxos_browser_style::WritingMode::VerticalLr)
+    ) {
+        return vertical_inline_extent(boxx, styles);
+    }
+    // One line of text at the box's font size (0 if it has none) …
+    let fs = boxx.style.font_size;
+    let line_h = if has_any_text(boxx) {
+        // A specified `line-height` *is* the line box's height, so it has to win over the font's
+        // natural metric here as it does everywhere else the two are combined. Grid takes the greater
+        // of this estimate and the item's laid-out height, so a too-tall estimate is not a harmless
+        // over-guess — it becomes the row's height.
+        boxx.style.line_height.unwrap_or_else(|| {
+            measurer.line_height(
+                if fs > 0.0 { fs } else { 16.0 },
+                boxx.style.font_family.as_deref(),
+            )
+        })
+    } else {
+        0.0
+    };
+    // … but an inline-block / atomic child still establishes a line box as tall as the tallest of
+    // them, so a box whose only content is an inline-block (no text) isn't measured as 0 tall.
+    let mut atomic_h = 0.0f32;
+    for c in &boxx.children {
+        if matches!(
+            style_of(c, styles).map(|s| s.display),
+            Some(
+                maxos_browser_style::Display::InlineBlock
+                    | maxos_browser_style::Display::InlineFlex
+                    | maxos_browser_style::Display::InlineGrid
+            )
+        ) {
+            let ch = explicit_height(c, styles)
+                .unwrap_or_else(|| intrinsic_cross_height(c, styles, measurer));
+            let m = c.dimensions.margin;
+            let b = c.dimensions.border;
+            let p = c.dimensions.padding;
+            atomic_h = atomic_h.max(ch + m.top + m.bottom + b.top + b.bottom + p.top + p.bottom);
+        }
+    }
+    line_h.max(atomic_h)
+}
+
+/// The inline size (physical height) of a vertical-writing-mode box: the longest line's inline
+/// extent, where each line (split by forced break) sums the inline-axis extent of its atomic
+/// inline-level boxes (inline-block / replaced → their margin-box height). Mirror of
+/// `intrinsic::vertical_block_size` for the perpendicular (inline) axis.
+fn vertical_inline_extent(
+    boxx: &LayoutBox,
+    styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+) -> f32 {
+    fn walk(
+        children: &[LayoutBox],
+        styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+        lines: &mut Vec<f32>,
+    ) {
+        for c in children {
+            match &c.content {
+                BoxContent::LineBreak => lines.push(0.0),
+                BoxContent::Image(_) | BoxContent::Widget(_) => {
+                    *lines.last_mut().expect("a line") += c.dimensions.margin_box().height;
+                }
+                _ => {
+                    if let Some(h) = explicit_height(c, styles) {
+                        let m = c.dimensions.margin;
+                        let b = c.dimensions.border;
+                        let p = c.dimensions.padding;
+                        *lines.last_mut().expect("a line") +=
+                            h + m.top + m.bottom + b.top + b.bottom + p.top + p.bottom;
+                    } else {
+                        walk(&c.children, styles, lines);
+                    }
+                }
+            }
+        }
+    }
+    let mut lines = vec![0.0f32];
+    walk(&boxx.children, styles, &mut lines);
+    lines.into_iter().fold(0.0, f32::max)
+}
+
+pub(crate) fn has_any_text(boxx: &LayoutBox) -> bool {
+    if matches!(&boxx.content, BoxContent::Text(_)) {
+        return true;
+    }
+    boxx.children.iter().any(has_any_text)
+}
+
+/// Lay out a flex item's own contents now that its content rect is fixed. The item itself acts
+/// like a block container for its children. Returns the height the item's content actually
+/// occupied once laid out at its constrained width (the intrinsic estimate used to size the
+/// flex line is only an approximation; text can wrap to more lines than estimated). Callers use
+/// this to grow the item / container so following items and siblings don't overlap.
+pub(crate) fn layout_flex_item_contents(
+    boxx: &mut LayoutBox,
+    ctx: Ctx,
+    styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+    measurer: &dyn TextMeasurer,
+) -> f32 {
+    layout_item_contents_with_height(boxx, ctx, styles, measurer, None)
+}
+
+fn layout_item_contents_with_height(
+    boxx: &mut LayoutBox,
+    ctx: Ctx,
+    styles: &HashMap<maxos_browser_dom::NodeId, maxos_browser_style::ComputedStyle>,
+    measurer: &dyn TextMeasurer,
+    definite_height: Option<f32>,
+) -> f32 {
+    let ctx = ctx.for_children(boxx, styles);
+    let child_ctx = if !matches!(position_of(boxx, styles), maxos_browser_style::Position::Static) {
+        Ctx {
+            positioned: boxx.dimensions.padding_box(),
+            ..ctx
+        }
+    } else {
+        ctx
+    };
+    let display = display_of(boxx, styles);
+    let laid_out = match display {
+        maxos_browser_style::Display::Flex | maxos_browser_style::Display::InlineFlex => {
+            if let Some(height) = definite_height {
+                layout_flex_with_height(boxx, child_ctx, styles, measurer, Some(height))
+            } else {
+                layout_flex(boxx, child_ctx, styles, measurer)
+            }
+        }
+        maxos_browser_style::Display::Grid | maxos_browser_style::Display::InlineGrid => {
+            layout_grid(boxx, child_ctx, styles, measurer)
+        }
+        maxos_browser_style::Display::Table => crate::table::layout_table(boxx, child_ctx, styles, measurer),
+        _ if style_of(boxx, styles)
+            .and_then(|cs| cs.column_count)
+            .is_some() =>
+        {
+            crate::block::layout_multicol(boxx, child_ctx, styles, measurer)
+        }
+        _ => {
+            let any_block = boxx.children.iter().any(|c| {
+                matches!(c.content, BoxContent::Block | BoxContent::Anonymous)
+                    || (matches!(c.content, BoxContent::Image(_) | BoxContent::Widget(_))
+                        && image_is_block(c, styles))
+            });
+            if any_block {
+                layout_block_children(boxx, child_ctx, styles, measurer)
+            } else if !boxx.children.is_empty() {
+                let align = text_align_of(boxx.node, styles);
+                let indent = text_indent_of(boxx.node, styles);
+                layout_inline_children(boxx, align, indent, child_ctx, styles, measurer)
+            } else {
+                0.0
+            }
+        }
+    };
+    resolve_out_of_flow(boxx, child_ctx, styles, measurer);
+    laid_out
+}

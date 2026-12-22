@@ -1,4 +1,4 @@
-//! Asynchronous background network & local file fetcher for Vela (Hito W-B2).
+//! Asynchronous background network & local file fetcher for Vela.
 
 use alloc::format;
 use alloc::string::String;
@@ -15,12 +15,18 @@ use maxos_rt::fs;
 use maxos_rt::sync::Mutex;
 use maxos_rt::thread;
 
+const MAX_PAGE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_CSS_BYTES: usize = 2 * 1024 * 1024;
+const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
+
 pub enum FetchOutcome {
     Html {
         final_url: String,
         title: String,
         html: String,
         reader: Page,
+        status: u16,
+        cut: bool,
     },
     PlainText {
         final_url: String,
@@ -67,10 +73,30 @@ impl ImageFetchHandle {
     }
 }
 
+pub struct CssFetchHandle {
+    pub url: String,
+    pub result: Arc<Mutex<Option<Option<String>>>>,
+}
+
+impl CssFetchHandle {
+    pub fn poll(&self) -> Option<Option<String>> {
+        self.result.lock().take()
+    }
+}
+
 pub fn start_image_fetch(raw_url: String) -> ImageFetchHandle {
     let result = Arc::new(Mutex::new(None));
     let r2 = result.clone();
     let url_for_thread = raw_url.clone();
+
+    if url_for_thread.starts_with("data:") {
+        let surf = decode_data_image(&url_for_thread).map(Arc::new);
+        *result.lock() = Some(surf);
+        return ImageFetchHandle {
+            url: raw_url,
+            result,
+        };
+    }
 
     let res = thread::Builder::new()
         .stack_size(96 * 1024)
@@ -89,6 +115,71 @@ pub fn start_image_fetch(raw_url: String) -> ImageFetchHandle {
     }
 }
 
+pub fn start_css_fetch(raw_url: String) -> CssFetchHandle {
+    let result = Arc::new(Mutex::new(None));
+    let r2 = result.clone();
+    let url_for_thread = raw_url.clone();
+
+    let res = thread::Builder::new()
+        .stack_size(96 * 1024)
+        .spawn(move || {
+            let css = fetch_css_text(&url_for_thread);
+            *r2.lock() = Some(css);
+        });
+
+    if res.is_err() {
+        *result.lock() = Some(None);
+    }
+
+    CssFetchHandle {
+        url: raw_url,
+        result,
+    }
+}
+
+fn decode_base64(input: &str) -> Option<Vec<u8>> {
+    fn val(b: u8) -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf = 0u32;
+    let mut bits = 0u8;
+    for &b in input.as_bytes() {
+        if b == b'=' {
+            break;
+        }
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        let v = val(b)?;
+        buf = (buf << 6) | (v as u32);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xFF) as u8);
+        }
+    }
+    Some(out)
+}
+
+fn decode_data_image(raw: &str) -> Option<Surface<'static>> {
+    let rest = raw.strip_prefix("data:")?;
+    let (meta, data) = rest.split_once(',')?;
+    if meta.to_ascii_lowercase().contains(";base64") {
+        let bytes = decode_base64(data)?;
+        decode_image(&bytes).ok().map(|d| d.surface)
+    } else {
+        None
+    }
+}
+
 fn fetch_image_bytes(raw_url: &str) -> Option<Surface<'static>> {
     if raw_url.starts_with('/') || raw_url.starts_with("file://") {
         let path = raw_url.strip_prefix("file://").unwrap_or(raw_url);
@@ -98,16 +189,41 @@ fn fetch_image_bytes(raw_url: &str) -> Option<Surface<'static>> {
     let parsed = url::request(raw_url).ok()?;
     let mut req = web::Request::new(parsed);
     req.show = web::Show::Bytes;
-    req.limits.body = 1024 * 1024;
+    req.limits.body = MAX_IMAGE_BYTES;
     let mut body: Vec<u8> = Vec::new();
     let mut sink = |chunk: &[u8]| {
-        if body.len() < 1024 * 1024 {
-            let take = (1024 * 1024 - body.len()).min(chunk.len());
+        if body.len() < MAX_IMAGE_BYTES {
+            let take = (MAX_IMAGE_BYTES - body.len()).min(chunk.len());
             body.extend_from_slice(&chunk[..take]);
         }
     };
     let _ = web::fetch(&req, Some(&mut sink)).ok()?;
     decode_image(&body).ok().map(|d| d.surface)
+}
+
+fn fetch_css_text(raw_url: &str) -> Option<String> {
+    if raw_url.starts_with('/') || raw_url.starts_with("file://") {
+        let path = raw_url.strip_prefix("file://").unwrap_or(raw_url);
+        let bytes = fs::read(path).ok()?;
+        return Some(decode_bytes_to_string(&bytes, Some("utf-8"), false));
+    }
+    let parsed = url::request(raw_url).ok()?;
+    let mut req = web::Request::new(parsed);
+    req.show = web::Show::Bytes;
+    req.limits.body = MAX_CSS_BYTES;
+    let mut body: Vec<u8> = Vec::new();
+    let mut sink = |chunk: &[u8]| {
+        if body.len() < MAX_CSS_BYTES {
+            let take = (MAX_CSS_BYTES - body.len()).min(chunk.len());
+            body.extend_from_slice(&chunk[..take]);
+        }
+    };
+    let fetched = web::fetch(&req, Some(&mut sink)).ok()?;
+    if fetched.status >= 400 {
+        return None;
+    }
+    let mt = encoding::media_type(fetched.media.as_str());
+    Some(decode_bytes_to_string(&body, mt.charset.as_deref(), false))
 }
 
 pub fn start_fetch(tab_id: u32, raw_url: String) -> FetchHandle {
@@ -117,7 +233,7 @@ pub fn start_fetch(tab_id: u32, raw_url: String) -> FetchHandle {
     let r2 = result.clone();
 
     let res = thread::Builder::new()
-        .stack_size(128 * 1024)
+        .stack_size(192 * 1024)
         .spawn(move || {
             let outcome = run_fetch(&raw_url, &c2);
             *r2.lock() = Some(outcome);
@@ -168,7 +284,6 @@ fn run_fetch(raw_url: &str, cancel: &Arc<AtomicBool>) -> FetchOutcome {
         };
     }
 
-    // Local file support (/MaxOS/..., /Data/..., file://...)
     if raw_url.starts_with('/') || raw_url.starts_with("file://") {
         let path = raw_url.strip_prefix("file://").unwrap_or(raw_url);
         match fs::read(path) {
@@ -189,6 +304,8 @@ fn run_fetch(raw_url: &str, cancel: &Arc<AtomicBool>) -> FetchOutcome {
                         title,
                         html,
                         reader,
+                        status: 200,
+                        cut: false,
                     };
                 }
                 if let Ok(dec) = decode_image(&bytes) {
@@ -222,12 +339,12 @@ fn run_fetch(raw_url: &str, cancel: &Arc<AtomicBool>) -> FetchOutcome {
     let mut req = web::Request::new(parsed_url);
     req.show = web::Show::Bytes;
     req.cancel = Some(cancel.clone());
-    req.limits.body = 2 * 1024 * 1024;
+    req.limits.body = MAX_PAGE_BYTES;
 
     let mut body: Vec<u8> = Vec::new();
     let mut sink = |chunk: &[u8]| {
-        if body.len() < 2 * 1024 * 1024 {
-            let take = (2 * 1024 * 1024 - body.len()).min(chunk.len());
+        if body.len() < MAX_PAGE_BYTES {
+            let take = (MAX_PAGE_BYTES - body.len()).min(chunk.len());
             body.extend_from_slice(&chunk[..take]);
         }
     };
@@ -246,6 +363,12 @@ fn run_fetch(raw_url: &str, cancel: &Arc<AtomicBool>) -> FetchOutcome {
     let mt = encoding::media_type(media_raw);
     let essence = mt.essence.as_str();
     let charset = mt.charset.as_deref();
+
+    if fetched.status >= 400 && body.is_empty() {
+        return FetchOutcome::Error {
+            message: format!("HTTP {} ({})", fetched.status, final_url),
+        };
+    }
 
     if essence.starts_with("image/") {
         if let Ok(dec) = decode_image(&body) {
@@ -274,6 +397,8 @@ fn run_fetch(raw_url: &str, cancel: &Arc<AtomicBool>) -> FetchOutcome {
             title,
             html,
             reader,
+            status: fetched.status,
+            cut: fetched.cut.is_some() || fetched.partial.is_some(),
         };
     }
 
@@ -289,7 +414,6 @@ fn run_fetch(raw_url: &str, cancel: &Arc<AtomicBool>) -> FetchOutcome {
         };
     }
 
-    // Binary file -> save to <HOME>/Downloads/<filename>
     let dl_dir = format!("{}/Downloads", env::home());
     let _ = fs::create_dir_all(&dl_dir);
     let fname = filename_from_url(&final_url);
