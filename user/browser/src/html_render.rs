@@ -263,7 +263,7 @@ pub fn layout_document(
     }
     sheets.extend(doc.inline_sheets.iter().cloned());
 
-    let (styles, _) = bstyle::cascade_with_root_scheme(&doc.dom, &sheets, is_dark);
+    let (styles, root_dark) = bstyle::cascade_with_root_scheme(&doc.dom, &sheets, is_dark);
 
     let mut node_images: BTreeMap<NodeId, Arc<Surface<'static>>> = BTreeMap::new();
     let mut intrinsic_sizes: BTreeMap<NodeId, (f32, f32)> = BTreeMap::new();
@@ -301,8 +301,13 @@ pub fn layout_document(
         }
     }
 
-    // Determine page background from root/body box or theme
-    let page_bg = find_page_bg(&root).unwrap_or(Color::WHITE);
+    let default_bg = if root_dark {
+        let (r, g, b) = bstyle::ua_default_canvas_color();
+        Color::rgb(r, g, b)
+    } else {
+        Color::WHITE
+    };
+    let page_bg = find_page_bg(&root).unwrap_or(default_bg);
 
     LayoutDoc {
         root,

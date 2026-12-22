@@ -759,15 +759,29 @@ impl VelaApp {
         ui.set_enabled(self.ids.bm_btn, tab.url != NEWTAB_URL);
         ui.set_text(self.ids.zoom_label, &format!("{}%", tab.zoom_pct));
         let status = if tab.is_loading() {
-            tr("Loading\u{2026}")
+            String::from(tr("Loading\u{2026}"))
         } else if let Some(h) = &self.link_hover {
-            h.as_str()
+            h.clone()
         } else if tab.url == NEWTAB_URL {
-            tr("Ready")
+            String::from(tr("Ready"))
         } else {
-            tab.url.as_str()
+            let pending_css = self.css_fetches.len() + self.css_queue.len();
+            let pending_img = self.img_fetches.len() + self.img_queue.len();
+            let mut extra = String::new();
+            if let PageContent::Html { status: code, cut, .. } = &tab.content {
+                if *code >= 400 {
+                    extra.push_str(&format!(" [HTTP {code}]"));
+                }
+                if *cut {
+                    extra.push_str(" [cut]");
+                }
+            }
+            if pending_css > 0 || pending_img > 0 {
+                extra.push_str(&format!(" [css:{pending_css} img:{pending_img}]"));
+            }
+            format!("{}{}", tab.url, extra)
         };
-        ui.set_text(self.ids.status_label, status);
+        ui.set_text(self.ids.status_label, &status);
         self.redraw_tabs(ui);
         self.redraw_view(ui);
     }
