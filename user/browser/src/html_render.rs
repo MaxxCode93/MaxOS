@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 use maxos_browser_css as bcss;
 use maxos_browser_dom::{self as dom, NodeData, NodeId};
 use maxos_browser_html as bhtml;
+use maxos_browser_js as bjs;
 use maxos_browser_layout::{self as blayout, BoxContent, LayoutBox, TextMeasurer, WidgetKind};
 use maxos_browser_style as bstyle;
 use maxos_gfx::{
@@ -142,8 +143,36 @@ fn collect_dom_resources(
     }
 }
 
+fn collect_inline_scripts(dom_doc: &dom::Document) -> Vec<String> {
+    let mut scripts = Vec::new();
+    let len = dom_doc.len();
+    for idx in 0..len {
+        let nid = NodeId(idx);
+        let node = dom_doc.get(nid);
+        if let NodeData::Element(el) = &node.data {
+            if el.tag == "script" && !el.attrs.contains_key("src") {
+                let mut code = String::new();
+                for &ch in &node.children {
+                    if let NodeData::Text(t) = &dom_doc.get(ch).data {
+                        code.push_str(t);
+                    }
+                }
+                if !code.trim().is_empty() {
+                    scripts.push(code);
+                }
+            }
+        }
+    }
+    scripts
+}
+
 pub fn parse_html(html: &str, base_url: Option<&Url>) -> Document {
-    let dom = bhtml::parse(html);
+    let mut dom = bhtml::parse(html);
+    let scripts = collect_inline_scripts(&dom);
+    if !scripts.is_empty() {
+        let url_str = base_url.map(|u| format!("{u}")).unwrap_or_default();
+        bjs::execute_dom_scripts(&mut dom, &scripts, &url_str);
+    }
     let mut inline_sheets = Vec::new();
     let mut stylesheet_urls = Vec::new();
     let mut image_urls = Vec::new();

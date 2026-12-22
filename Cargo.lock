@@ -32,6 +32,7 @@ dependencies = [
  "maxos-browser-css",
  "maxos-browser-dom",
  "maxos-browser-html",
+ "maxos-browser-js",
  "maxos-browser-layout",
  "maxos-browser-style",
  "maxos-gfx",
@@ -247,6 +248,14 @@ name = "maxos-browser-html"
 version = "0.1.0"
 dependencies = [
  "maxos-browser-dom",
+]
+
+[[package]]
+name = "maxos-browser-js"
+version = "0.1.0"
+dependencies = [
+ "maxos-browser-dom",
+ "maxos-browser-html",
 ]
 
 [[package]]
