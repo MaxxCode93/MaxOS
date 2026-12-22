@@ -56,6 +56,60 @@ impl FetchHandle {
     }
 }
 
+pub struct ImageFetchHandle {
+    pub url: String,
+    pub result: Arc<Mutex<Option<Option<Arc<Surface<'static>>>>>>,
+}
+
+impl ImageFetchHandle {
+    pub fn poll(&self) -> Option<Option<Arc<Surface<'static>>>> {
+        self.result.lock().take()
+    }
+}
+
+pub fn start_image_fetch(raw_url: String) -> ImageFetchHandle {
+    let result = Arc::new(Mutex::new(None));
+    let r2 = result.clone();
+    let url_for_thread = raw_url.clone();
+
+    let res = thread::Builder::new()
+        .stack_size(96 * 1024)
+        .spawn(move || {
+            let surf = fetch_image_bytes(&url_for_thread).map(Arc::new);
+            *r2.lock() = Some(surf);
+        });
+
+    if res.is_err() {
+        *result.lock() = Some(None);
+    }
+
+    ImageFetchHandle {
+        url: raw_url,
+        result,
+    }
+}
+
+fn fetch_image_bytes(raw_url: &str) -> Option<Surface<'static>> {
+    if raw_url.starts_with('/') || raw_url.starts_with("file://") {
+        let path = raw_url.strip_prefix("file://").unwrap_or(raw_url);
+        let bytes = fs::read(path).ok()?;
+        return decode_image(&bytes).ok().map(|d| d.surface);
+    }
+    let parsed = url::request(raw_url).ok()?;
+    let mut req = web::Request::new(parsed);
+    req.show = web::Show::Bytes;
+    req.limits.body = 1024 * 1024;
+    let mut body: Vec<u8> = Vec::new();
+    let mut sink = |chunk: &[u8]| {
+        if body.len() < 1024 * 1024 {
+            let take = (1024 * 1024 - body.len()).min(chunk.len());
+            body.extend_from_slice(&chunk[..take]);
+        }
+    };
+    let _ = web::fetch(&req, Some(&mut sink)).ok()?;
+    decode_image(&body).ok().map(|d| d.surface)
+}
+
 pub fn start_fetch(tab_id: u32, raw_url: String) -> FetchHandle {
     let cancel = Arc::new(AtomicBool::new(false));
     let result = Arc::new(Mutex::new(None));

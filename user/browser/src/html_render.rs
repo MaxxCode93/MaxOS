@@ -2,9 +2,10 @@
 
 use alloc::format;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use maxos_gfx::{Canvas, Color, GlyphCache, Point, Rect, TextStyle, draw_text, measure};
+use maxos_gfx::{Canvas, Color, Filter, GlyphCache, Point, Rect, Surface, TextStyle, draw_text, measure};
 use maxos_html::Page;
 use maxos_html::tokenizer::{Sink, Tag, Tokenizer};
 use maxos_html::url::{self, Url};
@@ -63,7 +64,6 @@ pub enum DomNode {
         id: String,
         classes: Vec<String>,
         href: Option<String>,
-        #[allow(dead_code)]
         src: Option<String>,
         alt: Option<String>,
         inline_style: String,
@@ -493,6 +493,7 @@ fn compute_style(
 pub enum PaintItem {
     RectFill { rect: Rect, color: Color, radius: f32 },
     RectStroke { rect: Rect, color: Color, radius: f32 },
+    ImageBox { rect: Rect, surface: Arc<Surface<'static>> },
     TextRun {
         pos: Point,
         text: String,
@@ -521,6 +522,7 @@ struct Layouter<'a> {
     zoom: f32,
     base_url: Option<&'a Url>,
     rules: &'a [CssRule],
+    images: &'a [(String, Arc<Surface<'static>>)],
     items: Vec<PaintItem>,
     links: Vec<LinkHit>,
     page_bg: Option<Color>,
@@ -640,7 +642,7 @@ impl<'a> Layouter<'a> {
                 id,
                 classes,
                 href,
-                src: _,
+                src,
                 alt,
                 inline_style,
                 children,
@@ -681,6 +683,24 @@ impl<'a> Layouter<'a> {
                     return;
                 }
                 if tag == "img" {
+                    let resolved_src = src.as_deref().and_then(|s| resolve_url(self.base_url, s));
+                    if let Some(ref rurl) = resolved_src {
+                        if let Some((_, surf)) = self.images.iter().find(|(u, _)| u == rurl) {
+                            let max_w = (self.x_right - self.x_left).max(self.t.px(64));
+                            let nat_w = (surf.width() as f32 * self.zoom) as i32;
+                            let dw = nat_w.clamp(self.t.px(16), max_w);
+                            let dh = ((dw as i64 * surf.height() as i64) / (surf.width().max(1) as i64)) as i32;
+                            let dh = dh.clamp(self.t.px(12), self.t.px(1200));
+                            self.newline();
+                            let r = Rect::new(self.x_left, self.cur_y + self.t.px(4), dw, dh);
+                            self.items.push(PaintItem::ImageBox {
+                                rect: r,
+                                surface: surf.clone(),
+                            });
+                            self.cur_y += dh + self.t.px(10);
+                            return;
+                        }
+                    }
                     let label = alt.as_deref().unwrap_or("[image]");
                     let card_w = ((self.x_right - self.x_left) / 2).clamp(self.t.px(120), self.t.px(320));
                     let card_h = self.t.px(32);
@@ -806,9 +826,49 @@ impl<'a> Layouter<'a> {
     }
 }
 
+pub fn collect_image_urls(doc: &Document, base_url: Option<&Url>) -> Vec<String> {
+    fn walk_imgs(node: &DomNode, base_url: Option<&Url>, out: &mut Vec<String>) {
+        if out.len() >= 16 {
+            return;
+        }
+        if let DomNode::Element { tag, src, children, .. } = node {
+            if tag == "img" {
+                if let Some(s) = src.as_deref() {
+                    if let Some(u) = resolve_url(base_url, s) {
+                        if !out.iter().any(|x| x == &u) {
+                            out.push(u);
+                        }
+                    }
+                }
+            }
+            for ch in children {
+                walk_imgs(ch, base_url, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk_imgs(&doc.root, base_url, &mut out);
+    out
+}
+
+fn resolve_url(base_url: Option<&Url>, raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if s.is_empty() || s.starts_with("data:") || s.starts_with('#') {
+        return None;
+    }
+    if s.starts_with('/') || s.starts_with("file://") {
+        if let Some(base) = base_url {
+            return url::link(Some(base), s).map(|u| format!("{}", u));
+        }
+        return Some(String::from(s));
+    }
+    url::link(base_url, s).map(|u| format!("{}", u))
+}
+
 pub fn layout_document(
     doc: &Document,
     base_url: Option<&Url>,
+    images: &[(String, Arc<Surface<'static>>)],
     width: i32,
     zoom_pct: u16,
     t: &Theme,
@@ -829,6 +889,7 @@ pub fn layout_document(
         zoom: zoom_pct as f32 / 100.0,
         base_url,
         rules: &doc.rules,
+        images,
         items: Vec::new(),
         links: Vec::new(),
         page_bg: None,
@@ -896,7 +957,7 @@ pub fn layout_reader(page: &Page, width: i32, zoom_pct: u16, t: &Theme) -> Layou
     }
     html.push_str("</div>");
     let doc = parse_html(&html);
-    layout_document(&doc, None, width, zoom_pct, t)
+    layout_document(&doc, None, &[], width, zoom_pct, t)
 }
 
 pub fn layout_plain(text: &str, width: i32, zoom_pct: u16, t: &Theme) -> LayoutDoc {
@@ -948,6 +1009,12 @@ pub fn paint_layout(
                 let r = rect.translate(0, -scroll_y);
                 if r.bottom() >= 0 && r.y <= view_h {
                     c.stroke_rounded_rect(r, *radius, t.line() as f32, *color);
+                }
+            }
+            PaintItem::ImageBox { rect, surface } => {
+                let r = rect.translate(0, -scroll_y);
+                if r.bottom() >= 0 && r.y <= view_h {
+                    c.blit_scaled(&surface.view(), surface.bounds(), r, Filter::Bilinear);
                 }
             }
             PaintItem::TextRun { pos, text, color, size, mono, underline_w } => {
