@@ -25,6 +25,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "browser"
+version = "0.1.0"
+dependencies = [
+ "maxos-app",
+ "maxos-gfx",
+ "maxos-i18n",
+ "maxos-rt",
+ "maxos-ui",
+]
+
+[[package]]
 name = "calc"
 version = "0.1.0"
 dependencies = [
@@ -414,6 +425,17 @@ dependencies = [
 
 [[package]]
 name = "prisma"
+version = "0.1.0"
+dependencies = [
+ "maxos-app",
+ "maxos-gfx",
+ "maxos-i18n",
+ "maxos-rt",
+ "maxos-ui",
+]
+
+[[package]]
+name = "profile"
 version = "0.1.0"
 dependencies = [
  "maxos-app",

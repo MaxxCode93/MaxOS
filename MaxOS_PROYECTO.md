@@ -242,10 +242,10 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
      - Red y protocolo: `libs/http`, `maxos_rt::tls` (HTTPS con trust store del sistema), `maxos_flate` (`gzip`), y `user/web` (fetch acotado, redirecciones, bloqueo SSRF/IPs privadas, cancelación).
      - HTML y codificación: `libs/html` (`maxos_html::tokenizer::Tokenizer`, `entities`, `encoding`, `url::Url` con resolución de enlaces relativos, `Extractor`/`Page` para modo lectura).
      - Imágenes y UI: `libs/gfx/src/image.rs` (PNG/JPEG/GIF/BMP/TGA/PPM) y `libs/ui` + `libs/app`.
-   - **Hito W-B1 — Base, icono y shell del navegador (`user/browser`):**
-     - Añadir `Icon::Globe` en `libs/ui/src/icons.rs` + arte a color en `libs/ui/src/color_icons.rs`.
-     - Crear `user/browser` (`/Apps/browser`), registrarlo en `assets/etc/apps.conf`, `user/compositor` (`caps::FS_HOME`) y `libs/i18n/src/es.rs`.
-     - Ventana con pestañas múltiples (`+`/`×`), barra de navegación (`Atrás`, `Adelante`, `Recargar/Detener`, `Inicio`, omnibox URL/búsqueda, `Favoritos ★`, `Modo lectura`, `Zoom`), barra de estado inferior (URL en hover / estado de carga) y página de **Nueva pestaña** con diseño *Obsidian & Mint* / *Daylight Mist*.
+   - **Hito W-B1 — Base, icono y shell del navegador «Vela» (`user/browser`) — implementado ✅:**
+     - `Icon::Globe` añadido en `libs/ui/src/icons.rs` + icono a color volumétrico (esfera azul oceánico con brillo `Sheen`, meridianos y anillo orbital turquesa `#32DFC0`) en `libs/ui/src/color_icons.rs`.
+     - Registrado `Vela, globe, /Apps/browser` en `assets/etc/apps.conf`, `"/Apps/browser" => caps::FS_HOME` en `user/compositor/src/main.rs` y traducciones en `libs/i18n/src/es.rs`.
+     - `user/browser`: ventana con pestañas múltiples (`+`/`×`), barra de navegación (`Atrás`, `Adelante`, `Recargar`, `Inicio`, omnibox URL/búsqueda, `Modo lectura`, `Zoom`), barra de estado y página de **Nueva pestaña** (*Obsidian & Mint* / *Daylight Mist*) con accesos rápidos.
    - **Hito W-B2 — Fetch asíncrono en segundo plano y caché:**
      - Hilo de red (`maxos_rt::thread`) con cancelación (`AtomicBool`) y notificación al loop UI para no congelar la interfaz durante DNS/TLS/descarga.
      - Soporte de `http://`, `https://`, archivos locales (`/MaxOS/...`, `/Data/...`) y páginas de error claras.

@@ -113,6 +113,7 @@ pub fn has_color_icon(icon: Icon) -> bool {
             | Icon::Star
             | Icon::Edit
             | Icon::Grid
+            | Icon::Globe
     )
 }
 
@@ -383,6 +384,38 @@ fn build(icon: Icon, full: bool, out: &mut Vec<Layer>) {
             sheen(out, rr(10.0, 34.0, 20.0, 20.0, 5.0));
             fill(out, rr(34.0, 34.0, 20.0, 20.0, 5.0), Color::hex(0x7C5CFF));
             sheen(out, rr(34.0, 34.0, 20.0, 20.0, 5.0));
+        }
+        Icon::Globe => {
+            ground(out, 21.0);
+            // Deep ocean sphere with 3D sheen
+            fill(out, circle(32.0, 31.0, 23.5), Color::hex(0x1E6AE1));
+            sheen(out, circle(32.0, 31.0, 23.5));
+            // Meridian & latitude lines
+            let mut meridian = Path::new();
+            meridian.ellipse(32.0, 31.0, 10.5, 22.8);
+            out.push(Layer::Stroke(meridian, 2.2, Color::hex(0x88E7F6)));
+            out.push(Layer::Stroke(
+                line_path(&[(9.5, 31.0), (54.5, 31.0)]),
+                2.2,
+                Color::hex(0x88E7F6),
+            ));
+            out.push(Layer::Stroke(
+                line_path(&[(13.5, 20.0), (50.5, 20.0)]),
+                1.8,
+                Color::hex(0x64D4EC),
+            ));
+            out.push(Layer::Stroke(
+                line_path(&[(13.5, 42.0), (50.5, 42.0)]),
+                1.8,
+                Color::hex(0x64D4EC),
+            ));
+            // Tilted MaxOS mint orbital ring + glowing node
+            let mut orbit = Path::new();
+            orbit.ellipse(32.0, 31.0, 26.5, 9.5);
+            let ring = rotated(&orbit, -0.46, 32.0, 31.0);
+            out.push(Layer::Stroke(ring, 2.8, Color::hex(0x32DFC0)));
+            fill(out, circle(51.5, 19.5, 4.4), Color::hex(0x32DFC0));
+            sheen(out, circle(51.5, 19.5, 4.4));
         }
         _ => {}
     }
