@@ -30,9 +30,11 @@ version = "0.1.0"
 dependencies = [
  "maxos-app",
  "maxos-gfx",
+ "maxos-html",
  "maxos-i18n",
  "maxos-rt",
  "maxos-ui",
+ "web",
 ]
 
 [[package]]

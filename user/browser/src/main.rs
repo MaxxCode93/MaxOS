@@ -1,18 +1,26 @@
-//! browser (Vela): native MaxOS web browser shell (Hito W-B1).
+//! browser (Vela): native MaxOS web browser (Hitos W-B1, W-B2, W-B3).
 
 #![no_std]
 #![no_main]
 
 extern crate alloc;
 
+mod html_render;
+mod net;
+
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use maxos_app::{Context, WindowOptions};
-use maxos_gfx::{Color, GlyphCache, Path, Point, Rect, TextStyle, draw_text, measure};
-use maxos_i18n::tr;
+use maxos_app::{Context, SourceId, WindowOptions};
+use maxos_gfx::{Color, GlyphCache, Path, Point, Rect, Surface, TextStyle, draw_text, measure};
+use maxos_html::Page;
+use maxos_html::url::Url;
+use maxos_i18n::{tr, tr_fmt};
 use maxos_ui::*;
+
+use html_render::{Document, LayoutDoc, LinkHit, layout_document, layout_plain, layout_reader, paint_layout, parse_html};
+use net::{FetchHandle, FetchOutcome, start_fetch};
 
 maxos_rt::entry!(main);
 
@@ -28,15 +36,30 @@ const QUICK_LINKS: &[(&str, &str)] = &[
 enum Msg {
     Back,
     Forward,
-    Reload,
+    ReloadOrStop,
     Home,
     SubmitUrl,
     ToggleReader,
     ZoomIn,
     ZoomOut,
     ZoomReset,
+    PollNet,
     TabCanvas(CanvasEvent),
     ViewCanvas(CanvasEvent),
+}
+
+enum PageContent {
+    NewTab,
+    Loading(String),
+    Html {
+        doc: Document,
+        reader: Page,
+        base_url: Option<Url>,
+    },
+    PlainText(String),
+    Image(Surface<'static>),
+    Downloaded { path: String, bytes: usize },
+    Error(String),
 }
 
 struct Tab {
@@ -47,6 +70,11 @@ struct Tab {
     hist_idx: usize,
     reader_mode: bool,
     zoom_pct: u16,
+    scroll_y: i32,
+    max_scroll_y: i32,
+    content: PageContent,
+    layout: Option<LayoutDoc>,
+    layout_key: (i32, u16, bool), // (width, zoom_pct, reader_mode)
 }
 
 impl Tab {
@@ -59,6 +87,11 @@ impl Tab {
             hist_idx: 0,
             reader_mode: false,
             zoom_pct: 100,
+            scroll_y: 0,
+            max_scroll_y: 0,
+            content: PageContent::NewTab,
+            layout: None,
+            layout_key: (0, 0, false),
         }
     }
 
@@ -69,29 +102,65 @@ impl Tab {
     fn can_forward(&self) -> bool {
         self.hist_idx + 1 < self.history.len()
     }
+
+    fn is_loading(&self) -> bool {
+        matches!(self.content, PageContent::Loading(_))
+    }
+
+    fn invalidate_layout(&mut self) {
+        self.layout = None;
+        self.layout_key = (0, 0, false);
+    }
+
+    fn ensure_layout(&mut self, width: i32, view_h: i32, t: &Theme) {
+        let key = (width, self.zoom_pct, self.reader_mode);
+        if self.layout.is_some() && self.layout_key == key {
+            return;
+        }
+        let doc = match &self.content {
+            PageContent::Html { doc, reader, base_url } => {
+                if self.reader_mode {
+                    layout_reader(reader, width, self.zoom_pct, t)
+                } else {
+                    layout_document(doc, base_url.as_ref(), width, self.zoom_pct, t)
+                }
+            }
+            PageContent::PlainText(txt) => layout_plain(txt, width, self.zoom_pct, t),
+            _ => return,
+        };
+        self.max_scroll_y = (doc.content_h - view_h).max(0);
+        self.scroll_y = self.scroll_y.clamp(0, self.max_scroll_y);
+        self.layout = Some(doc);
+        self.layout_key = key;
+    }
 }
 
 struct Ids {
     tabs_canvas: WidgetId,
     back_btn: WidgetId,
     fwd_btn: WidgetId,
+    reload_btn: WidgetId,
     url_field: WidgetId,
-    reader_btn: WidgetId,
     zoom_label: WidgetId,
     view_canvas: WidgetId,
     status_label: WidgetId,
 }
 
 struct VelaApp {
+    cx: Context<Msg>,
     ids: Ids,
     tabs: Vec<Tab>,
     active: usize,
     next_id: u32,
-    tab_rects: Vec<(Rect, Rect)>, // (tab_rect, close_rect)
+    fetches: Vec<FetchHandle>,
+    poll_timer: Option<SourceId>,
+    tab_rects: Vec<(Rect, Rect)>,
     new_tab_rect: Rect,
     tab_hover: Option<usize>,
     card_rects: Vec<Rect>,
     card_hover: Option<usize>,
+    link_hover: Option<String>,
+    view_size: Size,
 }
 
 fn normalize_input(raw: &str) -> String {
@@ -99,7 +168,12 @@ fn normalize_input(raw: &str) -> String {
     if s.is_empty() || s == NEWTAB_URL {
         return String::from(NEWTAB_URL);
     }
-    if s.starts_with("http://") || s.starts_with("https://") || s.starts_with("vela://") {
+    if s.starts_with("http://")
+        || s.starts_with("https://")
+        || s.starts_with("vela://")
+        || s.starts_with("file://")
+        || s.starts_with('/')
+    {
         return String::from(s);
     }
     if !s.contains(' ') && s.contains('.') {
@@ -130,7 +204,7 @@ fn draw_tab_bar(
     size: Size,
     t: &Theme,
     g: &mut GlyphCache,
-    tabs: &[Tab],
+    tabs: &[(String, bool)],
     active: usize,
     hover: Option<usize>,
     tab_rects: &mut Vec<(Rect, Rect)>,
@@ -152,7 +226,7 @@ fn draw_tab_bar(
     let lm = ts.line_metrics();
 
     let mut x = pad;
-    for (i, tab) in tabs.iter().enumerate() {
+    for (i, (title, loading)) in tabs.iter().enumerate() {
         let r = Rect::new(x, px(4), tab_w - px(4), tab_h);
         let is_act = i == active;
         let is_hov = hover == Some(i);
@@ -173,12 +247,16 @@ fn draw_tab_bar(
         let close_sz = px(16);
         let close_r = Rect::new(r.right() - close_sz - px(6), r.y + (r.h - close_sz) / 2, close_sz, close_sz);
 
-        // Title
-        let text_x = r.x + px(10);
+        let mut text_x = r.x + px(10);
+        if *loading {
+            c.fill_circle(text_x as f32 + pxf(4.0), r.y as f32 + r.h as f32 * 0.5, pxf(3.5), colors.accent);
+            text_x += px(12);
+        }
+
         let max_tw = (close_r.x - text_x - px(4)).max(12) as f32;
         let base_y = r.y + ((r.h - (lm.ascent - lm.descent) as i32) / 2) + lm.ascent as i32;
         let mut shown = String::new();
-        for ch in tab.title.chars() {
+        for ch in title.chars() {
             let mut next = shown.clone();
             next.push(ch);
             if measure(&ts, &next) > max_tw {
@@ -191,7 +269,6 @@ fn draw_tab_bar(
         let tts = TextStyle::new(t.fonts.ui, pxf(12.0), fg);
         draw_text(c, g, &tts, Point::new(text_x, base_y), &shown);
 
-        // Close X
         let xcol = if is_act { colors.text_dim } else { colors.text_dim.fade(160) };
         let cx = close_r.x as f32 + close_r.w as f32 * 0.5;
         let cy = close_r.y as f32 + close_r.h as f32 * 0.5;
@@ -207,7 +284,6 @@ fn draw_tab_bar(
         x += tab_w;
     }
 
-    // '+' New Tab button (compact 24x24 square, vertically centered)
     let ny = (size.h - btn_w) / 2;
     let nr = Rect::new(x + px(4), ny, btn_w, btn_w);
     *new_tab_rect = nr;
@@ -237,135 +313,136 @@ fn draw_vela_emblem(c: &mut Canvas<'_>, cx: f32, cy: f32, r: f32, t: &Theme) {
     c.fill_circle(cx + r * 0.72, cy - r * 0.52, r * 0.17, colors.accent);
 }
 
+fn draw_info_card(
+    c: &mut Canvas<'_>,
+    size: Size,
+    t: &Theme,
+    g: &mut GlyphCache,
+    title: &str,
+    sub: &str,
+    accent: Color,
+) {
+    let px = |v: i32| t.px(v);
+    let pxf = |v: f32| t.pxf(v);
+    let colors = t.colors;
+    c.clear(colors.bg);
+    let card_w = (size.w - px(64)).clamp(px(280), px(600));
+    let card_h = px(130);
+    let r = Rect::new((size.w - card_w) / 2, px(48), card_w, card_h);
+    c.fill_rounded_rect(r, pxf(12.0), colors.surface);
+    c.stroke_rounded_rect(r, pxf(12.0), t.line() as f32, colors.border_strong);
+
+    let h_ts = TextStyle::new(t.fonts.ui, pxf(16.0), accent);
+    let b_ts = TextStyle::new(t.fonts.ui, pxf(13.0), colors.text_dim);
+    let hlm = h_ts.line_metrics();
+    let blm = b_ts.line_metrics();
+    draw_text(c, g, &h_ts, Point::new(r.x + px(20), r.y + px(24) + hlm.ascent as i32), title);
+    draw_text(c, g, &b_ts, Point::new(r.x + px(20), r.y + px(60) + blm.ascent as i32), sub);
+}
+
 fn draw_viewport(
     c: &mut Canvas<'_>,
     size: Size,
     t: &Theme,
     g: &mut GlyphCache,
-    tab: &Tab,
+    tab: &mut Tab,
     card_hover: Option<usize>,
     card_rects: &mut Vec<Rect>,
 ) {
     let px = |v: i32| t.px(v);
     let pxf = |v: f32| t.pxf(v);
     let colors = t.colors;
-    c.clear(colors.bg);
     card_rects.clear();
 
-    if tab.url == NEWTAB_URL {
-        let cx = size.w as f32 * 0.5;
-        let top_y = px(54);
-        draw_vela_emblem(c, cx, top_y as f32 + pxf(28.0), pxf(28.0), t);
+    match &tab.content {
+        PageContent::NewTab => {
+            c.clear(colors.bg);
+            let cx = size.w as f32 * 0.5;
+            let top_y = px(54);
+            draw_vela_emblem(c, cx, top_y as f32 + pxf(28.0), pxf(28.0), t);
 
-        let title_ts = TextStyle::new(t.fonts.ui, pxf(24.0), colors.text);
-        let tlm = title_ts.line_metrics();
-        let brand = "Vela";
-        let bw = measure(&title_ts, brand) as i32;
-        draw_text(
-            c,
-            g,
-            &title_ts,
-            Point::new((size.w - bw) / 2, top_y + px(70) + tlm.ascent as i32),
-            brand,
-        );
+            let title_ts = TextStyle::new(t.fonts.ui, pxf(24.0), colors.text);
+            let tlm = title_ts.line_metrics();
+            let brand = "Vela";
+            let bw = measure(&title_ts, brand) as i32;
+            draw_text(c, g, &title_ts, Point::new((size.w - bw) / 2, top_y + px(70) + tlm.ascent as i32), brand);
 
-        let sub_ts = TextStyle::new(t.fonts.ui, pxf(13.0), colors.text_dim);
-        let slm = sub_ts.line_metrics();
-        let sub = tr("Fast, lightweight MaxOS web browser");
-        let sw = measure(&sub_ts, sub) as i32;
-        draw_text(
-            c,
-            g,
-            &sub_ts,
-            Point::new((size.w - sw) / 2, top_y + px(104) + slm.ascent as i32),
-            sub,
-        );
+            let sub_ts = TextStyle::new(t.fonts.ui, pxf(13.0), colors.text_dim);
+            let slm = sub_ts.line_metrics();
+            let sub = tr("Fast, lightweight MaxOS web browser");
+            let sw = measure(&sub_ts, sub) as i32;
+            draw_text(c, g, &sub_ts, Point::new((size.w - sw) / 2, top_y + px(104) + slm.ascent as i32), sub);
 
-        // Quick-access 2x2 cards
-        let cols = 2;
-        let card_w = ((size.w - px(96)) / 2).clamp(px(160), px(250));
-        let card_h = px(68);
-        let gap = px(14);
-        let grid_w = cols * card_w + gap;
-        let start_x = (size.w - grid_w) / 2;
-        let start_y = top_y + px(146);
+            let cols = 2;
+            let card_w = ((size.w - px(96)) / 2).clamp(px(160), px(250));
+            let card_h = px(68);
+            let gap = px(14);
+            let grid_w = cols * card_w + gap;
+            let start_x = (size.w - grid_w) / 2;
+            let start_y = top_y + px(146);
 
-        let name_ts = TextStyle::new(t.fonts.ui, pxf(13.5), colors.text);
-        let url_ts = TextStyle::new(t.fonts.ui, pxf(11.0), colors.text_dim);
-        let nlm = name_ts.line_metrics();
-        let ulm = url_ts.line_metrics();
+            let name_ts = TextStyle::new(t.fonts.ui, pxf(13.5), colors.text);
+            let url_ts = TextStyle::new(t.fonts.ui, pxf(11.0), colors.text_dim);
+            let nlm = name_ts.line_metrics();
+            let ulm = url_ts.line_metrics();
 
-        for (i, &(name, url)) in QUICK_LINKS.iter().enumerate() {
-            let col = (i as i32) % cols;
-            let row = (i as i32) / cols;
-            let r = Rect::new(
-                start_x + col * (card_w + gap),
-                start_y + row * (card_h + gap),
-                card_w,
-                card_h,
-            );
-            let hov = card_hover == Some(i);
-            let bg = if hov { colors.control_hover } else { colors.surface };
-            let bd = if hov { colors.accent } else { colors.border };
-            c.fill_rounded_rect(r, pxf(12.0), bg);
-            c.stroke_rounded_rect(r, pxf(12.0), t.line() as f32, bd);
+            for (i, &(name, url)) in QUICK_LINKS.iter().enumerate() {
+                let col = (i as i32) % cols;
+                let row = (i as i32) / cols;
+                let r = Rect::new(
+                    start_x + col * (card_w + gap),
+                    start_y + row * (card_h + gap),
+                    card_w,
+                    card_h,
+                );
+                let hov = card_hover == Some(i);
+                let bg = if hov { colors.control_hover } else { colors.surface };
+                let bd = if hov { colors.accent } else { colors.border };
+                c.fill_rounded_rect(r, pxf(12.0), bg);
+                c.stroke_rounded_rect(r, pxf(12.0), t.line() as f32, bd);
 
-            let dot_r = pxf(5.0);
-            c.fill_circle(r.x as f32 + pxf(16.0), r.y as f32 + pxf(22.0), dot_r, colors.accent);
-            draw_text(
-                c,
-                g,
-                &name_ts,
-                Point::new(r.x + px(28), r.y + px(13) + nlm.ascent as i32),
-                name,
-            );
-            let short = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or(url);
-            draw_text(
-                c,
-                g,
-                &url_ts,
-                Point::new(r.x + px(28), r.y + px(38) + ulm.ascent as i32),
-                short,
-            );
-            card_rects.push(r);
+                c.fill_circle(r.x as f32 + pxf(16.0), r.y as f32 + pxf(22.0), pxf(5.0), colors.accent);
+                draw_text(c, g, &name_ts, Point::new(r.x + px(28), r.y + px(13) + nlm.ascent as i32), name);
+                let short = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or(url);
+                draw_text(c, g, &url_ts, Point::new(r.x + px(28), r.y + px(38) + ulm.ascent as i32), short);
+                card_rects.push(r);
+            }
         }
-    } else {
-        // Page preview card (Hito W-B2/W-B3 will plug live HTTP+HTML rendering here)
-        let card_w = (size.w - px(64)).clamp(px(280), px(640));
-        let card_h = px(180);
-        let r = Rect::new((size.w - card_w) / 2, px(48), card_w, card_h);
-        c.fill_rounded_rect(r, pxf(12.0), colors.surface);
-        c.stroke_rounded_rect(r, pxf(12.0), t.line() as f32, colors.border_strong);
-
-        let h_ts = TextStyle::new(t.fonts.ui, pxf(17.0), colors.text);
-        let b_ts = TextStyle::new(t.fonts.ui, pxf(13.0), colors.text_dim);
-        let a_ts = TextStyle::new(t.fonts.ui, pxf(12.5), colors.accent);
-        let hlm = h_ts.line_metrics();
-        let blm = b_ts.line_metrics();
-        let alm = a_ts.line_metrics();
-
-        draw_text(c, g, &h_ts, Point::new(r.x + px(20), r.y + px(22) + hlm.ascent as i32), &tab.title);
-        draw_text(c, g, &a_ts, Point::new(r.x + px(20), r.y + px(52) + alm.ascent as i32), &tab.url);
-
-        let mode = if tab.reader_mode {
-            tr("Reader mode: On")
-        } else {
-            tr("Reader mode: Off")
-        };
-        draw_text(c, g, &b_ts, Point::new(r.x + px(20), r.y + px(88) + blm.ascent as i32), mode);
-        let note = tr("Network fetch & HTML layout engine coming in the next milestone.");
-        draw_text(c, g, &b_ts, Point::new(r.x + px(20), r.y + px(116) + blm.ascent as i32), note);
+        PageContent::Loading(url) => {
+            draw_info_card(c, size, t, g, tr("Loading\u{2026}"), url, colors.accent);
+        }
+        PageContent::Downloaded { path, bytes } => {
+            let msg = tr_fmt("Saved to {0} ({1} bytes)", &[path.as_str(), &format!("{bytes}")]);
+            draw_info_card(c, size, t, g, tr("Download complete"), &msg, colors.accent);
+        }
+        PageContent::Error(err) => {
+            draw_info_card(c, size, t, g, tr("Could not load page"), err, colors.danger);
+        }
+        PageContent::Image(surf) => {
+            c.clear(colors.bg);
+            let sw = surf.width() as i32;
+            let sh = surf.height() as i32;
+            let x = ((size.w - sw) / 2).max(px(12));
+            let y = ((size.h - sh) / 2).max(px(12)) - tab.scroll_y;
+            c.blit(surf, Point::new(x, y));
+        }
+        PageContent::Html { .. } | PageContent::PlainText(_) => {
+            tab.ensure_layout(size.w, size.h, t);
+            if let Some(doc) = &tab.layout {
+                paint_layout(c, g, t, doc, tab.scroll_y, size.h);
+            }
+        }
     }
 }
 
 impl VelaApp {
-    fn new(ui: &mut Ui<Msg>) -> Self {
+    fn new(ui: &mut Ui<Msg>, cx: &Context<Msg>) -> Self {
         let mut ids = Ids {
             tabs_canvas: WidgetId::default(),
             back_btn: WidgetId::default(),
             fwd_btn: WidgetId::default(),
+            reload_btn: WidgetId::default(),
             url_field: WidgetId::default(),
-            reader_btn: WidgetId::default(),
             zoom_label: WidgetId::default(),
             view_canvas: WidgetId::default(),
             status_label: WidgetId::default(),
@@ -373,14 +450,12 @@ impl VelaApp {
 
         ui.build(|b| {
             b.column().fill().children(|b| {
-                // Tab strip (fixed 36px height, stretched horizontally)
                 b.canvas(Color::TRANSPARENT)
                     .height(36)
                     .align(Align::Stretch)
                     .on_event(Msg::TabCanvas)
                     .bind(&mut ids.tabs_canvas);
 
-                // Navigation toolbar
                 b.row().padding(8).spacing(6).align_items(Align::Center).children(|b| {
                     b.button("")
                         .icon(Icon::ArrowLeft)
@@ -392,7 +467,8 @@ impl VelaApp {
                         .bind(&mut ids.fwd_btn);
                     b.button("")
                         .icon(Icon::Refresh)
-                        .on_click(Msg::Reload);
+                        .on_click(Msg::ReloadOrStop)
+                        .bind(&mut ids.reload_btn);
                     b.button("")
                         .icon(Icon::Home)
                         .on_click(Msg::Home);
@@ -406,8 +482,7 @@ impl VelaApp {
                         .on_click(Msg::SubmitUrl);
                     b.button("")
                         .icon(Icon::FileText)
-                        .on_click(Msg::ToggleReader)
-                        .bind(&mut ids.reader_btn);
+                        .on_click(Msg::ToggleReader);
                     b.button("")
                         .icon(Icon::Minus)
                         .on_click(Msg::ZoomOut);
@@ -419,14 +494,12 @@ impl VelaApp {
                         .on_click(Msg::ZoomIn);
                 });
 
-                // Main page viewport
                 b.canvas(Color::TRANSPARENT)
                     .fill()
                     .focusable()
                     .on_event(Msg::ViewCanvas)
                     .bind(&mut ids.view_canvas);
 
-                // Status bar
                 b.row().padding(6).spacing(8).align_items(Align::Center).children(|b| {
                     b.label(tr("Ready"))
                         .small()
@@ -438,56 +511,142 @@ impl VelaApp {
         });
 
         let mut app = Self {
+            cx: cx.clone(),
             ids,
             tabs: vec![Tab::new(1)],
             active: 0,
             next_id: 2,
+            fetches: Vec::new(),
+            poll_timer: None,
             tab_rects: Vec::new(),
             new_tab_rect: Rect::EMPTY,
             tab_hover: None,
             card_rects: Vec::new(),
             card_hover: None,
+            link_hover: None,
+            view_size: Size::new(920, 520),
         };
         app.sync_ui(ui);
         app
     }
 
-    fn navigate(&mut self, ui: &mut Ui<Msg>, url: String) {
+    fn cancel_tab_fetch(&mut self, tab_id: u32) {
+        self.fetches.retain(|f| {
+            if f.tab_id == tab_id {
+                f.cancel();
+                false
+            } else {
+                true
+            }
+        });
+        if self.fetches.is_empty() {
+            if let Some(t) = self.poll_timer.take() {
+                self.cx.cancel(t);
+            }
+        }
+    }
+
+    fn navigate(&mut self, ui: &mut Ui<Msg>, url: String, push_history: bool) {
+        let tab_id = self.tabs[self.active].id;
+        self.cancel_tab_fetch(tab_id);
+
         let tab = &mut self.tabs[self.active];
-        if tab.url != url {
+        if push_history && tab.url != url {
             tab.history.truncate(tab.hist_idx + 1);
             tab.history.push(url.clone());
             tab.hist_idx = tab.history.len() - 1;
         }
         tab.url = url.clone();
         tab.title = title_for_url(&url);
+        tab.scroll_y = 0;
+        tab.max_scroll_y = 0;
+        tab.invalidate_layout();
+
+        if url == NEWTAB_URL {
+            tab.content = PageContent::NewTab;
+            self.sync_ui(ui);
+            return;
+        }
+
+        tab.content = PageContent::Loading(url.clone());
+        let handle = start_fetch(tab_id, url);
+        self.fetches.push(handle);
+        if self.poll_timer.is_none() {
+            self.poll_timer = Some(self.cx.every(50, Msg::PollNet));
+        }
         self.sync_ui(ui);
+    }
+
+    fn apply_outcome(&mut self, ui: &mut Ui<Msg>, tab_id: u32, outcome: FetchOutcome) {
+        let Some(idx) = self.tabs.iter().position(|t| t.id == tab_id) else {
+            return;
+        };
+        let tab = &mut self.tabs[idx];
+        tab.invalidate_layout();
+        tab.scroll_y = 0;
+        match outcome {
+            FetchOutcome::Html { final_url, title, html, reader } => {
+                tab.url = final_url.clone();
+                tab.title = title;
+                let doc = parse_html(&html);
+                let base_url = Url::parse(&final_url).ok();
+                tab.content = PageContent::Html { doc, reader, base_url };
+            }
+            FetchOutcome::PlainText { final_url, text } => {
+                tab.url = final_url.clone();
+                tab.title = title_for_url(&final_url);
+                tab.content = PageContent::PlainText(text);
+            }
+            FetchOutcome::Image { final_url, surface } => {
+                tab.url = final_url.clone();
+                tab.title = title_for_url(&final_url);
+                tab.content = PageContent::Image(surface);
+            }
+            FetchOutcome::Downloaded { final_url, path, bytes } => {
+                tab.url = final_url;
+                tab.title = String::from(tr("Download complete"));
+                tab.content = PageContent::Downloaded { path, bytes };
+            }
+            FetchOutcome::Error { message } => {
+                tab.content = PageContent::Error(message);
+            }
+        }
+        if idx == self.active {
+            self.sync_ui(ui);
+        } else {
+            self.redraw_tabs(ui);
+        }
     }
 
     fn sync_ui(&mut self, ui: &mut Ui<Msg>) {
         let tab = &self.tabs[self.active];
         ui.set_enabled(self.ids.back_btn, tab.can_back());
         ui.set_enabled(self.ids.fwd_btn, tab.can_forward());
+        ui.set_icon(
+            self.ids.reload_btn,
+            if tab.is_loading() { Icon::Close } else { Icon::Refresh },
+        );
         ui.set_text(self.ids.url_field, &tab.url);
         ui.set_text(self.ids.zoom_label, &format!("{}%", tab.zoom_pct));
-        ui.set_text(self.ids.status_label, if tab.url == NEWTAB_URL { tr("Ready") } else { &tab.url });
+        let status = if tab.is_loading() {
+            tr("Loading\u{2026}")
+        } else if let Some(h) = &self.link_hover {
+            h.as_str()
+        } else if tab.url == NEWTAB_URL {
+            tr("Ready")
+        } else {
+            tab.url.as_str()
+        };
+        ui.set_text(self.ids.status_label, status);
         self.redraw_tabs(ui);
         self.redraw_view(ui);
     }
 
     fn redraw_tabs(&mut self, ui: &mut Ui<Msg>) {
-        let tabs: Vec<Tab> = self
+        let tabs: Vec<(String, bool)> = self
             .tabs
             .iter()
-            .map(|t| Tab {
-                id: t.id,
-                title: t.title.clone(),
-                url: t.url.clone(),
-                history: Vec::new(),
-                hist_idx: t.hist_idx,
-                reader_mode: t.reader_mode,
-                zoom_pct: t.zoom_pct,
-            })
+            .map(|t| (t.title.clone(), t.is_loading()))
             .collect();
         let active = self.active;
         let hover = self.tab_hover;
@@ -502,23 +661,24 @@ impl VelaApp {
     }
 
     fn redraw_view(&mut self, ui: &mut Ui<Msg>) {
-        let t = &self.tabs[self.active];
-        let tab = Tab {
-            id: t.id,
-            title: t.title.clone(),
-            url: t.url.clone(),
-            history: Vec::new(),
-            hist_idx: t.hist_idx,
-            reader_mode: t.reader_mode,
-            zoom_pct: t.zoom_pct,
-        };
+        let tab = &mut self.tabs[self.active];
         let hover = self.card_hover;
         let mut cards = Vec::new();
+        let mut drawn_sz = self.view_size;
         ui.draw_canvas(self.ids.view_canvas, |d| {
             let sz = d.size();
-            draw_viewport(&mut d.canvas, sz, d.theme, d.glyphs, &tab, hover, &mut cards);
+            drawn_sz = sz;
+            draw_viewport(&mut d.canvas, sz, d.theme, d.glyphs, tab, hover, &mut cards);
         });
+        self.view_size = drawn_sz;
         self.card_rects = cards;
+    }
+
+    fn link_at(&self, pos: Point) -> Option<&LinkHit> {
+        let tab = &self.tabs[self.active];
+        let doc = tab.layout.as_ref()?;
+        let doc_pos = Point::new(pos.x, pos.y + tab.scroll_y);
+        doc.links.iter().find(|l| l.rect.contains(doc_pos))
     }
 }
 
@@ -527,51 +687,96 @@ impl App for VelaApp {
 
     fn update(&mut self, ui: &mut Ui<Msg>, msg: Msg) {
         match msg {
+            Msg::PollNet => {
+                let mut done = Vec::new();
+                for (i, f) in self.fetches.iter().enumerate() {
+                    if let Some(out) = f.poll() {
+                        done.push((i, f.tab_id, out));
+                    }
+                }
+                for &(i, _, _) in done.iter().rev() {
+                    self.fetches.remove(i);
+                }
+                if self.fetches.is_empty() {
+                    if let Some(t) = self.poll_timer.take() {
+                        self.cx.cancel(t);
+                    }
+                }
+                for (_, tid, out) in done {
+                    self.apply_outcome(ui, tid, out);
+                }
+            }
             Msg::Back => {
-                let tab = &mut self.tabs[self.active];
-                if tab.hist_idx > 0 {
-                    tab.hist_idx -= 1;
-                    tab.url = tab.history[tab.hist_idx].clone();
-                    tab.title = title_for_url(&tab.url);
-                    self.sync_ui(ui);
+                let next_url = {
+                    let tab = &mut self.tabs[self.active];
+                    if tab.hist_idx > 0 {
+                        tab.hist_idx -= 1;
+                        Some(tab.history[tab.hist_idx].clone())
+                    } else {
+                        None
+                    }
+                };
+                if let Some(u) = next_url {
+                    self.navigate(ui, u, false);
                 }
             }
             Msg::Forward => {
-                let tab = &mut self.tabs[self.active];
-                if tab.hist_idx + 1 < tab.history.len() {
-                    tab.hist_idx += 1;
-                    tab.url = tab.history[tab.hist_idx].clone();
-                    tab.title = title_for_url(&tab.url);
-                    self.sync_ui(ui);
+                let next_url = {
+                    let tab = &mut self.tabs[self.active];
+                    if tab.hist_idx + 1 < tab.history.len() {
+                        tab.hist_idx += 1;
+                        Some(tab.history[tab.hist_idx].clone())
+                    } else {
+                        None
+                    }
+                };
+                if let Some(u) = next_url {
+                    self.navigate(ui, u, false);
                 }
             }
-            Msg::Reload => {
-                self.sync_ui(ui);
+            Msg::ReloadOrStop => {
+                let tab = &self.tabs[self.active];
+                let tid = tab.id;
+                let url = tab.url.clone();
+                if tab.is_loading() {
+                    self.cancel_tab_fetch(tid);
+                    self.tabs[self.active].content = PageContent::Error(String::from(tr("Cancelled")));
+                    self.sync_ui(ui);
+                } else {
+                    self.navigate(ui, url, false);
+                }
             }
             Msg::Home => {
-                self.navigate(ui, String::from(NEWTAB_URL));
+                self.navigate(ui, String::from(NEWTAB_URL), true);
             }
             Msg::SubmitUrl => {
                 let raw = String::from(ui.text(self.ids.url_field));
                 let url = normalize_input(&raw);
-                self.navigate(ui, url);
+                self.navigate(ui, url, true);
             }
             Msg::ToggleReader => {
-                self.tabs[self.active].reader_mode = !self.tabs[self.active].reader_mode;
+                let tab = &mut self.tabs[self.active];
+                tab.reader_mode = !tab.reader_mode;
+                tab.scroll_y = 0;
+                tab.invalidate_layout();
                 self.redraw_view(ui);
             }
             Msg::ZoomIn => {
-                let z = &mut self.tabs[self.active].zoom_pct;
-                *z = (*z + 10).min(200);
+                let tab = &mut self.tabs[self.active];
+                tab.zoom_pct = (tab.zoom_pct + 10).min(200);
+                tab.invalidate_layout();
                 self.sync_ui(ui);
             }
             Msg::ZoomOut => {
-                let z = &mut self.tabs[self.active].zoom_pct;
-                *z = (*z).saturating_sub(10).max(50);
+                let tab = &mut self.tabs[self.active];
+                tab.zoom_pct = tab.zoom_pct.saturating_sub(10).max(50);
+                tab.invalidate_layout();
                 self.sync_ui(ui);
             }
             Msg::ZoomReset => {
-                self.tabs[self.active].zoom_pct = 100;
+                let tab = &mut self.tabs[self.active];
+                tab.zoom_pct = 100;
+                tab.invalidate_layout();
                 self.sync_ui(ui);
             }
             Msg::TabCanvas(ev) => match ev {
@@ -599,6 +804,8 @@ impl App for VelaApp {
                     for (i, (tr, cr)) in self.tab_rects.iter().enumerate() {
                         if cr.contains(pos) {
                             if self.tabs.len() > 1 {
+                                let tid = self.tabs[i].id;
+                                self.cancel_tab_fetch(tid);
                                 self.tabs.remove(i);
                                 if self.active >= self.tabs.len() {
                                     self.active = self.tabs.len() - 1;
@@ -619,29 +826,78 @@ impl App for VelaApp {
                 _ => {}
             },
             Msg::ViewCanvas(ev) => match ev {
-                CanvasEvent::PointerMove { pos, .. } => {
-                    let h = self.card_rects.iter().position(|r| r.contains(pos));
-                    if h != self.card_hover {
-                        self.card_hover = h;
-                        let st = match h {
-                            Some(i) => QUICK_LINKS[i].1,
-                            None => if self.tabs[self.active].url == NEWTAB_URL { tr("Ready") } else { &self.tabs[self.active].url },
-                        };
-                        ui.set_text(self.ids.status_label, st);
+                CanvasEvent::Resized(sz) => {
+                    self.view_size = sz;
+                    self.tabs[self.active].invalidate_layout();
+                    self.redraw_view(ui);
+                }
+                CanvasEvent::Scroll { dy, .. } => {
+                    let tab = &mut self.tabs[self.active];
+                    let next = (tab.scroll_y - dy * 40).clamp(0, tab.max_scroll_y);
+                    if next != tab.scroll_y {
+                        tab.scroll_y = next;
                         self.redraw_view(ui);
+                    }
+                }
+                CanvasEvent::KeyDown { key, .. } => {
+                    let step = match key {
+                        Key::Down => 48,
+                        Key::Up => -48,
+                        Key::PageDown => (self.view_size.h - 60).max(120),
+                        Key::PageUp => -(self.view_size.h - 60).max(120),
+                        _ => 0,
+                    };
+                    if step != 0 {
+                        let tab = &mut self.tabs[self.active];
+                        let next = (tab.scroll_y + step).clamp(0, tab.max_scroll_y);
+                        if next != tab.scroll_y {
+                            tab.scroll_y = next;
+                            self.redraw_view(ui);
+                        }
+                    }
+                }
+                CanvasEvent::PointerMove { pos, .. } => {
+                    if matches!(self.tabs[self.active].content, PageContent::NewTab) {
+                        let h = self.card_rects.iter().position(|r| r.contains(pos));
+                        if h != self.card_hover {
+                            self.card_hover = h;
+                            let st = match h {
+                                Some(i) => QUICK_LINKS[i].1,
+                                None => tr("Ready"),
+                            };
+                            ui.set_text(self.ids.status_label, st);
+                            self.redraw_view(ui);
+                        }
+                    } else {
+                        let href = self.link_at(pos).map(|l| l.href.clone());
+                        if href != self.link_hover {
+                            self.link_hover = href;
+                            let st = self
+                                .link_hover
+                                .as_deref()
+                                .unwrap_or(self.tabs[self.active].url.as_str());
+                            ui.set_text(self.ids.status_label, st);
+                        }
                     }
                 }
                 CanvasEvent::PointerLeave => {
                     if self.card_hover.take().is_some() {
-                        let url = &self.tabs[self.active].url;
-                        ui.set_text(self.ids.status_label, if url == NEWTAB_URL { tr("Ready") } else { url });
+                        ui.set_text(self.ids.status_label, tr("Ready"));
                         self.redraw_view(ui);
+                    }
+                    if self.link_hover.take().is_some() {
+                        ui.set_text(self.ids.status_label, &self.tabs[self.active].url);
                     }
                 }
                 CanvasEvent::PointerDown { pos, button: MouseButton::Left, .. } => {
-                    if let Some(i) = self.card_rects.iter().position(|r| r.contains(pos)) {
-                        self.card_hover = None;
-                        self.navigate(ui, String::from(QUICK_LINKS[i].1));
+                    if matches!(self.tabs[self.active].content, PageContent::NewTab) {
+                        if let Some(i) = self.card_rects.iter().position(|r| r.contains(pos)) {
+                            self.card_hover = None;
+                            self.navigate(ui, String::from(QUICK_LINKS[i].1), true);
+                        }
+                    } else if let Some(hit) = self.link_at(pos).cloned() {
+                        self.link_hover = None;
+                        self.navigate(ui, hit.href, true);
                     }
                 }
                 _ => {}
@@ -654,5 +910,5 @@ fn main() {
     let mut opts = WindowOptions::new("Vela", 960, 640)
         .min_size(640, 440);
     opts.icon = Some(Icon::Globe);
-    let _ = maxos_app::run(opts, |ui, _cx: &Context<Msg>| VelaApp::new(ui));
+    let _ = maxos_app::run(opts, |ui, cx: &Context<Msg>| VelaApp::new(ui, cx));
 }

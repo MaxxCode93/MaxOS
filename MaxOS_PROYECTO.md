@@ -246,14 +246,11 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
      - `Icon::Globe` añadido en `libs/ui/src/icons.rs` + icono a color volumétrico (esfera azul oceánico con brillo `Sheen`, meridianos y anillo orbital turquesa `#32DFC0`) en `libs/ui/src/color_icons.rs`.
      - Registrado `Vela, globe, /Apps/browser` en `assets/etc/apps.conf`, `"/Apps/browser" => caps::FS_HOME` en `user/compositor/src/main.rs` y traducciones en `libs/i18n/src/es.rs`.
      - `user/browser`: ventana con pestañas múltiples (`+`/`×`), barra de navegación (`Atrás`, `Adelante`, `Recargar`, `Inicio`, omnibox URL/búsqueda, `Modo lectura`, `Zoom`), barra de estado y página de **Nueva pestaña** (*Obsidian & Mint* / *Daylight Mist*) con accesos rápidos.
-   - **Hito W-B2 — Fetch asíncrono en segundo plano y caché:**
-     - Hilo de red (`maxos_rt::thread`) con cancelación (`AtomicBool`) y notificación al loop UI para no congelar la interfaz durante DNS/TLS/descarga.
-     - Soporte de `http://`, `https://`, archivos locales (`/MaxOS/...`, `/Data/...`) y páginas de error claras.
-     - Detección de descargas binarias guardándolas en `<HOME>/Downloads/` con notificación.
-   - **Hito W-B3 — Motor DOM + CSS ligero y layout visual (`no_std`):**
-     - Inspirado en la simplicidad `no_std` de `wasabi` / `puppy-browser` sobre `maxos_html::tokenizer`: árbol DOM básico + parser CSS inline (`<style>`, `style=""`, colores, fondos, tamaños, negrita/cursiva, márgenes, padding, bordes, `display: block|inline|none`, alineación).
-     - Layout de cajas, flujo de texto, encabezados, listas, citas, bloques `<pre>/<code>`, tablas básicas y enlaces `<a href>` clickeables con hover y cursor de mano.
-     - Alternador instantáneo entre **Vista visual** y **Modo lectura** (`maxos_html::Extractor`).
+   - **Hito W-B2 — Fetch asíncrono en segundo plano y descargas — implementado ✅:**
+     - `user/browser/src/net.rs`: hilo de red (`maxos_rt::thread` 128 KiB) con cancelación (`AtomicBool`) y sondeo no bloqueante (`Context::every(50 ms)`).
+     - Soporte de `http://`, `https://` (`web::fetch` + `maxos_flate` gzip + redirecciones + protección SSRF), archivos locales (`/MaxOS/...`, `/Data/...`, `file://...`), imágenes directas (`maxos_gfx::image::decode`) y descarga de binarios a `<HOME>/Downloads/`.
+   - **Hito W-B3 — Motor DOM + CSS ligero y layout visual (`no_std`) — implementado ✅:**
+     - `user/browser/src/html_render.rs`: árbol DOM sobre `maxos_html::tokenizer`, parser CSS (`<style>` + `style=""` para `color`, `background`, `font-size`, `font-weight`, `display`, `margin`, `padding`, `text-align`), layout de cajas/flujo de texto/listas/citas/`<pre>`/enlaces `<a href>` clickeables con scroll (`MouseWheel`, flechas, `PgUp`/`PgDn`) y alternador instantáneo a **Modo lectura** (`maxos_html::Extractor`).
    - **Hito W-B4 — Imágenes (`<img>`) y contenido enriquecido:**
      - Descarga asíncrona en segundo plano de imágenes referenciadas (`src` resuelto con `maxos_html::url`), decodificadas con `maxos_gfx::image::decode` y cacheadas por URL en memoria.
    - **Hito W-B5 — Marcadores, historial por usuario y validación:**
