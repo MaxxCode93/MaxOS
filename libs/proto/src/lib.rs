@@ -967,6 +967,21 @@ pub enum Request {
         /// The id given to `Notify`.
         id: u32,
     },
+    /// Asks the compositor for the active user's public profile (`Event::ProfileInfo`).
+    GetProfile,
+    /// Updates the active user's display name (`Event::ProfileResult` + `Event::ProfileInfo`).
+    SetOwnDisplayName {
+        /// New display name.
+        display_name: String,
+    },
+    /// Changes or removes the active user's own password (verifying `current_password`
+    /// when a password is already set). Empty `new_password` removes the password.
+    ChangeOwnPassword {
+        /// Current password (empty if no password is set).
+        current_password: String,
+        /// New password (empty to remove password).
+        new_password: String,
+    },
 }
 
 /// Compositor → client messages.
@@ -1121,6 +1136,27 @@ pub enum Event {
         id: u32,
         /// Why it closed.
         reason: u8,
+    },
+    /// Active user's profile info (answer to [`Request::GetProfile`] or after an update).
+    ProfileInfo {
+        /// Account username.
+        username: String,
+        /// Display name.
+        display_name: String,
+        /// Home directory path.
+        home: String,
+        /// Whether the active user is an Admin.
+        is_admin: bool,
+        /// Whether the active user currently has a password set.
+        has_password: bool,
+    },
+    /// Outcome of [`Request::SetOwnDisplayName`] or [`Request::ChangeOwnPassword`].
+    ProfileResult {
+        /// True on success.
+        ok: bool,
+        /// Status/error code (`0` = ok, `1` = wrong current password, `2` = invalid password,
+        /// `3` = no entropy, `4` = invalid display name, `5` = save failed).
+        code: u8,
     },
 }
 
@@ -1562,6 +1598,18 @@ impl Request {
                 w.u8(21);
                 w.u32(*id);
             }
+            Request::GetProfile => {
+                w.u8(22);
+            }
+            Request::SetOwnDisplayName { display_name } => {
+                w.u8(23);
+                w.str(display_name, 128)?;
+            }
+            Request::ChangeOwnPassword { current_password, new_password } => {
+                w.u8(24);
+                w.str(current_password, 128)?;
+                w.str(new_password, 128)?;
+            }
         }
         Ok(())
     }
@@ -1667,6 +1715,12 @@ impl Request {
                 }
             }
             21 => Request::CloseNotification { id: r.u32()? },
+            22 => Request::GetProfile,
+            23 => Request::SetOwnDisplayName { display_name: r.str(128)? },
+            24 => Request::ChangeOwnPassword {
+                current_password: r.str(128)?,
+                new_password: r.str(128)?,
+            },
             op => return Err(DecodeError::UnknownOpcode(op)),
         };
         r.end()?;
@@ -1817,6 +1871,19 @@ impl Event {
                 w.u32(*id);
                 w.u8(*reason);
             }
+            Event::ProfileInfo { username, display_name, home, is_admin, has_password } => {
+                w.u8(19);
+                w.str(username, 128)?;
+                w.str(display_name, 128)?;
+                w.str(home, 256)?;
+                w.bool(*is_admin);
+                w.bool(*has_password);
+            }
+            Event::ProfileResult { ok, code } => {
+                w.u8(20);
+                w.bool(*ok);
+                w.u8(*code);
+            }
         }
         Ok(())
     }
@@ -1901,6 +1968,17 @@ impl Event {
                 }
                 Event::NotificationClosed { id, reason }
             }
+            19 => Event::ProfileInfo {
+                username: r.str(128)?,
+                display_name: r.str(128)?,
+                home: r.str(256)?,
+                is_admin: r.bool()?,
+                has_password: r.bool()?,
+            },
+            20 => Event::ProfileResult {
+                ok: r.bool()?,
+                code: r.u8()?,
+            },
             op => return Err(DecodeError::UnknownOpcode(op)),
         };
         r.end()?;

@@ -66,6 +66,8 @@ pub(crate) struct Inner<M> {
     next_notif: u32,
     /// `on_notification_closed` callback: (id, reason) -> message.
     pub(crate) on_notif_closed: Option<Box<dyn FnMut(u32, u8) -> M>>,
+    pub(crate) on_profile_info: Option<Box<dyn FnMut(&str, &str, &str, bool, bool) -> M>>,
+    pub(crate) on_profile_result: Option<Box<dyn FnMut(bool, u8) -> M>>,
 }
 
 /// The app's handle on its event loop, given to the `build` closure of [`crate::run`].
@@ -117,6 +119,8 @@ impl<M: Clone + 'static> Context<M> {
                 outbox: Vec::new(),
                 next_notif: 1,
                 on_notif_closed: None,
+                on_profile_info: None,
+                on_profile_result: None,
             })),
         }
     }
@@ -269,6 +273,42 @@ impl<M: Clone + 'static> Context<M> {
     /// Withdraws a notification by the id [`Context::notify`] returned.
     pub fn close_notification(&self, id: u32) {
         self.inner.borrow_mut().outbox.push(Request::CloseNotification { id });
+    }
+
+    /// Requests the active user's public profile from the compositor.
+    pub fn request_profile(&self) {
+        self.inner.borrow_mut().outbox.push(Request::GetProfile);
+    }
+
+    /// Updates the active user's display name via the compositor.
+    pub fn set_own_display_name(&self, display_name: &str) {
+        self.inner.borrow_mut().outbox.push(Request::SetOwnDisplayName {
+            display_name: alloc::string::String::from(display_name),
+        });
+    }
+
+    /// Changes or removes the active user's own password via the compositor.
+    pub fn change_own_password(&self, current_password: &str, new_password: &str) {
+        self.inner.borrow_mut().outbox.push(Request::ChangeOwnPassword {
+            current_password: alloc::string::String::from(current_password),
+            new_password: alloc::string::String::from(new_password),
+        });
+    }
+
+    /// Registers a callback for `Event::ProfileInfo`.
+    pub fn on_profile_info<F>(&self, f: F)
+    where
+        F: FnMut(&str, &str, &str, bool, bool) -> M + 'static,
+    {
+        self.inner.borrow_mut().on_profile_info = Some(Box::new(f));
+    }
+
+    /// Registers a callback for `Event::ProfileResult`.
+    pub fn on_profile_result<F>(&self, f: F)
+    where
+        F: FnMut(bool, u8) -> M + 'static,
+    {
+        self.inner.borrow_mut().on_profile_result = Some(Box::new(f));
     }
 
     /// Sends `f(id, reason)` to `update` when one of this app's notifications leaves

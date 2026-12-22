@@ -1231,6 +1231,28 @@ impl Engine {
             None
         } else {
             match self.panel.hover {
+                Some(PanelHit::Launcher) => Some((
+                    PanelHit::Launcher,
+                    self.panel.launcher_btn(),
+                    alloc::string::String::from(maxos_i18n::tr("Start")),
+                    alloc::string::String::from(maxos_i18n::tr("Open app launcher")),
+                )),
+                Some(PanelHit::Task(id)) => self.panel.tasks.iter().find(|(i, _)| *i == id).and_then(|(_, r)| {
+                    let w = self.wins.iter().find(|w| w.id == id)?;
+                    let title = if w.title.trim().is_empty() {
+                        alloc::string::String::from(maxos_i18n::tr("Window"))
+                    } else {
+                        w.title.clone()
+                    };
+                    let sub = if w.minimized {
+                        maxos_i18n::tr("Click to restore")
+                    } else if self.focus == Some(id) {
+                        maxos_i18n::tr("Click to minimize")
+                    } else {
+                        maxos_i18n::tr("Click to focus")
+                    };
+                    Some((PanelHit::Task(id), *r, title, alloc::string::String::from(sub)))
+                }),
                 Some(PanelHit::Network) => {
                     let (l1, l2) = network_tooltip_lines(&self.status.network);
                     Some((PanelHit::Network, self.panel.network_rect(), l1, l2))
@@ -1300,6 +1322,11 @@ impl Engine {
         } else {
             self.close_net_tooltip();
         }
+    }
+
+    /// Queues a protocol event for a specific client (used by host-handled requests).
+    pub fn push_client_event(&mut self, client: ClientId, event: maxos_proto::Event) {
+        self.events.push_back((client, event));
     }
 
     /// Returns true when the calendar flyout is open.

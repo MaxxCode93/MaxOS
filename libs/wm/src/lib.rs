@@ -568,6 +568,27 @@ pub enum HostAction {
         /// Height in pixels.
         height: u32,
     },
+    /// A client asked for the active user's public profile ([`maxos_proto::Request::GetProfile`]).
+    ProfileQuery {
+        /// Requesting client.
+        client: ClientId,
+    },
+    /// A client asked to update the active user's display name.
+    SetOwnDisplayName {
+        /// Requesting client.
+        client: ClientId,
+        /// New display name.
+        display_name: String,
+    },
+    /// A client asked to change or clear the active user's own password.
+    ChangeOwnPassword {
+        /// Requesting client.
+        client: ClientId,
+        /// Current password (empty if none is set).
+        current_password: String,
+        /// New password (empty to remove password).
+        new_password: String,
+    },
 }
 
 /// Access to client buffer memory, implemented by the glue over its mappings.

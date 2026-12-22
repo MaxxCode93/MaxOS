@@ -48,25 +48,48 @@ pub fn load<'a>(args: impl Iterator<Item = &'a str>) -> (Settings, Store) {
         Err(Error::NOT_FOUND) => (None, None),
         Err(e) => (None, Some(e)),
     };
-    let mut r = prefs::resolve(bytes.as_deref(), &o);
+    let mut machine_warnings = Vec::new();
+    let machine_doc = bytes
+        .as_deref()
+        .map(|b| Prefs::parse(b, &mut machine_warnings))
+        .unwrap_or_default();
+    let mut s = Settings::default();
+    if let Some(m) = o.host_tz_minutes {
+        s.tz_minutes = m;
+    }
+    prefs::apply_machine_file(&machine_doc, &mut s, &mut machine_warnings);
+
     let mut user_warnings = Vec::new();
     let user_doc = user_bytes
         .as_deref()
         .map(|b| Prefs::parse(b, &mut user_warnings))
         .unwrap_or_default();
-    prefs::apply_file(&user_doc, &mut r.settings, &mut user_warnings);
-    // Re-apply explicit command-line theme/language/motion/clock if set.
+    prefs::apply_file(&user_doc, &mut s, &mut user_warnings);
+
+    // Re-apply explicit command-line overrides.
     if let Some(d) = o.dark {
-        r.settings.dark = d;
+        s.dark = d;
+    }
+    if let Some(l) = o.layout {
+        s.layout = String::from(l.code());
     }
     if let Some(l) = o.language {
-        r.settings.language = String::from(l.code());
+        s.language = String::from(l.code());
     }
-    if let Some(m) = o.reduce_motion {
-        r.settings.reduce_motion = m;
+    if let Some(m) = o.tz_minutes {
+        s.tz_minutes = m;
+    }
+    if let Some(r) = o.reduce_motion {
+        s.reduce_motion = r;
     }
     if let Some(c) = o.clock_24h {
-        r.settings.clock_24h = c;
+        s.clock_24h = c;
+    }
+    if let Some(k) = o.scale {
+        s.scale = k;
+    }
+    if let Some(r) = o.resolution {
+        s.resolution = r;
     }
     let us = (Instant::now().as_nanos() - t0) / 1000;
     if let Some(e) = note {
@@ -75,24 +98,24 @@ pub fn load<'a>(args: impl Iterator<Item = &'a str>) -> (Settings, Store) {
             prefs::PATH,
             e
         );
-    } else if !r.file_warnings.is_empty() {
+    } else if !machine_warnings.is_empty() {
         println!(
             "compositor: warning: {}: {} problem(s) ignored, defaults used for them (first: {})",
             prefs::PATH,
-            r.file_warnings.len(),
-            r.file_warnings[0]
+            machine_warnings.len(),
+            machine_warnings[0]
         );
     }
     if let Some(e) = user_note {
         println!(
             "compositor: warning: cannot read {}: {:?}, using defaults",
-            prefs::USER_PATH,
+            user_conf,
             e
         );
     } else if !user_warnings.is_empty() {
         println!(
             "compositor: warning: {}: {} problem(s) ignored (first: {})",
-            prefs::USER_PATH,
+            user_conf,
             user_warnings.len(),
             user_warnings[0]
         );
@@ -107,9 +130,9 @@ pub fn load<'a>(args: impl Iterator<Item = &'a str>) -> (Settings, Store) {
         us
     );
     (
-        r.settings,
+        s,
         Store {
-            doc: r.prefs,
+            doc: machine_doc,
             user_doc,
             dirty_machine: false,
             dirty_user: false,

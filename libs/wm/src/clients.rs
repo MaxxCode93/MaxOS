@@ -252,6 +252,19 @@ impl Engine {
                     self.protocol_error(client, ErrorCode::BadValue, 0);
                 }
             }
+            Request::GetProfile => {
+                self.actions.push_back(HostAction::ProfileQuery { client });
+            }
+            Request::SetOwnDisplayName { display_name } => {
+                self.actions.push_back(HostAction::SetOwnDisplayName { client, display_name });
+            }
+            Request::ChangeOwnPassword { current_password, new_password } => {
+                self.actions.push_back(HostAction::ChangeOwnPassword {
+                    client,
+                    current_password,
+                    new_password,
+                });
+            }
         }
     }
 

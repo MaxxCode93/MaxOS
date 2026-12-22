@@ -7,7 +7,6 @@ extern crate alloc;
 
 use alloc::format;
 use alloc::string::String;
-use maxos_app::users::{UserError, UserRecord, UserStore, load_or_init, save, set_password};
 use maxos_app::{Context, WindowOptions};
 use maxos_gfx::{Color, GlyphCache, Path, Point, Rect, TextStyle, draw_text, measure};
 use maxos_i18n::{tr, tr_fmt};
@@ -25,29 +24,56 @@ enum Msg {
     ApplyPassword,
     ClearPassword,
     Refresh,
+    ProfileInfo {
+        username: String,
+        display_name: String,
+        home: String,
+        is_admin: bool,
+        has_password: bool,
+    },
+    ProfileResult {
+        ok: bool,
+        code: u8,
+    },
+}
+
+#[derive(Clone)]
+struct ProfileState {
+    username: String,
+    display_name: String,
+    home: String,
+    is_admin: bool,
+    has_password: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PendingOp {
+    None,
+    SaveName,
+    SetPw,
+    ClearPw,
 }
 
 struct Ids {
     hero: WidgetId,
     name_field: WidgetId,
-    save_btn: WidgetId,
     pw_status: WidgetId,
+    pw_current: WidgetId,
     pw_field: WidgetId,
     pw_confirm: WidgetId,
-    pw_set_btn: WidgetId,
     pw_clear_btn: WidgetId,
     ok_msg: WidgetId,
     err_msg: WidgetId,
-    ro_notice: WidgetId,
 }
 
 struct ProfileApp {
+    cx: Context<Msg>,
     ids: Ids,
-    store: UserStore,
-    username: String,
+    state: ProfileState,
+    pending: PendingOp,
 }
 
-fn initials_of(u: &UserRecord) -> String {
+fn initials_of(u: &ProfileState) -> String {
     let src = if u.display_name.trim().is_empty() {
         u.username.as_str()
     } else {
@@ -60,12 +86,12 @@ fn initials_of(u: &UserRecord) -> String {
         }
     }
     if out.is_empty() {
-        out.push_str("AD");
+        out.push_str("US");
     }
     out
 }
 
-fn draw_hero(c: &mut Canvas<'_>, size: Size, t: &Theme, g: &mut GlyphCache, user: Option<&UserRecord>) {
+fn draw_hero(c: &mut Canvas<'_>, size: Size, t: &Theme, g: &mut GlyphCache, user: &ProfileState) {
     let px = |v: i32| t.px(v);
     let pxf = |v: f32| t.pxf(v);
     let colors = t.colors;
@@ -100,12 +126,12 @@ fn draw_hero(c: &mut Canvas<'_>, size: Size, t: &Theme, g: &mut GlyphCache, user
     let cx = ax as f32 + av as f32 * 0.5;
     let cy = ay as f32 + av as f32 * 0.5;
     let rad = av as f32 * 0.5;
-    let is_admin = user.is_none_or(|u| u.is_admin());
+    let is_admin = user.is_admin;
     let av_bg = if is_admin { colors.accent } else { Color::rgb(99, 102, 241) };
     c.fill_circle(cx, cy, rad + pxf(4.0), av_bg.fade(42));
     c.fill_circle(cx, cy, rad, av_bg);
 
-    let inits = user.map(initials_of).unwrap_or_else(|| String::from("AD"));
+    let inits = initials_of(user);
     let fg = if is_admin { colors.on_accent } else { Color::WHITE };
     let its = TextStyle::new(t.fonts.ui, pxf(22.0), fg);
     let ilm = its.line_metrics();
@@ -115,9 +141,13 @@ fn draw_hero(c: &mut Canvas<'_>, size: Size, t: &Theme, g: &mut GlyphCache, user
 
     // Name, role pill & home path
     let tx = ax + av + px(16);
-    let dname = user.map(|u| u.display_name.as_str()).unwrap_or("Admin");
-    let uname = user.map(|u| u.username.as_str()).unwrap_or("admin");
-    let home = user.map(|u| u.home.as_str()).unwrap_or("/Data/Users/admin");
+    let dname = if user.display_name.is_empty() {
+        user.username.as_str()
+    } else {
+        user.display_name.as_str()
+    };
+    let uname = user.username.as_str();
+    let home = user.home.as_str();
 
     let nts = TextStyle::new(t.fonts.ui, pxf(18.0), colors.text);
     let nlm = nts.line_metrics();
@@ -146,20 +176,28 @@ fn draw_hero(c: &mut Canvas<'_>, size: Size, t: &Theme, g: &mut GlyphCache, user
 }
 
 impl ProfileApp {
-    fn new(ui: &mut Ui<Msg>) -> Self {
+    fn new(ui: &mut Ui<Msg>, cx: &Context<Msg>) -> Self {
         let mut ids = Ids {
             hero: WidgetId::default(),
             name_field: WidgetId::default(),
-            save_btn: WidgetId::default(),
             pw_status: WidgetId::default(),
+            pw_current: WidgetId::default(),
             pw_field: WidgetId::default(),
             pw_confirm: WidgetId::default(),
-            pw_set_btn: WidgetId::default(),
             pw_clear_btn: WidgetId::default(),
             ok_msg: WidgetId::default(),
             err_msg: WidgetId::default(),
-            ro_notice: WidgetId::default(),
         };
+
+        cx.on_profile_info(|username, display_name, home, is_admin, has_password| Msg::ProfileInfo {
+            username: String::from(username),
+            display_name: String::from(display_name),
+            home: String::from(home),
+            is_admin,
+            has_password,
+        });
+        cx.on_profile_result(|ok, code| Msg::ProfileResult { ok, code });
+        cx.request_profile();
 
         ui.build(|b| {
             b.scroll().fill().children(|b| {
@@ -183,21 +221,6 @@ impl ProfileApp {
                             .on_click(Msg::Refresh);
                     });
 
-                    // Read-only notice for Standard users
-                    b.card()
-                        .spacing(8)
-                        .visible(false)
-                        .bind(&mut ids.ro_notice)
-                        .children(|b| {
-                            b.row().spacing(10).align_items(Align::Center).children(|b| {
-                                b.icon(Icon::Lock, 18).tone(Tone::Dim);
-                                b.label(tr("Profile edits require Administrator permission."))
-                                    .small()
-                                    .dim()
-                                    .wrap();
-                            });
-                        });
-
                     // Display name card
                     b.card().spacing(8).children(|b| {
                         b.label(tr("Display name"));
@@ -211,8 +234,7 @@ impl ProfileApp {
                                 .bind(&mut ids.name_field);
                             b.button(tr("Save"))
                                 .primary()
-                                .on_click(Msg::SaveDisplayName)
-                                .bind(&mut ids.save_btn);
+                                .on_click(Msg::SaveDisplayName);
                         });
                     });
 
@@ -222,6 +244,11 @@ impl ProfileApp {
                             b.label(tr("Password")).fill();
                             b.label(tr("No password")).small().dim().bind(&mut ids.pw_status);
                         });
+                        b.text_field("")
+                            .placeholder(tr("Current password"))
+                            .fill()
+                            .visible(false)
+                            .bind(&mut ids.pw_current);
                         b.row().spacing(8).children(|b| {
                             b.text_field("")
                                 .placeholder(tr("New password"))
@@ -235,10 +262,10 @@ impl ProfileApp {
                         b.row().spacing(8).children(|b| {
                             b.button(tr("Set password"))
                                 .primary()
-                                .on_click(Msg::ApplyPassword)
-                                .bind(&mut ids.pw_set_btn);
+                                .on_click(Msg::ApplyPassword);
                             b.button(tr("Remove password"))
                                 .on_click(Msg::ClearPassword)
+                                .visible(false)
                                 .bind(&mut ids.pw_clear_btn);
                         });
                     });
@@ -259,48 +286,39 @@ impl ProfileApp {
             });
         });
 
-        let mut app = Self {
-            ids,
-            store: UserStore::default_admin(),
-            username: env::user(),
+        let uname = env::user();
+        let state = ProfileState {
+            display_name: uname.clone(),
+            username: uname,
+            home: env::home(),
+            is_admin: false,
+            has_password: false,
         };
-        app.refresh(ui);
+        let mut app = Self {
+            cx: cx.clone(),
+            ids,
+            state,
+            pending: PendingOp::None,
+        };
+        app.sync_ui(ui);
         app
     }
 
-    fn active_record(&self) -> Option<&UserRecord> {
-        self.store
-            .find(&self.username)
-            .or_else(|| self.store.users.first())
-    }
-
-    fn refresh(&mut self, ui: &mut Ui<Msg>) {
-        self.store = load_or_init();
-        self.username = env::user();
-        let active = self.active_record().cloned();
-        let can_edit = active.as_ref().is_some_and(|u| u.is_admin());
-
-        if let Some(u) = &active {
-            ui.set_text(self.ids.name_field, &u.display_name);
-            if u.has_password() {
-                ui.set_text(self.ids.pw_status, tr("Password set"));
-                ui.set_visible(self.ids.pw_clear_btn, can_edit);
-            } else {
-                ui.set_text(self.ids.pw_status, tr("No password"));
-                ui.set_visible(self.ids.pw_clear_btn, false);
-            }
+    fn sync_ui(&mut self, ui: &mut Ui<Msg>) {
+        ui.set_text(self.ids.name_field, &self.state.display_name);
+        if self.state.has_password {
+            ui.set_text(self.ids.pw_status, tr("Password set"));
+            ui.set_visible(self.ids.pw_current, true);
+            ui.set_visible(self.ids.pw_clear_btn, true);
+        } else {
+            ui.set_text(self.ids.pw_status, tr("No password"));
+            ui.set_visible(self.ids.pw_current, false);
+            ui.set_visible(self.ids.pw_clear_btn, false);
         }
-        ui.set_visible(self.ids.ro_notice, !can_edit);
-        ui.set_enabled(self.ids.name_field, can_edit);
-        ui.set_enabled(self.ids.save_btn, can_edit);
-        ui.set_enabled(self.ids.pw_field, can_edit);
-        ui.set_enabled(self.ids.pw_confirm, can_edit);
-        ui.set_enabled(self.ids.pw_set_btn, can_edit);
-        ui.set_enabled(self.ids.pw_clear_btn, can_edit);
-        let u_hero = active.clone();
+        let st = self.state.clone();
         ui.draw_canvas(self.ids.hero, |d| {
             let sz = d.size();
-            draw_hero(&mut d.canvas, sz, d.theme, d.glyphs, u_hero.as_ref());
+            draw_hero(&mut d.canvas, sz, d.theme, d.glyphs, &st);
         });
     }
 
@@ -317,39 +335,33 @@ impl App for ProfileApp {
     fn update(&mut self, ui: &mut Ui<Msg>, msg: Msg) {
         match msg {
             Msg::OpenHome => {
-                let home = env::home();
+                let home = self.state.home.clone();
                 let _ = Command::new("/Apps/files").arg(&home).spawn();
             }
             Msg::OpenAppearance => {
                 let _ = Command::new("/Apps/settings").arg("--page").arg("0").spawn();
             }
             Msg::Refresh => {
-                self.refresh(ui);
+                self.cx.request_profile();
                 self.show_msg(ui, "", true);
             }
             Msg::SaveDisplayName => {
-                let Some(id) = self.active_record().map(|u| u.id) else {
-                    return;
-                };
                 let name = String::from(ui.text(self.ids.name_field).trim());
-                match self.store.set_display_name(id, &name) {
-                    Ok(()) => {
-                        if save(&self.store).is_ok() {
-                            self.refresh(ui);
-                            self.show_msg(ui, tr("Display name saved."), true);
-                        } else {
-                            self.show_msg(ui, tr("Could not save users.conf."), false);
-                        }
-                    }
-                    Err(_) => self.show_msg(ui, tr("Invalid display name."), false),
-                }
+                self.pending = PendingOp::SaveName;
+                self.cx.set_own_display_name(&name);
             }
             Msg::ApplyPassword => {
-                let Some(id) = self.active_record().map(|u| u.id) else {
-                    return;
+                let cur = if self.state.has_password {
+                    String::from(ui.text(self.ids.pw_current))
+                } else {
+                    String::new()
                 };
                 let p1 = String::from(ui.text(self.ids.pw_field));
                 let p2 = String::from(ui.text(self.ids.pw_confirm));
+                if self.state.has_password && cur.is_empty() {
+                    self.show_msg(ui, tr("Enter your current password."), false);
+                    return;
+                }
                 if p1.is_empty() {
                     self.show_msg(ui, tr("Enter a non-empty password."), false);
                     return;
@@ -358,38 +370,67 @@ impl App for ProfileApp {
                     self.show_msg(ui, tr("Passwords do not match."), false);
                     return;
                 }
-                match set_password(&mut self.store, id, &p1) {
-                    Ok(()) => {
-                        if save(&self.store).is_ok() {
-                            ui.set_text(self.ids.pw_field, "");
-                            ui.set_text(self.ids.pw_confirm, "");
-                            self.refresh(ui);
-                            self.show_msg(ui, tr("Password updated."), true);
-                        } else {
-                            self.show_msg(ui, tr("Could not save users.conf."), false);
-                        }
-                    }
-                    Err(e) => {
-                        let msg = match e {
-                            UserError::InvalidPassword => tr("Invalid password."),
-                            UserError::NoEntropy => tr("No entropy available for password salt."),
-                            _ => tr("Could not save users.conf."),
-                        };
-                        self.show_msg(ui, msg, false);
-                    }
-                }
+                self.pending = PendingOp::SetPw;
+                self.cx.change_own_password(&cur, &p1);
             }
             Msg::ClearPassword => {
-                let Some(id) = self.active_record().map(|u| u.id) else {
-                    return;
-                };
-                if self.store.clear_password(id).is_ok() && save(&self.store).is_ok() {
-                    ui.set_text(self.ids.pw_field, "");
-                    ui.set_text(self.ids.pw_confirm, "");
-                    self.refresh(ui);
-                    self.show_msg(ui, tr("Password removed."), true);
+                let cur = if self.state.has_password {
+                    String::from(ui.text(self.ids.pw_current))
                 } else {
-                    self.show_msg(ui, tr("Could not save users.conf."), false);
+                    String::new()
+                };
+                if self.state.has_password && cur.is_empty() {
+                    self.show_msg(ui, tr("Enter your current password."), false);
+                    return;
+                }
+                self.pending = PendingOp::ClearPw;
+                self.cx.change_own_password(&cur, "");
+            }
+            Msg::ProfileInfo {
+                username,
+                display_name,
+                home,
+                is_admin,
+                has_password,
+            } => {
+                self.state = ProfileState {
+                    username,
+                    display_name,
+                    home,
+                    is_admin,
+                    has_password,
+                };
+                self.sync_ui(ui);
+            }
+            Msg::ProfileResult { ok, code } => {
+                let op = self.pending;
+                self.pending = PendingOp::None;
+                if ok {
+                    match op {
+                        PendingOp::SaveName => self.show_msg(ui, tr("Display name saved."), true),
+                        PendingOp::SetPw => {
+                            ui.set_text(self.ids.pw_current, "");
+                            ui.set_text(self.ids.pw_field, "");
+                            ui.set_text(self.ids.pw_confirm, "");
+                            self.show_msg(ui, tr("Password updated."), true);
+                        }
+                        PendingOp::ClearPw => {
+                            ui.set_text(self.ids.pw_current, "");
+                            ui.set_text(self.ids.pw_field, "");
+                            ui.set_text(self.ids.pw_confirm, "");
+                            self.show_msg(ui, tr("Password removed."), true);
+                        }
+                        PendingOp::None => {}
+                    }
+                } else {
+                    let msg = match code {
+                        1 => tr("Current password is incorrect."),
+                        2 => tr("Invalid password."),
+                        3 => tr("No entropy available for password salt."),
+                        4 => tr("Invalid display name."),
+                        _ => tr("Could not save users.conf."),
+                    };
+                    self.show_msg(ui, msg, false);
                 }
             }
         }
@@ -399,8 +440,8 @@ impl App for ProfileApp {
 fn main() {
     let name = env::user();
     let title = tr_fmt("Profile \u{2014} {0}", &[&name]);
-    let mut opts = WindowOptions::new(&title, 500, 490)
-        .min_size(440, 420);
+    let mut opts = WindowOptions::new(&title, 500, 520)
+        .min_size(440, 440);
     opts.icon = Some(Icon::User);
-    let _ = maxos_app::run(opts, |ui, _cx: &Context<Msg>| ProfileApp::new(ui));
+    let _ = maxos_app::run(opts, |ui, cx: &Context<Msg>| ProfileApp::new(ui, cx));
 }

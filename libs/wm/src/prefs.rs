@@ -283,15 +283,17 @@ pub fn format_offset(minutes: i32) -> String {
     format!("{}{:02}:{:02}", sign, a / 60, a % 60)
 }
 
-/// True if `s` is a per-user personalization setting (stored in `USER_PATH` rather than
-/// machine-wide `PATH`).
+/// True if `s` is a per-user setting (stored in the user's own `<HOME>/.personalization.conf`
+/// rather than machine-wide `/Data/Config/desktop.conf`).
 pub fn is_user_personalization(s: &Setting) -> bool {
     matches!(
         s,
         Setting::Dark(_)
+            | Setting::Layout(_)
             | Setting::Language(_)
             | Setting::ReduceMotion(_)
             | Setting::Clock24h(_)
+            | Setting::Scale(_)
             | Setting::Wallpaper(_)
             | Setting::Accent(_)
             | Setting::DesktopIconSize(_)
@@ -346,6 +348,24 @@ pub fn entry(s: &Setting) -> (&'static str, String) {
 pub fn store(p: &mut Prefs, s: &Setting) {
     let (k, v) = entry(s);
     p.set(k, &v);
+}
+
+/// Applies only machine-wide keys (`timezone`, `resolution`) from `p` over `s`.
+/// Used when loading `/Data/Config/desktop.conf` so per-user keys cannot leak between users.
+pub fn apply_machine_file(p: &Prefs, s: &mut Settings, warnings: &mut Vec<String>) {
+    let mut bad = |k: &str, v: &str| warnings.push(format!("bad value '{}' for '{}'", v, k));
+    if let Some(v) = p.get(KEY_TIMEZONE) {
+        match parse_offset(v) {
+            Some(m) => s.tz_minutes = m,
+            None => bad(KEY_TIMEZONE, v),
+        }
+    }
+    if let Some(v) = p.get(KEY_RESOLUTION) {
+        match parse_resolution(v) {
+            Some(r) => s.resolution = r,
+            None => bad(KEY_RESOLUTION, v),
+        }
+    }
 }
 
 /// Applies the file's known keys over `s`; bad values are described in `warnings` and leave

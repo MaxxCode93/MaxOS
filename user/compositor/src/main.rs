@@ -1228,6 +1228,12 @@ impl Compositor {
         self.eng.set_panel_compact(settings.panel_compact);
         self.eng.set_reduce_motion(settings.reduce_motion);
         self.eng.set_clock_24h(settings.clock_24h);
+        if let Some(layout) = maxos_wm::Layout::from_code(&settings.layout) {
+            self.eng.set_layout(layout);
+        }
+        if let Some(scale) = maxos_wm::Scale::new(settings.scale) {
+            self.eng.set_scale(scale);
+        }
         let lang = if settings.language == "en" {
             maxos_i18n::Lang::En
         } else {
@@ -1289,6 +1295,7 @@ impl Compositor {
                 }
                 HostAction::LockSession => {}
                 HostAction::Logout => {
+                    self.store.flush_now();
                     for cl in &mut self.clients {
                         cl.dead = true;
                     }
@@ -1403,7 +1410,107 @@ impl Compositor {
                     if matches!(setting, maxos_proto::Setting::Scale(_)) {
                         self.log_display();
                     }
-                    self.store.changed(&setting, now)
+                    if maxos_wm::prefs::is_user_personalization(&setting) || self.active_user.is_admin() {
+                        self.store.changed(&setting, now);
+                    }
+                }
+                HostAction::ProfileQuery { client } => {
+                    let u = &self.active_user;
+                    self.eng.push_client_event(
+                        client,
+                        maxos_proto::Event::ProfileInfo {
+                            username: u.username.clone(),
+                            display_name: u.display_name.clone(),
+                            home: u.home.clone(),
+                            is_admin: u.is_admin(),
+                            has_password: u.has_password(),
+                        },
+                    );
+                }
+                HostAction::SetOwnDisplayName { client, display_name } => {
+                    self.user_store = maxos_app::users::load_or_init();
+                    let id = self.active_user.id;
+                    let code = match self.user_store.set_display_name(id, display_name.trim()) {
+                        Ok(()) => {
+                            if maxos_app::users::save(&self.user_store).is_ok() {
+                                if let Some(u) = self.user_store.find_by_id(id).cloned() {
+                                    self.active_user = u;
+                                }
+                                self.eng.set_session_users(session_users(&self.user_store), self.active_user.id);
+                                0
+                            } else {
+                                5
+                            }
+                        }
+                        Err(_) => 4,
+                    };
+                    self.eng.push_client_event(
+                        client,
+                        maxos_proto::Event::ProfileResult { ok: code == 0, code },
+                    );
+                    let u = &self.active_user;
+                    self.eng.push_client_event(
+                        client,
+                        maxos_proto::Event::ProfileInfo {
+                            username: u.username.clone(),
+                            display_name: u.display_name.clone(),
+                            home: u.home.clone(),
+                            is_admin: u.is_admin(),
+                            has_password: u.has_password(),
+                        },
+                    );
+                }
+                HostAction::ChangeOwnPassword {
+                    client,
+                    current_password,
+                    new_password,
+                } => {
+                    self.user_store = maxos_app::users::load_or_init();
+                    let id = self.active_user.id;
+                    let verified = self
+                        .user_store
+                        .find_by_id(id)
+                        .is_some_and(|u| maxos_app::users::UserStore::verify_password(u, &current_password));
+                    let code = if !verified {
+                        1
+                    } else {
+                        let res = if new_password.is_empty() {
+                            self.user_store.clear_password(id)
+                        } else {
+                            maxos_app::users::set_password(&mut self.user_store, id, &new_password)
+                        };
+                        match res {
+                            Ok(()) => {
+                                if maxos_app::users::save(&self.user_store).is_ok() {
+                                    if let Some(u) = self.user_store.find_by_id(id).cloned() {
+                                        self.active_user = u;
+                                    }
+                                    self.eng.set_session_users(session_users(&self.user_store), self.active_user.id);
+                                    0
+                                } else {
+                                    5
+                                }
+                            }
+                            Err(maxos_app::users::UserError::InvalidPassword) => 2,
+                            Err(maxos_app::users::UserError::NoEntropy) => 3,
+                            Err(_) => 5,
+                        }
+                    };
+                    self.eng.push_client_event(
+                        client,
+                        maxos_proto::Event::ProfileResult { ok: code == 0, code },
+                    );
+                    let u = &self.active_user;
+                    self.eng.push_client_event(
+                        client,
+                        maxos_proto::Event::ProfileInfo {
+                            username: u.username.clone(),
+                            display_name: u.display_name.clone(),
+                            home: u.home.clone(),
+                            is_admin: u.is_admin(),
+                            has_password: u.has_password(),
+                        },
+                    );
                 }
                 HostAction::SetResolution { width, height } => {
                     self.switch_mode(width, height, now);
@@ -1626,7 +1733,7 @@ impl Compositor {
                 caps::FS_HOME | caps::FS_STORAGE | caps::FS_CONFIG | caps::USER_ADMIN | caps::TIME_SET
             }
             "/Apps/files" => caps::FS_HOME | caps::FS_STORAGE | caps::FS_ALL_USERS | caps::DISK_FORMAT,
-            "/Apps/profile" => caps::FS_HOME | caps::FS_CONFIG | caps::USER_ADMIN,
+            "/Apps/profile" => caps::FS_HOME,
             _ => caps::FS_HOME | caps::FS_STORAGE,
         };
         if let Some(g) = self

@@ -609,21 +609,20 @@ impl SettingsApp {
                 tr("Writable")
             },
         );
-        let saved = fs::exists(PREFS);
+        let user_conf = maxos_rt::env::personalization_conf();
+        let saved = fs::exists(&user_conf);
         ui.set_text(
             ids.prefs_text,
             if saved && ro {
-                tr("Your settings were last saved in /data/etc/desktop.conf.")
+                tr("Your personal settings were last saved in your profile folder.")
             } else if saved {
-                tr("Your settings are saved in /data/etc/desktop.conf.")
+                tr("Your personal settings are saved in your profile folder.")
             } else {
-                tr("Your settings will be saved in /data/etc/desktop.conf.")
+                tr("Your personal settings will be saved in your profile folder.")
             },
         );
     }
 }
-
-const PREFS: &str = maxos_rt::abi::paths::DESKTOP_CONF;
 
 /// A number as text, for the `{N}` holes of `tr_fmt`.
 fn num(n: impl core::fmt::Display) -> String {

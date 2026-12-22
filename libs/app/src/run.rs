@@ -331,6 +331,24 @@ impl<M: Clone + 'static> Looper<M> {
                         self.msgs.push(f(id, reason));
                     }
                 }
+                PEvent::ProfileInfo {
+                    username,
+                    display_name,
+                    home,
+                    is_admin,
+                    has_password,
+                } => {
+                    let mut i = self.cx.inner.borrow_mut();
+                    if let Some(f) = i.on_profile_info.as_mut() {
+                        self.msgs.push(f(&username, &display_name, &home, is_admin, has_password));
+                    }
+                }
+                PEvent::ProfileResult { ok, code } => {
+                    let mut i = self.cx.inner.borrow_mut();
+                    if let Some(f) = i.on_profile_result.as_mut() {
+                        self.msgs.push(f(ok, code));
+                    }
+                }
                 PEvent::Error { code, window } => println!(
                     "{}: compositor error {:?} (window {})",
                     prog_name(),
