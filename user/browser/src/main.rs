@@ -23,13 +23,13 @@ use maxos_i18n::{tr, tr_fmt};
 use maxos_ui::*;
 
 use html_render::{
-    Document, InputHit, LayoutDoc, LinkHit, apply_external_scripts, build_form_submit_url,
-    collect_image_urls, layout_document, layout_plain, layout_reader, paint_layout, parse_html,
-    parse_html_with_local,
+    Document, InputHit, InputKind, LayoutDoc, LinkHit, apply_external_scripts, build_form_submit,
+    collect_image_urls, cycle_select, extract_css_imports, layout_document, layout_plain,
+    layout_reader, paint_layout, parse_html, select_radio, toggle_checkbox,
 };
 use net::{
-    CssFetchHandle, FetchHandle, FetchOutcome, ImageFetchHandle, ScriptFetchHandle,
-    start_css_fetch, start_fetch, start_image_fetch, start_script_fetch,
+    CookieJar, CssFetchHandle, FetchHandle, FetchOutcome, ImageFetchHandle, ScriptFetchHandle,
+    new_cookie_jar, start_css_fetch, start_fetch, start_image_fetch, start_script_fetch,
 };
 use storage::{Bookmark, load_bookmarks, load_history, record_history, save_bookmarks};
 
@@ -199,6 +199,7 @@ struct VelaApp {
     script_queue: Vec<(u32, String)>,
     script_fetches: Vec<(u32, ScriptFetchHandle)>,
     script_cache: Vec<(String, String)>,
+    cookie_jar: CookieJar,
     bookmarks: Vec<Bookmark>,
     history: Vec<Bookmark>,
     pending_img_relayout: bool,
@@ -674,6 +675,7 @@ impl VelaApp {
             script_queue: Vec::new(),
             script_fetches: Vec::new(),
             script_cache: Vec::new(),
+            cookie_jar: new_cookie_jar(),
             bookmarks: load_bookmarks(),
             history: load_history(),
             pending_img_relayout: false,
@@ -826,6 +828,16 @@ impl VelaApp {
     }
 
     fn navigate(&mut self, ui: &mut Ui<Msg>, url: String, push_history: bool) {
+        self.navigate_with_post(ui, url, None, push_history);
+    }
+
+    fn navigate_with_post(
+        &mut self,
+        ui: &mut Ui<Msg>,
+        url: String,
+        post_body: Option<Vec<u8>>,
+        push_history: bool,
+    ) {
         if url.starts_with('#') {
             self.scroll_to_fragment(ui, &url);
             return;
@@ -891,7 +903,7 @@ impl VelaApp {
         }
 
         tab.content = PageContent::Loading(url.clone());
-        let handle = start_fetch(tab_id, url);
+        let handle = start_fetch(tab_id, url, post_body, self.cookie_jar.clone());
         self.fetches.push(handle);
         if self.poll_timer.is_none() {
             self.poll_timer = Some(self.cx.every(50, Msg::PollNet));
@@ -907,17 +919,11 @@ impl VelaApp {
         tab.invalidate_layout();
         tab.scroll_y = 0;
         match outcome {
-            FetchOutcome::Html { final_url, title, html, reader, status, cut } => {
+            FetchOutcome::Html { final_url, title, doc, reader, status, cut } => {
                 tab.url = final_url.clone();
                 tab.title = title.clone();
                 record_history(&mut self.history, &final_url, &title);
                 let base_url = url::request(&final_url).ok();
-                let local_path = if base_url.is_none() && (final_url.starts_with('/') || final_url.starts_with("file://")) {
-                    Some(final_url.as_str())
-                } else {
-                    None
-                };
-                let doc = parse_html_with_local(&html, base_url.as_ref(), local_path);
                 let refresh_target = doc.meta_refresh.clone();
                 let css_urls = doc.stylesheet_urls.clone();
                 let img_urls = collect_image_urls(&doc);
@@ -1074,16 +1080,16 @@ impl VelaApp {
     }
 
     fn submit_focused_form(&mut self, ui: &mut Ui<Msg>, control: NodeId) {
-        let url_opt = {
+        let sub_opt = {
             let tab = &self.tabs[self.active];
             if let PageContent::Html { doc, base_url, .. } = &tab.content {
-                build_form_submit_url(&doc.dom, control, base_url.as_ref())
+                build_form_submit(&doc.dom, control, base_url.as_ref())
             } else {
                 None
             }
         };
-        if let Some(target) = url_opt {
-            self.navigate(ui, target, true);
+        if let Some(sub) = sub_opt {
+            self.navigate_with_post(ui, sub.url, sub.post_body, true);
         }
     }
 }
@@ -1174,6 +1180,14 @@ impl App for VelaApp {
                 }
                 for (_, u, res) in css_done {
                     if let Some(css_text) = res {
+                        for imp in extract_css_imports(&css_text, &u) {
+                            if !self.css_cache.iter().any(|(x, _)| x == &imp)
+                                && !self.css_fetches.iter().any(|f| f.url == imp)
+                                && !self.css_queue.iter().any(|x| x == &imp)
+                            {
+                                self.css_queue.push(imp);
+                            }
+                        }
                         if self.css_cache.len() >= 64 {
                             self.css_cache.remove(0);
                         }
@@ -1563,12 +1577,34 @@ impl App for VelaApp {
                         tab.scroll_y = (ratio * tab.max_scroll_y as f32) as i32;
                         self.redraw_view(ui);
                     } else if let Some(ih) = self.input_at(pos).cloned() {
-                        if ih.is_submit {
-                            self.submit_focused_form(ui, ih.node);
-                        } else {
-                            self.tabs[self.active].focused_node = Some(ih.node);
-                            self.tabs[self.active].invalidate_layout();
-                            self.redraw_view(ui);
+                        match ih.kind {
+                            InputKind::Submit => self.submit_focused_form(ui, ih.node),
+                            InputKind::Text => {
+                                self.tabs[self.active].focused_node = Some(ih.node);
+                                self.tabs[self.active].invalidate_layout();
+                                self.redraw_view(ui);
+                            }
+                            InputKind::Checkbox => {
+                                if let PageContent::Html { doc, .. } = &mut self.tabs[self.active].content {
+                                    toggle_checkbox(&mut doc.dom, ih.node);
+                                    self.tabs[self.active].invalidate_layout();
+                                    self.redraw_view(ui);
+                                }
+                            }
+                            InputKind::Radio => {
+                                if let PageContent::Html { doc, .. } = &mut self.tabs[self.active].content {
+                                    select_radio(&mut doc.dom, ih.node);
+                                    self.tabs[self.active].invalidate_layout();
+                                    self.redraw_view(ui);
+                                }
+                            }
+                            InputKind::Select => {
+                                if let PageContent::Html { doc, .. } = &mut self.tabs[self.active].content {
+                                    cycle_select(&mut doc.dom, ih.node);
+                                    self.tabs[self.active].invalidate_layout();
+                                    self.redraw_view(ui);
+                                }
+                            }
                         }
                     } else if let Some(hit) = self.link_at(pos).cloned() {
                         self.tabs[self.active].focused_node = None;

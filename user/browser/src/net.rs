@@ -15,15 +15,63 @@ use maxos_rt::fs;
 use maxos_rt::sync::Mutex;
 use maxos_rt::thread;
 
+use crate::html_render::{Document, parse_html_with_local};
+
 const MAX_PAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_CSS_BYTES: usize = 2 * 1024 * 1024;
 const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
+
+pub type CookieJar = Arc<Mutex<Vec<(String, String, String)>>>;
+
+pub fn new_cookie_jar() -> CookieJar {
+    Arc::new(Mutex::new(Vec::new()))
+}
+
+fn cookies_for_host(jar: &CookieJar, host: &str) -> Option<String> {
+    let g = jar.lock();
+    let pairs: Vec<String> = g
+        .iter()
+        .filter(|(h, _, _)| host == h || host.ends_with(&format!(".{h}")))
+        .map(|(_, k, v)| format!("{k}={v}"))
+        .collect();
+    if pairs.is_empty() {
+        None
+    } else {
+        Some(pairs.join("; "))
+    }
+}
+
+fn store_set_cookies(jar: &CookieJar, items: &[(String, String)]) {
+    if items.is_empty() {
+        return;
+    }
+    let mut g = jar.lock();
+    for (host, raw) in items {
+        let first = raw.split(';').next().unwrap_or("").trim();
+        let Some((name, val)) = first.split_once('=') else {
+            continue;
+        };
+        let name = name.trim();
+        let val = val.trim();
+        if name.is_empty() {
+            continue;
+        }
+        if let Some(entry) = g.iter_mut().find(|(h, k, _)| h == host && k == name) {
+            entry.2 = String::from(val);
+        } else {
+            if g.len() >= 256 {
+                g.remove(0);
+            }
+            g.push((host.clone(), String::from(name), String::from(val)));
+        }
+    }
+}
 
 pub enum FetchOutcome {
     Html {
         final_url: String,
         title: String,
-        html: String,
+        doc: Document,
         reader: Page,
         status: u16,
         cut: bool,
@@ -259,16 +307,21 @@ fn fetch_css_text(raw_url: &str) -> Option<String> {
     Some(decode_bytes_to_string(&body, mt.charset.as_deref(), false))
 }
 
-pub fn start_fetch(tab_id: u32, raw_url: String) -> FetchHandle {
+pub fn start_fetch(
+    tab_id: u32,
+    raw_url: String,
+    post_body: Option<Vec<u8>>,
+    jar: CookieJar,
+) -> FetchHandle {
     let cancel = Arc::new(AtomicBool::new(false));
     let result = Arc::new(Mutex::new(None));
     let c2 = cancel.clone();
     let r2 = result.clone();
 
     let res = thread::Builder::new()
-        .stack_size(192 * 1024)
+        .stack_size(256 * 1024)
         .spawn(move || {
-            let outcome = run_fetch(&raw_url, &c2);
+            let outcome = run_fetch(&raw_url, post_body, Some(&jar), &c2);
             *r2.lock() = Some(outcome);
         });
 
@@ -331,7 +384,12 @@ fn unique_download_path(dir: &str, fname: &str) -> String {
     first
 }
 
-fn run_fetch(raw_url: &str, cancel: &Arc<AtomicBool>) -> FetchOutcome {
+fn run_fetch(
+    raw_url: &str,
+    post_body: Option<Vec<u8>>,
+    jar: Option<&CookieJar>,
+    cancel: &Arc<AtomicBool>,
+) -> FetchOutcome {
     if cancel.load(Ordering::Relaxed) {
         return FetchOutcome::Error {
             message: String::from("Cancelled"),
@@ -339,14 +397,14 @@ fn run_fetch(raw_url: &str, cancel: &Arc<AtomicBool>) -> FetchOutcome {
     }
 
     if let Some(target) = raw_url.strip_prefix("view-source:") {
-        match run_fetch(target, cancel) {
-            FetchOutcome::Html { html, .. } => {
+        match run_fetch_raw(target, post_body, jar, cancel) {
+            Ok((_final_url, body, charset, _status, _cut)) => {
                 return FetchOutcome::PlainText {
                     final_url: String::from(raw_url),
-                    text: html,
+                    text: decode_bytes_to_string(&body, charset.as_deref(), false),
                 };
             }
-            other => return other,
+            Err(outcome) => return outcome,
         }
     }
 
@@ -365,10 +423,11 @@ fn run_fetch(raw_url: &str, cancel: &Arc<AtomicBool>) -> FetchOutcome {
                         .filter(|t| !t.is_empty())
                         .cloned()
                         .unwrap_or_else(|| String::from(path));
+                    let doc = parse_html_with_local(&html, None, Some(raw_url));
                     return FetchOutcome::Html {
                         final_url: String::from(raw_url),
                         title,
-                        html,
+                        doc,
                         reader,
                         status: 200,
                         cut: false,
@@ -402,10 +461,16 @@ fn run_fetch(raw_url: &str, cancel: &Arc<AtomicBool>) -> FetchOutcome {
         }
     };
 
-    let mut req = web::Request::new(parsed_url);
+    let mut req = web::Request::new(parsed_url.clone());
     req.show = web::Show::Bytes;
     req.cancel = Some(cancel.clone());
     req.limits.body = MAX_PAGE_BYTES;
+    if let Some(body_bytes) = post_body {
+        req.post_body = Some((String::from("application/x-www-form-urlencoded"), body_bytes));
+    }
+    if let Some(j) = jar {
+        req.cookie_header = cookies_for_host(j, &parsed_url.host);
+    }
 
     let mut body: Vec<u8> = Vec::new();
     let mut sink = |chunk: &[u8]| {
@@ -423,6 +488,10 @@ fn run_fetch(raw_url: &str, cancel: &Arc<AtomicBool>) -> FetchOutcome {
             };
         }
     };
+
+    if let Some(j) = jar {
+        store_set_cookies(j, &fetched.set_cookies);
+    }
 
     let final_url = format!("{}", fetched.url);
     let media_raw = fetched.media.as_str();
@@ -458,10 +527,11 @@ fn run_fetch(raw_url: &str, cancel: &Arc<AtomicBool>) -> FetchOutcome {
             .filter(|t| !t.is_empty())
             .cloned()
             .unwrap_or_else(|| final_url.clone());
+        let doc = parse_html_with_local(&html, Some(&fetched.url), None);
         return FetchOutcome::Html {
             final_url,
             title,
-            html,
+            doc,
             reader,
             status: fetched.status,
             cut: fetched.cut.is_some() || fetched.partial.is_some(),
@@ -494,4 +564,53 @@ fn run_fetch(raw_url: &str, cancel: &Arc<AtomicBool>) -> FetchOutcome {
             message: format!("Download failed ({}): {:?}", dst, e),
         },
     }
+}
+
+fn run_fetch_raw(
+    raw_url: &str,
+    post_body: Option<Vec<u8>>,
+    jar: Option<&CookieJar>,
+    cancel: &Arc<AtomicBool>,
+) -> Result<(String, Vec<u8>, Option<String>, u16, bool), FetchOutcome> {
+    if raw_url.starts_with('/') || raw_url.starts_with("file://") {
+        let path = raw_url.strip_prefix("file://").unwrap_or(raw_url);
+        let bytes = fs::read(path).map_err(|e| FetchOutcome::Error {
+            message: format!("Cannot read {}: {:?}", path, e),
+        })?;
+        return Ok((String::from(raw_url), bytes, Some(String::from("utf-8")), 200, false));
+    }
+    let parsed_url = url::request(raw_url).map_err(|e| FetchOutcome::Error {
+        message: format!("Invalid URL: {:?}", e),
+    })?;
+    let mut req = web::Request::new(parsed_url.clone());
+    req.show = web::Show::Bytes;
+    req.cancel = Some(cancel.clone());
+    req.limits.body = MAX_PAGE_BYTES;
+    if let Some(b) = post_body {
+        req.post_body = Some((String::from("application/x-www-form-urlencoded"), b));
+    }
+    if let Some(j) = jar {
+        req.cookie_header = cookies_for_host(j, &parsed_url.host);
+    }
+    let mut body: Vec<u8> = Vec::new();
+    let mut sink = |chunk: &[u8]| {
+        if body.len() < MAX_PAGE_BYTES {
+            let take = (MAX_PAGE_BYTES - body.len()).min(chunk.len());
+            body.extend_from_slice(&chunk[..take]);
+        }
+    };
+    let fetched = web::fetch(&req, Some(&mut sink)).map_err(|e| FetchOutcome::Error {
+        message: format!("{:?}", e),
+    })?;
+    if let Some(j) = jar {
+        store_set_cookies(j, &fetched.set_cookies);
+    }
+    let mt = encoding::media_type(fetched.media.as_str());
+    Ok((
+        format!("{}", fetched.url),
+        body,
+        mt.charset,
+        fetched.status,
+        fetched.cut.is_some() || fetched.partial.is_some(),
+    ))
 }

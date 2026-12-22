@@ -118,6 +118,10 @@ pub struct Request {
     /// connection, at each redirect hop and between reads (the limits bound a step in
     /// progress).
     pub cancel: Option<Arc<AtomicBool>>,
+    /// Optional POST `(content_type, body)` for the initial request.
+    pub post_body: Option<(String, Vec<u8>)>,
+    /// Optional `Cookie` header value to send (unused by agent/CLI).
+    pub cookie_header: Option<String>,
 }
 
 impl Request {
@@ -131,6 +135,8 @@ impl Request {
             follow: Follow::All,
             limits: Limits::default(),
             cancel: None,
+            post_body: None,
+            cookie_header: None,
         }
     }
 
@@ -193,6 +199,8 @@ pub struct Fetched {
     /// The body ended with this error (what arrived before is in the outcome).
     pub partial: Option<Error>,
     pub peer: Option<SocketAddr>,
+    /// `(host, raw_set_cookie)` headers received across hops.
+    pub set_cookies: Vec<(String, String)>,
 }
 
 /// Network failures, with the address refusals of this module.
@@ -530,24 +538,38 @@ pub fn fetch_with<N: Net>(
     };
     let mut url = req.url.clone();
     let mut seen: Vec<String> = Vec::new();
+    let mut set_cookies: Vec<(String, String)> = Vec::new();
+    let mut pending_post = req.post_body.clone();
     loop {
         if req.cancelled() {
             return Err(Error::Cancelled);
         }
-        let mut r = HRequest::get(url.clone());
-        r.headers = vec![
-            (
-                String::from("Accept"),
-                String::from("text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5"),
-            ),
-            (String::from("Accept-Encoding"), String::from("gzip")),
-        ];
+        let mut r = if let Some((ct, body)) = pending_post.take() {
+            HRequest::post(url.clone(), &ct, body)
+        } else {
+            HRequest::get(url.clone())
+        };
+        r.headers.push((
+            String::from("Accept"),
+            String::from("text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5"),
+        ));
+        r.headers.push((String::from("Accept-Encoding"), String::from("gzip")));
+        if let Some(cookie) = &req.cookie_header {
+            if !cookie.is_empty() {
+                r.headers.push((String::from("Cookie"), cookie.clone()));
+            }
+        }
         let opts = http::Options {
             follow_redirects: false,
             max_redirects: 0,
         };
         let mut resp = http::fetch(&mut guard, r, &opts, web::USER_AGENT, &mut |_| {})
             .map_err(|e| convert(e, &url.host))?;
+        for (hn, hv) in &resp.head.headers {
+            if hn.eq_ignore_ascii_case("set-cookie") {
+                set_cookies.push((url.host.clone(), hv.clone()));
+            }
+        }
         let status = resp.head.status;
         if resp.head.is_redirect()
             && let Some(loc) = resp.head.header("location")
@@ -571,6 +593,7 @@ pub fn fetch_with<N: Net>(
                     cut: None,
                     partial: None,
                     peer: guard.peer,
+                    set_cookies,
                 });
             }
             url = next;
@@ -602,6 +625,7 @@ pub fn fetch_with<N: Net>(
             cut: None,
             partial: None,
             peer: guard.peer,
+            set_cookies,
         };
         let limit = req.limits.body as u64;
         let host = url.host.clone();

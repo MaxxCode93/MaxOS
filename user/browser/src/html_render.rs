@@ -37,11 +37,25 @@ pub struct LinkHit {
     pub new_tab: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum InputKind {
+    Text,
+    Submit,
+    Checkbox,
+    Radio,
+    Select,
+}
+
 #[derive(Clone)]
 pub struct InputHit {
     pub rect: Rect,
     pub node: NodeId,
-    pub is_submit: bool,
+    pub kind: InputKind,
+}
+
+pub struct FormSubmit {
+    pub url: String,
+    pub post_body: Option<Vec<u8>>,
 }
 
 pub struct LayoutDoc {
@@ -275,6 +289,110 @@ pub fn apply_external_scripts(doc: &mut Document, base_url: Option<&Url>, script
     );
 }
 
+pub fn extract_css_imports(css_text: &str, sheet_url: &str) -> Vec<String> {
+    let base = url::request(sheet_url).ok();
+    let mut out = Vec::new();
+    for raw in bcss::extract_imports(css_text) {
+        if let Some(resolved) = resolve_url(base.as_ref(), None, &raw) {
+            if !resolved.starts_with("data:") && !resolved.starts_with('#') && !out.iter().any(|u| u == &resolved) {
+                out.push(resolved);
+            }
+        }
+    }
+    out
+}
+
+pub fn toggle_checkbox(dom_doc: &mut dom::Document, nid: NodeId) {
+    if nid.0 >= dom_doc.len() {
+        return;
+    }
+    if let NodeData::Element(el) = &mut dom_doc.get_mut(nid).data {
+        if el.attrs.contains_key("checked") {
+            el.attrs.shift_remove("checked");
+        } else {
+            el.attrs.insert(String::from("checked"), String::new());
+        }
+    }
+}
+
+pub fn select_radio(dom_doc: &mut dom::Document, nid: NodeId) {
+    if nid.0 >= dom_doc.len() {
+        return;
+    }
+    let name = match &dom_doc.get(nid).data {
+        NodeData::Element(el) => el.attrs.get("name").cloned(),
+        _ => None,
+    };
+    if let Some(rname) = name {
+        for i in 0..dom_doc.len() {
+            let cur = NodeId(i);
+            if let NodeData::Element(el) = &mut dom_doc.get_mut(cur).data {
+                if el.tag == "input"
+                    && el.attrs.get("type").is_some_and(|t| t.eq_ignore_ascii_case("radio"))
+                    && el.attrs.get("name").is_some_and(|n| n == &rname)
+                {
+                    el.attrs.shift_remove("checked");
+                }
+            }
+        }
+    }
+    if let NodeData::Element(el) = &mut dom_doc.get_mut(nid).data {
+        el.attrs.insert(String::from("checked"), String::new());
+    }
+}
+
+pub fn cycle_select(dom_doc: &mut dom::Document, nid: NodeId) {
+    if nid.0 >= dom_doc.len() {
+        return;
+    }
+    let mut options: Vec<NodeId> = Vec::new();
+    let mut stack = alloc::vec![nid];
+    while let Some(cur) = stack.pop() {
+        for &ch in dom_doc.get(cur).children.iter().rev() {
+            stack.push(ch);
+        }
+        if let NodeData::Element(el) = &dom_doc.get(cur).data {
+            if el.tag == "option" {
+                options.push(cur);
+            }
+        }
+    }
+    if options.is_empty() {
+        return;
+    }
+    let cur_idx = options
+        .iter()
+        .position(|&oid| {
+            matches!(&dom_doc.get(oid).data, NodeData::Element(e) if e.attrs.contains_key("selected"))
+        })
+        .unwrap_or(0);
+    let next_idx = (cur_idx + 1) % options.len();
+    for (i, &oid) in options.iter().enumerate() {
+        if let NodeData::Element(el) = &mut dom_doc.get_mut(oid).data {
+            if i == next_idx {
+                el.attrs.insert(String::from("selected"), String::new());
+            } else {
+                el.attrs.shift_remove("selected");
+            }
+        }
+    }
+    let next_val = match &dom_doc.get(options[next_idx]).data {
+        NodeData::Element(el) => el.attrs.get("value").cloned().unwrap_or_else(|| {
+            let mut txt = String::new();
+            for &ch in &dom_doc.get(options[next_idx]).children {
+                if let NodeData::Text(t) = &dom_doc.get(ch).data {
+                    txt.push_str(t);
+                }
+            }
+            String::from(txt.trim())
+        }),
+        _ => String::new(),
+    };
+    if let NodeData::Element(el) = &mut dom_doc.get_mut(nid).data {
+        el.value = Some(next_val);
+    }
+}
+
 pub fn collect_image_urls(doc: &Document) -> Vec<String> {
     let mut out = Vec::new();
     for (_, u) in &doc.image_urls {
@@ -335,26 +453,30 @@ fn find_href_for_node(
     }
 }
 
-fn find_input_for_node(dom_doc: &dom::Document, mut nid: NodeId) -> Option<(NodeId, bool)> {
+fn find_input_for_node(dom_doc: &dom::Document, mut nid: NodeId) -> Option<(NodeId, InputKind)> {
     loop {
         let node = dom_doc.get(nid);
         if let NodeData::Element(el) = &node.data {
             if el.tag == "input" {
                 let ty = el.attrs.get("type").map(|s| s.to_ascii_lowercase()).unwrap_or_default();
-                let is_submit = ty == "submit" || ty == "button";
-                let is_text = ty.is_empty() || matches!(ty.as_str(), "text" | "search" | "url" | "email" | "password" | "number");
-                if is_submit || is_text {
-                    return Some((nid, is_submit));
-                }
-                return None;
+                return match ty.as_str() {
+                    "submit" | "button" => Some((nid, InputKind::Submit)),
+                    "checkbox" => Some((nid, InputKind::Checkbox)),
+                    "radio" => Some((nid, InputKind::Radio)),
+                    "" | "text" | "search" | "url" | "email" | "password" | "number" => Some((nid, InputKind::Text)),
+                    _ => None,
+                };
             }
             if el.tag == "textarea" {
-                return Some((nid, false));
+                return Some((nid, InputKind::Text));
+            }
+            if el.tag == "select" {
+                return Some((nid, InputKind::Select));
             }
             if el.tag == "button" {
                 let ty = el.attrs.get("type").map(|s| s.to_ascii_lowercase()).unwrap_or_default();
                 if ty != "reset" {
-                    return Some((nid, true));
+                    return Some((nid, InputKind::Submit));
                 }
                 return None;
             }
@@ -394,12 +516,12 @@ fn collect_hits_and_height(
             }
         }
         if bb.width > 0.0 && bb.height > 0.0 {
-            if let Some((in_nid, is_submit)) = find_input_for_node(dom_doc, nid) {
+            if let Some((in_nid, kind)) = find_input_for_node(dom_doc, nid) {
                 if !inputs.iter().any(|h| h.node == in_nid) {
                     inputs.push(InputHit {
                         rect: Rect::new(bb.x as i32, bb.y as i32, (bb.width as i32).max(8), (bb.height as i32).max(8)),
                         node: in_nid,
-                        is_submit,
+                        kind,
                     });
                 }
             }
@@ -444,9 +566,18 @@ pub fn layout_document(
     bstyle::set_document_base_url(base_str.as_deref());
 
     let mut sheets = Vec::with_capacity(doc.inline_sheets.len() + doc.stylesheet_urls.len());
-    for url_str in &doc.stylesheet_urls {
-        if let Some((_, css_text)) = external_css.iter().find(|(u, _)| u == url_str) {
-            sheets.push(bcss::parse_with_base(css_text, url_str));
+    let mut visited_css = Vec::new();
+    let mut css_stack: Vec<String> = doc.stylesheet_urls.iter().rev().cloned().collect();
+    while let Some(url_str) = css_stack.pop() {
+        if visited_css.iter().any(|u| u == &url_str) || visited_css.len() >= 32 {
+            continue;
+        }
+        visited_css.push(url_str.clone());
+        if let Some((_, css_text)) = external_css.iter().find(|(u, _)| u == &url_str) {
+            for imp in extract_css_imports(css_text, &url_str).into_iter().rev() {
+                css_stack.push(imp);
+            }
+            sheets.push(bcss::parse_with_base(css_text, &url_str));
         }
     }
     sheets.extend(doc.inline_sheets.iter().cloned());
@@ -543,7 +674,7 @@ fn encode_form_component(s: &str) -> String {
     out
 }
 
-pub fn build_form_submit_url(dom_doc: &dom::Document, control: NodeId, base_url: Option<&Url>) -> Option<String> {
+pub fn build_form_submit(dom_doc: &dom::Document, control: NodeId, base_url: Option<&Url>) -> Option<FormSubmit> {
     let mut cur = Some(control);
     let mut form_id = None;
     while let Some(nid) = cur {
@@ -560,6 +691,10 @@ pub fn build_form_submit_url(dom_doc: &dom::Document, control: NodeId, base_url:
     let NodeData::Element(form_el) = &dom_doc.get(form_nid).data else {
         return None;
     };
+    let is_post = form_el
+        .attrs
+        .get("method")
+        .is_some_and(|m| m.trim().eq_ignore_ascii_case("post"));
     let raw_action = form_el.attrs.get("action").map(String::as_str).unwrap_or("");
     let action_url = if raw_action.is_empty() {
         base_url.map(|u| format!("{u}"))?
@@ -588,15 +723,49 @@ pub fn build_form_submit_url(dom_doc: &dom::Document, control: NodeId, base_url:
             if matches!(ty.as_str(), "checkbox" | "radio") && !el.attrs.contains_key("checked") {
                 continue;
             }
-            let val = el.current_value().unwrap_or("");
-            params.push(format!("{}={}", encode_form_component(name), encode_form_component(val)));
+            let val = if el.tag == "select" {
+                el.current_value().map(String::from).unwrap_or_else(|| {
+                    let mut first_opt = None;
+                    let mut sel_opt = None;
+                    for &ch in &node.children {
+                        if let NodeData::Element(oel) = &dom_doc.get(ch).data {
+                            if oel.tag == "option" {
+                                let ov = oel.attrs.get("value").cloned().unwrap_or_default();
+                                if first_opt.is_none() {
+                                    first_opt = Some(ov.clone());
+                                }
+                                if oel.attrs.contains_key("selected") {
+                                    sel_opt = Some(ov);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    sel_opt.or(first_opt).unwrap_or_default()
+                })
+            } else {
+                String::from(el.current_value().unwrap_or(""))
+            };
+            params.push(format!("{}={}", encode_form_component(name), encode_form_component(&val)));
         }
     }
-    let base_no_query = action_url.split('?').next().unwrap_or(&action_url);
-    if params.is_empty() {
-        Some(String::from(base_no_query))
+    let query_str = params.join("&");
+    if is_post {
+        Some(FormSubmit {
+            url: action_url,
+            post_body: Some(query_str.into_bytes()),
+        })
     } else {
-        Some(format!("{}?{}", base_no_query, params.join("&")))
+        let base_no_query = action_url.split('?').next().unwrap_or(&action_url);
+        let url = if query_str.is_empty() {
+            String::from(base_no_query)
+        } else {
+            format!("{base_no_query}?{query_str}")
+        };
+        Some(FormSubmit {
+            url,
+            post_body: None,
+        })
     }
 }
 

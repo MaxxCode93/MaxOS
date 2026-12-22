@@ -266,6 +266,10 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
    - **Hito W-B8 — Navegación real, atajos, enlaces, scrollbar, scripts externos y limpieza — implementado ✅:**
      - `user/browser`: búsquedas URL-encoded (`&`, `#`, `?`, UTF-8), escape HTML en Modo lectura, páginas internas `vela://history` y `vela://bookmarks`, enlaces `#seccion` (`anchors`), `target="_blank"` / clic central / `Ctrl+clic` en nueva pestaña, cursor `CursorShape::Pointer` en `libs/ui`, barra de desplazamiento vertical clickeable, atajos globales (`Ctrl+L/T/W/R`, `F5`, `Alt+←/→`, `Ctrl+Tab`, `Home`/`End`/`Espacio`), restauración de `scroll_y` en historial, descargas sin sobrescribir, `view-source:`, enlaces relativos locales, `<meta refresh>` y descarga de `<script src>` externos.
      - Eliminado archivo basura `user/terminal/src/format!(exited with code {c}),`.
+   - **Hito W-B9 — Cookies, formularios POST, parse/JS en hilo de red, controles y `@import` CSS — implementado ✅:**
+     - `user/web/src/lib.rs`: soporte opcional de `post_body` (`POST` + redirects) y `cookie_header` + recolección de `Set-Cookie` en `Fetched` (el agente/CLI siguen sin enviar cookies).
+     - `user/browser/src/net.rs`: `CookieJar` por dominio en memoria, `parse_html_with_local` + ejecución JS inline movidos al hilo secundario (`256 KiB` stack) para no congelar la UI.
+     - `user/browser/src/html_render.rs`, `main.rs`: formularios `POST` y `GET` con `<select>`, toggle interactivo en `checkbox`, `radio` y `<select>`, y resolución/descarga recursiva de CSS `@import`.
 
 1. **Sistema de usuarios y login — validación final en QEMU con `--data`:**
    - Probar `/Apps/profile` como **Estándar** (cambio de contraseña pidiendo la actual) y como **Admin**, `Ajustes → Cuentas` (solo Admin), aislamiento de `<HOME>/.personalization.conf` vs `/Data/Config/desktop.conf`, `Win+L`, elevación Admin y tooltips en barra de tareas.
