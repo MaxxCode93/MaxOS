@@ -17,6 +17,7 @@
 
 extern crate alloc;
 
+mod accounts;
 mod clock;
 mod datepick;
 mod network;
@@ -39,7 +40,7 @@ use pages::Ids;
 maxos_rt::entry!(main);
 
 /// Sidebar sections, in order.
-pub const SECTIONS: [(&str, Icon); 8] = [
+pub const SECTIONS: [(&str, Icon); 9] = [
     ("Appearance", Icon::Sun),
     ("Display", Icon::Grid),
     ("Network", Icon::Network),
@@ -47,12 +48,14 @@ pub const SECTIONS: [(&str, Icon); 8] = [
     ("Keyboard", Icon::Edit),
     ("Date & time", Icon::Clock),
     ("Storage", Icon::Folder),
+    ("Accounts", Icon::User),
     ("About", Icon::Info),
 ];
 const NETWORK: usize = 2;
 const REMOTE: usize = 3;
 const DATE_TIME: usize = 5;
 const STORAGE: usize = 6;
+const ACCOUNTS: usize = 7;
 
 /// The translated name of sidebar section `i` (`SECTIONS` is a constant, so it cannot call `tr`).
 pub fn section_title(i: usize) -> &'static str {
@@ -64,6 +67,7 @@ pub fn section_title(i: usize) -> &'static str {
         4 => tr("Keyboard"),
         5 => tr("Date & time"),
         6 => tr("Storage"),
+        7 => tr("Accounts"),
         _ => tr("About"),
     }
 }
@@ -99,6 +103,7 @@ pub enum Msg {
     Scale(usize),
     Net(network::NetMsg),
     Remote(remote::RemoteMsg),
+    Accounts(accounts::AccMsg),
     Dialog(DialogMsg),
 }
 
@@ -126,6 +131,7 @@ struct SettingsApp {
     pending_res: Option<Resolution>,
     net: network::NetPage,
     remote: remote::RemotePage,
+    accounts: accounts::AccountsPage,
     dialogs: Dialogs<Msg>,
     dt_edit: (u32, u32, u32, u32, u32, u32),
     /// The picker was changed by hand: it stops following the live clock until Apply/Current.
@@ -157,6 +163,7 @@ impl SettingsApp {
         let mut ids = pages::build(ui, &settings);
         let net = network::NetPage::new(core::mem::take(&mut ids.net), cx);
         let remote = remote::RemotePage::new(core::mem::take(&mut ids.remote), cx);
+        let accounts = accounts::AccountsPage::new(core::mem::take(&mut ids.accounts));
         cx.watch_settings(|s| Msg::Settings(s.clone()));
         cx.on_visibility(Msg::Visible);
         let mut a = SettingsApp {
@@ -175,6 +182,7 @@ impl SettingsApp {
             pending_res: None,
             net,
             remote,
+            accounts,
             dialogs: Dialogs::new(),
             dt_edit: (2026, 1, 1, 12, 0, 0),
             dt_dirty: false,
@@ -211,6 +219,10 @@ impl SettingsApp {
         }
         if self.section == REMOTE {
             self.remote.refresh(ui);
+        self.accounts.refresh(ui);
+        }
+        if self.section == ACCOUNTS {
+            self.accounts.refresh(ui);
         }
         self.update_ticking(ui);
     }
@@ -340,6 +352,7 @@ impl SettingsApp {
         let mut ids = pages::build(ui, &self.settings);
         self.net.ids = core::mem::take(&mut ids.net);
         self.remote.ids = core::mem::take(&mut ids.remote);
+        self.accounts.ids = core::mem::take(&mut ids.accounts);
         self.ids = ids;
         // The dropdown and tiles are new widgets: refill them from the settings.
         self.modes.clear();
@@ -764,6 +777,7 @@ impl App for SettingsApp {
                 }
             }
             Msg::Remote(m) => self.remote.update(ui, &mut self.dialogs, m),
+            Msg::Accounts(m) => self.accounts.update(ui, &mut self.dialogs, m),
             Msg::Dialog(m) => self.dialogs.update(ui, m),
             Msg::OpenAbout => match Command::new(maxos_rt::abi::paths::BIN_ABOUT).spawn() {
                 Ok(_) => {}

@@ -63,6 +63,7 @@ pub struct Ids {
     pub about_logo: WidgetId,
     pub net: crate::network::NetIds,
     pub remote: crate::remote::RemoteIds,
+    pub accounts: crate::accounts::AccIds,
 }
 
 /// The UI scales offered, as on the segmented control.
@@ -166,6 +167,8 @@ pub fn build(ui: &mut Ui<Msg>, s: &Settings) -> Ids {
                     let p = date_time(b, &mut ids, s);
                     ids.pages.push(p);
                     let p = storage(b, &mut ids);
+                    ids.pages.push(p);
+                    let p = crate::accounts::build(b, &mut ids.accounts);
                     ids.pages.push(p);
                     let p = about(b, &mut ids);
                     ids.pages.push(p);

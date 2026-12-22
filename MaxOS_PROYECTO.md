@@ -223,16 +223,17 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
 
 ---
 
-- **Sistema de usuarios y seguridad por capacidades (Hitos 1–4) — implementado ✅:**
+- **Sistema de usuarios y seguridad por capacidades (Hitos 1–5) — implementado ✅:**
   - **Hito 1:** `pbkdf2_hmac_sha256` en `libs/crypto/src/kdf/pbkdf2.rs` (vectores RFC 7914 en verde), crate `libs/users` (`Role::Admin | Standard`, sin Invitado, usuario por defecto `admin` en `/Data/Users/admin`, verificación en tiempo constante con `ct::eq_bytes`, 5/5 tests) y persistencia atómica `/Data/Config/users.conf` en `libs/app/src/users.rs`.
   - **Hito 2:** `user_id`, `username` y `caps: u64` (`maxos_abi::caps`) en `kernel/src/proc/mod.rs` con reducción estricta en `spawn` (`SPAWN_WITH_IDENTITY`, syscall `PROCESS_IDENTITY = 18`), aislamiento O(1) en `kernel/src/fs/mod.rs` + `ops.rs` (`users.conf` solo `USER_ADMIN`, `/Data/Users/<otro>` aislado, `/Data/Config/*` protegido) y comprobación de `TIME_SET` / `DISK_FORMAT` en syscalls.
   - **Hito 3:** `HOME`/`USER` dinámicos en `libs/rt/src/env.rs`, `trash.rs`, `dialogs.rs`, `files`, `prisma`, `sh`, `init` y `compositor`, más aislamiento por app (`app_caps & allowed_caps` en `launch` y `grant`).
   - **Hito 4:** `SessionState` (`Login`/`Active`/`Locked`), `LockScreen` (**Propuesta A · «Obsidian Aurora»** con reloj/fecha, marca de agua `M` + nodo turquesa, tarjeta translúcida 12 px, avatar con iniciales, badge `Admin`/`Estándar`, campo de contraseña con mostrar/ocultar, selector horizontal de usuarios y barra inferior `LATAM`/`EN` + capacidades + Reiniciar/Apagar) y `ElevationModal` (**Propuesta D**) en `libs/wm/src/lock.rs`, pie del menú Inicio con usuario activo + Bloquear/Cerrar sesión (`libs/wm/src/shell.rs`), atajo `Win+L` e intercepción total del input (`libs/wm/src/input.rs`), y flujo completo en `user/compositor` (`LoginAttempt`, `Logout`, `ElevationResponse`, `switch_active_user` con recarga de `.personalization.conf`/`Desktop/`).
+  - **Hito 5:** `user/settings/src/accounts.rs` (página **Ajustes → Cuentas**: perfil activo, nombre visible, auto-login, establecer/cambiar/quitar contraseña, y para `Admin` crear/eliminar usuarios y cambiar roles con las reglas de `maxos-users`) + catálogo ES/EN completo en `libs/i18n/src/es.rs` (`cargo test -p maxos-i18n` y `cargo xtask x86 --userland` en verde).
 
 ---
 
 ## 6. Siguiente paso (activo)
-0. **Sistema de usuarios y login — Hitos 1–4 listos ✅, falta Hito 5:**
+0. **Sistema de usuarios y login — Hitos 1–5 implementados ✅ (pendiente de prueba final en QEMU con `--data`):**
    - **Diseño aprobado por el autor:** **Mockup 1 (Propuesta A · «Obsidian Aurora»)** para Login y Bloqueo (`Win+L`) + **Propuesta D (Elevación Admin Zero-Trust)** para autorización puntual de usuarios Estándar. Referencia interactiva guardada en [`docs/branding/maxos-login-mock.html`](docs/branding/maxos-login-mock.html) (sin Invitado; usuario por defecto `admin` en `/Data/Users/admin`).
    - **Hito 5 (`Ajustes → Cuentas` + `i18n` + validación):**
      - `user/settings`: nueva página **Cuentas** (ver perfil/rol/home, establecer/cambiar/quitar contraseña, cambiar nombre visible, auto-login, y para `Admin` crear/eliminar usuarios o cambiar rol con las reglas de `maxos-users`).
