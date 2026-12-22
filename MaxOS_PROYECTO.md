@@ -228,18 +228,41 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
   - **Hito 2:** `user_id`, `username` y `caps: u64` (`maxos_abi::caps`) en `kernel/src/proc/mod.rs` con reducción estricta en `spawn` (`SPAWN_WITH_IDENTITY`, syscall `PROCESS_IDENTITY = 18`), aislamiento O(1) en `kernel/src/fs/mod.rs` + `ops.rs` (`users.conf` solo `USER_ADMIN`, `/Data/Users/<otro>` aislado, `/Data/Config/*` protegido) y comprobación de `TIME_SET` / `DISK_FORMAT` en syscalls.
   - **Hito 3:** `HOME`/`USER` dinámicos en `libs/rt/src/env.rs`, `trash.rs`, `dialogs.rs`, `files`, `prisma`, `sh`, `init` y `compositor`, más aislamiento por app (`app_caps & allowed_caps` en `launch` y `grant`).
   - **Hito 4:** `SessionState` (`Login`/`Active`/`Locked`), `LockScreen` (**Propuesta A · «Obsidian Aurora»** con reloj/fecha, marca de agua `M` + nodo turquesa, tarjeta translúcida 12 px, avatar con iniciales, badge `Admin`/`Estándar`, campo de contraseña con mostrar/ocultar, selector horizontal de usuarios y barra inferior `LATAM`/`EN` + capacidades + Reiniciar/Apagar) y `ElevationModal` (**Propuesta D**) en `libs/wm/src/lock.rs`, pie del menú Inicio con usuario activo + Bloquear/Cerrar sesión (`libs/wm/src/shell.rs`), atajo `Win+L` e intercepción total del input (`libs/wm/src/input.rs`), y flujo completo en `user/compositor` (`LoginAttempt`, `Logout`, `ElevationResponse`, `switch_active_user` con recarga de `.personalization.conf`/`Desktop/`).
-  - **Hito 5:** `user/settings/src/accounts.rs` (página **Ajustes → Cuentas**: perfil activo, nombre visible, auto-login, establecer/cambiar/quitar contraseña, y para `Admin` crear/eliminar usuarios y cambiar roles con las reglas de `maxos-users`) + catálogo ES/EN completo en `libs/i18n/src/es.rs` (`cargo test -p maxos-i18n` y `cargo xtask x86 --userland` en verde).
+  - **Hito 5:** `user/settings/src/accounts.rs` (página **Ajustes → Cuentas**: solo visible para `Admin`; crear/eliminar usuarios y cambiar roles con las reglas de `maxos-users`), app independiente **`/Apps/profile`** (`user/profile`, `a3f14e6`) y catálogo ES/EN completo en `libs/i18n/src/es.rs`.
+  - **Perfil Estándar, aislamiento de ajustes y tooltips (`b5d6a7c`, `0e02df5`):**
+    - `libs/proto`, `libs/wm`, `libs/app`, `user/compositor`, `user/profile`: peticiones seguras `GetProfile` / `SetOwnDisplayName` / `ChangeOwnPassword` vía compositor (verificando contraseña actual si existe; `/Apps/profile` solo recibe `FS_HOME`, sin `USER_ADMIN` ni acceso a `users.conf`).
+    - `libs/wm/src/prefs.rs`, `user/compositor/src/prefs.rs`, `user/settings/src/main.rs`: `Layout` (teclado) y `Scale` (escala) movidos a `<HOME>/.personalization.conf`; `/Data/Config/desktop.conf` aplica únicamente `timezone` y `resolution` (`apply_machine_file`) y bloquea escritura de Estándar; `Logout` ejecuta `flush_now()`.
+    - `libs/wm/src/engine.rs`, `libs/i18n/src/es.rs`: tooltips añadidos para el botón **Inicio** (`Launcher`) y botones de **ventanas abiertas** (`Task(id)`) con traducciones ES/EN (`maxos-i18n`, `maxos-proto`, `maxos-users`, `maxos-wm` en verde).
 
 ---
 
 ## 6. Siguiente paso (activo)
-0. **Sistema de usuarios y login — Hitos 1–5 implementados ✅ (pendiente de prueba final en QEMU con `--data`):**
-   - **Diseño aprobado por el autor:** **Mockup 1 (Propuesta A · «Obsidian Aurora»)** para Login y Bloqueo (`Win+L`) + **Propuesta D (Elevación Admin Zero-Trust)** para autorización puntual de usuarios Estándar. Referencia interactiva guardada en [`docs/branding/maxos-login-mock.html`](docs/branding/maxos-login-mock.html) (sin Invitado; usuario por defecto `admin` en `/Data/Users/admin`).
-   - **Hito 5 (`Ajustes → Cuentas` + `i18n` + validación):**
-     - `user/settings`: nueva página **Cuentas** (ver perfil/rol/home, establecer/cambiar/quitar contraseña, cambiar nombre visible, auto-login, y para `Admin` crear/eliminar usuarios o cambiar rol con las reglas de `maxos-users`).
-     - `libs/i18n`: traducciones completas ES/EN verificadas con `cargo test -p maxos-i18n`.
-     - Validación en QEMU con `--data` (crear 2.º usuario Estándar, cerrar sesión, entrar como Estándar y verificar que `users.conf`, `/Data/Users/admin`, `CLOCK_SET_WALL` y `FS_FORMAT` devuelven `ACCESS`; probar `Win+L` y persistencia tras reinicio).
-1. **Validación en hardware real (portátil Intel i3-1115G4 + USB):**
+0. **Navegador Web Nativo (`/Apps/browser` — Planificación por hitos):**
+   - **Base técnica reutilizable ya disponible en MaxOS:**
+     - Red y protocolo: `libs/http`, `maxos_rt::tls` (HTTPS con trust store del sistema), `maxos_flate` (`gzip`), y `user/web` (fetch acotado, redirecciones, bloqueo SSRF/IPs privadas, cancelación).
+     - HTML y codificación: `libs/html` (`maxos_html::tokenizer::Tokenizer`, `entities`, `encoding`, `url::Url` con resolución de enlaces relativos, `Extractor`/`Page` para modo lectura).
+     - Imágenes y UI: `libs/gfx/src/image.rs` (PNG/JPEG/GIF/BMP/TGA/PPM) y `libs/ui` + `libs/app`.
+   - **Hito W-B1 — Base, icono y shell del navegador (`user/browser`):**
+     - Añadir `Icon::Globe` en `libs/ui/src/icons.rs` + arte a color en `libs/ui/src/color_icons.rs`.
+     - Crear `user/browser` (`/Apps/browser`), registrarlo en `assets/etc/apps.conf`, `user/compositor` (`caps::FS_HOME`) y `libs/i18n/src/es.rs`.
+     - Ventana con pestañas múltiples (`+`/`×`), barra de navegación (`Atrás`, `Adelante`, `Recargar/Detener`, `Inicio`, omnibox URL/búsqueda, `Favoritos ★`, `Modo lectura`, `Zoom`), barra de estado inferior (URL en hover / estado de carga) y página de **Nueva pestaña** con diseño *Obsidian & Mint* / *Daylight Mist*.
+   - **Hito W-B2 — Fetch asíncrono en segundo plano y caché:**
+     - Hilo de red (`maxos_rt::thread`) con cancelación (`AtomicBool`) y notificación al loop UI para no congelar la interfaz durante DNS/TLS/descarga.
+     - Soporte de `http://`, `https://`, archivos locales (`/MaxOS/...`, `/Data/...`) y páginas de error claras.
+     - Detección de descargas binarias guardándolas en `<HOME>/Downloads/` con notificación.
+   - **Hito W-B3 — Motor DOM + CSS ligero y layout visual (`no_std`):**
+     - Inspirado en la simplicidad `no_std` de `wasabi` / `puppy-browser` sobre `maxos_html::tokenizer`: árbol DOM básico + parser CSS inline (`<style>`, `style=""`, colores, fondos, tamaños, negrita/cursiva, márgenes, padding, bordes, `display: block|inline|none`, alineación).
+     - Layout de cajas, flujo de texto, encabezados, listas, citas, bloques `<pre>/<code>`, tablas básicas y enlaces `<a href>` clickeables con hover y cursor de mano.
+     - Alternador instantáneo entre **Vista visual** y **Modo lectura** (`maxos_html::Extractor`).
+   - **Hito W-B4 — Imágenes (`<img>`) y contenido enriquecido:**
+     - Descarga asíncrona en segundo plano de imágenes referenciadas (`src` resuelto con `maxos_html::url`), decodificadas con `maxos_gfx::image::decode` y cacheadas por URL en memoria.
+   - **Hito W-B5 — Marcadores, historial por usuario y validación:**
+     - Persistencia en `<HOME>/.bookmarks.conf` y `<HOME>/.history.conf` (aislados por usuario).
+     - Validación en QEMU con red (`--userland --gui`) y pruebas en hardware real (Wi-Fi/Ethernet).
+
+1. **Sistema de usuarios y login — validación final en QEMU con `--data`:**
+   - Probar `/Apps/profile` como **Estándar** (cambio de contraseña pidiendo la actual) y como **Admin**, `Ajustes → Cuentas` (solo Admin), aislamiento de `<HOME>/.personalization.conf` vs `/Data/Config/desktop.conf`, `Win+L`, elevación Admin y tooltips en barra de tareas.
+2. **Validación en hardware real (portátil Intel i3-1115G4 + USB):**
    - **Red física (LAN + Wi-Fi):** probar `e1000` (`8086:15fc` I219-V como `eth0`) con cable Ethernet y **Wi-Fi `iwm` (`8086:095a` Intel 7265D)** con W3–W5b (escaneo, conexión abierta, WPA2-PSK/CCMP + GTK), junto con `NetworkFlyout` y `Ajustes → Red`.
    - **Batería ACPI/EC:** en VirtualBox ya está confirmada en tiempo real; falta probar en el portátil físico (con y sin cargador, comparando con Windows) la corrección del parser AML en `kernel/src/drivers/acpi_bat.rs` (`PkgLength`, `Name` locales, `_BIX`, fallback EC). Si falla, extraer `maxos-usb.log` con `tools/read_usblog.ps1` y revisar `acpi:` / `ec:`. Confirmar también `test=acpi_` en QEMU/KVM.
    - **Fecha/Hora, CMOS RTC y escritorio:** comprobar persistencia manual en CMOS RTC (`0x70/0x71`), steppers/reloj analógico en Ajustes, tooltips de bandeja, personalización U1–U5 (`/Data/Users/Max/.personalization.conf`), Escritorio seguro/cómodo (Fases 1–2) e integración `Archivos` ↔ Escritorio en QEMU (`--data`) y en el portátil.
