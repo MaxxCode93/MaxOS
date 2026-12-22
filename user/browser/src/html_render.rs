@@ -32,11 +32,19 @@ pub struct LinkHit {
     pub href: String,
 }
 
+#[derive(Clone)]
+pub struct InputHit {
+    pub rect: Rect,
+    pub node: NodeId,
+    pub is_submit: bool,
+}
+
 pub struct LayoutDoc {
     pub root: LayoutBox,
     pub page_bg: Color,
     pub content_h: i32,
     pub links: Vec<LinkHit>,
+    pub inputs: Vec<InputHit>,
     pub node_images: BTreeMap<NodeId, Arc<Surface<'static>>>,
 }
 
@@ -205,11 +213,40 @@ fn find_href_for_node(dom_doc: &dom::Document, mut nid: NodeId, base_url: Option
     }
 }
 
-fn collect_links_and_height(
+fn find_input_for_node(dom_doc: &dom::Document, mut nid: NodeId) -> Option<(NodeId, bool)> {
+    loop {
+        let node = dom_doc.get(nid);
+        if let NodeData::Element(el) = &node.data {
+            if el.tag == "input" {
+                let ty = el.attrs.get("type").map(|s| s.to_ascii_lowercase()).unwrap_or_default();
+                let is_submit = ty == "submit" || ty == "button";
+                let is_text = ty.is_empty() || matches!(ty.as_str(), "text" | "search" | "url" | "email" | "password" | "number");
+                if is_submit || is_text {
+                    return Some((nid, is_submit));
+                }
+                return None;
+            }
+            if el.tag == "textarea" {
+                return Some((nid, false));
+            }
+            if el.tag == "button" {
+                let ty = el.attrs.get("type").map(|s| s.to_ascii_lowercase()).unwrap_or_default();
+                if ty != "reset" {
+                    return Some((nid, true));
+                }
+                return None;
+            }
+        }
+        nid = node.parent?;
+    }
+}
+
+fn collect_hits_and_height(
     bx: &LayoutBox,
     dom_doc: &dom::Document,
     base_url: Option<&Url>,
     links: &mut Vec<LinkHit>,
+    inputs: &mut Vec<InputHit>,
     max_y: &mut f32,
 ) {
     let bb = bx.dimensions.border_box();
@@ -218,6 +255,17 @@ fn collect_links_and_height(
         *max_y = bottom;
     }
     if let Some(nid) = bx.node {
+        if bb.width > 0.0 && bb.height > 0.0 {
+            if let Some((in_nid, is_submit)) = find_input_for_node(dom_doc, nid) {
+                if !inputs.iter().any(|h| h.node == in_nid) {
+                    inputs.push(InputHit {
+                        rect: Rect::new(bb.x as i32, bb.y as i32, (bb.width as i32).max(8), (bb.height as i32).max(8)),
+                        node: in_nid,
+                        is_submit,
+                    });
+                }
+            }
+        }
         if bx.dimensions.content.width > 0.0 && bx.dimensions.content.height > 0.0 {
             if matches!(bx.content, BoxContent::Text(_) | BoxContent::Image(_)) {
                 if let Some(href) = find_href_for_node(dom_doc, nid, base_url) {
@@ -231,7 +279,7 @@ fn collect_links_and_height(
         }
     }
     for ch in &bx.children {
-        collect_links_and_height(ch, dom_doc, base_url, links, max_y);
+        collect_hits_and_height(ch, dom_doc, base_url, links, inputs, max_y);
     }
 }
 
@@ -240,6 +288,7 @@ pub fn layout_document(
     base_url: Option<&Url>,
     images: &[(String, Arc<Surface<'static>>)],
     external_css: &[(String, String)],
+    focused: Option<NodeId>,
     width: i32,
     view_h: i32,
     zoom_pct: u16,
@@ -282,14 +331,14 @@ pub fn layout_document(
         vh,
         &measurer,
         &intrinsic_sizes,
-        None,
+        focused,
     );
 
     let mut links = Vec::new();
+    let mut inputs = Vec::new();
     let mut max_y = 0.0f32;
-    collect_links_and_height(&root, &doc.dom, base_url, &mut links, &mut max_y);
+    collect_hits_and_height(&root, &doc.dom, base_url, &mut links, &mut inputs, &mut max_y);
 
-    // Scale link hit rects by zoom
     if (zoom - 1.0).abs() > 0.01 {
         for l in &mut links {
             l.rect = Rect::new(
@@ -297,6 +346,14 @@ pub fn layout_document(
                 (l.rect.y as f32 * zoom) as i32,
                 (l.rect.w as f32 * zoom) as i32,
                 (l.rect.h as f32 * zoom) as i32,
+            );
+        }
+        for ih in &mut inputs {
+            ih.rect = Rect::new(
+                (ih.rect.x as f32 * zoom) as i32,
+                (ih.rect.y as f32 * zoom) as i32,
+                (ih.rect.w as f32 * zoom) as i32,
+                (ih.rect.h as f32 * zoom) as i32,
             );
         }
     }
@@ -314,7 +371,79 @@ pub fn layout_document(
         page_bg,
         content_h: (max_y * zoom) as i32 + t.px(32),
         links,
+        inputs,
         node_images,
+    }
+}
+
+fn encode_form_component(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(*b as char),
+            b' ' => out.push('+'),
+            _ => {
+                let _ = core::fmt::Write::write_fmt(&mut out, format_args!("%{:02X}", b));
+            }
+        }
+    }
+    out
+}
+
+pub fn build_form_submit_url(dom_doc: &dom::Document, control: NodeId, base_url: Option<&Url>) -> Option<String> {
+    let mut cur = Some(control);
+    let mut form_id = None;
+    while let Some(nid) = cur {
+        let node = dom_doc.get(nid);
+        if let NodeData::Element(el) = &node.data {
+            if el.tag == "form" {
+                form_id = Some(nid);
+                break;
+            }
+        }
+        cur = node.parent;
+    }
+    let form_nid = form_id?;
+    let NodeData::Element(form_el) = &dom_doc.get(form_nid).data else {
+        return None;
+    };
+    let raw_action = form_el.attrs.get("action").map(String::as_str).unwrap_or("");
+    let action_url = if raw_action.is_empty() {
+        base_url.map(|u| format!("{u}"))?
+    } else {
+        resolve_url(base_url, raw_action)?
+    };
+
+    let mut params: Vec<String> = Vec::new();
+    let mut stack = alloc::vec![form_nid];
+    while let Some(nid) = stack.pop() {
+        let node = dom_doc.get(nid);
+        for &ch in node.children.iter().rev() {
+            stack.push(ch);
+        }
+        let NodeData::Element(el) = &node.data else {
+            continue;
+        };
+        if el.tag == "input" || el.tag == "textarea" || el.tag == "select" {
+            let Some(name) = el.attrs.get("name").filter(|n| !n.is_empty()) else {
+                continue;
+            };
+            let ty = el.attrs.get("type").map(|s| s.to_ascii_lowercase()).unwrap_or_default();
+            if matches!(ty.as_str(), "submit" | "button" | "reset" | "file" | "image") {
+                continue;
+            }
+            if matches!(ty.as_str(), "checkbox" | "radio") && !el.attrs.contains_key("checked") {
+                continue;
+            }
+            let val = el.current_value().unwrap_or("");
+            params.push(format!("{}={}", encode_form_component(name), encode_form_component(val)));
+        }
+    }
+    let base_no_query = action_url.split('?').next().unwrap_or(&action_url);
+    if params.is_empty() {
+        Some(String::from(base_no_query))
+    } else {
+        Some(format!("{}?{}", base_no_query, params.join("&")))
     }
 }
 
@@ -377,7 +506,7 @@ pub fn layout_reader(page: &Page, width: i32, view_h: i32, zoom_pct: u16, t: &Th
     }
     html.push_str("</body></html>");
     let doc = parse_html(&html, None);
-    layout_document(&doc, None, &[], &[], width, view_h, zoom_pct, t)
+    layout_document(&doc, None, &[], &[], None, width, view_h, zoom_pct, t)
 }
 
 pub fn layout_plain(text: &str, width: i32, view_h: i32, zoom_pct: u16, t: &Theme) -> LayoutDoc {
@@ -392,7 +521,7 @@ pub fn layout_plain(text: &str, width: i32, view_h: i32, zoom_pct: u16, t: &Them
     }
     html.push_str("</pre></body></html>");
     let doc = parse_html(&html, None);
-    layout_document(&doc, None, &[], &[], width, view_h, zoom_pct, t)
+    layout_document(&doc, None, &[], &[], None, width, view_h, zoom_pct, t)
 }
 
 fn to_gfx_rect(r: blayout::Rect, zoom: f32, scroll_y: i32) -> Rect {
@@ -508,7 +637,14 @@ fn paint_box(
             BoxContent::Widget(kind) => {
                 paint_widget(c, t, cr, *kind);
             }
-            BoxContent::Block | BoxContent::Inline | BoxContent::Anonymous | BoxContent::LineBreak | BoxContent::Caret => {}
+            BoxContent::Caret => {
+                let (fr, fg, fb) = bx.style.color;
+                let col = Color::rgba(fr, fg, fb, (255.0 * alpha_mul) as u8);
+                if cr.w > 0 && cr.h > 0 {
+                    c.fill_rect(Rect::new(cr.x, cr.y, cr.w.max(2), cr.h), col);
+                }
+            }
+            BoxContent::Block | BoxContent::Inline | BoxContent::Anonymous | BoxContent::LineBreak => {}
         }
     }
 

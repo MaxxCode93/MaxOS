@@ -99,7 +99,7 @@ pub fn start_image_fetch(raw_url: String) -> ImageFetchHandle {
     }
 
     let res = thread::Builder::new()
-        .stack_size(96 * 1024)
+        .stack_size(128 * 1024)
         .spawn(move || {
             let surf = fetch_image_bytes(&url_for_thread).map(Arc::new);
             *r2.lock() = Some(surf);
@@ -121,7 +121,7 @@ pub fn start_css_fetch(raw_url: String) -> CssFetchHandle {
     let url_for_thread = raw_url.clone();
 
     let res = thread::Builder::new()
-        .stack_size(96 * 1024)
+        .stack_size(128 * 1024)
         .spawn(move || {
             let css = fetch_css_text(&url_for_thread);
             *r2.lock() = Some(css);

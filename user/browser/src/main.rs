@@ -10,11 +10,12 @@ mod net;
 mod storage;
 
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use maxos_app::{Context, SourceId, WindowOptions};
+use maxos_browser_dom::{NodeData, NodeId};
 use maxos_gfx::{BlitMode, Color, GlyphCache, Path, Point, Rect, Surface, TextStyle, draw_text, measure};
 use maxos_html::Page;
 use maxos_html::url::{self, Url};
@@ -22,8 +23,8 @@ use maxos_i18n::{tr, tr_fmt};
 use maxos_ui::*;
 
 use html_render::{
-    Document, LayoutDoc, LinkHit, collect_image_urls, layout_document, layout_plain, layout_reader,
-    paint_layout, parse_html,
+    Document, InputHit, LayoutDoc, LinkHit, build_form_submit_url, collect_image_urls,
+    layout_document, layout_plain, layout_reader, paint_layout, parse_html,
 };
 use net::{CssFetchHandle, FetchHandle, FetchOutcome, ImageFetchHandle, start_css_fetch, start_fetch, start_image_fetch};
 use storage::{Bookmark, load_bookmarks, load_history, record_history, save_bookmarks};
@@ -81,6 +82,7 @@ struct Tab {
     zoom_pct: u16,
     scroll_y: i32,
     max_scroll_y: i32,
+    focused_node: Option<NodeId>,
     content: PageContent,
     layout: Option<LayoutDoc>,
     layout_key: (i32, u16, bool), // (width, zoom_pct, reader_mode)
@@ -98,6 +100,7 @@ impl Tab {
             zoom_pct: 100,
             scroll_y: 0,
             max_scroll_y: 0,
+            focused_node: None,
             content: PageContent::NewTab,
             layout: None,
             layout_key: (0, 0, false),
@@ -138,7 +141,7 @@ impl Tab {
                 if self.reader_mode {
                     layout_reader(reader, width, view_h, self.zoom_pct, t)
                 } else {
-                    layout_document(doc, base_url.as_ref(), images, external_css, width, view_h, self.zoom_pct, t)
+                    layout_document(doc, base_url.as_ref(), images, external_css, self.focused_node, width, view_h, self.zoom_pct, t)
                 }
             }
             PageContent::PlainText(txt) => layout_plain(txt, width, view_h, self.zoom_pct, t),
@@ -179,6 +182,8 @@ struct VelaApp {
     css_cache: Vec<(String, String)>,
     bookmarks: Vec<Bookmark>,
     history: Vec<Bookmark>,
+    pending_img_relayout: bool,
+    poll_ticks: u32,
     poll_timer: Option<SourceId>,
     tab_rects: Vec<(Rect, Rect)>,
     new_tab_rect: Rect,
@@ -596,6 +601,8 @@ impl VelaApp {
             css_cache: Vec::new(),
             bookmarks: load_bookmarks(),
             history: load_history(),
+            pending_img_relayout: false,
+            poll_ticks: 0,
             poll_timer: None,
             tab_rects: Vec::new(),
             new_tab_rect: Rect::EMPTY,
@@ -631,7 +638,7 @@ impl VelaApp {
     }
 
     fn pump_queues(&mut self) {
-        while self.css_fetches.len() < 4 && !self.css_queue.is_empty() {
+        while self.css_fetches.len() < 2 && !self.css_queue.is_empty() {
             let u = self.css_queue.remove(0);
             if !self.css_cache.iter().any(|(x, _)| x == &u)
                 && !self.css_fetches.iter().any(|f| f.url == u)
@@ -639,7 +646,7 @@ impl VelaApp {
                 self.css_fetches.push(start_css_fetch(u));
             }
         }
-        while self.img_fetches.len() < 6 && !self.img_queue.is_empty() {
+        while self.img_fetches.len() < 3 && !self.img_queue.is_empty() {
             let u = self.img_queue.remove(0);
             if !self.img_cache.iter().any(|(x, _)| x == &u)
                 && !self.img_fetches.iter().any(|f| f.url == u)
@@ -827,6 +834,27 @@ impl VelaApp {
         let doc_pos = Point::new(pos.x, pos.y + tab.scroll_y);
         doc.links.iter().find(|l| l.rect.contains(doc_pos))
     }
+
+    fn input_at(&self, pos: Point) -> Option<&InputHit> {
+        let tab = &self.tabs[self.active];
+        let doc = tab.layout.as_ref()?;
+        let doc_pos = Point::new(pos.x, pos.y + tab.scroll_y);
+        doc.inputs.iter().find(|h| h.rect.contains(doc_pos))
+    }
+
+    fn submit_focused_form(&mut self, ui: &mut Ui<Msg>, control: NodeId) {
+        let url_opt = {
+            let tab = &self.tabs[self.active];
+            if let PageContent::Html { doc, base_url, .. } = &tab.content {
+                build_form_submit_url(&doc.dom, control, base_url.as_ref())
+            } else {
+                None
+            }
+        };
+        if let Some(target) = url_opt {
+            self.navigate(ui, target, true);
+        }
+    }
 }
 
 impl App for VelaApp {
@@ -865,17 +893,18 @@ impl App for VelaApp {
                     self.img_fetches.remove(i);
                 }
 
+                let had_done = !done.is_empty();
                 for (_, tid, out) in done {
                     self.apply_outcome(ui, tid, out);
                 }
-                let mut relayout = false;
+                let mut relayout_css = false;
                 for (_, u, res) in css_done {
                     if let Some(css_text) = res {
                         if self.css_cache.len() >= 64 {
                             self.css_cache.remove(0);
                         }
                         self.css_cache.push((u, css_text));
-                        relayout = true;
+                        relayout_css = true;
                     }
                 }
                 for (_, u, res) in img_done {
@@ -884,18 +913,24 @@ impl App for VelaApp {
                             self.img_cache.remove(0);
                         }
                         self.img_cache.push((u, surf));
-                        relayout = true;
+                        self.pending_img_relayout = true;
                     }
                 }
                 self.pump_queues();
-                if self.fetches.is_empty() && self.img_fetches.is_empty() && self.css_fetches.is_empty() {
+                self.poll_ticks = self.poll_ticks.wrapping_add(1);
+                let queues_empty = self.fetches.is_empty() && self.img_fetches.is_empty() && self.css_fetches.is_empty();
+                if queues_empty {
                     if let Some(t) = self.poll_timer.take() {
                         self.cx.cancel(t);
                     }
                 }
-                if relayout {
+                let do_img_relayout = self.pending_img_relayout && (queues_empty || self.poll_ticks % 8 == 0);
+                if relayout_css || do_img_relayout {
+                    self.pending_img_relayout = false;
                     self.tabs[self.active].invalidate_layout();
-                    self.redraw_view(ui);
+                    self.sync_ui(ui);
+                } else if had_done {
+                    self.sync_ui(ui);
                 }
             }
             Msg::Back => {
@@ -1052,6 +1087,33 @@ impl App for VelaApp {
                     }
                 }
                 CanvasEvent::KeyDown { key, .. } => {
+                    if let Some(nid) = self.tabs[self.active].focused_node {
+                        match key {
+                            Key::Backspace => {
+                                if let PageContent::Html { doc, .. } = &mut self.tabs[self.active].content {
+                                    if let NodeData::Element(el) = &mut doc.dom.get_mut(nid).data {
+                                        let mut val = el.current_value().unwrap_or("").to_string();
+                                        val.pop();
+                                        el.value = Some(val);
+                                    }
+                                    self.tabs[self.active].invalidate_layout();
+                                    self.redraw_view(ui);
+                                    return;
+                                }
+                            }
+                            Key::Enter => {
+                                self.submit_focused_form(ui, nid);
+                                return;
+                            }
+                            Key::Escape => {
+                                self.tabs[self.active].focused_node = None;
+                                self.tabs[self.active].invalidate_layout();
+                                self.redraw_view(ui);
+                                return;
+                            }
+                            _ => {}
+                        }
+                    }
                     let step = match key {
                         Key::Down => 48,
                         Key::Up => -48,
@@ -1064,6 +1126,34 @@ impl App for VelaApp {
                         let next = (tab.scroll_y + step).clamp(0, tab.max_scroll_y);
                         if next != tab.scroll_y {
                             tab.scroll_y = next;
+                            self.redraw_view(ui);
+                        }
+                    }
+                }
+                CanvasEvent::Text(ch) => {
+                    if !ch.is_control() {
+                        if let Some(nid) = self.tabs[self.active].focused_node {
+                            if let PageContent::Html { doc, .. } = &mut self.tabs[self.active].content {
+                                if let NodeData::Element(el) = &mut doc.dom.get_mut(nid).data {
+                                    let mut val = el.current_value().unwrap_or("").to_string();
+                                    val.push(ch);
+                                    el.value = Some(val);
+                                }
+                                self.tabs[self.active].invalidate_layout();
+                                self.redraw_view(ui);
+                            }
+                        }
+                    }
+                }
+                CanvasEvent::Paste(text) => {
+                    if let Some(nid) = self.tabs[self.active].focused_node {
+                        if let PageContent::Html { doc, .. } = &mut self.tabs[self.active].content {
+                            if let NodeData::Element(el) = &mut doc.dom.get_mut(nid).data {
+                                let mut val = el.current_value().unwrap_or("").to_string();
+                                val.push_str(&text);
+                                el.value = Some(val);
+                            }
+                            self.tabs[self.active].invalidate_layout();
                             self.redraw_view(ui);
                         }
                     }
@@ -1108,9 +1198,21 @@ impl App for VelaApp {
                             self.card_hover = None;
                             self.navigate(ui, target, true);
                         }
+                    } else if let Some(ih) = self.input_at(pos).cloned() {
+                        if ih.is_submit {
+                            self.submit_focused_form(ui, ih.node);
+                        } else {
+                            self.tabs[self.active].focused_node = Some(ih.node);
+                            self.tabs[self.active].invalidate_layout();
+                            self.redraw_view(ui);
+                        }
                     } else if let Some(hit) = self.link_at(pos).cloned() {
+                        self.tabs[self.active].focused_node = None;
                         self.link_hover = None;
                         self.navigate(ui, hit.href, true);
+                    } else if self.tabs[self.active].focused_node.take().is_some() {
+                        self.tabs[self.active].invalidate_layout();
+                        self.redraw_view(ui);
                     }
                 }
                 _ => {}
