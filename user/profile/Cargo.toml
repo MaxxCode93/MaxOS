@@ -1,0 +1,16 @@
+[package]
+name = "profile"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "profile"
+test = false
+bench = false
+
+[dependencies]
+maxos-app = { workspace = true }
+maxos-gfx = { workspace = true }
+maxos-i18n = { workspace = true }
+maxos-rt = { workspace = true }
+maxos-ui = { workspace = true }

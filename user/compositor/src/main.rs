@@ -1626,6 +1626,7 @@ impl Compositor {
                 caps::FS_HOME | caps::FS_STORAGE | caps::FS_CONFIG | caps::USER_ADMIN | caps::TIME_SET
             }
             "/Apps/files" => caps::FS_HOME | caps::FS_STORAGE | caps::FS_ALL_USERS | caps::DISK_FORMAT,
+            "/Apps/profile" => caps::FS_HOME | caps::FS_CONFIG | caps::USER_ADMIN,
             _ => caps::FS_HOME | caps::FS_STORAGE,
         };
         if let Some(g) = self

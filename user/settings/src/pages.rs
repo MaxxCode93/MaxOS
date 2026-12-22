@@ -119,11 +119,11 @@ pub(crate) fn page(
 
 pub fn build(ui: &mut Ui<Msg>, s: &Settings) -> Ids {
     let mut ids = Ids::default();
-    let items = SECTIONS
-        .iter()
-        .enumerate()
-        .map(|(i, (_, icon))| {
-            ListItem::new(&crate::section_title(i)).icon(*icon, Tone::Accent)
+    let items = crate::visible_sections()
+        .into_iter()
+        .map(|i| {
+            let (_, icon) = SECTIONS[i];
+            ListItem::new(&crate::section_title(i)).icon(icon, Tone::Accent)
         })
         .collect();
     ui.build(|b| {

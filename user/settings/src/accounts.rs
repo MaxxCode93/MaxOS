@@ -1,5 +1,6 @@
-//! The Accounts page: active user profile, password management, auto-login, and (for Admin)
-//! creating, removing and changing roles of MaxOS user accounts.
+//! The Accounts administration page (Admin-only): system auto-login policy, user list,
+//! role changes, account creation and deletion.
+//! Personal profile settings for the active user live in the independent `/Apps/profile` app.
 
 use alloc::format;
 use alloc::string::String;
@@ -7,7 +8,7 @@ use alloc::vec::Vec;
 
 use maxos_app::dialogs::{Dialogs, MessageBox};
 use maxos_app::users::{
-    self, Role, UserError, UserRecord, UserStore, add_user, load_or_init, save, set_password,
+    self, Role, UserError, UserRecord, UserStore, add_user, load_or_init, save,
 };
 use maxos_i18n::{tr, tr_fmt};
 use maxos_rt::env;
@@ -18,10 +19,7 @@ use crate::pages::page;
 
 #[derive(Clone)]
 pub enum AccMsg {
-    SaveDisplayName,
     ToggleAutologin(bool),
-    ApplyPassword,
-    ClearPassword,
     ToggleRole(u16),
     AskRemove(u16),
     RemoveAnswer(Option<usize>),
@@ -35,20 +33,8 @@ fn msg(m: AccMsg) -> Msg {
 
 #[derive(Default)]
 pub struct AccIds {
-    profile_title: WidgetId,
-    profile_sub: WidgetId,
-    profile_role: WidgetId,
-    name_field: WidgetId,
     autologin_sw: WidgetId,
     autologin_note: WidgetId,
-    pw_status: WidgetId,
-    pw_field: WidgetId,
-    pw_confirm: WidgetId,
-    pw_clear_btn: WidgetId,
-    profile_ok: WidgetId,
-    profile_err: WidgetId,
-    admin_card: WidgetId,
-    std_notice: WidgetId,
     accounts_box: WidgetId,
     new_user_field: WidgetId,
     new_name_field: WidgetId,
@@ -69,48 +55,10 @@ pub fn build(b: &mut Builder<'_, Msg>, ids: &mut AccIds) -> WidgetId {
     page(
         b,
         tr("Accounts"),
-        tr("Manage your profile, password and MaxOS user accounts."),
+        tr("System account administration, roles and boot policy."),
         |b| {
-            // Card 1: Active user profile & password
-            b.card().spacing(12).children(|b| {
-                b.row().spacing(12).align_items(Align::Center).children(|b| {
-                    b.icon(Icon::User, 26).tone(Tone::Accent);
-                    b.column().spacing(2).fill().children(|b| {
-                        b.row().spacing(8).align_items(Align::Center).children(|b| {
-                            b.heading("Admin").bind(&mut ids.profile_title);
-                            b.label("Admin")
-                                .small()
-                                .tone(Tone::Accent)
-                                .bind(&mut ids.profile_role);
-                        });
-                        b.label("@admin")
-                            .small()
-                            .dim()
-                            .bind(&mut ids.profile_sub);
-                    });
-                });
-
-                b.separator();
-
-                // Display name
-                b.row().spacing(8).align_items(Align::Center).children(|b| {
-                    b.column().spacing(2).fill().children(|b| {
-                        b.label(tr("Display name"));
-                        b.label(tr("Shown on the login screen and Start menu."))
-                            .small()
-                            .dim();
-                    });
-                    b.text_field("")
-                        .placeholder(tr("Display name"))
-                        .width(180)
-                        .bind(&mut ids.name_field);
-                    b.button(tr("Save"))
-                        .on_click(msg(AccMsg::SaveDisplayName));
-                });
-
-                b.separator();
-
-                // Auto-login
+            // Card 1: Boot policy
+            b.card().spacing(8).children(|b| {
                 b.row().spacing(8).align_items(Align::Center).children(|b| {
                     b.column().spacing(2).fill().children(|b| {
                         b.label(tr("Auto-login at boot"));
@@ -123,96 +71,53 @@ pub fn build(b: &mut Builder<'_, Msg>, ids: &mut AccIds) -> WidgetId {
                         .on_toggle(|v| msg(AccMsg::ToggleAutologin(v)))
                         .bind(&mut ids.autologin_sw);
                 });
+            });
+
+            // Card 2: Admin account management
+            b.card().spacing(12).children(|b| {
+                b.heading(tr("Manage accounts"));
+                ids.accounts_box = b.column().spacing(8).children(|_| {});
 
                 b.separator();
 
-                // Password
-                b.column().spacing(8).children(|b| {
-                    b.row().spacing(8).align_items(Align::Center).children(|b| {
-                        b.label(tr("Password")).fill();
-                        b.label(tr("No password"))
-                            .small()
-                            .dim()
-                            .bind(&mut ids.pw_status);
-                    });
-                    b.row().spacing(8).children(|b| {
-                        b.text_field("")
-                            .placeholder(tr("New password"))
-                            .fill()
-                            .bind(&mut ids.pw_field);
-                        b.text_field("")
-                            .placeholder(tr("Confirm password"))
-                            .fill()
-                            .bind(&mut ids.pw_confirm);
-                    });
-                    b.row().spacing(8).children(|b| {
-                        b.button(tr("Set password"))
-                            .primary()
-                            .on_click(msg(AccMsg::ApplyPassword));
-                        b.button(tr("Remove password"))
-                            .on_click(msg(AccMsg::ClearPassword))
-                            .bind(&mut ids.pw_clear_btn);
-                    });
+                b.label(tr("Create new account"));
+                b.row().spacing(8).children(|b| {
+                    b.text_field("")
+                        .placeholder(tr("Username (a-z, 0-9)"))
+                        .fill()
+                        .bind(&mut ids.new_user_field);
+                    b.text_field("")
+                        .placeholder(tr("Display name"))
+                        .fill()
+                        .bind(&mut ids.new_name_field);
+                });
+                let role_items = [tr("Standard"), tr("Admin")];
+                b.row().spacing(8).align_items(Align::Center).children(|b| {
+                    b.text_field("")
+                        .placeholder(tr("Password (optional)"))
+                        .fill()
+                        .bind(&mut ids.new_pw_field);
+                    b.dropdown(&role_items, 0)
+                        .width(120)
+                        .on_select(|i| msg(AccMsg::NewRole(i)));
+                    b.button(tr("Create account"))
+                        .primary()
+                        .on_click(msg(AccMsg::CreateUser));
                 });
 
-                b.label("").small().tone(Tone::Accent).wrap().visible(false).bind(&mut ids.profile_ok);
-                b.label("").small().tone(Tone::Danger).wrap().visible(false).bind(&mut ids.profile_err);
+                b.label("")
+                    .small()
+                    .tone(Tone::Accent)
+                    .wrap()
+                    .visible(false)
+                    .bind(&mut ids.admin_ok);
+                b.label("")
+                    .small()
+                    .tone(Tone::Danger)
+                    .wrap()
+                    .visible(false)
+                    .bind(&mut ids.admin_err);
             });
-
-            // Notice for Standard users
-            b.card()
-                .spacing(8)
-                .visible(false)
-                .bind(&mut ids.std_notice)
-                .children(|b| {
-                    b.row().spacing(10).align_items(Align::Center).children(|b| {
-                        b.icon(Icon::Lock, 18).tone(Tone::Dim);
-                        b.label(tr("Only administrators can create, modify or remove other accounts."))
-                            .small()
-                            .dim()
-                            .wrap();
-                    });
-                });
-
-            // Card 2: Admin account management
-            b.card()
-                .spacing(12)
-                .visible(false)
-                .bind(&mut ids.admin_card)
-                .children(|b| {
-                    b.heading(tr("Manage accounts"));
-                    ids.accounts_box = b.column().spacing(8).children(|_| {});
-
-                    b.separator();
-
-                    b.label(tr("Create new account"));
-                    b.row().spacing(8).children(|b| {
-                        b.text_field("")
-                            .placeholder(tr("Username (a-z, 0-9)"))
-                            .fill()
-                            .bind(&mut ids.new_user_field);
-                        b.text_field("")
-                            .placeholder(tr("Display name"))
-                            .fill()
-                            .bind(&mut ids.new_name_field);
-                    });
-                    let role_items = [tr("Standard"), tr("Admin")];
-                    b.row().spacing(8).align_items(Align::Center).children(|b| {
-                        b.text_field("")
-                            .placeholder(tr("Password (optional)"))
-                            .fill()
-                            .bind(&mut ids.new_pw_field);
-                        b.dropdown(&role_items, 0)
-                            .width(120)
-                            .on_select(|i| msg(AccMsg::NewRole(i)));
-                        b.button(tr("Create account"))
-                            .primary()
-                            .on_click(msg(AccMsg::CreateUser));
-                    });
-
-                    b.label("").small().tone(Tone::Accent).wrap().visible(false).bind(&mut ids.admin_ok);
-                    b.label("").small().tone(Tone::Danger).wrap().visible(false).bind(&mut ids.admin_err);
-                });
         },
     )
 }
@@ -231,37 +136,13 @@ impl AccountsPage {
     pub fn refresh(&mut self, ui: &mut Ui<Msg>) {
         self.store = load_or_init();
         self.active_username = env::user();
-        let active = self.active_record().cloned();
-        let is_admin = active.as_ref().is_some_and(|u| u.is_admin());
-
-        if let Some(u) = &active {
-            ui.set_text(self.ids.profile_title, &u.display_name);
-            let role_txt = if u.is_admin() { tr("Admin") } else { tr("Standard") };
-            ui.set_text(self.ids.profile_role, role_txt);
-            let sub = format!("@{} \u{00B7} {}", u.username, u.home);
-            ui.set_text(self.ids.profile_sub, &sub);
-            ui.set_text(self.ids.name_field, &u.display_name);
-
+        if let Some(u) = self.active_record().cloned() {
             let can_auto = self.store.users.len() == 1 && !u.has_password();
             ui.set_enabled(self.ids.autologin_sw, can_auto);
             ui.set_checked(self.ids.autologin_sw, u.autologin && can_auto);
             ui.set_visible(self.ids.autologin_note, !can_auto);
-
-            if u.has_password() {
-                ui.set_text(self.ids.pw_status, tr("Password set"));
-                ui.set_visible(self.ids.pw_clear_btn, true);
-            } else {
-                ui.set_text(self.ids.pw_status, tr("No password"));
-                ui.set_visible(self.ids.pw_clear_btn, false);
-            }
         }
-
-        ui.set_visible(self.ids.admin_card, is_admin);
-        ui.set_visible(self.ids.std_notice, !is_admin);
-
-        if is_admin {
-            self.rebuild_list(ui);
-        }
+        self.rebuild_list(ui);
     }
 
     fn active_record(&self) -> Option<&UserRecord> {
@@ -321,12 +202,6 @@ impl AccountsPage {
         });
     }
 
-    fn show_profile_msg(&self, ui: &mut Ui<Msg>, text: &str, ok: bool) {
-        ui.set_visible(self.ids.profile_ok, ok && !text.is_empty());
-        ui.set_visible(self.ids.profile_err, !ok && !text.is_empty());
-        ui.set_text(if ok { self.ids.profile_ok } else { self.ids.profile_err }, text);
-    }
-
     fn show_admin_msg(&self, ui: &mut Ui<Msg>, text: &str, ok: bool) {
         ui.set_visible(self.ids.admin_ok, ok && !text.is_empty());
         ui.set_visible(self.ids.admin_err, !ok && !text.is_empty());
@@ -335,23 +210,6 @@ impl AccountsPage {
 
     pub fn update(&mut self, ui: &mut Ui<Msg>, dialogs: &mut Dialogs<Msg>, m: AccMsg) {
         match m {
-            AccMsg::SaveDisplayName => {
-                let Some(id) = self.active_record().map(|u| u.id) else {
-                    return;
-                };
-                let name = String::from(ui.text(self.ids.name_field).trim());
-                match self.store.set_display_name(id, &name) {
-                    Ok(()) => {
-                        if save(&self.store).is_ok() {
-                            self.refresh(ui);
-                            self.show_profile_msg(ui, tr("Display name saved."), true);
-                        } else {
-                            self.show_profile_msg(ui, tr("Could not save users.conf."), false);
-                        }
-                    }
-                    Err(_) => self.show_profile_msg(ui, tr("Invalid display name."), false),
-                }
-            }
             AccMsg::ToggleAutologin(on) => {
                 let Some(id) = self.active_record().map(|u| u.id) else {
                     return;
@@ -363,48 +221,7 @@ impl AccountsPage {
                 if save(&self.store).is_ok() {
                     self.refresh(ui);
                 } else {
-                    self.show_profile_msg(ui, tr("Could not save users.conf."), false);
-                }
-            }
-            AccMsg::ApplyPassword => {
-                let Some(id) = self.active_record().map(|u| u.id) else {
-                    return;
-                };
-                let p1 = String::from(ui.text(self.ids.pw_field));
-                let p2 = String::from(ui.text(self.ids.pw_confirm));
-                if p1.is_empty() {
-                    self.show_profile_msg(ui, tr("Enter a non-empty password."), false);
-                    return;
-                }
-                if p1 != p2 {
-                    self.show_profile_msg(ui, tr("Passwords do not match."), false);
-                    return;
-                }
-                match set_password(&mut self.store, id, &p1) {
-                    Ok(()) => {
-                        if save(&self.store).is_ok() {
-                            ui.set_text(self.ids.pw_field, "");
-                            ui.set_text(self.ids.pw_confirm, "");
-                            self.refresh(ui);
-                            self.show_profile_msg(ui, tr("Password updated."), true);
-                        } else {
-                            self.show_profile_msg(ui, tr("Could not save users.conf."), false);
-                        }
-                    }
-                    Err(e) => self.show_profile_msg(ui, err_text(e), false),
-                }
-            }
-            AccMsg::ClearPassword => {
-                let Some(id) = self.active_record().map(|u| u.id) else {
-                    return;
-                };
-                if self.store.clear_password(id).is_ok() && save(&self.store).is_ok() {
-                    ui.set_text(self.ids.pw_field, "");
-                    ui.set_text(self.ids.pw_confirm, "");
-                    self.refresh(ui);
-                    self.show_profile_msg(ui, tr("Password removed."), true);
-                } else {
-                    self.show_profile_msg(ui, tr("Could not save users.conf."), false);
+                    self.show_admin_msg(ui, tr("Could not save users.conf."), false);
                 }
             }
             AccMsg::ToggleRole(uid) => {

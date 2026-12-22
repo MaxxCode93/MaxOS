@@ -57,6 +57,24 @@ const DATE_TIME: usize = 5;
 const STORAGE: usize = 6;
 const ACCOUNTS: usize = 7;
 
+/// Returns whether the currently logged-in user has Admin role.
+pub fn is_admin_session() -> bool {
+    let store = maxos_app::users::load_or_init();
+    let uname = maxos_rt::env::user();
+    store
+        .find(&uname)
+        .or_else(|| store.users.first())
+        .is_some_and(|u| u.is_admin())
+}
+
+/// Sidebar section indices visible to the current user (`Accounts` is Admin-only).
+pub fn visible_sections() -> alloc::vec::Vec<usize> {
+    let admin = is_admin_session();
+    (0..SECTIONS.len())
+        .filter(|&i| i != ACCOUNTS || admin)
+        .collect()
+}
+
 /// The translated name of sidebar section `i` (`SECTIONS` is a constant, so it cannot call `tr`).
 pub fn section_title(i: usize) -> &'static str {
     match i {
@@ -360,7 +378,8 @@ impl SettingsApp {
         self.focus = [false; 2];
         self.net.init(ui);
         self.remote.refresh(ui);
-        ui.set_selected(self.ids.sidebar, Some(self.section));
+        let row = visible_sections().iter().position(|&s| s == self.section).unwrap_or(0);
+        ui.set_selected(self.ids.sidebar, Some(row));
         self.show_section(ui);
     }
 
@@ -649,8 +668,10 @@ impl App for SettingsApp {
     type Msg = Msg;
     fn update(&mut self, ui: &mut Ui<Msg>, msg: Msg) {
         match msg {
-            Msg::Section(i) => {
-                if i != self.section && i < SECTIONS.len() {
+            Msg::Section(row) => {
+                if let Some(&i) = visible_sections().get(row)
+                    && i != self.section
+                {
                     self.section = i;
                     self.show_section(ui);
                 }

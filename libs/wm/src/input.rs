@@ -186,7 +186,7 @@ impl Engine {
         }
         self.sync_net_tooltip();
         let lh = match hit {
-            Hit::Launcher(h @ (LauncherHit::App(_) | LauncherHit::Lock | LauncherHit::Logout | LauncherHit::Power)) => Some(h),
+            Hit::Launcher(h @ (LauncherHit::App(_) | LauncherHit::Profile | LauncherHit::Lock | LauncherHit::Logout | LauncherHit::Power)) => Some(h),
             _ => None,
         };
         if self.launcher.hover != lh {
@@ -1047,6 +1047,10 @@ impl Engine {
             }
             ShellTarget::Panel(PanelHit::Battery | PanelHit::Status | PanelHit::Bar) => {}
             ShellTarget::Launcher(LauncherHit::App(k)) => self.launch(k),
+            ShellTarget::Launcher(LauncherHit::Profile) => {
+                self.close_all_popups();
+                self.actions.push_back(HostAction::Launch { command: String::from("/Apps/profile") });
+            }
             ShellTarget::Launcher(LauncherHit::Lock) => self.lock_session(),
             ShellTarget::Launcher(LauncherHit::Logout) => {
                 self.close_all_popups();

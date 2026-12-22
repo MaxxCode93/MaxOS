@@ -633,6 +633,7 @@ pub(crate) fn render_panel(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LauncherHit {
     App(usize),
+    Profile,
     Lock,
     Logout,
     Power,
@@ -734,6 +735,14 @@ impl Launcher {
         Rect::new(l.x - self.px(4) - l.w, l.y, l.w, l.h)
     }
 
+    fn profile_btn(&self) -> Rect {
+        let h = self.rect.h;
+        let foot = self.px(L_FOOT);
+        let x0 = self.px(L_PAD - 10);
+        let right = self.lock_btn().x - self.px(8);
+        Rect::new(x0, h - foot + self.px(8), (right - x0).max(self.px(80)), foot - self.px(16))
+    }
+
     pub fn hit(&self, p: Point) -> Option<LauncherHit> {
         if !self.open || !self.rect.contains(p) {
             return None;
@@ -747,6 +756,9 @@ impl Launcher {
         }
         if self.lock_btn().contains(l) {
             return Some(LauncherHit::Lock);
+        }
+        if self.profile_btn().contains(l) {
+            return Some(LauncherHit::Profile);
         }
         let i = self.px(4);
         for k in 0..self.matches.len() {
@@ -815,6 +827,7 @@ pub(crate) fn render_launcher(
     let power = l.power_btn();
     let logout = l.logout_btn();
     let lock_r = l.lock_btn();
+    let prof_r = l.profile_btn();
     let (hover, sel, matches) = (l.hover, l.sel, l.matches.clone());
     let mut c = l.cache.canvas();
     c.clear(Color::TRANSPARENT);
@@ -879,6 +892,9 @@ pub(crate) fn render_launcher(
     c.fill_rounded_rect(full, pxf(18.0), foot_bg);
     c.reset_clip();
     c.fill_rect(Rect::new(lw, fy, size.w - 2 * lw, lw), look.popup_border);
+    if hover == Some(LauncherHit::Profile) {
+        c.fill_rounded_rect(prof_r, pxf(10.0), look.btn_hover);
+    }
     let av = px(32);
     let avatar = Rect::new(px(L_PAD - 4), fy + (foot - av) / 2, av, av);
     if let Some(u) = active_user {
