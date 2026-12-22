@@ -11,6 +11,7 @@ use maxos_ui::{ColorIcons, Fonts, IconCache, Scale};
 use crate::cursor::{CursorImage, CursorKind, CursorSet};
 use crate::desktop::{DesktopConfirm, DesktopIcons, DesktopMenu};
 use crate::keymap::{Keyboard, Layout};
+use crate::lock::{ElevationModal, LockScreen};
 use crate::look::{wallpaper_style, Look};
 use crate::shell::{wrap_body, CalendarFlyout, Center, ClockFace, Launcher, Menu, NetworkFlyout, NetworkTab, NetworkTooltip, NotifEntry, Panel, Switcher, Toast, Toasts, HISTORY_MAX};
 use crate::window::{Ctl, Window};
@@ -142,6 +143,8 @@ pub struct Engine {
     pub(crate) cal_last_sec: u64,
     /// Do-not-disturb: normal toasts go straight to history, critical still show.
     pub(crate) dnd: bool,
+    pub(crate) lock: LockScreen,
+    pub(crate) elevation: ElevationModal,
     pub(crate) clipboard: String,
     pub(crate) desktop_cut: bool,
 
@@ -305,6 +308,8 @@ impl Engine {
             cal: CalendarFlyout::new(),
             cal_last_sec: 0,
             dnd: false,
+            lock: LockScreen::new(),
+            elevation: ElevationModal::new(),
             clipboard: String::new(),
             desktop_cut: false,
             now: 0,
@@ -325,6 +330,99 @@ impl Engine {
 
     // -----------------------------------------------------------------------------------------
     // Configuration
+
+    /// Current compositor session state (`Login`, `Active`, or `Locked`).
+    pub fn session_state(&self) -> crate::SessionState {
+        self.lock.state
+    }
+
+    /// Transitions the compositor session state (`Login`, `Active`, or `Locked`).
+    pub fn set_session_state(&mut self, state: crate::SessionState) {
+        if self.lock.state != state {
+            self.lock.state = state;
+            self.lock.password.clear();
+            self.lock.error.clear();
+            self.lock.show_pw = false;
+            self.lock.dirty = true;
+            if state != crate::SessionState::Active {
+                self.close_all_popups();
+                self.elevation.close();
+            }
+            self.damage_all();
+        }
+    }
+
+    /// Updates the list of user accounts shown on the login/lock screen and launcher footer.
+    pub fn set_session_users(&mut self, users: Vec<crate::SessionUser>, active_user_id: u16) {
+        self.lock.active_user_id = active_user_id;
+        let sel = users.iter().position(|u| u.id == active_user_id).unwrap_or(0);
+        self.lock.users = users;
+        self.lock.selected = sel;
+        self.lock.dirty = true;
+        self.launcher.dirty = true;
+        self.damage_all();
+    }
+
+    /// Marks a login or unlock attempt as successful and enters [`crate::SessionState::Active`].
+    pub fn login_succeeded(&mut self, user_id: u16) {
+        self.lock.active_user_id = user_id;
+        if let Some(idx) = self.lock.users.iter().position(|u| u.id == user_id) {
+            self.lock.selected = idx;
+        }
+        self.lock.state = crate::SessionState::Active;
+        self.lock.password.clear();
+        self.lock.error.clear();
+        self.lock.show_pw = false;
+        self.lock.dirty = true;
+        self.launcher.dirty = true;
+        self.damage_all();
+    }
+
+    /// Reports a failed login/unlock attempt on the login/lock card.
+    pub fn login_failed(&mut self, msg: &str) {
+        self.lock.error = String::from(msg);
+        self.lock.password.clear();
+        self.lock.dirty = true;
+        self.damage_all();
+    }
+
+    /// Opens the Admin elevation modal (Propuesta D) over the active desktop.
+    pub fn open_elevation(&mut self, req: crate::ElevationRequest) {
+        self.close_all_popups();
+        self.elevation.open(req, self.screen, self.look.s);
+        self.damage_all();
+    }
+
+    /// Shows an error message inside the open Admin elevation modal.
+    pub fn elevation_error(&mut self, msg: &str) {
+        if self.elevation.open {
+            self.elevation.error = String::from(msg);
+            self.elevation.password.clear();
+            self.elevation.dirty = true;
+            self.damage.add(self.elevation.rect);
+        }
+    }
+
+    /// Closes the Admin elevation modal.
+    pub fn close_elevation(&mut self) {
+        if self.elevation.open {
+            let r = self.elevation.rect;
+            self.elevation.close();
+            self.damage.add(r);
+        }
+    }
+
+    pub(crate) fn close_all_popups(&mut self) {
+        self.close_launcher();
+        self.close_menu();
+        self.close_desktop_menu();
+        self.close_desktop_confirm();
+        self.close_center();
+        self.close_net_flyout();
+        self.close_cal();
+        self.close_net_tooltip();
+        self.close_switcher(false);
+    }
 
     /// Screen size.
     pub fn screen_size(&self) -> Size {
@@ -1233,6 +1331,10 @@ impl Engine {
         self.cal_last_sec = self.now / 1000;
         self.damage.add(self.cal.rect.outset(self.overlay_reach()));
         self.dirty_panel_item(crate::shell::PanelHit::Clock);
+        if self.lock.state != crate::SessionState::Active {
+            self.lock.dirty = true;
+            self.damage_all();
+        }
     }
 
     pub(crate) fn close_cal(&mut self) {

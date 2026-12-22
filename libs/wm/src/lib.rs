@@ -147,6 +147,7 @@ mod desktop;
 mod engine;
 mod input;
 pub mod keymap;
+mod lock;
 mod look;
 pub mod prefs;
 mod render;
@@ -161,6 +162,7 @@ pub use cursor::{CursorImage, CursorKind, CursorSet};
 pub use desktop::{DesktopEntry, DesktopItemKind};
 pub use engine::{Engine, Stats, WindowInfo};
 pub use keymap::{KeyEvent, Keyboard, Layout};
+pub use lock::{ElevationRequest, SessionState, SessionUser};
 pub use maxos_i18n::Lang;
 pub use maxos_gfx::{Point, Rect, Region, Size};
 pub use maxos_ui::{Fonts, Icon};
@@ -513,6 +515,26 @@ pub enum HostAction {
         command: String,
         /// Icon name (`Icon::name()`).
         icon: String,
+    },
+    /// User submitted a login or unlock password attempt.
+    LoginAttempt {
+        /// Target user ID.
+        user_id: u16,
+        /// Password entered by the user.
+        password: String,
+    },
+    /// Session was locked (`Win+L` or menu).
+    LockSession,
+    /// User requested to sign out of the active session.
+    Logout,
+    /// Response to an Admin elevation modal ([]).
+    ElevationResponse {
+        /// Request ID from [].
+        id: u64,
+        /// True when the user clicked Authorize, false when cancelled.
+        approved: bool,
+        /// Admin password entered in the modal.
+        password: String,
     },
     /// Power the machine off.
     PowerOff,

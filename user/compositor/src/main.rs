@@ -297,6 +297,20 @@ fn parse_link(txt: &str) -> (Option<String>, Option<String>, Option<Icon>) {
     (name, cmd, icon)
 }
 
+fn session_users(store: &maxos_app::users::UserStore) -> Vec<maxos_wm::SessionUser> {
+    store
+        .users
+        .iter()
+        .map(|u| maxos_wm::SessionUser {
+            id: u.id,
+            username: u.username.clone(),
+            display_name: u.display_name.clone(),
+            is_admin: u.is_admin(),
+            has_password: u.has_password(),
+        })
+        .collect()
+}
+
 fn build_desktop_icons() -> Vec<DesktopEntry> {
     let positions = load_desktop_positions();
     let cell_for = |id: &str| positions.iter().find(|(k, _)| k == id).map(|(_, p)| *p);
@@ -766,6 +780,11 @@ fn main() -> i32 {
         (t_setup - start_ns) / 1000,
         (t_engine - t_setup) / 1000,
     );
+    let force_autologin = process::args().any(|a| a == "autologin");
+    eng.set_session_users(session_users(&user_store), active_user.id);
+    if !force_autologin && user_store.should_show_login() {
+        eng.set_session_state(maxos_wm::SessionState::Login);
+    }
     let mut c = Compositor {
         opts,
         eng,
@@ -1195,6 +1214,30 @@ impl Compositor {
         }
     }
 
+    fn switch_active_user(&mut self, user: maxos_app::users::UserRecord) {
+        self.active_user = user;
+        let _ = maxos_rt::env::set_var("USER", &self.active_user.username);
+        let _ = maxos_rt::env::set_var("HOME", &self.active_user.home);
+        let _ = maxos_app::users::ensure_home_dirs(&self.active_user.home);
+        let (settings, store) = prefs::load(process::args().skip(1));
+        self.store = store;
+        self.eng.set_dark(settings.dark);
+        self.eng.set_wallpaper(settings.wallpaper);
+        self.eng.set_accent(settings.accent);
+        self.eng.set_desktop_icon_size(settings.desktop_icon_size);
+        self.eng.set_panel_compact(settings.panel_compact);
+        self.eng.set_reduce_motion(settings.reduce_motion);
+        self.eng.set_clock_24h(settings.clock_24h);
+        let lang = if settings.language == "en" {
+            maxos_i18n::Lang::En
+        } else {
+            maxos_i18n::Lang::Es
+        };
+        self.eng.set_language(lang);
+        self.refresh_desktop();
+        self.eng.set_session_users(session_users(&self.user_store), self.active_user.id);
+    }
+
     fn refresh_desktop(&mut self) {
         self.desktop_stamp = desktop_stamp();
         self.trash_stamp = trash_stamp();
@@ -1225,6 +1268,45 @@ impl Compositor {
                             client.0, c.pid
                         );
                         c.dead = true;
+                    }
+                }
+                HostAction::LoginAttempt { user_id, password } => {
+                    self.user_store = maxos_app::users::load_or_init();
+                    if let Some(u) = self.user_store.find_by_id(user_id).cloned() {
+                        if maxos_app::users::UserStore::verify_password(&u, &password) {
+                            if self.eng.session_state() == maxos_wm::SessionState::Locked {
+                                self.eng.login_succeeded(user_id);
+                            } else {
+                                self.switch_active_user(u);
+                                self.eng.login_succeeded(user_id);
+                            }
+                        } else {
+                            self.eng.login_failed(tr("Incorrect password"));
+                        }
+                    } else {
+                        self.eng.login_failed(tr("User not found"));
+                    }
+                }
+                HostAction::LockSession => {}
+                HostAction::Logout => {
+                    for cl in &mut self.clients {
+                        cl.dead = true;
+                    }
+                    self.user_store = maxos_app::users::load_or_init();
+                    self.eng.set_session_users(session_users(&self.user_store), self.active_user.id);
+                    self.eng.set_session_state(maxos_wm::SessionState::Login);
+                }
+                HostAction::ElevationResponse { id: _, approved, password } => {
+                    if approved {
+                        self.user_store = maxos_app::users::load_or_init();
+                        let ok = self.user_store.users.iter().any(|u| {
+                            u.is_admin() && maxos_app::users::UserStore::verify_password(u, &password)
+                        });
+                        if ok {
+                            self.eng.close_elevation();
+                        } else {
+                            self.eng.elevation_error(tr("Incorrect Admin password"));
+                        }
                     }
                 }
                 HostAction::Launch { command } => {

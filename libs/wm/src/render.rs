@@ -8,6 +8,7 @@ use maxos_ui::IconCache;
 use crate::cursor::CursorImage;
 use crate::desktop::{render_desktop_confirm, render_desktop_menu, DesktopConfirm, DesktopIcons, DesktopMenu};
 use crate::engine::Engine;
+use crate::lock::{ElevationModal, SessionState};
 use crate::look::{
     ease_out, progress, subtract, Look, PANEL_RADIUS, SHADOW_BLUR_FOCUS, SHADOW_BLUR_IDLE, SHADOW_OFF_FOCUS, SHADOW_OFF_IDLE,
 };
@@ -39,6 +40,7 @@ struct Scene<'a> {
     desktop: &'a DesktopIcons,
     desktop_menu: &'a DesktopMenu,
     desktop_confirm: &'a DesktopConfirm,
+    elevation: &'a ElevationModal,
     panel: &'a Panel,
     panel_hidden: bool,
     launcher: &'a Launcher,
@@ -221,6 +223,17 @@ fn paint(c: &mut Canvas<'_>, ctx: &mut Ctx<'_>, s: &Scene<'_>, r: Rect, start: O
             blit_overlay(c, &s.desktop_confirm.cache, s.desktop_confirm.rect.origin(), 255);
         }
     }
+    if s.elevation.open {
+        c.fill_rect(r, Color::rgba(5, 8, 12, 148));
+        if s.elevation.rect.outset(reach).intersects(&r) {
+            c.draw_shadow(
+                ctx.shadows.get(look.ui.radius_large, px(30)),
+                s.elevation.rect.translate(0, px(10)),
+                look.popup_shadow,
+            );
+            blit_overlay(c, &s.elevation.cache, s.elevation.rect.origin(), 255);
+        }
+    }
     for t in &s.toasts.visible {
         if s.panel_hidden && !t.critical {
             continue;
@@ -306,6 +319,25 @@ impl Engine {
     pub(crate) fn prepare(&mut self) {
         let look = self.look;
         let now = self.now;
+        if self.lock.state != SessionState::Active {
+            let wall_secs = self.wall_offset.map(|off| (off + now as i64).div_euclid(1000));
+            let cur_min = wall_secs.map(|ws| (ws + (self.tz_minutes as i64) * 60).div_euclid(60));
+            if self.lock.dirty || self.lock.cache.size() != self.screen || cur_min != self.lock.last_clock_min {
+                let kbd_layout = self.kbd.layout();
+                self.lock.render(
+                    self.screen,
+                    &look,
+                    &mut self.glyphs,
+                    &mut self.icons,
+                    wall_secs,
+                    self.tz_minutes,
+                    self.clock_24h,
+                    self.language,
+                    kbd_layout,
+                );
+            }
+            return;
+        }
         for i in 0..self.wins.len() {
             if !self.wins[i].drawn() && !self.wins[i].title_dirty {
                 continue;
@@ -360,6 +392,7 @@ impl Engine {
             );
         }
         if self.launcher.open && self.launcher.dirty {
+            let active_u = self.lock.active_user().cloned();
             render_launcher(
                 &mut self.launcher,
                 &self.apps,
@@ -367,6 +400,7 @@ impl Engine {
                 &mut self.glyphs,
                 &mut self.icons,
                 &mut self.color_icons,
+                active_u.as_ref(),
             );
         }
         if self.menu.open && self.menu.dirty {
@@ -375,6 +409,9 @@ impl Engine {
         }
         if self.desktop_menu.open && self.desktop_menu.dirty {
             render_desktop_menu(&mut self.desktop_menu, &look, &mut self.glyphs, &mut self.icons);
+        }
+        if self.elevation.open && self.elevation.dirty {
+            self.elevation.render(&look, &mut self.glyphs, &mut self.icons);
         }
         if self.desktop_confirm.open && self.desktop_confirm.dirty {
             render_desktop_confirm(&mut self.desktop_confirm, &look, &mut self.glyphs, &mut self.icons);
@@ -420,14 +457,27 @@ impl Engine {
         if damage.is_empty() {
             return;
         }
-        let panel_hidden = self.panel_hidden();
         let cursor = if self.sw_cursor { self.cursor.map(|k| (self.cursors.get(k), self.pointer)) } else { None };
+        if self.lock.state != SessionState::Active {
+            for r in damage.iter() {
+                target.set_clip(*r);
+                target.blit(&self.lock.cache.view(), *r, r.origin(), BlitMode::Copy);
+                if let Some((img, p)) = cursor {
+                    let at = Point::new(p.x - img.hotspot.x, p.y - img.hotspot.y);
+                    target.blit(&img.view(), Rect::new(0, 0, img.width, img.height), at, BlitMode::Over);
+                }
+            }
+            target.reset_clip();
+            return;
+        }
+        let panel_hidden = self.panel_hidden();
         let scene = Scene {
             wins: &self.wins,
             wallpaper: &self.wallpaper,
             desktop: &self.desktop,
             desktop_menu: &self.desktop_menu,
             desktop_confirm: &self.desktop_confirm,
+            elevation: &self.elevation,
             panel: &self.panel,
             panel_hidden,
             launcher: &self.launcher,

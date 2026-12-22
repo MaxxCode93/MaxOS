@@ -1,13 +1,15 @@
 //! Input routing: pointer hit testing, grabs (move, resize, client, shell), enter/leave,
 //! cursor shapes, global shortcuts and keyboard delivery.
 
+use alloc::string::String;
 use maxos_gfx::{Point, Rect};
 use maxos_proto::{Button, Edges, Event, Key, KeyState, Modifiers};
 
 use crate::cursor::CursorKind;
 use crate::desktop::{DesktopConfirmAction, DesktopDrag, DesktopItemKind, DesktopMenuAction};
 use crate::engine::{Engine, Grab};
-use crate::keymap::KeyEvent;
+use crate::keymap::{KeyEvent, Layout};
+use crate::lock::{ElevationHit, LockHit, SessionState};
 use crate::look::dist2;
 use crate::shell::{CalendarHit, CenterHit, LauncherHit, Menu, MenuItem, NetworkHit, PanelHit};
 use crate::window::{Ctl, Mode, Zone};
@@ -184,7 +186,7 @@ impl Engine {
         }
         self.sync_net_tooltip();
         let lh = match hit {
-            Hit::Launcher(h @ (LauncherHit::App(_) | LauncherHit::Power)) => Some(h),
+            Hit::Launcher(h @ (LauncherHit::App(_) | LauncherHit::Lock | LauncherHit::Logout | LauncherHit::Power)) => Some(h),
             _ => None,
         };
         if self.launcher.hover != lh {
@@ -339,6 +341,25 @@ impl Engine {
         if self.sw_cursor {
             self.damage.add(self.cursor_rect());
         }
+        if self.lock.state != SessionState::Active {
+            let kbd_layout = self.kbd.layout();
+            let hit = self.lock.hit(p, self.screen, &self.look, &mut self.glyphs, self.language, kbd_layout);
+            if self.lock.hover != hit {
+                self.lock.hover = hit;
+                self.lock.dirty = true;
+                self.damage_all();
+            }
+            return;
+        }
+        if self.elevation.open {
+            let hit = self.elevation.hit(p, self.look.s);
+            if self.elevation.hover != hit {
+                self.elevation.hover = hit;
+                self.elevation.dirty = true;
+                self.damage.add(self.elevation.rect);
+            }
+            return;
+        }
         match self.grab {
             Grab::Move { .. } => self.drag_move(),
             Grab::Resize { .. } => self.drag_resize(),
@@ -371,6 +392,34 @@ impl Engine {
     pub fn pointer_button(&mut self, now: u64, button: Button, pressed: bool) {
         self.now = self.now.max(now);
         let bit = button_bit(button);
+        if self.lock.state != SessionState::Active {
+            if pressed {
+                if self.buttons & bit != 0 {
+                    return;
+                }
+                self.buttons |= bit;
+                if button == Button::Left {
+                    self.lock_press();
+                }
+            } else {
+                self.buttons &= !bit;
+            }
+            return;
+        }
+        if self.elevation.open {
+            if pressed {
+                if self.buttons & bit != 0 {
+                    return;
+                }
+                self.buttons |= bit;
+                if button == Button::Left {
+                    self.elevation_press();
+                }
+            } else {
+                self.buttons &= !bit;
+            }
+            return;
+        }
         if pressed {
             if self.buttons & bit != 0 {
                 return;
@@ -390,6 +439,9 @@ impl Engine {
     /// notch is typically 48 px), delivered to the window under the pointer.
     pub fn pointer_scroll(&mut self, now: u64, dx: i32, dy: i32) {
         self.now = self.now.max(now);
+        if self.lock.state != SessionState::Active || self.elevation.open {
+            return;
+        }
         if self.center.open && self.center.rect.contains(self.pointer) {
             let old = self.center.scroll;
             self.center.scroll += dy;
@@ -995,6 +1047,11 @@ impl Engine {
             }
             ShellTarget::Panel(PanelHit::Battery | PanelHit::Status | PanelHit::Bar) => {}
             ShellTarget::Launcher(LauncherHit::App(k)) => self.launch(k),
+            ShellTarget::Launcher(LauncherHit::Lock) => self.lock_session(),
+            ShellTarget::Launcher(LauncherHit::Logout) => {
+                self.close_all_popups();
+                self.actions.push_back(HostAction::Logout);
+            }
             ShellTarget::Launcher(LauncherHit::Power) => {
                 let l = self.launcher.rect;
                 let px = |v: i32| self.look.px(v);
@@ -1229,6 +1286,48 @@ impl Engine {
     pub(crate) fn key_event(&mut self, ev: KeyEvent) {
         let pressed = ev.state != KeyState::Released;
         let modifier = is_modifier(ev.key);
+        if self.lock.state != SessionState::Active {
+            if pressed && !modifier {
+                match ev.key {
+                    Key::Enter => self.submit_login(),
+                    Key::Backspace => {
+                        self.lock.backspace();
+                        self.damage_all();
+                    }
+                    Key::Tab if self.lock.state == SessionState::Login && self.lock.users.len() > 1 => {
+                        let next = (self.lock.selected + 1) % self.lock.users.len();
+                        self.lock.select_user_index(next);
+                        self.damage_all();
+                    }
+                    _ => {
+                        if let Some(ch) = ev.text {
+                            self.lock.push_char(ch);
+                            self.damage_all();
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        if self.elevation.open {
+            if pressed && !modifier {
+                match ev.key {
+                    Key::Escape => self.submit_elevation(false),
+                    Key::Enter => self.submit_elevation(true),
+                    Key::Backspace => {
+                        self.elevation.backspace();
+                        self.damage.add(self.elevation.rect);
+                    }
+                    _ => {
+                        if let Some(ch) = ev.text {
+                            self.elevation.push_char(ch);
+                            self.damage.add(self.elevation.rect);
+                        }
+                    }
+                }
+            }
+            return;
+        }
         // Logo tapped alone toggles the launcher.
         if ev.key == Key::Logo {
             if ev.state == KeyState::Pressed {
@@ -1519,6 +1618,10 @@ impl Engine {
                 }
                 true
             }
+            _ if logo && ev.code == 38 => {
+                self.lock_session();
+                true
+            }
             Key::Up | Key::Down | Key::Left | Key::Right if logo => {
                 let Some(i) = focused.and_then(|f| self.idx(f)) else { return true };
                 let id = self.wins[i].id;
@@ -1583,5 +1686,102 @@ impl Engine {
             }
         }
         self.dirty_launcher();
+    }
+}
+
+impl Engine {
+    pub(crate) fn lock_session(&mut self) {
+        self.close_all_popups();
+        self.elevation.close();
+        self.lock.state = SessionState::Locked;
+        self.lock.password.clear();
+        self.lock.error.clear();
+        self.lock.show_pw = false;
+        self.lock.dirty = true;
+        self.damage_all();
+        self.actions.push_back(HostAction::LockSession);
+    }
+
+    fn lock_press(&mut self) {
+        let kbd_layout = self.kbd.layout();
+        let hit = self.lock.hit(self.pointer, self.screen, &self.look, &mut self.glyphs, self.language, kbd_layout);
+        match hit {
+            Some(LockHit::TogglePw) => {
+                self.lock.show_pw = !self.lock.show_pw;
+                self.lock.dirty = true;
+                self.damage_all();
+            }
+            Some(LockHit::Submit) => self.submit_login(),
+            Some(LockHit::UserChip(i)) => {
+                self.lock.select_user_index(i);
+                self.damage_all();
+            }
+            Some(LockHit::LayoutBtn) => {
+                let next = match self.kbd.layout() {
+                    Layout::Latam => Layout::Us,
+                    Layout::Us | Layout::Fr => Layout::Latam,
+                };
+                self.kbd.set_layout(next);
+                self.lock.dirty = true;
+                self.panel.dirty = true;
+                self.damage_all();
+                let code = match next {
+                    Layout::Us => "us",
+                    Layout::Latam => "latam",
+                    Layout::Fr => "fr",
+                };
+                self.actions.push_back(HostAction::SettingChanged {
+                    setting: maxos_proto::Setting::Layout(String::from(code)),
+                });
+            }
+            Some(LockHit::RestartBtn) => self.actions.push_back(HostAction::Reboot),
+            Some(LockHit::PowerOffBtn) => self.actions.push_back(HostAction::PowerOff),
+            Some(LockHit::PasswordBox) | None => {}
+        }
+    }
+
+    fn submit_login(&mut self) {
+        let Some(u) = self.lock.selected_user().cloned() else {
+            return;
+        };
+        let pw = self.lock.password.clone();
+        self.actions.push_back(HostAction::LoginAttempt {
+            user_id: u.id,
+            password: pw,
+        });
+    }
+
+    fn elevation_press(&mut self) {
+        let hit = self.elevation.hit(self.pointer, self.look.s);
+        match hit {
+            Some(ElevationHit::TogglePw) => {
+                self.elevation.show_pw = !self.elevation.show_pw;
+                self.elevation.dirty = true;
+                self.damage.add(self.elevation.rect);
+            }
+            Some(ElevationHit::Cancel) => self.submit_elevation(false),
+            Some(ElevationHit::Authorize) => self.submit_elevation(true),
+            Some(ElevationHit::PasswordBox) | None => {}
+        }
+    }
+
+    fn submit_elevation(&mut self, approved: bool) {
+        let Some(req) = self.elevation.req.as_ref() else {
+            return;
+        };
+        let id = req.id;
+        let pw = if approved {
+            self.elevation.password.clone()
+        } else {
+            String::new()
+        };
+        if !approved {
+            self.close_elevation();
+        }
+        self.actions.push_back(HostAction::ElevationResponse {
+            id,
+            approved,
+            password: pw,
+        });
     }
 }

@@ -223,19 +223,17 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
 
 ---
 
-- **Sistema de usuarios y seguridad por capacidades (Hitos 1–3) — implementado ✅:**
+- **Sistema de usuarios y seguridad por capacidades (Hitos 1–4) — implementado ✅:**
   - **Hito 1:** `pbkdf2_hmac_sha256` en `libs/crypto/src/kdf/pbkdf2.rs` (vectores RFC 7914 en verde), crate `libs/users` (`Role::Admin | Standard`, sin Invitado, usuario por defecto `admin` en `/Data/Users/admin`, verificación en tiempo constante con `ct::eq_bytes`, 5/5 tests) y persistencia atómica `/Data/Config/users.conf` en `libs/app/src/users.rs`.
   - **Hito 2:** `user_id`, `username` y `caps: u64` (`maxos_abi::caps`) en `kernel/src/proc/mod.rs` con reducción estricta en `spawn` (`SPAWN_WITH_IDENTITY`, syscall `PROCESS_IDENTITY = 18`), aislamiento O(1) en `kernel/src/fs/mod.rs` + `ops.rs` (`users.conf` solo `USER_ADMIN`, `/Data/Users/<otro>` aislado, `/Data/Config/*` protegido) y comprobación de `TIME_SET` / `DISK_FORMAT` en syscalls.
   - **Hito 3:** `HOME`/`USER` dinámicos en `libs/rt/src/env.rs`, `trash.rs`, `dialogs.rs`, `files`, `prisma`, `sh`, `init` y `compositor`, más aislamiento por app (`app_caps & allowed_caps` en `launch` y `grant`).
+  - **Hito 4:** `SessionState` (`Login`/`Active`/`Locked`), `LockScreen` (**Propuesta A · «Obsidian Aurora»** con reloj/fecha, marca de agua `M` + nodo turquesa, tarjeta translúcida 12 px, avatar con iniciales, badge `Admin`/`Estándar`, campo de contraseña con mostrar/ocultar, selector horizontal de usuarios y barra inferior `LATAM`/`EN` + capacidades + Reiniciar/Apagar) y `ElevationModal` (**Propuesta D**) en `libs/wm/src/lock.rs`, pie del menú Inicio con usuario activo + Bloquear/Cerrar sesión (`libs/wm/src/shell.rs`), atajo `Win+L` e intercepción total del input (`libs/wm/src/input.rs`), y flujo completo en `user/compositor` (`LoginAttempt`, `Logout`, `ElevationResponse`, `switch_active_user` con recarga de `.personalization.conf`/`Desktop/`).
 
 ---
 
 ## 6. Siguiente paso (activo)
-0. **Sistema de usuarios y login — Hitos 1–3 listos ✅, diseño aprobado, faltan Hitos 4–5:**
+0. **Sistema de usuarios y login — Hitos 1–4 listos ✅, falta Hito 5:**
    - **Diseño aprobado por el autor:** **Mockup 1 (Propuesta A · «Obsidian Aurora»)** para Login y Bloqueo (`Win+L`) + **Propuesta D (Elevación Admin Zero-Trust)** para autorización puntual de usuarios Estándar. Referencia interactiva guardada en [`docs/branding/maxos-login-mock.html`](docs/branding/maxos-login-mock.html) (sin Invitado; usuario por defecto `admin` en `/Data/Users/admin`).
-   - **Hito 4 (siguiente — pantalla de Login, Bloqueo `Win+L`, Cerrar sesión y Elevación Admin):**
-     - `libs/wm`: añadir `SessionState` (`Login`, `Active`, `Locked`), módulo `lock.rs` con la UI de Propuesta A (reloj/fecha grande, tarjeta translúcida centrada `radius_large` 12 px, avatar con iniciales, badge `Admin`/`Estándar`, selector horizontal de usuarios, campo de contraseña con mostrar/ocultar + `Enter`, feedback de error, teclado `LATAM`/`EN` y menú de energía Reiniciar/Apagar), y diálogo modal seguro de **Elevación Admin** (Propuesta D) cuando un usuario Estándar solicite una operación privilegiada.
-     - `libs/wm` + `user/compositor`: interceptar 100 % del input cuando `SessionState != Active`; atajo `Win+L` para bloquear sin cerrar ventanas; pie del menú Inicio con usuario activo + **Bloquear** + **Cerrar sesión**; al cerrar sesión o cambiar de usuario, cerrar procesos/ventanas del usuario anterior, actualizar `active_user`, `USER`/`HOME`, recargar `.personalization.conf`, `Desktop/`, `.Trash/` y `should_show_login()` (auto-login solo si `admin` único, sin clave y `autologin=true`, o flag de boot `autologin`).
    - **Hito 5 (`Ajustes → Cuentas` + `i18n` + validación):**
      - `user/settings`: nueva página **Cuentas** (ver perfil/rol/home, establecer/cambiar/quitar contraseña, cambiar nombre visible, auto-login, y para `Admin` crear/eliminar usuarios o cambiar rol con las reglas de `maxos-users`).
      - `libs/i18n`: traducciones completas ES/EN verificadas con `cargo test -p maxos-i18n`.

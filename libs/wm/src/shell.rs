@@ -97,6 +97,10 @@ fn tint(i: usize, dark: bool) -> (Color, Color) {
 // Clock
 
 /// Civil date from days since 1970-01-01 (proleptic Gregorian): (year, month 1..=12, day).
+pub(crate) fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    civil(days)
+}
+
 fn civil(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -629,6 +633,8 @@ pub(crate) fn render_panel(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LauncherHit {
     App(usize),
+    Lock,
+    Logout,
     Power,
     Inside,
 }
@@ -714,8 +720,18 @@ impl Launcher {
 
     fn power_btn(&self) -> Rect {
         let h = self.rect.h;
-        let (b, foot) = (self.px(36), self.px(L_FOOT));
-        Rect::new(self.px(L_W - L_PAD - 36 + 6), h - foot + (foot - b) / 2, b, b)
+        let (b, foot) = (self.px(34), self.px(L_FOOT));
+        Rect::new(self.px(L_W - L_PAD - 34 + 6), h - foot + (foot - b) / 2, b, b)
+    }
+
+    fn logout_btn(&self) -> Rect {
+        let p = self.power_btn();
+        Rect::new(p.x - self.px(4) - p.w, p.y, p.w, p.h)
+    }
+
+    fn lock_btn(&self) -> Rect {
+        let l = self.logout_btn();
+        Rect::new(l.x - self.px(4) - l.w, l.y, l.w, l.h)
     }
 
     pub fn hit(&self, p: Point) -> Option<LauncherHit> {
@@ -725,6 +741,12 @@ impl Launcher {
         let l = Point::new(p.x - self.rect.x, p.y - self.rect.y);
         if self.power_btn().contains(l) {
             return Some(LauncherHit::Power);
+        }
+        if self.logout_btn().contains(l) {
+            return Some(LauncherHit::Logout);
+        }
+        if self.lock_btn().contains(l) {
+            return Some(LauncherHit::Lock);
         }
         let i = self.px(4);
         for k in 0..self.matches.len() {
@@ -781,6 +803,7 @@ pub(crate) fn render_launcher(
     g: &mut GlyphCache,
     icons: &mut IconCache,
     color_icons: &mut ColorIcons,
+    active_user: Option<&crate::lock::SessionUser>,
 ) {
     l.dirty = false;
     let size = l.rect.size();
@@ -790,6 +813,8 @@ pub(crate) fn render_launcher(
     let colors = look.ui.colors;
     let tiles: Vec<Rect> = (0..l.matches.len()).map(|k| l.tile(k)).collect();
     let power = l.power_btn();
+    let logout = l.logout_btn();
+    let lock_r = l.lock_btn();
     let (hover, sel, matches) = (l.hover, l.sel, l.matches.clone());
     let mut c = l.cache.canvas();
     c.clear(Color::TRANSPARENT);
@@ -856,12 +881,29 @@ pub(crate) fn render_launcher(
     c.fill_rect(Rect::new(lw, fy, size.w - 2 * lw, lw), look.popup_border);
     let av = px(32);
     let avatar = Rect::new(px(L_PAD - 4), fy + (foot - av) / 2, av, av);
-    let ar = av as f32 * 0.5;
-    c.fill_circle(avatar.x as f32 + ar, avatar.y as f32 + ar, ar, colors.accent);
-    icons.draw_centered(&mut c, Icon::User, avatar, px(18), colors.on_accent);
-    let n1 = style(look, 14.0, colors.text);
-    draw_text(&mut c, g, &n1, Point::new(avatar.right() + px(10), fy + px(26)), "MaxOS");
-    draw_text(&mut c, g, &style(look, 11.5, colors.text_dim), Point::new(avatar.right() + px(10), fy + px(43)), tr("Lagoon desktop"));
+    if let Some(u) = active_user {
+        crate::lock::draw_avatar(&mut c, g, look, avatar, &u.initials(), u.is_admin, pxf(12.5));
+        let n1 = style(look, 13.5, colors.text);
+        let max_nw = (lock_r.x - px(8) - (avatar.right() + px(10))).max(px(60)) as f32;
+        draw_text_elided(&mut c, g, &n1, Point::new(avatar.right() + px(10), fy + px(26)), &u.display_name, max_nw);
+        let role_sub = if u.is_admin { tr("Admin") } else { tr("Standard") };
+        draw_text_elided(&mut c, g, &style(look, 11.5, colors.text_dim), Point::new(avatar.right() + px(10), fy + px(43)), role_sub, max_nw);
+    } else {
+        let ar = av as f32 * 0.5;
+        c.fill_circle(avatar.x as f32 + ar, avatar.y as f32 + ar, ar, colors.accent);
+        icons.draw_centered(&mut c, Icon::User, avatar, px(18), colors.on_accent);
+        let n1 = style(look, 14.0, colors.text);
+        draw_text(&mut c, g, &n1, Point::new(avatar.right() + px(10), fy + px(26)), "MaxOS");
+        draw_text(&mut c, g, &style(look, 11.5, colors.text_dim), Point::new(avatar.right() + px(10), fy + px(43)), tr("Lagoon desktop"));
+    }
+    if hover == Some(LauncherHit::Lock) {
+        c.fill_rounded_rect(lock_r, pxf(10.0), look.btn_hover);
+    }
+    icons.draw_centered(&mut c, Icon::Lock, lock_r, px(17), colors.text_dim);
+    if hover == Some(LauncherHit::Logout) {
+        c.fill_rounded_rect(logout, pxf(10.0), look.btn_hover);
+    }
+    icons.draw_centered(&mut c, Icon::ArrowRight, logout, px(17), colors.text_dim);
     if hover == Some(LauncherHit::Power) {
         c.fill_rounded_rect(power, pxf(10.0), look.btn_hover);
     }
@@ -2443,7 +2485,7 @@ impl CalendarFlyout {
     }
 }
 
-fn month_full_name(m: u32) -> &'static str {
+pub(crate) fn month_full_name(m: u32) -> &'static str {
     match m {
         1 => tr("January"),
         2 => tr("February"),
@@ -2460,7 +2502,7 @@ fn month_full_name(m: u32) -> &'static str {
     }
 }
 
-fn weekday_full_name(wd_thu0: i64) -> &'static str {
+pub(crate) fn weekday_full_name(wd_thu0: i64) -> &'static str {
     match wd_thu0.rem_euclid(7) {
         0 => tr("Thursday"),
         1 => tr("Friday"),
