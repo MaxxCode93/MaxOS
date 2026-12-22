@@ -143,11 +143,11 @@ fn draw_tab_bar(
 
     tab_rects.clear();
     let pad = px(6);
-    let btn_w = px(28);
+    let btn_w = px(24);
     let avail = (size.w - pad * 2 - btn_w - px(8)).max(px(80));
     let count = tabs.len().max(1) as i32;
     let tab_w = (avail / count).clamp(px(90), px(210));
-    let tab_h = size.h - px(6);
+    let tab_h = (size.h - px(6)).clamp(px(20), px(30));
     let ts = TextStyle::new(t.fonts.ui, pxf(12.0), colors.text);
     let lm = ts.line_metrics();
 
@@ -207,8 +207,9 @@ fn draw_tab_bar(
         x += tab_w;
     }
 
-    // '+' New Tab button
-    let nr = Rect::new(x + px(2), px(6), btn_w, tab_h - px(4));
+    // '+' New Tab button (compact 24x24 square, vertically centered)
+    let ny = (size.h - btn_w) / 2;
+    let nr = Rect::new(x + px(4), ny, btn_w, btn_w);
     *new_tab_rect = nr;
     c.fill_rounded_rect(nr, pxf(8.0), colors.control);
     let ncx = nr.x as f32 + nr.w as f32 * 0.5;
@@ -372,10 +373,10 @@ impl VelaApp {
 
         ui.build(|b| {
             b.column().fill().children(|b| {
-                // Tab strip
+                // Tab strip (fixed 36px height, stretched horizontally)
                 b.canvas(Color::TRANSPARENT)
                     .height(36)
-                    .fill()
+                    .align(Align::Stretch)
                     .on_event(Msg::TabCanvas)
                     .bind(&mut ids.tabs_canvas);
 
