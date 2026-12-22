@@ -251,10 +251,10 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
      - Soporte de `http://`, `https://` (`web::fetch` + `maxos_flate` gzip + redirecciones + protección SSRF), archivos locales (`/MaxOS/...`, `/Data/...`, `file://...`), imágenes directas (`maxos_gfx::image::decode`) y descarga de binarios a `<HOME>/Downloads/`.
    - **Hito W-B3 — Motor DOM + CSS ligero y layout visual (`no_std`) — implementado ✅:**
      - `user/browser/src/html_render.rs`: árbol DOM sobre `maxos_html::tokenizer`, parser CSS (`<style>` + `style=""` para `color`, `background`, `font-size`, `font-weight`, `display`, `margin`, `padding`, `text-align`), layout de cajas/flujo de texto/listas/citas/`<pre>`/enlaces `<a href>` clickeables con scroll (`MouseWheel`, flechas, `PgUp`/`PgDn`) y alternador instantáneo a **Modo lectura** (`maxos_html::Extractor`).
-   - **Hito W-B4 — Imágenes (`<img>`) y contenido enriquecido:**
-     - Descarga asíncrona en segundo plano de imágenes referenciadas (`src` resuelto con `maxos_html::url`), decodificadas con `maxos_gfx::image::decode` y cacheadas por URL en memoria.
-   - **Hito W-B5 — Marcadores, historial por usuario y validación:**
-     - Persistencia en `<HOME>/.bookmarks.conf` y `<HOME>/.history.conf` (aislados por usuario).
+   - **Hito W-B4 — Imágenes (`<img>`) y caché — implementado ✅:**
+     - Descarga asíncrona en segundo plano (`start_image_fetch`) de hasta 8 imágenes `<img>` por página, decodificadas con `maxos_gfx::decode_image`, cacheadas en memoria (`Arc<Surface>`, máx. 64) y renderizadas con `blit_scaled` (`Filter::Bilinear`) manteniendo la relación de aspecto.
+   - **Hito W-B5 — Marcadores, historial por usuario y validación — implementado ✅ (pendiente de prueba en QEMU/hardware):**
+     - `user/browser/src/storage.rs`: persistencia atómica en `<HOME>/.bookmarks.conf` y `<HOME>/.history.conf` (aislados por usuario), botón `★` en la barra y marcadores en la página de **Nueva pestaña**.
      - Validación en QEMU con red (`--userland --gui`) y pruebas en hardware real (Wi-Fi/Ethernet).
 
 1. **Sistema de usuarios y login — validación final en QEMU con `--data`:**
