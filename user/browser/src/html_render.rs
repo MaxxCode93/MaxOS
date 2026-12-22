@@ -63,6 +63,7 @@ pub enum DomNode {
         id: String,
         classes: Vec<String>,
         href: Option<String>,
+        #[allow(dead_code)]
         src: Option<String>,
         alt: Option<String>,
         inline_style: String,
@@ -71,7 +72,7 @@ pub enum DomNode {
     Text(String),
 }
 
-struct CssRule {
+pub(crate) struct CssRule {
     selector: String,
     decls: String,
 }
@@ -541,12 +542,6 @@ impl<'a> Layouter<'a> {
             self.line_h = 0;
             self.line_has_text = false;
         }
-    }
-
-    fn text_style(&self, st: &Style) -> TextStyle {
-        let font = if st.mono { self.t.fonts.mono } else { self.t.fonts.ui };
-        let col = st.color.unwrap_or(self.t.colors.text);
-        TextStyle::new(font, self.t.pxf(st.font_size * self.zoom), col)
     }
 
     fn emit_text(&mut self, raw: &str, st: &Style, href: Option<&str>) {
