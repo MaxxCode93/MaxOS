@@ -270,6 +270,10 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
      - `user/web/src/lib.rs`: soporte opcional de `post_body` (`POST` + redirects) y `cookie_header` + recolección de `Set-Cookie` en `Fetched` (el agente/CLI siguen sin enviar cookies).
      - `user/browser/src/net.rs`: `CookieJar` por dominio en memoria, `parse_html_with_local` + ejecución JS inline movidos al hilo secundario (`256 KiB` stack) para no congelar la UI.
      - `user/browser/src/html_render.rs`, `main.rs`: formularios `POST` y `GET` con `<select>`, toggle interactivo en `checkbox`, `radio` y `<select>`, y resolución/descarga recursiva de CSS `@import`.
+   - **Hito W-B10 — Estabilización de carga completa en Vela (timeouts, cancelación, `background-image` y colas) — implementado ✅:**
+     - `user/browser/src/net.rs`: timeouts acotados para subrecursos (`connect: 5s`, `total: 12s`; `45s` para HTML principal), `AtomicBool` de cancelación y envío/recolección de `Cookie` en CSS, JS e imágenes, más soporte de `data:image/...;base64` percent-encoded.
+     - `user/browser/src/main.rs`: colas de CSS/JS/imágenes asociadas a `tab_id` con cancelación real al navegar o detener, concurrencia ampliada (`3` JS / `3` CSS / `4` img), cachés ampliadas (`128` JS/CSS, `256` img), caché negativa (`failed_urls`) para no reintentar URLs fallidas y contador `[js:X css:Y img:Z]` en barra de estado.
+     - `user/browser/src/html_render.rs`: recolección, descarga y pintado de CSS `background-image: url(...)` (`BgSize`, `BgRepeat`, `BgLen`) y ampliación del límite de `<script src>` por página (8 → 32).
 
 1. **Sistema de usuarios y login — validación final en QEMU con `--data`:**
    - Probar `/Apps/profile` como **Estándar** (cambio de contraseña pidiendo la actual) y como **Admin**, `Ajustes → Cuentas` (solo Admin), aislamiento de `<HOME>/.personalization.conf` vs `/Data/Config/desktop.conf`, `Win+L`, elevación Admin y tooltips en barra de tareas.

@@ -14,11 +14,13 @@ use maxos_rt::env;
 use maxos_rt::fs;
 use maxos_rt::sync::Mutex;
 use maxos_rt::thread;
+use maxos_rt::time::Duration;
 
 use crate::html_render::{Document, parse_html_with_local};
 
 const MAX_PAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_CSS_BYTES: usize = 2 * 1024 * 1024;
+const MAX_SCRIPT_BYTES: usize = 2 * 1024 * 1024;
 const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
 
 pub type CookieJar = Arc<Mutex<Vec<(String, String, String)>>>;
@@ -112,10 +114,15 @@ impl FetchHandle {
 
 pub struct ImageFetchHandle {
     pub url: String,
+    pub cancel: Arc<AtomicBool>,
     pub result: Arc<Mutex<Option<Option<Arc<Surface<'static>>>>>>,
 }
 
 impl ImageFetchHandle {
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
     pub fn poll(&self) -> Option<Option<Arc<Surface<'static>>>> {
         self.result.lock().take()
     }
@@ -123,10 +130,15 @@ impl ImageFetchHandle {
 
 pub struct CssFetchHandle {
     pub url: String,
+    pub cancel: Arc<AtomicBool>,
     pub result: Arc<Mutex<Option<Option<String>>>>,
 }
 
 impl CssFetchHandle {
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
     pub fn poll(&self) -> Option<Option<String>> {
         self.result.lock().take()
     }
@@ -134,17 +146,24 @@ impl CssFetchHandle {
 
 pub struct ScriptFetchHandle {
     pub url: String,
+    pub cancel: Arc<AtomicBool>,
     pub result: Arc<Mutex<Option<Option<String>>>>,
 }
 
 impl ScriptFetchHandle {
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
     pub fn poll(&self) -> Option<Option<String>> {
         self.result.lock().take()
     }
 }
 
-pub fn start_image_fetch(raw_url: String) -> ImageFetchHandle {
+pub fn start_image_fetch(raw_url: String, jar: CookieJar) -> ImageFetchHandle {
+    let cancel = Arc::new(AtomicBool::new(false));
     let result = Arc::new(Mutex::new(None));
+    let c2 = cancel.clone();
     let r2 = result.clone();
     let url_for_thread = raw_url.clone();
 
@@ -153,6 +172,7 @@ pub fn start_image_fetch(raw_url: String) -> ImageFetchHandle {
         *result.lock() = Some(surf);
         return ImageFetchHandle {
             url: raw_url,
+            cancel,
             result,
         };
     }
@@ -160,7 +180,7 @@ pub fn start_image_fetch(raw_url: String) -> ImageFetchHandle {
     let res = thread::Builder::new()
         .stack_size(128 * 1024)
         .spawn(move || {
-            let surf = fetch_image_bytes(&url_for_thread).map(Arc::new);
+            let surf = fetch_image_bytes(&url_for_thread, &jar, &c2).map(Arc::new);
             *r2.lock() = Some(surf);
         });
 
@@ -170,19 +190,22 @@ pub fn start_image_fetch(raw_url: String) -> ImageFetchHandle {
 
     ImageFetchHandle {
         url: raw_url,
+        cancel,
         result,
     }
 }
 
-pub fn start_css_fetch(raw_url: String) -> CssFetchHandle {
+pub fn start_css_fetch(raw_url: String, jar: CookieJar) -> CssFetchHandle {
+    let cancel = Arc::new(AtomicBool::new(false));
     let result = Arc::new(Mutex::new(None));
+    let c2 = cancel.clone();
     let r2 = result.clone();
     let url_for_thread = raw_url.clone();
 
     let res = thread::Builder::new()
         .stack_size(128 * 1024)
         .spawn(move || {
-            let css = fetch_css_text(&url_for_thread);
+            let css = fetch_text_resource(&url_for_thread, MAX_CSS_BYTES, &jar, &c2);
             *r2.lock() = Some(css);
         });
 
@@ -192,19 +215,22 @@ pub fn start_css_fetch(raw_url: String) -> CssFetchHandle {
 
     CssFetchHandle {
         url: raw_url,
+        cancel,
         result,
     }
 }
 
-pub fn start_script_fetch(raw_url: String) -> ScriptFetchHandle {
+pub fn start_script_fetch(raw_url: String, jar: CookieJar) -> ScriptFetchHandle {
+    let cancel = Arc::new(AtomicBool::new(false));
     let result = Arc::new(Mutex::new(None));
+    let c2 = cancel.clone();
     let r2 = result.clone();
     let url_for_thread = raw_url.clone();
 
     let res = thread::Builder::new()
         .stack_size(128 * 1024)
         .spawn(move || {
-            let js = fetch_css_text(&url_for_thread);
+            let js = fetch_text_resource(&url_for_thread, MAX_SCRIPT_BYTES, &jar, &c2);
             *r2.lock() = Some(js);
         });
 
@@ -214,6 +240,7 @@ pub fn start_script_fetch(raw_url: String) -> ScriptFetchHandle {
 
     ScriptFetchHandle {
         url: raw_url,
+        cancel,
         result,
     }
 }
@@ -250,27 +277,63 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+fn percent_decode_str(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = (bytes[i + 1] as char).to_digit(16);
+            let lo = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(h), Some(l)) = (hi, lo) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| String::from(s))
+}
+
 fn decode_data_image(raw: &str) -> Option<Surface<'static>> {
     let rest = raw.strip_prefix("data:")?;
     let (meta, data) = rest.split_once(',')?;
     if meta.to_ascii_lowercase().contains(";base64") {
-        let bytes = decode_base64(data)?;
+        let cleaned = if data.contains('%') {
+            percent_decode_str(data)
+        } else {
+            String::from(data)
+        };
+        let bytes = decode_base64(&cleaned)?;
         decode_image(&bytes).ok().map(|d| d.surface)
     } else {
         None
     }
 }
 
-fn fetch_image_bytes(raw_url: &str) -> Option<Surface<'static>> {
+fn fetch_image_bytes(
+    raw_url: &str,
+    jar: &CookieJar,
+    cancel: &Arc<AtomicBool>,
+) -> Option<Surface<'static>> {
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
     if raw_url.starts_with('/') || raw_url.starts_with("file://") {
         let path = raw_url.strip_prefix("file://").unwrap_or(raw_url);
         let bytes = fs::read(path).ok()?;
         return decode_image(&bytes).ok().map(|d| d.surface);
     }
     let parsed = url::request(raw_url).ok()?;
-    let mut req = web::Request::new(parsed);
+    let mut req = web::Request::new(parsed.clone());
     req.show = web::Show::Bytes;
+    req.cancel = Some(cancel.clone());
+    req.limits.connect = Duration::from_secs(5);
+    req.limits.total = Duration::from_secs(12);
     req.limits.body = MAX_IMAGE_BYTES;
+    req.cookie_header = cookies_for_host(jar, &parsed.host);
     let mut body: Vec<u8> = Vec::new();
     let mut sink = |chunk: &[u8]| {
         if body.len() < MAX_IMAGE_BYTES {
@@ -278,29 +341,46 @@ fn fetch_image_bytes(raw_url: &str) -> Option<Surface<'static>> {
             body.extend_from_slice(&chunk[..take]);
         }
     };
-    let _ = web::fetch(&req, Some(&mut sink)).ok()?;
+    let fetched = web::fetch(&req, Some(&mut sink)).ok()?;
+    store_set_cookies(jar, &fetched.set_cookies);
+    if cancel.load(Ordering::Relaxed) || fetched.status >= 400 || body.is_empty() {
+        return None;
+    }
     decode_image(&body).ok().map(|d| d.surface)
 }
 
-fn fetch_css_text(raw_url: &str) -> Option<String> {
+fn fetch_text_resource(
+    raw_url: &str,
+    max_bytes: usize,
+    jar: &CookieJar,
+    cancel: &Arc<AtomicBool>,
+) -> Option<String> {
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
     if raw_url.starts_with('/') || raw_url.starts_with("file://") {
         let path = raw_url.strip_prefix("file://").unwrap_or(raw_url);
         let bytes = fs::read(path).ok()?;
         return Some(decode_bytes_to_string(&bytes, Some("utf-8"), false));
     }
     let parsed = url::request(raw_url).ok()?;
-    let mut req = web::Request::new(parsed);
+    let mut req = web::Request::new(parsed.clone());
     req.show = web::Show::Bytes;
-    req.limits.body = MAX_CSS_BYTES;
+    req.cancel = Some(cancel.clone());
+    req.limits.connect = Duration::from_secs(5);
+    req.limits.total = Duration::from_secs(12);
+    req.limits.body = max_bytes;
+    req.cookie_header = cookies_for_host(jar, &parsed.host);
     let mut body: Vec<u8> = Vec::new();
     let mut sink = |chunk: &[u8]| {
-        if body.len() < MAX_CSS_BYTES {
-            let take = (MAX_CSS_BYTES - body.len()).min(chunk.len());
+        if body.len() < max_bytes {
+            let take = (max_bytes - body.len()).min(chunk.len());
             body.extend_from_slice(&chunk[..take]);
         }
     };
     let fetched = web::fetch(&req, Some(&mut sink)).ok()?;
-    if fetched.status >= 400 {
+    store_set_cookies(jar, &fetched.set_cookies);
+    if cancel.load(Ordering::Relaxed) || fetched.status >= 400 {
         return None;
     }
     let mt = encoding::media_type(fetched.media.as_str());
@@ -464,6 +544,7 @@ fn run_fetch(
     let mut req = web::Request::new(parsed_url.clone());
     req.show = web::Show::Bytes;
     req.cancel = Some(cancel.clone());
+    req.limits.total = Duration::from_secs(45);
     req.limits.body = MAX_PAGE_BYTES;
     if let Some(body_bytes) = post_body {
         req.post_body = Some((String::from("application/x-www-form-urlencoded"), body_bytes));
@@ -585,6 +666,7 @@ fn run_fetch_raw(
     let mut req = web::Request::new(parsed_url.clone());
     req.show = web::Show::Bytes;
     req.cancel = Some(cancel.clone());
+    req.limits.total = Duration::from_secs(45);
     req.limits.body = MAX_PAGE_BYTES;
     if let Some(b) = post_body {
         req.post_body = Some((String::from("application/x-www-form-urlencoded"), b));

@@ -190,15 +190,16 @@ struct VelaApp {
     active: usize,
     next_id: u32,
     fetches: Vec<FetchHandle>,
-    img_queue: Vec<String>,
-    img_fetches: Vec<ImageFetchHandle>,
+    img_queue: Vec<(u32, String)>,
+    img_fetches: Vec<(u32, ImageFetchHandle)>,
     img_cache: Vec<(String, Arc<Surface<'static>>)>,
-    css_queue: Vec<String>,
-    css_fetches: Vec<CssFetchHandle>,
+    css_queue: Vec<(u32, String)>,
+    css_fetches: Vec<(u32, CssFetchHandle)>,
     css_cache: Vec<(String, String)>,
     script_queue: Vec<(u32, String)>,
     script_fetches: Vec<(u32, ScriptFetchHandle)>,
     script_cache: Vec<(String, String)>,
+    failed_urls: Vec<String>,
     cookie_jar: CookieJar,
     bookmarks: Vec<Bookmark>,
     history: Vec<Bookmark>,
@@ -536,10 +537,18 @@ fn draw_viewport(
             let y = ((size.h - sh) / 2).max(px(12)) - tab.scroll_y;
             c.blit(&surf.view(), surf.bounds(), Point::new(x, y), BlitMode::Over);
         }
-        PageContent::Html { .. } | PageContent::PlainText(_) => {
+        PageContent::Html { base_url, doc, .. } => {
+            let bu = base_url.clone();
+            let lp = doc.local_path.clone();
             tab.ensure_layout(size.w, size.h, t, images, external_css);
-            if let Some(doc) = &tab.layout {
-                paint_layout(c, g, t, doc, tab.zoom_pct, tab.scroll_y, size.h);
+            if let Some(ldoc) = &tab.layout {
+                paint_layout(c, g, t, ldoc, bu.as_ref(), lp.as_deref(), tab.zoom_pct, tab.scroll_y, size.h);
+            }
+        }
+        PageContent::PlainText(_) => {
+            tab.ensure_layout(size.w, size.h, t, images, external_css);
+            if let Some(ldoc) = &tab.layout {
+                paint_layout(c, g, t, ldoc, None, None, tab.zoom_pct, tab.scroll_y, size.h);
             }
         }
     }
@@ -675,6 +684,7 @@ impl VelaApp {
             script_queue: Vec::new(),
             script_fetches: Vec::new(),
             script_cache: Vec::new(),
+            failed_urls: Vec::new(),
             cookie_jar: new_cookie_jar(),
             bookmarks: load_bookmarks(),
             history: load_history(),
@@ -704,7 +714,32 @@ impl VelaApp {
             }
         });
         self.script_queue.retain(|(tid, _)| *tid != tab_id);
-        self.script_fetches.retain(|(tid, _)| *tid != tab_id);
+        self.script_fetches.retain(|(tid, f)| {
+            if *tid == tab_id {
+                f.cancel();
+                false
+            } else {
+                true
+            }
+        });
+        self.css_queue.retain(|(tid, _)| *tid != tab_id);
+        self.css_fetches.retain(|(tid, f)| {
+            if *tid == tab_id {
+                f.cancel();
+                false
+            } else {
+                true
+            }
+        });
+        self.img_queue.retain(|(tid, _)| *tid != tab_id);
+        self.img_fetches.retain(|(tid, f)| {
+            if *tid == tab_id {
+                f.cancel();
+                false
+            } else {
+                true
+            }
+        });
         if self.fetches.is_empty()
             && self.img_fetches.is_empty()
             && self.img_queue.is_empty()
@@ -719,29 +754,41 @@ impl VelaApp {
         }
     }
 
+    fn record_failed_url(&mut self, url: String) {
+        if !self.failed_urls.iter().any(|u| u == &url) {
+            if self.failed_urls.len() >= 512 {
+                self.failed_urls.remove(0);
+            }
+            self.failed_urls.push(url);
+        }
+    }
+
     fn pump_queues(&mut self) {
-        while self.script_fetches.len() < 2 && !self.script_queue.is_empty() {
+        while self.script_fetches.len() < 3 && !self.script_queue.is_empty() {
             let (tid, u) = self.script_queue.remove(0);
-            if !self.script_cache.iter().any(|(x, _)| x == &u)
+            if !self.failed_urls.iter().any(|x| x == &u)
+                && !self.script_cache.iter().any(|(x, _)| x == &u)
                 && !self.script_fetches.iter().any(|(_, f)| f.url == u)
             {
-                self.script_fetches.push((tid, start_script_fetch(u)));
+                self.script_fetches.push((tid, start_script_fetch(u, self.cookie_jar.clone())));
             }
         }
-        while self.css_fetches.len() < 2 && !self.css_queue.is_empty() {
-            let u = self.css_queue.remove(0);
-            if !self.css_cache.iter().any(|(x, _)| x == &u)
-                && !self.css_fetches.iter().any(|f| f.url == u)
+        while self.css_fetches.len() < 3 && !self.css_queue.is_empty() {
+            let (tid, u) = self.css_queue.remove(0);
+            if !self.failed_urls.iter().any(|x| x == &u)
+                && !self.css_cache.iter().any(|(x, _)| x == &u)
+                && !self.css_fetches.iter().any(|(_, f)| f.url == u)
             {
-                self.css_fetches.push(start_css_fetch(u));
+                self.css_fetches.push((tid, start_css_fetch(u, self.cookie_jar.clone())));
             }
         }
-        while self.img_fetches.len() < 3 && !self.img_queue.is_empty() {
-            let u = self.img_queue.remove(0);
-            if !self.img_cache.iter().any(|(x, _)| x == &u)
-                && !self.img_fetches.iter().any(|f| f.url == u)
+        while self.img_fetches.len() < 4 && !self.img_queue.is_empty() {
+            let (tid, u) = self.img_queue.remove(0);
+            if !self.failed_urls.iter().any(|x| x == &u)
+                && !self.img_cache.iter().any(|(x, _)| x == &u)
+                && !self.img_fetches.iter().any(|(_, f)| f.url == u)
             {
-                self.img_fetches.push(start_image_fetch(u));
+                self.img_fetches.push((tid, start_image_fetch(u, self.cookie_jar.clone())));
             }
         }
         if (!self.fetches.is_empty()
@@ -934,26 +981,29 @@ impl VelaApp {
                         if let PageContent::Html { doc, base_url, .. } = &mut self.tabs[idx].content {
                             apply_external_scripts(doc, base_url.as_ref(), &[cached_js]);
                         }
-                    } else if !self.script_fetches.iter().any(|(t, f)| *t == tab_id && f.url == su)
+                    } else if !self.failed_urls.iter().any(|u| u == &su)
+                        && !self.script_fetches.iter().any(|(t, f)| *t == tab_id && f.url == su)
                         && !self.script_queue.iter().any(|(t, u)| *t == tab_id && u == &su)
                     {
                         self.script_queue.push((tab_id, su));
                     }
                 }
                 for cu in css_urls {
-                    if !self.css_cache.iter().any(|(u, _)| u == &cu)
-                        && !self.css_fetches.iter().any(|f| f.url == cu)
-                        && !self.css_queue.iter().any(|u| u == &cu)
+                    if !self.failed_urls.iter().any(|u| u == &cu)
+                        && !self.css_cache.iter().any(|(u, _)| u == &cu)
+                        && !self.css_fetches.iter().any(|(_, f)| f.url == cu)
+                        && !self.css_queue.iter().any(|(t, u)| *t == tab_id && u == &cu)
                     {
-                        self.css_queue.push(cu);
+                        self.css_queue.push((tab_id, cu));
                     }
                 }
                 for iu in img_urls {
-                    if !self.img_cache.iter().any(|(u, _)| u == &iu)
-                        && !self.img_fetches.iter().any(|f| f.url == iu)
-                        && !self.img_queue.iter().any(|u| u == &iu)
+                    if !self.failed_urls.iter().any(|u| u == &iu)
+                        && !self.img_cache.iter().any(|(u, _)| u == &iu)
+                        && !self.img_fetches.iter().any(|(_, f)| f.url == iu)
+                        && !self.img_queue.iter().any(|(t, u)| *t == tab_id && u == &iu)
                     {
-                        self.img_queue.push(iu);
+                        self.img_queue.push((tab_id, iu));
                     }
                 }
                 self.pump_queues();
@@ -1009,6 +1059,7 @@ impl VelaApp {
         } else if tab.url == NEWTAB_URL {
             String::from(tr("Ready"))
         } else {
+            let pending_js = self.script_fetches.len() + self.script_queue.len();
             let pending_css = self.css_fetches.len() + self.css_queue.len();
             let pending_img = self.img_fetches.len() + self.img_queue.len();
             let mut extra = String::new();
@@ -1020,8 +1071,8 @@ impl VelaApp {
                     extra.push_str(" [cut]");
                 }
             }
-            if pending_css > 0 || pending_img > 0 {
-                extra.push_str(&format!(" [css:{pending_css} img:{pending_img}]"));
+            if pending_js > 0 || pending_css > 0 || pending_img > 0 {
+                extra.push_str(&format!(" [js:{pending_js} css:{pending_css} img:{pending_img}]"));
             }
             format!("{}{}", tab.url, extra)
         };
@@ -1063,6 +1114,28 @@ impl VelaApp {
         });
         self.view_size = drawn_sz;
         self.card_rects = cards;
+        let active_tid = self.tabs[self.active].id;
+        let bg_urls = self.tabs[self.active]
+            .layout
+            .as_ref()
+            .map(|l| l.bg_image_urls.clone())
+            .unwrap_or_default();
+        if !bg_urls.is_empty() {
+            let mut queued_any = false;
+            for iu in bg_urls {
+                if !self.failed_urls.iter().any(|u| u == &iu)
+                    && !self.img_cache.iter().any(|(u, _)| u == &iu)
+                    && !self.img_fetches.iter().any(|(_, f)| f.url == iu)
+                    && !self.img_queue.iter().any(|(t, u)| *t == active_tid && u == &iu)
+                {
+                    self.img_queue.push((active_tid, iu));
+                    queued_any = true;
+                }
+            }
+            if queued_any {
+                self.pump_queues();
+            }
+        }
     }
 
     fn link_at(&self, pos: Point) -> Option<&LinkHit> {
@@ -1121,22 +1194,22 @@ impl App for VelaApp {
                 }
 
                 let mut css_done = Vec::new();
-                for (i, f) in self.css_fetches.iter().enumerate() {
+                for (i, (tid, f)) in self.css_fetches.iter().enumerate() {
                     if let Some(res) = f.poll() {
-                        css_done.push((i, f.url.clone(), res));
+                        css_done.push((i, *tid, f.url.clone(), res));
                     }
                 }
-                for &(i, _, _) in css_done.iter().rev() {
+                for &(i, _, _, _) in css_done.iter().rev() {
                     self.css_fetches.remove(i);
                 }
 
                 let mut img_done = Vec::new();
-                for (i, f) in self.img_fetches.iter().enumerate() {
+                for (i, (tid, f)) in self.img_fetches.iter().enumerate() {
                     if let Some(res) = f.poll() {
-                        img_done.push((i, f.url.clone(), res));
+                        img_done.push((i, *tid, f.url.clone(), res));
                     }
                 }
-                for &(i, _, _) in img_done.iter().rev() {
+                for &(i, _, _, _) in img_done.iter().rev() {
                     self.img_fetches.remove(i);
                 }
 
@@ -1147,61 +1220,72 @@ impl App for VelaApp {
                 let mut relayout_css = false;
                 for (_, tid, u, res) in script_done {
                     if let Some(js_text) = res {
-                        if self.script_cache.len() >= 64 {
+                        if self.script_cache.len() >= 128 {
                             self.script_cache.remove(0);
                         }
                         self.script_cache.push((u, js_text.clone()));
                         if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tid) {
                             if let PageContent::Html { doc, base_url, .. } = &mut t.content {
                                 apply_external_scripts(doc, base_url.as_ref(), &[js_text]);
-                                for cu in &doc.stylesheet_urls {
-                                    if !self.css_cache.iter().any(|(x, _)| x == cu)
-                                        && !self.css_fetches.iter().any(|f| &f.url == cu)
-                                        && !self.css_queue.iter().any(|x| x == cu)
-                                    {
-                                        self.css_queue.push(cu.clone());
-                                    }
-                                }
-                                for iu in collect_image_urls(doc) {
-                                    if !self.img_cache.iter().any(|(x, _)| x == &iu)
-                                        && !self.img_fetches.iter().any(|f| f.url == iu)
-                                        && !self.img_queue.iter().any(|x| x == &iu)
-                                    {
-                                        self.img_queue.push(iu);
-                                    }
-                                }
+                                let new_css = doc.stylesheet_urls.clone();
+                                let new_imgs = collect_image_urls(doc);
                                 t.invalidate_layout();
                                 if t.id == self.tabs[self.active].id {
                                     relayout_css = true;
                                 }
+                                for cu in new_css {
+                                    if !self.failed_urls.iter().any(|x| x == &cu)
+                                        && !self.css_cache.iter().any(|(x, _)| x == &cu)
+                                        && !self.css_fetches.iter().any(|(_, f)| f.url == cu)
+                                        && !self.css_queue.iter().any(|(qt, x)| *qt == tid && x == &cu)
+                                    {
+                                        self.css_queue.push((tid, cu));
+                                    }
+                                }
+                                for iu in new_imgs {
+                                    if !self.failed_urls.iter().any(|x| x == &iu)
+                                        && !self.img_cache.iter().any(|(x, _)| x == &iu)
+                                        && !self.img_fetches.iter().any(|(_, f)| f.url == iu)
+                                        && !self.img_queue.iter().any(|(qt, x)| *qt == tid && x == &iu)
+                                    {
+                                        self.img_queue.push((tid, iu));
+                                    }
+                                }
                             }
                         }
+                    } else {
+                        self.record_failed_url(u);
                     }
                 }
-                for (_, u, res) in css_done {
+                for (_, tid, u, res) in css_done {
                     if let Some(css_text) = res {
                         for imp in extract_css_imports(&css_text, &u) {
-                            if !self.css_cache.iter().any(|(x, _)| x == &imp)
-                                && !self.css_fetches.iter().any(|f| f.url == imp)
-                                && !self.css_queue.iter().any(|x| x == &imp)
+                            if !self.failed_urls.iter().any(|x| x == &imp)
+                                && !self.css_cache.iter().any(|(x, _)| x == &imp)
+                                && !self.css_fetches.iter().any(|(_, f)| f.url == imp)
+                                && !self.css_queue.iter().any(|(qt, x)| *qt == tid && x == &imp)
                             {
-                                self.css_queue.push(imp);
+                                self.css_queue.push((tid, imp));
                             }
                         }
-                        if self.css_cache.len() >= 64 {
+                        if self.css_cache.len() >= 128 {
                             self.css_cache.remove(0);
                         }
                         self.css_cache.push((u, css_text));
                         relayout_css = true;
+                    } else {
+                        self.record_failed_url(u);
                     }
                 }
-                for (_, u, res) in img_done {
+                for (_, _tid, u, res) in img_done {
                     if let Some(surf) = res {
-                        if self.img_cache.len() >= 128 {
+                        if self.img_cache.len() >= 256 {
                             self.img_cache.remove(0);
                         }
                         self.img_cache.push((u, surf));
                         self.pending_img_relayout = true;
+                    } else {
+                        self.record_failed_url(u);
                     }
                 }
                 self.pump_queues();
@@ -1301,6 +1385,7 @@ impl App for VelaApp {
                     self.tabs[self.active].content = PageContent::Error(String::from(tr("Cancelled")));
                     self.sync_ui(ui);
                 } else {
+                    self.failed_urls.clear();
                     self.navigate(ui, url, false);
                 }
             }

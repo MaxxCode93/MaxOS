@@ -66,6 +66,8 @@ pub struct LayoutDoc {
     pub inputs: Vec<InputHit>,
     pub anchors: BTreeMap<String, i32>,
     pub node_images: BTreeMap<NodeId, Arc<Surface<'static>>>,
+    pub bg_image_urls: Vec<String>,
+    pub bg_images: BTreeMap<String, Arc<Surface<'static>>>,
 }
 
 fn resolve_url(base_url: Option<&Url>, local_path: Option<&str>, raw: &str) -> Option<String> {
@@ -140,7 +142,7 @@ fn collect_dom_resources(
                     if let Some(resolved) = resolve_url(base_url, local_path, src) {
                         if !resolved.starts_with("data:") && !resolved.starts_with('#')
                             && !script_urls.iter().any(|u| u == &resolved)
-                            && script_urls.len() < 8
+                            && script_urls.len() < 32
                         {
                             script_urls.push(resolved);
                         }
@@ -544,6 +546,27 @@ fn collect_hits_and_height(
     }
 }
 
+fn collect_bg_image_urls(
+    bx: &LayoutBox,
+    base_url: Option<&Url>,
+    local_path: Option<&str>,
+    out: &mut Vec<String>,
+) {
+    if let Some(bg) = bx.style.extras.as_ref().and_then(|e| e.background_image.as_ref()) {
+        let raw = bg.url.trim();
+        if !raw.is_empty() && !raw.starts_with("data:image/svg") && !raw.starts_with('#') {
+            if let Some(resolved) = resolve_url(base_url, local_path, raw) {
+                if !out.iter().any(|u| u == &resolved) {
+                    out.push(resolved);
+                }
+            }
+        }
+    }
+    for ch in &bx.children {
+        collect_bg_image_urls(ch, base_url, local_path, out);
+    }
+}
+
 pub fn layout_document(
     doc: &Document,
     base_url: Option<&Url>,
@@ -641,6 +664,15 @@ pub fn layout_document(
         }
     }
 
+    let mut bg_image_urls = Vec::new();
+    collect_bg_image_urls(&root, base_url, doc.local_path.as_deref(), &mut bg_image_urls);
+    let mut bg_images: BTreeMap<String, Arc<Surface<'static>>> = BTreeMap::new();
+    for bg_u in &bg_image_urls {
+        if let Some((_, surf)) = images.iter().find(|(u, _)| u == bg_u) {
+            bg_images.insert(bg_u.clone(), surf.clone());
+        }
+    }
+
     let default_bg = if root_dark {
         let (r, g, b) = bstyle::ua_default_canvas_color();
         Color::rgb(r, g, b)
@@ -657,6 +689,8 @@ pub fn layout_document(
         inputs,
         anchors,
         node_images,
+        bg_image_urls,
+        bg_images,
     }
 }
 
@@ -867,12 +901,134 @@ fn to_gfx_rect(r: blayout::Rect, zoom: f32, scroll_y: i32) -> Rect {
     )
 }
 
+fn paint_bg_image(
+    c: &mut Canvas<'_>,
+    r: Rect,
+    bg: &bstyle::BgImage,
+    surf: &Surface<'static>,
+    zoom: f32,
+) {
+    let sw = surf.width() as f32;
+    let sh = surf.height() as f32;
+    if sw <= 0.0 || sh <= 0.0 || r.w <= 0 || r.h <= 0 {
+        return;
+    }
+    let bw = r.w as f32;
+    let bh = r.h as f32;
+    let (dw, dh) = match bg.size {
+        bstyle::BgSize::Auto => (sw * zoom, sh * zoom),
+        bstyle::BgSize::Cover => {
+            let s = (bw / sw).max(bh / sh);
+            (sw * s, sh * s)
+        }
+        bstyle::BgSize::Contain => {
+            let s = (bw / sw).min(bh / sh);
+            (sw * s, sh * s)
+        }
+        bstyle::BgSize::Exact(wx, wy) => {
+            let resolve_dim = |len: bstyle::BgLen, container: f32| -> Option<f32> {
+                match len {
+                    bstyle::BgLen::Auto => None,
+                    bstyle::BgLen::Px(p) => Some(p * zoom),
+                    bstyle::BgLen::Pct(f) => Some(container * f),
+                }
+            };
+            match (resolve_dim(wx, bw), resolve_dim(wy, bh)) {
+                (Some(w), Some(h)) => (w, h),
+                (Some(w), None) => (w, w * (sh / sw)),
+                (None, Some(h)) => (h * (sw / sh), h),
+                (None, None) => (sw * zoom, sh * zoom),
+            }
+        }
+    };
+    let dw_i = (dw as i32).max(1);
+    let dh_i = (dh as i32).max(1);
+
+    let ox = match bg.position.0 {
+        bstyle::BgLen::Auto => 0,
+        bstyle::BgLen::Px(p) => (p * zoom) as i32,
+        bstyle::BgLen::Pct(f) => ((bw - dw) * f) as i32,
+    };
+    let oy = match bg.position.1 {
+        bstyle::BgLen::Auto => 0,
+        bstyle::BgLen::Px(p) => (p * zoom) as i32,
+        bstyle::BgLen::Pct(f) => ((bh - dh) * f) as i32,
+    };
+
+    let prev = c.clip();
+    c.intersect_clip(r);
+    match bg.repeat {
+        bstyle::BgRepeat::NoRepeat => {
+            c.blit_scaled(
+                &surf.view(),
+                surf.bounds(),
+                Rect::new(r.x + ox, r.y + oy, dw_i, dh_i),
+                Filter::Bilinear,
+            );
+        }
+        bstyle::BgRepeat::RepeatX => {
+            let mut x = r.x + (ox.rem_euclid(dw_i)) - dw_i;
+            let mut steps = 0;
+            while x < r.right() && steps < 64 {
+                c.blit_scaled(
+                    &surf.view(),
+                    surf.bounds(),
+                    Rect::new(x, r.y + oy, dw_i, dh_i),
+                    Filter::Bilinear,
+                );
+                x += dw_i;
+                steps += 1;
+            }
+        }
+        bstyle::BgRepeat::RepeatY => {
+            let mut y = r.y + (oy.rem_euclid(dh_i)) - dh_i;
+            let mut steps = 0;
+            while y < r.bottom() && steps < 64 {
+                c.blit_scaled(
+                    &surf.view(),
+                    surf.bounds(),
+                    Rect::new(r.x + ox, y, dw_i, dh_i),
+                    Filter::Bilinear,
+                );
+                y += dh_i;
+                steps += 1;
+            }
+        }
+        bstyle::BgRepeat::Repeat => {
+            let start_x = r.x + (ox.rem_euclid(dw_i)) - dw_i;
+            let start_y = r.y + (oy.rem_euclid(dh_i)) - dh_i;
+            let mut y = start_y;
+            let mut y_steps = 0;
+            while y < r.bottom() && y_steps < 32 {
+                let mut x = start_x;
+                let mut x_steps = 0;
+                while x < r.right() && x_steps < 32 {
+                    c.blit_scaled(
+                        &surf.view(),
+                        surf.bounds(),
+                        Rect::new(x, y, dw_i, dh_i),
+                        Filter::Bilinear,
+                    );
+                    x += dw_i;
+                    x_steps += 1;
+                }
+                y += dh_i;
+                y_steps += 1;
+            }
+        }
+    }
+    c.set_clip(prev);
+}
+
 fn paint_box(
     c: &mut Canvas<'_>,
     g: &mut GlyphCache,
     t: &Theme,
     bx: &LayoutBox,
     node_images: &BTreeMap<NodeId, Arc<Surface<'static>>>,
+    bg_images: &BTreeMap<String, Arc<Surface<'static>>>,
+    base_url: Option<&Url>,
+    local_path: Option<&str>,
     zoom: f32,
     scroll_y: i32,
     view_h: i32,
@@ -894,6 +1050,14 @@ fn paint_box(
                     c.fill_rounded_rect(r, radius, col);
                 } else {
                     c.fill_rect(r, col);
+                }
+            }
+        }
+
+        if let Some(bg_img) = bx.style.extras.as_ref().and_then(|e| e.background_image.as_ref()) {
+            if let Some(resolved) = resolve_url(base_url, local_path, &bg_img.url) {
+                if let Some(surf) = bg_images.get(&resolved) {
+                    paint_bg_image(c, r, bg_img, surf, zoom);
                 }
             }
         }
@@ -987,7 +1151,7 @@ fn paint_box(
         c.intersect_clip(r);
     }
     for ch in &bx.children {
-        paint_box(c, g, t, ch, node_images, zoom, scroll_y, view_h);
+        paint_box(c, g, t, ch, node_images, bg_images, base_url, local_path, zoom, scroll_y, view_h);
     }
     if bx.style.clips_overflow && r.w > 0 && r.h > 0 {
         c.set_clip(prev_clip);
@@ -1035,13 +1199,15 @@ pub fn paint_layout(
     g: &mut GlyphCache,
     t: &Theme,
     doc: &LayoutDoc,
+    base_url: Option<&Url>,
+    local_path: Option<&str>,
     zoom_pct: u16,
     scroll_y: i32,
     view_h: i32,
 ) {
     c.clear(doc.page_bg);
     let zoom = (zoom_pct as f32 / 100.0).max(0.5);
-    paint_box(c, g, t, &doc.root, &doc.node_images, zoom, scroll_y, view_h);
+    paint_box(c, g, t, &doc.root, &doc.node_images, &doc.bg_images, base_url, local_path, zoom, scroll_y, view_h);
 
     if doc.content_h > view_h && view_h > 20 {
         let vw = c.size().w;
