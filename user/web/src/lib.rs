@@ -642,7 +642,7 @@ pub fn fetch_with<N: Net>(
             return Err(e);
         }
         let content = web::content(&mt.essence, &first);
-        if content == Content::Refused {
+        if !matches!(req.show, Show::Bytes) && content == Content::Refused {
             return Ok(f);
         }
         let mut x = match req.show {
