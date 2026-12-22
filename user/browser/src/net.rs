@@ -6,16 +6,15 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use maxos_gfx::{Surface, image};
-use maxos_html::encoding::{self, Choice, MediaType};
-use maxos_html::url::Url;
+use maxos_gfx::{Surface, decode_image};
+use maxos_html::encoding::{self, Decoder};
+use maxos_html::url;
 use maxos_html::{Extractor, Kind, Options, Page};
 use maxos_rt::env;
 use maxos_rt::fs;
 use maxos_rt::sync::Mutex;
 use maxos_rt::thread;
 
-#[derive(Clone)]
 pub enum FetchOutcome {
     Html {
         final_url: String,
@@ -83,23 +82,12 @@ pub fn start_fetch(tab_id: u32, raw_url: String) -> FetchHandle {
     }
 }
 
-fn decode_bytes_to_string(bytes: &[u8], charset: Option<&str>) -> String {
-    let choice = match charset.and_then(encoding::Label::parse) {
-        Some(l) => Choice::from_label(l),
-        None => Choice::sniff(bytes),
-    };
-    let mut dec = choice.decoder();
+fn decode_bytes_to_string(bytes: &[u8], charset: Option<&str>, is_html: bool) -> String {
+    let choice = encoding::choose(bytes, charset, is_html);
+    let mut dec = Decoder::new(&choice);
     let mut out = String::new();
-    let mut tmp = [0u8; 4096];
-    let mut i = 0;
-    while i < bytes.len() {
-        let end = (i + 2048).min(bytes.len());
-        let (written, _) = dec.decode(&bytes[i..end], &mut tmp);
-        if let Ok(s) = core::str::from_utf8(&tmp[..written]) {
-            out.push_str(s);
-        }
-        i = end;
-    }
+    dec.push(bytes, &mut out);
+    dec.finish(&mut out);
     out
 }
 
@@ -132,15 +120,16 @@ fn run_fetch(raw_url: &str, cancel: &Arc<AtomicBool>) -> FetchOutcome {
         match fs::read(path) {
             Ok(bytes) => {
                 if path.ends_with(".html") || path.ends_with(".htm") {
-                    let html = decode_bytes_to_string(&bytes, Some("utf-8"));
+                    let html = decode_bytes_to_string(&bytes, Some("utf-8"), true);
                     let mut ex = Extractor::new(Kind::Html, Options::default(), Some("utf-8"));
                     ex.push(&bytes);
                     let reader = ex.finish();
-                    let title = if reader.title.is_empty() {
-                        String::from(path)
-                    } else {
-                        reader.title.clone()
-                    };
+                    let title = reader
+                        .title
+                        .as_ref()
+                        .filter(|t| !t.is_empty())
+                        .cloned()
+                        .unwrap_or_else(|| String::from(path));
                     return FetchOutcome::Html {
                         final_url: String::from(raw_url),
                         title,
@@ -148,15 +137,15 @@ fn run_fetch(raw_url: &str, cancel: &Arc<AtomicBool>) -> FetchOutcome {
                         reader,
                     };
                 }
-                if let Ok(surface) = image::decode(&bytes) {
+                if let Ok(dec) = decode_image(&bytes) {
                     return FetchOutcome::Image {
                         final_url: String::from(raw_url),
-                        surface,
+                        surface: dec.surface,
                     };
                 }
                 return FetchOutcome::PlainText {
                     final_url: String::from(raw_url),
-                    text: decode_bytes_to_string(&bytes, Some("utf-8")),
+                    text: decode_bytes_to_string(&bytes, Some("utf-8"), false),
                 };
             }
             Err(e) => {
@@ -167,7 +156,7 @@ fn run_fetch(raw_url: &str, cancel: &Arc<AtomicBool>) -> FetchOutcome {
         }
     }
 
-    let url = match Url::parse(raw_url) {
+    let parsed_url = match url::request(raw_url) {
         Ok(u) => u,
         Err(e) => {
             return FetchOutcome::Error {
@@ -176,7 +165,7 @@ fn run_fetch(raw_url: &str, cancel: &Arc<AtomicBool>) -> FetchOutcome {
         }
     };
 
-    let mut req = web::Request::new(url);
+    let mut req = web::Request::new(parsed_url);
     req.show = web::Show::Bytes;
     req.cancel = Some(cancel.clone());
     req.limits.body = 2 * 1024 * 1024;
@@ -193,35 +182,39 @@ fn run_fetch(raw_url: &str, cancel: &Arc<AtomicBool>) -> FetchOutcome {
         Ok(f) => f,
         Err(e) => {
             return FetchOutcome::Error {
-                message: format!("{}", e),
+                message: format!("{:?}", e),
             };
         }
     };
 
-    let final_url = String::from(fetched.url.as_str());
+    let final_url = format!("{}", fetched.url);
     let media_raw = fetched.media.as_str();
-    let mt = MediaType::parse(media_raw);
-    let essence = mt.as_ref().map(|m| m.essence.as_str()).unwrap_or("");
-    let charset = mt.as_ref().and_then(|m| m.charset.as_deref());
+    let mt = encoding::media_type(media_raw);
+    let essence = mt.essence.as_str();
+    let charset = mt.charset.as_deref();
 
     if essence.starts_with("image/") {
-        if let Ok(surface) = image::decode(&body) {
-            return FetchOutcome::Image { final_url, surface };
+        if let Ok(dec) = decode_image(&body) {
+            return FetchOutcome::Image {
+                final_url,
+                surface: dec.surface,
+            };
         }
     }
 
     if essence.is_empty() || essence == "text/html" || essence == "application/xhtml+xml" {
-        let html = decode_bytes_to_string(&body, charset);
+        let html = decode_bytes_to_string(&body, charset, true);
         let mut opts = Options::default();
         opts.base = Some(fetched.url.clone());
         let mut ex = Extractor::new(Kind::Html, opts, charset);
         ex.push(&body);
         let reader = ex.finish();
-        let title = if reader.title.is_empty() {
-            final_url.clone()
-        } else {
-            reader.title.clone()
-        };
+        let title = reader
+            .title
+            .as_ref()
+            .filter(|t| !t.is_empty())
+            .cloned()
+            .unwrap_or_else(|| final_url.clone());
         return FetchOutcome::Html {
             final_url,
             title,
@@ -238,7 +231,7 @@ fn run_fetch(raw_url: &str, cancel: &Arc<AtomicBool>) -> FetchOutcome {
     {
         return FetchOutcome::PlainText {
             final_url,
-            text: decode_bytes_to_string(&body, charset),
+            text: decode_bytes_to_string(&body, charset, false),
         };
     }
 

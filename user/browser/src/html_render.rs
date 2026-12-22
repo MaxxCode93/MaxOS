@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use maxos_gfx::{Canvas, Color, GlyphCache, Point, Rect, TextStyle, draw_text, measure};
 use maxos_html::Page;
 use maxos_html::tokenizer::{Sink, Tag, Tokenizer};
-use maxos_html::url::Url;
+use maxos_html::url::{self, Url};
 use maxos_ui::Theme;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -375,7 +375,7 @@ fn apply_decls(decls: &str, st: &mut Style) {
             "background-color" | "background" => {
                 let first = v.split_whitespace().next().unwrap_or(v);
                 if let Some(c) = parse_color(first) {
-                    if c.a > 0 {
+                    if c.a() > 0 {
                         st.bg = Some(c);
                     }
                 }
@@ -550,14 +550,18 @@ impl<'a> Layouter<'a> {
     }
 
     fn emit_text(&mut self, raw: &str, st: &Style, href: Option<&str>) {
-        let ts = self.text_style(st);
+        let font = if st.mono { self.t.fonts.mono } else { self.t.fonts.ui };
+        let col = st.color.unwrap_or(self.t.colors.text);
+        let size_px = self.t.pxf(st.font_size * self.zoom);
+        let ts = TextStyle::new(font, size_px, col);
         let lm = ts.line_metrics();
         let lh = ((lm.ascent - lm.descent) as i32 + self.t.px(6)).max(self.t.px(18));
         let link_col = if href.is_some() {
             st.color.unwrap_or(self.t.colors.accent)
         } else {
-            ts.color
+            col
         };
+        let px_pad = self.t.px(2);
 
         // Collapse whitespace when not in <pre>
         let words: Vec<&str> = if st.mono {
@@ -577,12 +581,12 @@ impl<'a> Layouter<'a> {
                     continue;
                 }
                 let w = measure(&ts, line) as i32;
-                let base = self.cur_y + lm.ascent as i32 + self.t.px(2);
+                let base = self.cur_y + lm.ascent as i32 + px_pad;
                 self.items.push(PaintItem::TextRun {
                     pos: Point::new(self.cur_x, base),
                     text: String::from(*line),
                     color: link_col,
-                    size: self.t.pxf(st.font_size * self.zoom),
+                    size: size_px,
                     mono: true,
                     underline_w: if st.underline { w } else { 0 },
                 });
@@ -608,12 +612,12 @@ impl<'a> Layouter<'a> {
             } else {
                 self.cur_x
             };
-            let base = self.cur_y + lm.ascent as i32 + self.t.px(2);
+            let base = self.cur_y + lm.ascent as i32 + px_pad;
             self.items.push(PaintItem::TextRun {
                 pos: Point::new(draw_x, base),
                 text: String::from(word),
                 color: link_col,
-                size: self.t.pxf(st.font_size * self.zoom),
+                size: size_px,
                 mono: st.mono,
                 underline_w: if st.underline || href.is_some() { ww } else { 0 },
             });
@@ -712,8 +716,8 @@ impl<'a> Layouter<'a> {
                 let resolved_href = href.as_deref().and_then(|h| {
                     if h.starts_with('#') {
                         None
-                    } else if let Some(base) = self.base_url {
-                        base.resolve(h).ok().map(|u| String::from(u.as_str()))
+                    } else if let Some(u) = url::link(self.base_url, h) {
+                        Some(format!("{}", u))
                     } else {
                         Some(String::from(h))
                     }
@@ -854,10 +858,12 @@ pub fn layout_document(
 
 pub fn layout_reader(page: &Page, width: i32, zoom_pct: u16, t: &Theme) -> LayoutDoc {
     let mut html = String::from("<div>");
-    if !page.title.is_empty() {
-        html.push_str("<h1>");
-        html.push_str(&page.title);
-        html.push_str("</h1><hr>");
+    if let Some(title) = &page.title {
+        if !title.is_empty() {
+            html.push_str("<h1>");
+            html.push_str(title);
+            html.push_str("</h1><hr>");
+        }
     }
     for line in page.text.lines() {
         if let Some(h) = line.strip_prefix("### ") {
@@ -882,13 +888,13 @@ pub fn layout_reader(page: &Page, width: i32, zoom_pct: u16, t: &Theme) -> Layou
     }
     if !page.links.is_empty() {
         html.push_str("<hr><h3>Links</h3><ul>");
-        for l in &page.links {
+        for (n, link_url) in &page.links {
             html.push_str("<li><a href=\"");
-            html.push_str(&l.url);
+            html.push_str(link_url);
             html.push_str("\">[");
-            html.push_str(&format!("{}", l.n));
+            html.push_str(&format!("{}", n));
             html.push_str("] ");
-            html.push_str(&l.url);
+            html.push_str(link_url);
             html.push_str("</a></li>");
         }
         html.push_str("</ul>");

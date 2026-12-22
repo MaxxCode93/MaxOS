@@ -13,9 +13,9 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use maxos_app::{Context, SourceId, WindowOptions};
-use maxos_gfx::{Color, GlyphCache, Path, Point, Rect, Surface, TextStyle, draw_text, measure};
+use maxos_gfx::{BlitMode, Color, GlyphCache, Path, Point, Rect, Surface, TextStyle, draw_text, measure};
 use maxos_html::Page;
-use maxos_html::url::Url;
+use maxos_html::url::{self, Url};
 use maxos_i18n::{tr, tr_fmt};
 use maxos_ui::*;
 
@@ -140,6 +140,7 @@ struct Ids {
     back_btn: WidgetId,
     fwd_btn: WidgetId,
     reload_btn: WidgetId,
+    stop_btn: WidgetId,
     url_field: WidgetId,
     zoom_label: WidgetId,
     view_canvas: WidgetId,
@@ -424,7 +425,7 @@ fn draw_viewport(
             let sh = surf.height() as i32;
             let x = ((size.w - sw) / 2).max(px(12));
             let y = ((size.h - sh) / 2).max(px(12)) - tab.scroll_y;
-            c.blit(surf, Point::new(x, y));
+            c.blit(&surf.view(), surf.bounds(), Point::new(x, y), BlitMode::Over);
         }
         PageContent::Html { .. } | PageContent::PlainText(_) => {
             tab.ensure_layout(size.w, size.h, t);
@@ -442,6 +443,7 @@ impl VelaApp {
             back_btn: WidgetId::default(),
             fwd_btn: WidgetId::default(),
             reload_btn: WidgetId::default(),
+            stop_btn: WidgetId::default(),
             url_field: WidgetId::default(),
             zoom_label: WidgetId::default(),
             view_canvas: WidgetId::default(),
@@ -469,6 +471,11 @@ impl VelaApp {
                         .icon(Icon::Refresh)
                         .on_click(Msg::ReloadOrStop)
                         .bind(&mut ids.reload_btn);
+                    b.button("")
+                        .icon(Icon::Close)
+                        .on_click(Msg::ReloadOrStop)
+                        .visible(false)
+                        .bind(&mut ids.stop_btn);
                     b.button("")
                         .icon(Icon::Home)
                         .on_click(Msg::Home);
@@ -589,7 +596,7 @@ impl VelaApp {
                 tab.url = final_url.clone();
                 tab.title = title;
                 let doc = parse_html(&html);
-                let base_url = Url::parse(&final_url).ok();
+                let base_url = url::request(&final_url).ok();
                 tab.content = PageContent::Html { doc, reader, base_url };
             }
             FetchOutcome::PlainText { final_url, text } => {
@@ -622,10 +629,9 @@ impl VelaApp {
         let tab = &self.tabs[self.active];
         ui.set_enabled(self.ids.back_btn, tab.can_back());
         ui.set_enabled(self.ids.fwd_btn, tab.can_forward());
-        ui.set_icon(
-            self.ids.reload_btn,
-            if tab.is_loading() { Icon::Close } else { Icon::Refresh },
-        );
+        let loading = tab.is_loading();
+        ui.set_visible(self.ids.reload_btn, !loading);
+        ui.set_visible(self.ids.stop_btn, loading);
         ui.set_text(self.ids.url_field, &tab.url);
         ui.set_text(self.ids.zoom_label, &format!("{}%", tab.zoom_pct));
         let status = if tab.is_loading() {
