@@ -82,6 +82,7 @@ fn store_set_cookies(jar: &CookieJar, items: &[(String, String, String)]) {
         if !delete { if g.len() >= 256 { g.remove(0); } g.push((domain, path, String::from(name), String::from(value), host_only, secure)); }
     }
 }
+
 pub enum FetchOutcome {
     Html {
         final_url: String,
@@ -708,4 +709,31 @@ fn run_fetch_raw(
         fetched.status,
         fetched.cut.is_some() || fetched.partial.is_some(),
     ))
+}
+
+#[cfg(test)]
+mod cookie_tests {
+    use super::*;
+
+    #[test]
+    fn cookies_obey_host_path_and_secure_scope() {
+        let jar = new_cookie_jar();
+        store_set_cookies(&jar, &[
+            (String::from("example.com"), String::from("/account/login"), String::from("sid=one; HttpOnly")),
+            (String::from("example.com"), String::from("/account/login"), String::from("secure=two; Secure")),
+            (String::from("example.com"), String::from("/account/login"), String::from("wide=three; Domain=example.com; Path=/")),
+        ]);
+
+        let same_path = url::request("https://example.com/account/profile").unwrap();
+        assert_eq!(cookies_for_url(&jar, &same_path), Some(String::from("sid=one; secure=two; wide=three")));
+
+        let outside_path = url::request("https://example.com/private").unwrap();
+        assert_eq!(cookies_for_url(&jar, &outside_path), Some(String::from("wide=three")));
+
+        let subdomain = url::request("https://sub.example.com/account/profile").unwrap();
+        assert_eq!(cookies_for_url(&jar, &subdomain), Some(String::from("wide=three")));
+
+        let insecure = url::request("http://example.com/account/profile").unwrap();
+        assert_eq!(cookies_for_url(&jar, &insecure), Some(String::from("sid=one; wide=three")));
+    }
 }
