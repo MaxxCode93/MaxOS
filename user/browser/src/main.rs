@@ -979,7 +979,7 @@ impl VelaApp {
                 for su in script_urls {
                     if let Some((_, cached_js)) = self.script_cache.iter().find(|(u, _)| u == &su).cloned() {
                         if let PageContent::Html { doc, base_url, .. } = &mut self.tabs[idx].content {
-                            apply_external_scripts(doc, base_url.as_ref(), &[cached_js]);
+                            apply_external_scripts(doc, base_url.as_ref(), &self.script_cache, &[cached_js]);
                         }
                     } else if !self.failed_urls.iter().any(|u| u == &su)
                         && !self.script_fetches.iter().any(|(t, f)| *t == tab_id && f.url == su)
@@ -1226,7 +1226,7 @@ impl App for VelaApp {
                         self.script_cache.push((u, js_text.clone()));
                         if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tid) {
                             if let PageContent::Html { doc, base_url, .. } = &mut t.content {
-                                apply_external_scripts(doc, base_url.as_ref(), &[js_text]);
+                                apply_external_scripts(doc, base_url.as_ref(), &self.script_cache, &[js_text]);
                                 let new_css = doc.stylesheet_urls.clone();
                                 let new_imgs = collect_image_urls(doc);
                                 t.invalidate_layout();

@@ -281,9 +281,12 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
    - **Hito W-B12 (Fase 1) — `libs/browser-paint` (`#![no_std]`) + `box-shadow` / gradientes en Vela — implementado ✅:**
      - Portado `crates/paint` de `lucid-softworks/browser` (MIT, 0 dependencias externas) a `#![no_std]` en `libs/browser-paint` (`Framebuffer`, `canvas` 2D display-list rasterizer, `fmath.rs`, `16/16` tests en verde).
      - Integrado en `user/browser/src/html_render.rs` (`fb_to_surface`, pintado de `box_shadows` y `background_gradient` linear/radial).
-   - **Plan Fase 2 (pendiente) — Motor JS completo (`lucid-softworks/lumen` + `crates/js`):**
-     - Portar `lucid-softworks/lumen` (MIT, Rust puro, sin JIT ni tablas CLDR `intl`/`temporal`) y el puente DOM de `crates/js` (`getComputedStyle`, `getBoundingClientRect`, `innerHTML`, `OffscreenCanvas`, orden de scripts compartido) a `#![no_std]` en `libs/browser-js` para reemplazar `js-lite`.
-     - Evaluar portar `crates/engine/src/svg.rs` (rasterizador SVG puro Rust) y decodificación WebP en `libs/gfx`.
+   - **Plan Fase 2 (auditado) — Motor JS completo (`lucid-softworks/lumen` + `crates/js`):**
+     - **Auditoría real:** `lumen` sin `jit`/`intl`/`temporal` son **351 archivos** (~1,485 refs `std::` incluyendo `mpsc`, `thread`, `fs`, `env`, `Instant`, `thread_local!`, `OnceLock`, `HashMap`) y `crates/js` son **18 archivos / ~750 KB** (~257 refs `std::`, `fontdue`, `getrandom`).
+     - **Mitigación inmediata aplicada en Vela (`html_render.rs`, `main.rs`):** re-ejecución de `<script>` inline + `<script src>` en **orden real de documento** sobre un mismo contexto `js-lite` (`raw_html` + `collect_ordered_scripts`).
+     - **Etapa 2A (pendiente):** crear `libs/browser-lumen` (`#![no_std]`) con shim interno de `std` (`alloc` + `maxos_rt` + `BTreeMap` + `F64Ext`), desacoplando `jit`/`compile_cache`/`coroutine`.
+     - **Etapa 2B (pendiente):** portar `crates/js` (`dom_helpers`, `style_query`, `forced_layout`, `session`, `embedding`) sobre `libs/browser-lumen` y `libs/browser-{dom,css,style,layout,paint}`.
+     - **Etapa 2C (pendiente):** reemplazar `js-lite` en `libs/browser-js` y evaluar `svg.rs` + WebP en `libs/gfx`.
 
 1. **Sistema de usuarios y login — validación final en QEMU con `--data`:**
    - Probar `/Apps/profile` como **Estándar** (cambio de contraseña pidiendo la actual) y como **Admin**, `Ajustes → Cuentas` (solo Admin), aislamiento de `<HOME>/.personalization.conf` vs `/Data/Config/desktop.conf`, `Win+L`, elevación Admin y tooltips en barra de tareas.

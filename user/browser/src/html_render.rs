@@ -23,6 +23,7 @@ use maxos_ui::Theme;
 
 pub struct Document {
     pub dom: dom::Document,
+    pub raw_html: Option<String>,
     pub local_path: Option<String>,
     pub inline_sheets: Vec<bcss::Stylesheet>,
     pub stylesheet_urls: Vec<String>,
@@ -231,19 +232,19 @@ fn collect_inline_scripts(dom_doc: &dom::Document) -> Vec<String> {
 }
 
 pub fn parse_html_with_local(html: &str, base_url: Option<&Url>, local_path: Option<&str>) -> Document {
-    let mut dom = bhtml::parse(html);
-    let scripts = collect_inline_scripts(&dom);
-    if !scripts.is_empty() {
-        let url_str = base_url.map(|u| format!("{u}")).unwrap_or_else(|| String::from(local_path.unwrap_or("")));
-        bjs::execute_dom_scripts(&mut dom, &scripts, &url_str);
-    }
+    let mut raw_dom = bhtml::parse(html);
     let mut inline_sheets = Vec::new();
     let mut stylesheet_urls = Vec::new();
     let mut image_urls = Vec::new();
     let mut script_urls = Vec::new();
     let mut meta_refresh = None;
+    let scripts = collect_inline_scripts(&raw_dom);
+    if !scripts.is_empty() {
+        let url_str = base_url.map(|u| format!("{u}")).unwrap_or_else(|| String::from(local_path.unwrap_or("")));
+        bjs::execute_dom_scripts(&mut raw_dom, &scripts, &url_str);
+    }
     collect_dom_resources(
-        &dom,
+        &raw_dom,
         base_url,
         local_path,
         &mut inline_sheets,
@@ -252,8 +253,14 @@ pub fn parse_html_with_local(html: &str, base_url: Option<&Url>, local_path: Opt
         &mut script_urls,
         &mut meta_refresh,
     );
+    let raw_html = if !script_urls.is_empty() && html.len() <= 2 * 1024 * 1024 {
+        Some(String::from(html))
+    } else {
+        None
+    };
     Document {
-        dom,
+        dom: raw_dom,
+        raw_html,
         local_path: local_path.map(String::from),
         inline_sheets,
         stylesheet_urls,
@@ -267,14 +274,65 @@ pub fn parse_html(html: &str, base_url: Option<&Url>) -> Document {
     parse_html_with_local(html, base_url, None)
 }
 
-pub fn apply_external_scripts(doc: &mut Document, base_url: Option<&Url>, scripts: &[String]) {
-    if scripts.is_empty() {
-        return;
+fn collect_ordered_scripts(
+    dom_doc: &dom::Document,
+    base_url: Option<&Url>,
+    local_path: Option<&str>,
+    script_cache: &[(String, String)],
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let len = dom_doc.len();
+    for idx in 0..len {
+        let nid = NodeId(idx);
+        let node = dom_doc.get(nid);
+        if let NodeData::Element(el) = &node.data {
+            if el.tag == "script" {
+                if let Some(src) = el.attrs.get("src") {
+                    if let Some(resolved) = resolve_url(base_url, local_path, src) {
+                        if let Some((_, code)) = script_cache.iter().find(|(u, _)| u == &resolved) {
+                            if !code.trim().is_empty() {
+                                out.push(code.clone());
+                            }
+                        }
+                    }
+                } else {
+                    let mut code = String::new();
+                    for &ch in &node.children {
+                        if let NodeData::Text(t) = &dom_doc.get(ch).data {
+                            code.push_str(t);
+                        }
+                    }
+                    if !code.trim().is_empty() {
+                        out.push(code);
+                    }
+                }
+            }
+        }
     }
+    out
+}
+
+pub fn apply_external_scripts(
+    doc: &mut Document,
+    base_url: Option<&Url>,
+    script_cache: &[(String, String)],
+    fallback_scripts: &[String],
+) {
     let url_str = base_url
         .map(|u| format!("{u}"))
         .unwrap_or_else(|| doc.local_path.clone().unwrap_or_default());
-    bjs::execute_dom_scripts(&mut doc.dom, scripts, &url_str);
+    if let Some(raw) = &doc.raw_html {
+        let mut fresh = bhtml::parse(raw);
+        let ordered = collect_ordered_scripts(&fresh, base_url, doc.local_path.as_deref(), script_cache);
+        if !ordered.is_empty() {
+            bjs::execute_dom_scripts(&mut fresh, &ordered, &url_str);
+        }
+        doc.dom = fresh;
+    } else if !fallback_scripts.is_empty() {
+        bjs::execute_dom_scripts(&mut doc.dom, fallback_scripts, &url_str);
+    } else {
+        return;
+    }
     doc.inline_sheets.clear();
     doc.stylesheet_urls.clear();
     doc.image_urls.clear();
