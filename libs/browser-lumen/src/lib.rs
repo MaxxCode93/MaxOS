@@ -8,12 +8,59 @@
 
 extern crate alloc;
 
+pub mod ast;
 pub mod bigint;
 pub mod fasthash;
 pub mod fmath64;
+pub mod jstr;
+pub mod lexer;
 pub mod lstr;
 pub mod nostd;
+pub mod parser;
+pub mod regex;
+pub mod regex_emoji;
+pub mod regex_fold;
+pub mod token;
+pub mod unicode_norm;
+pub mod unicode_norm_impl;
 pub mod unicode_props;
+
+// Temporary stubs until Block 3c ports `bytecode`, `eval`, `interpreter`, and `value`.
+#[allow(dead_code)]
+pub(crate) mod bytecode {
+    #[derive(Debug, Clone)]
+    pub struct Chunk;
+}
+#[allow(dead_code)]
+pub(crate) mod eval {
+    use crate::ast::{Expr, Function, Stmt};
+    pub fn top_level_super_call_error(_body: &[Stmt]) -> Option<&'static str> {
+        None
+    }
+    pub fn method_super_call_error_full(_func: &Function) -> Option<&'static str> {
+        None
+    }
+    pub fn expr_contains<F: FnMut(&Expr) -> bool>(_e: &Expr, _pred: F) -> bool {
+        false
+    }
+    pub fn field_init_error(_e: &Expr) -> Option<&'static str> {
+        None
+    }
+    pub fn static_block_error(_func: &Function) -> Option<&'static str> {
+        None
+    }
+}
+#[allow(dead_code)]
+pub(crate) mod interpreter {
+    pub fn deadline_elapsed() -> bool {
+        false
+    }
+}
+#[allow(dead_code)]
+pub(crate) mod value {
+    #[derive(Debug, Clone)]
+    pub struct Props;
+}
 
 #[cfg(test)]
 mod tests {

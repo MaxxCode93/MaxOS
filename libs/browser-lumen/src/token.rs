@@ -237,6 +237,7 @@ pub(crate) fn punctuator(chars: &[u8]) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    use alloc::format;
     #[test]
     fn byte_keyword_lookup_matches_exact_reserved_spellings() {
         let check = |text: &str| {

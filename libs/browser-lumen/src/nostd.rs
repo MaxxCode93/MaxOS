@@ -180,6 +180,68 @@ pub mod collections {
             }
             None
         }
+
+        pub fn with_capacity_and_hasher<S>(cap: usize, _hasher: S) -> Self {
+            Self::with_capacity(cap)
+        }
+
+        pub fn entry(&mut self, k: K) -> Entry<'_, K, V> {
+            if self.buckets.is_empty() {
+                self.rehash(8);
+            } else if self.len * 4 >= self.buckets.len() * 3 {
+                self.rehash(self.buckets.len() * 2);
+            }
+            let h = hash_key(&k);
+            let idx = (h as usize) & (self.buckets.len() - 1);
+            if let Some(pos) = self.buckets[idx].iter().position(|(eh, ek, _)| *eh == h && *ek == k) {
+                Entry::Occupied(OccupiedEntry { map: self, idx, pos })
+            } else {
+                Entry::Vacant(VacantEntry { map: self, idx, h, key: k })
+            }
+        }
+    }
+
+    pub enum Entry<'a, K, V> {
+        Occupied(OccupiedEntry<'a, K, V>),
+        Vacant(VacantEntry<'a, K, V>),
+    }
+
+    pub struct OccupiedEntry<'a, K, V> {
+        map: &'a mut HashMap<K, V>,
+        idx: usize,
+        pos: usize,
+    }
+
+    pub struct VacantEntry<'a, K, V> {
+        map: &'a mut HashMap<K, V>,
+        idx: usize,
+        h: u64,
+        key: K,
+    }
+
+    impl<'a, K, V> Entry<'a, K, V> {
+        pub fn or_insert(self, default: V) -> &'a mut V {
+            self.or_insert_with(|| default)
+        }
+
+        pub fn or_insert_with<F: FnOnce() -> V>(self, default: F) -> &'a mut V {
+            match self {
+                Entry::Occupied(e) => &mut e.map.buckets[e.idx][e.pos].2,
+                Entry::Vacant(e) => {
+                    let v = default();
+                    e.map.buckets[e.idx].push((e.h, e.key, v));
+                    e.map.len += 1;
+                    &mut e.map.buckets[e.idx].last_mut().unwrap().2
+                }
+            }
+        }
+
+        pub fn and_modify<F: FnOnce(&mut V)>(mut self, f: F) -> Self {
+            if let Entry::Occupied(ref mut e) = self {
+                f(&mut e.map.buckets[e.idx][e.pos].2);
+            }
+            self
+        }
     }
 
     #[derive(Clone, Debug)]
@@ -196,6 +258,15 @@ pub mod collections {
     impl<K: Eq + Hash> HashSet<K> {
         pub fn new() -> Self {
             Self::default()
+        }
+        pub fn with_capacity(cap: usize) -> Self {
+            Self { inner: HashMap::with_capacity(cap) }
+        }
+        pub fn with_capacity_and_hasher<S>(cap: usize, _hasher: S) -> Self {
+            Self::with_capacity(cap)
+        }
+        pub fn clear(&mut self) {
+            self.inner.clear();
         }
         pub fn insert(&mut self, k: K) -> bool {
             self.inner.insert(k, ()).is_none()
@@ -222,12 +293,60 @@ pub mod collections {
             self.inner.keys()
         }
     }
+
+    impl<K, V> IntoIterator for HashMap<K, V> {
+        type Item = (K, V);
+        type IntoIter = alloc::vec::IntoIter<(K, V)>;
+        fn into_iter(self) -> Self::IntoIter {
+            let mut v = Vec::with_capacity(self.len);
+            for b in self.buckets {
+                for (_, k, val) in b {
+                    v.push((k, val));
+                }
+            }
+            v.into_iter()
+        }
+    }
+
+    impl<K> IntoIterator for HashSet<K> {
+        type Item = K;
+        type IntoIter = alloc::vec::IntoIter<K>;
+        fn into_iter(self) -> Self::IntoIter {
+            let mut v = Vec::with_capacity(self.inner.len);
+            for b in self.inner.buckets {
+                for (_, k, ()) in b {
+                    v.push(k);
+                }
+            }
+            v.into_iter()
+        }
+    }
+
+    impl<K: Eq + Hash> Extend<K> for HashSet<K> {
+        fn extend<T: IntoIterator<Item = K>>(&mut self, iter: T) {
+            for k in iter {
+                self.insert(k);
+            }
+        }
+    }
+
+    impl<K: Eq + Hash, V> Extend<(K, V)> for HashMap<K, V> {
+        fn extend<T: IntoIterator<Item = (K, V)>>(&mut self, iter: T) {
+            for (k, v) in iter {
+                self.insert(k, v);
+            }
+        }
+    }
 }
 
 pub mod sync {
     use super::*;
     pub use alloc::sync::{Arc, Weak};
     pub use core::sync::atomic;
+
+    pub struct SyncBox<T>(pub T);
+    unsafe impl<T> Send for SyncBox<T> {}
+    unsafe impl<T> Sync for SyncBox<T> {}
 
     pub struct Mutex<T> {
         locked: AtomicBool,
