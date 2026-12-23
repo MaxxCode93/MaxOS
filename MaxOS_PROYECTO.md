@@ -278,6 +278,12 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
      - `user/web/src/lib.rs`, `user/browser/src/net.rs`: campo opcional `Request::user_agent` (CLI/agente intactos) y cabecera `User-Agent` moderna en Vela para que sitios como Google sirvan su maquetación actual en lugar del fallback legado.
      - `libs/browser-style/src/selector.rs`: reglas UA `center { display: block; text-align: center }` e `input[type=hidden] { display: none }` (elimina los cuadritos vacíos de campos ocultos).
      - `user/browser/src/html_render.rs`: soporte de `border_colors` por lado con canal alfa (top/right/bottom/left) en `paint_box` y placeholders de imagen solo para `>= 16x16` px.
+   - **Hito W-B12 (Fase 1) — `libs/browser-paint` (`#![no_std]`) + `box-shadow` / gradientes en Vela — implementado ✅:**
+     - Portado `crates/paint` de `lucid-softworks/browser` (MIT, 0 dependencias externas) a `#![no_std]` en `libs/browser-paint` (`Framebuffer`, `canvas` 2D display-list rasterizer, `fmath.rs`, `16/16` tests en verde).
+     - Integrado en `user/browser/src/html_render.rs` (`fb_to_surface`, pintado de `box_shadows` y `background_gradient` linear/radial).
+   - **Plan Fase 2 (pendiente) — Motor JS completo (`lucid-softworks/lumen` + `crates/js`):**
+     - Portar `lucid-softworks/lumen` (MIT, Rust puro, sin JIT ni tablas CLDR `intl`/`temporal`) y el puente DOM de `crates/js` (`getComputedStyle`, `getBoundingClientRect`, `innerHTML`, `OffscreenCanvas`, orden de scripts compartido) a `#![no_std]` en `libs/browser-js` para reemplazar `js-lite`.
+     - Evaluar portar `crates/engine/src/svg.rs` (rasterizador SVG puro Rust) y decodificación WebP en `libs/gfx`.
 
 1. **Sistema de usuarios y login — validación final en QEMU con `--data`:**
    - Probar `/Apps/profile` como **Estándar** (cambio de contraseña pidiendo la actual) y como **Admin**, `Ajustes → Cuentas` (solo Admin), aislamiento de `<HOME>/.personalization.conf` vs `/Data/Config/desktop.conf`, `Win+L`, elevación Admin y tooltips en barra de tareas.

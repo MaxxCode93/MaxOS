@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["kernel", "boot/efi", "xtask", "libs/abi", "libs/gfx", "libs/ui", "libs/proto", "libs/wm", "libs/term", "libs/fs", "libs/fat", "libs/exfat", "libs/ntfs", "libs/ext", "libs/fdt", "libs/http", "libs/html", "libs/browser-dom", "libs/browser-css", "libs/browser-html", "libs/browser-style", "libs/browser-layout", "libs/browser-js", "libs/json", "libs/agent", "libs/net", "libs/crypto", "libs/ssh", "libs/tls", "libs/flate", "libs/archive", "libs/text", "libs/rt", "libs/app", "libs/users", "libs/i18n", "libs/iwm-fw", "user/*"]
+members = ["kernel", "boot/efi", "xtask", "libs/abi", "libs/gfx", "libs/ui", "libs/proto", "libs/wm", "libs/term", "libs/fs", "libs/fat", "libs/exfat", "libs/ntfs", "libs/ext", "libs/fdt", "libs/http", "libs/html", "libs/browser-dom", "libs/browser-css", "libs/browser-html", "libs/browser-style", "libs/browser-layout", "libs/browser-paint", "libs/browser-js", "libs/json", "libs/agent", "libs/net", "libs/crypto", "libs/ssh", "libs/tls", "libs/flate", "libs/archive", "libs/text", "libs/rt", "libs/app", "libs/users", "libs/i18n", "libs/iwm-fw", "user/*"]
 default-members = ["xtask"]
 
 [workspace.package]
@@ -27,6 +27,7 @@ maxos-browser-css = { path = "libs/browser-css" }
 maxos-browser-html = { path = "libs/browser-html" }
 maxos-browser-style = { path = "libs/browser-style" }
 maxos-browser-layout = { path = "libs/browser-layout" }
+maxos-browser-paint = { path = "libs/browser-paint" }
 maxos-browser-js = { path = "libs/browser-js" }
 maxos-json = { path = "libs/json" }
 maxos-agent = { path = "libs/agent" }

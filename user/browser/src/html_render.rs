@@ -12,6 +12,7 @@ use maxos_browser_dom::{self as dom, NodeData, NodeId};
 use maxos_browser_html as bhtml;
 use maxos_browser_js as bjs;
 use maxos_browser_layout::{self as blayout, BoxContent, LayoutBox, TextMeasurer, WidgetKind};
+use maxos_browser_paint as bpaint;
 use maxos_browser_style as bstyle;
 use maxos_gfx::{
     Canvas, Color, Filter, GlyphCache, Path, Point, Rect, Surface, TextStyle, draw_text, measure,
@@ -901,6 +902,110 @@ fn to_gfx_rect(r: blayout::Rect, zoom: f32, scroll_y: i32) -> Rect {
     )
 }
 
+/// Converts a straight-alpha RGBA8 `maxos_browser_paint::Framebuffer` into a premultiplied
+/// `maxos_gfx::Surface<'static>` ready for blitting.
+#[allow(dead_code)]
+pub fn fb_to_surface(fb: &bpaint::Framebuffer) -> Surface<'static> {
+    let w = fb.width as i32;
+    let h = fb.height as i32;
+    let mut surf = Surface::new(w, h);
+    let dst = surf.pixels_mut();
+    let stride = fb.stride as usize;
+    for y in 0..fb.height as usize {
+        let row_src = &fb.pixels[y * stride..];
+        let row_dst = &mut dst[y * fb.width as usize..];
+        for x in 0..fb.width as usize {
+            let i = x * 4;
+            let (r, g, b, a) = (row_src[i], row_src[i + 1], row_src[i + 2], row_src[i + 3]);
+            row_dst[x] = Color::rgba(r, g, b, a).0;
+        }
+    }
+    surf
+}
+
+fn paint_box_shadows(
+    c: &mut Canvas<'_>,
+    r: Rect,
+    radius: f32,
+    shadows: &[bstyle::BoxShadow],
+    alpha_mul: f32,
+    zoom: f32,
+) {
+    for sh in shadows {
+        if sh.inset {
+            continue;
+        }
+        let sr = Rect::new(
+            r.x + (sh.dx * zoom) as i32 - (sh.spread * zoom) as i32,
+            r.y + (sh.dy * zoom) as i32 - (sh.spread * zoom) as i32,
+            (r.w + ((sh.spread * 2.0) * zoom) as i32).max(1),
+            (r.h + ((sh.spread * 2.0) * zoom) as i32).max(1),
+        );
+        let a = ((sh.color.a as f32) * alpha_mul) as u8;
+        if a == 0 {
+            continue;
+        }
+        let steps = if sh.blur > 1.0 { 3 } else { 1 };
+        let base_a = (a as f32 / steps as f32).max(1.0) as u8;
+        for step in 0..steps {
+            let expand = if steps == 1 { 0 } else { ((sh.blur * zoom) * (step as f32 / steps as f32)) as i32 };
+            let er = Rect::new(sr.x - expand, sr.y - expand, sr.w + expand * 2, sr.h + expand * 2);
+            let col = Color::rgba(sh.color.r, sh.color.g, sh.color.b, base_a);
+            if radius > 0.5 {
+                c.fill_rounded_rect(er, radius + expand as f32, col);
+            } else {
+                c.fill_rect(er, col);
+            }
+        }
+    }
+}
+
+fn paint_bg_gradient(
+    c: &mut Canvas<'_>,
+    r: Rect,
+    radius: f32,
+    grad: &bstyle::Gradient,
+    alpha_mul: f32,
+) {
+    let (stops, is_linear, angle_deg) = match grad {
+        bstyle::Gradient::Linear { angle_deg, stops } => (stops, true, *angle_deg),
+        bstyle::Gradient::Radial { stops } => (stops, false, 180.0),
+    };
+    if stops.len() < 2 || r.w <= 0 || r.h <= 0 {
+        return;
+    }
+    let c0 = stops.first().unwrap().color;
+    let c1 = stops.last().unwrap().color;
+    let prev = c.clip();
+    c.intersect_clip(r);
+    let bands = if is_linear { r.h.clamp(4, 32) } else { 12 };
+    let horizontal = is_linear && ((angle_deg - 90.0).abs() < 30.0 || (angle_deg - 270.0).abs() < 30.0);
+    for i in 0..bands {
+        let t = (i as f32 + 0.5) / bands as f32;
+        let t_adj = if is_linear && (angle_deg < 45.0 || angle_deg > 315.0 || (angle_deg - 270.0).abs() < 30.0) {
+            1.0 - t
+        } else {
+            t
+        };
+        let lr = (c0.r as f32 + (c1.r as f32 - c0.r as f32) * t_adj) as u8;
+        let lg = (c0.g as f32 + (c1.g as f32 - c0.g as f32) * t_adj) as u8;
+        let lb = (c0.b as f32 + (c1.b as f32 - c0.b as f32) * t_adj) as u8;
+        let la = (((c0.a as f32 + (c1.a as f32 - c0.a as f32) * t_adj)) * alpha_mul) as u8;
+        let col = Color::rgba(lr, lg, lb, la);
+        if horizontal {
+            let x0 = r.x + (i * r.w) / bands;
+            let x1 = r.x + ((i + 1) * r.w) / bands;
+            c.fill_rect(Rect::new(x0, r.y, (x1 - x0).max(1), r.h), col);
+        } else {
+            let y0 = r.y + (i * r.h) / bands;
+            let y1 = r.y + ((i + 1) * r.h) / bands;
+            c.fill_rect(Rect::new(r.x, y0, r.w, (y1 - y0).max(1)), col);
+        }
+    }
+    let _ = radius;
+    c.set_clip(prev);
+}
+
 fn paint_bg_image(
     c: &mut Canvas<'_>,
     r: Rect,
@@ -1042,6 +1147,11 @@ fn paint_box(
 
     if bx.style.visible && r.w > 0 && r.h > 0 && r.bottom() >= -40 && r.y <= view_h + 40 {
         let radius = bx.style.border_radius_for(bb.width, bb.height) * zoom;
+        if let Some(extras) = bx.style.extras.as_ref() {
+            if !extras.box_shadows.is_empty() {
+                paint_box_shadows(c, r, radius, &extras.box_shadows, alpha_mul, zoom);
+            }
+        }
         if let Some((br, bg, bb_col)) = bx.style.background_color {
             let a = ((bx.style.background_alpha as f32) * alpha_mul) as u8;
             if a > 0 {
@@ -1052,6 +1162,9 @@ fn paint_box(
                     c.fill_rect(r, col);
                 }
             }
+        }
+        if let Some(grad) = bx.style.extras.as_ref().and_then(|e| e.background_gradient.as_ref()) {
+            paint_bg_gradient(c, r, radius, grad, alpha_mul);
         }
 
         if let Some(bg_img) = bx.style.extras.as_ref().and_then(|e| e.background_image.as_ref()) {

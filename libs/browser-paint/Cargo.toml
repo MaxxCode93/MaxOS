@@ -1,0 +1,6 @@
+[package]
+name = "maxos-browser-paint"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

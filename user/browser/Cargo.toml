@@ -15,6 +15,7 @@ maxos-browser-dom = { workspace = true }
 maxos-browser-html = { workspace = true }
 maxos-browser-js = { workspace = true }
 maxos-browser-layout = { workspace = true }
+maxos-browser-paint = { workspace = true }
 maxos-browser-style = { workspace = true }
 maxos-gfx = { workspace = true }
 maxos-html = { workspace = true }
