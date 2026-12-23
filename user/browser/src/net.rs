@@ -48,16 +48,24 @@ fn cookies_for_url(jar: &CookieJar, url: &url::Url) -> Option<String> {
     if pairs.is_empty() { None } else { Some(pairs.join("; ")) }
 }
 
-fn store_set_cookies(jar: &CookieJar, items: &[(String, String)]) {
+fn default_cookie_path(request_path: &str) -> String {
+    let path = request_path.split('?').next().unwrap_or(request_path);
+    match path.rfind('/') {
+        Some(0) | None => String::from("/"),
+        Some(i) => String::from(&path[..i]),
+    }
+}
+
+fn store_set_cookies(jar: &CookieJar, items: &[(String, String, String)]) {
     let mut g = jar.lock();
-    for (request_host, raw) in items {
+    for (request_host, request_path, raw) in items {
         let mut parts = raw.split(';');
         let first = parts.next().unwrap_or("").trim();
         let Some((name, value)) = first.split_once('=') else { continue; };
         let name = name.trim(); let value = value.trim();
         if name.is_empty() || name.bytes().any(|b| b <= 0x20 || b >= 0x7f || b"()<>@,;:\\"/[]?={}\\t".contains(&b)) { continue; }
         let mut domain = request_host.clone(); let mut host_only = true;
-        let mut path = String::from("/"); let mut secure = false; let mut delete = false;
+        let mut path = default_cookie_path(request_path); let mut secure = false; let mut delete = false;
         for attr in parts {
             let attr = attr.trim(); let (key, val) = attr.split_once('=').unwrap_or((attr, ""));
             if key.eq_ignore_ascii_case("domain") {
