@@ -1730,7 +1730,6 @@ impl Compositor {
             }
             "/Apps/files" => caps::FS_HOME | caps::FS_STORAGE | caps::FS_ALL_USERS | caps::DISK_FORMAT,
             "/Apps/profile" => caps::FS_HOME,
-            "/Apps/browser" => caps::FS_HOME,
             _ => caps::FS_HOME | caps::FS_STORAGE,
         };
         if let Some(g) = self

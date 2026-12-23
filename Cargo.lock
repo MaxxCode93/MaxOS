@@ -25,26 +25,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "browser"
-version = "0.1.0"
-dependencies = [
- "maxos-app",
- "maxos-browser-css",
- "maxos-browser-dom",
- "maxos-browser-html",
- "maxos-browser-js",
- "maxos-browser-layout",
- "maxos-browser-paint",
- "maxos-browser-style",
- "maxos-gfx",
- "maxos-html",
- "maxos-i18n",
- "maxos-rt",
- "maxos-ui",
- "web",
-]
-
-[[package]]
 name = "calc"
 version = "0.1.0"
 dependencies = [
@@ -234,57 +214,6 @@ name = "maxos-archive"
 version = "0.1.0"
 dependencies = [
  "maxos-flate",
-]
-
-[[package]]
-name = "maxos-browser-css"
-version = "0.1.0"
-
-[[package]]
-name = "maxos-browser-dom"
-version = "0.1.0"
-
-[[package]]
-name = "maxos-browser-html"
-version = "0.1.0"
-dependencies = [
- "maxos-browser-dom",
-]
-
-[[package]]
-name = "maxos-browser-js"
-version = "0.1.0"
-dependencies = [
- "maxos-browser-dom",
- "maxos-browser-html",
-]
-
-[[package]]
-name = "maxos-browser-layout"
-version = "0.1.0"
-dependencies = [
- "maxos-browser-css",
- "maxos-browser-dom",
- "maxos-browser-html",
- "maxos-browser-style",
-]
-
-[[package]]
-name = "maxos-browser-lumen"
-version = "0.1.0"
-
-[[package]]
-name = "maxos-browser-paint"
-version = "0.1.0"
-
-[[package]]
-name = "maxos-browser-style"
-version = "0.1.0"
-dependencies = [
- "maxos-browser-css",
- "maxos-browser-dom",
- "maxos-browser-html",
- "maxos-html",
 ]
 
 [[package]]

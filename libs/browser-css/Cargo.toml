@@ -1,4 +1,0 @@
-[package]
-name = "maxos-browser-css"
-version.workspace = true
-edition.workspace = true

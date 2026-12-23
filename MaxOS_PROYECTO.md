@@ -237,57 +237,9 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
 ---
 
 ## 6. Siguiente paso (activo)
-0. **Navegador Web Nativo (`/Apps/browser` — Planificación por hitos):**
-   - **Base técnica reutilizable ya disponible en MaxOS:**
-     - Red y protocolo: `libs/http`, `maxos_rt::tls` (HTTPS con trust store del sistema), `maxos_flate` (`gzip`), y `user/web` (fetch acotado, redirecciones, bloqueo SSRF/IPs privadas, cancelación).
-     - HTML y codificación: `libs/html` (`maxos_html::tokenizer::Tokenizer`, `entities`, `encoding`, `url::Url` con resolución de enlaces relativos, `Extractor`/`Page` para modo lectura).
-     - Imágenes y UI: `libs/gfx/src/image.rs` (PNG/JPEG/GIF/BMP/TGA/PPM) y `libs/ui` + `libs/app`.
-   - **Hito W-B1 — Base, icono y shell del navegador «Vela» (`user/browser`) — implementado ✅:**
-     - `Icon::Globe` añadido en `libs/ui/src/icons.rs` + icono a color volumétrico (esfera azul oceánico con brillo `Sheen`, meridianos y anillo orbital turquesa `#32DFC0`) en `libs/ui/src/color_icons.rs`.
-     - Registrado `Vela, globe, /Apps/browser` en `assets/etc/apps.conf`, `"/Apps/browser" => caps::FS_HOME` en `user/compositor/src/main.rs` y traducciones en `libs/i18n/src/es.rs`.
-     - `user/browser`: ventana con pestañas múltiples (`+`/`×`), barra de navegación (`Atrás`, `Adelante`, `Recargar`, `Inicio`, omnibox URL/búsqueda, `Modo lectura`, `Zoom`), barra de estado y página de **Nueva pestaña** (*Obsidian & Mint* / *Daylight Mist*) con accesos rápidos.
-   - **Hito W-B2 — Fetch asíncrono en segundo plano y descargas — implementado ✅:**
-     - `user/browser/src/net.rs`: hilo de red (`maxos_rt::thread` 128 KiB) con cancelación (`AtomicBool`) y sondeo no bloqueante (`Context::every(50 ms)`).
-     - Soporte de `http://`, `https://` (`web::fetch` + `maxos_flate` gzip + redirecciones + protección SSRF), archivos locales (`/MaxOS/...`, `/Data/...`, `file://...`), imágenes directas (`maxos_gfx::image::decode`) y descarga de binarios a `<HOME>/Downloads/`.
-   - **Hito W-B3 — Motor DOM + CSS ligero y layout visual (`no_std`) — implementado ✅:**
-     - `user/browser/src/html_render.rs`: árbol DOM sobre `maxos_html::tokenizer`, parser CSS (`<style>` + `style=""` para `color`, `background`, `font-size`, `font-weight`, `display`, `margin`, `padding`, `text-align`), layout de cajas/flujo de texto/listas/citas/`<pre>`/enlaces `<a href>` clickeables con scroll (`MouseWheel`, flechas, `PgUp`/`PgDn`) y alternador instantáneo a **Modo lectura** (`maxos_html::Extractor`).
-   - **Hito W-B4 — Imágenes (`<img>`) y caché — implementado ✅:**
-     - Descarga asíncrona en segundo plano (`start_image_fetch`) de hasta 8 imágenes `<img>` por página, decodificadas con `maxos_gfx::decode_image`, cacheadas en memoria (`Arc<Surface>`, máx. 64) y renderizadas con `blit_scaled` (`Filter::Bilinear`) manteniendo la relación de aspecto.
-   - **Hito W-B5 — Marcadores, historial por usuario y validación — implementado ✅ (pendiente de prueba en QEMU/hardware):**
-     - `user/browser/src/storage.rs`: persistencia atómica en `<HOME>/.bookmarks.conf` y `<HOME>/.history.conf` (aislados por usuario), botón `★` en la barra y marcadores en la página de **Nueva pestaña**.
-     - Validación en QEMU con red (`--userland --gui`) y pruebas en hardware real (Wi-Fi/Ethernet).
-   - **Hito W-B6 — Motor web completo `no_std` (HTML5, CSS3, Flexbox/Grid/Tablas, CSS externo y colas completas) — implementado ✅ (pendiente de compilación/prueba en QEMU):**
-     - Portado el motor de `lucid-softworks/browser` (MIT) a `#![no_std]` en 5 crates propios: `libs/browser-dom`, `libs/browser-css`, `libs/browser-html`, `libs/browser-style` y `libs/browser-layout` (sin límites de 12k nodos ni 32 KiB/256 reglas CSS; soporte de `@media`, variables CSS, cascada completa, Flexbox, Grid, tablas `<table>`, floats y widgets de formulario).
-     - `user/browser/src/net.rs`, `html_render.rs`, `main.rs`: descarga asíncrona de hojas CSS externas (`<link rel="stylesheet">`, hasta 2 en paralelo), cola completa de todas las imágenes (`src`, `data-src`, `srcset`, `data:image/...;base64`, hasta 3 en paralelo y caché de 128), formularios interactivos GET (`<input>`, `<textarea>`, `<button>`, `Caret`), límites ampliados (8 MiB HTML / 2 MiB CSS / 4 MiB imagen), `<noscript>` visible y `GfxMeasurer` + pintado completo sobre `maxos_gfx::Canvas`.
-     - Validado en host con `cargo test -p maxos-browser-dom -p maxos-browser-css -p maxos-browser-html -p maxos-browser-layout` (todos en verde) y `cargo check -p browser`.
-   - **Hito W-B7 — Motor JavaScript `no_std` + DOM Bridge (`libs/browser-js`) — implementado ✅ (pendiente de prueba en QEMU):**
-     - Portado `suhteevah/js-lite` (MIT/Apache-2.0) a `#![no_std]` en `libs/browser-js` (`maxos-browser-js`) con puente DOM vivo (`dom_bridge.rs`) conectado a `maxos-browser-dom` y `maxos-browser-html` (`document.getElementById`, `querySelector`/`All`, `createElement`, `appendChild`, `innerHTML`, `textContent`, `style.*`, `setAttribute`/`getAttribute`, `window`, `DOMContentLoaded`).
-     - Integrado en `user/browser/src/html_render.rs` para ejecutar `<script>` inline en orden antes del cascade/layout (`cargo test -p maxos-browser-js`: 30/30 en verde; `cargo check -p browser` limpio).
-   - **Hito W-B8 — Navegación real, atajos, enlaces, scrollbar, scripts externos y limpieza — implementado ✅:**
-     - `user/browser`: búsquedas URL-encoded (`&`, `#`, `?`, UTF-8), escape HTML en Modo lectura, páginas internas `vela://history` y `vela://bookmarks`, enlaces `#seccion` (`anchors`), `target="_blank"` / clic central / `Ctrl+clic` en nueva pestaña, cursor `CursorShape::Pointer` en `libs/ui`, barra de desplazamiento vertical clickeable, atajos globales (`Ctrl+L/T/W/R`, `F5`, `Alt+←/→`, `Ctrl+Tab`, `Home`/`End`/`Espacio`), restauración de `scroll_y` en historial, descargas sin sobrescribir, `view-source:`, enlaces relativos locales, `<meta refresh>` y descarga de `<script src>` externos.
-     - Eliminado archivo basura `user/terminal/src/format!(exited with code {c}),`.
-   - **Hito W-B9 — Cookies, formularios POST, parse/JS en hilo de red, controles y `@import` CSS — implementado ✅:**
-     - `user/web/src/lib.rs`: soporte opcional de `post_body` (`POST` + redirects) y `cookie_header` + recolección de `Set-Cookie` en `Fetched` (el agente/CLI siguen sin enviar cookies).
-     - `user/browser/src/net.rs`: `CookieJar` por dominio en memoria, `parse_html_with_local` + ejecución JS inline movidos al hilo secundario (`256 KiB` stack) para no congelar la UI.
-     - `user/browser/src/html_render.rs`, `main.rs`: formularios `POST` y `GET` con `<select>`, toggle interactivo en `checkbox`, `radio` y `<select>`, y resolución/descarga recursiva de CSS `@import`.
-   - **Hito W-B10 — Estabilización de carga completa en Vela (timeouts, cancelación, `background-image` y colas) — implementado ✅:**
-     - `user/browser/src/net.rs`: timeouts acotados para subrecursos (`connect: 5s`, `total: 12s`; `45s` para HTML principal), `AtomicBool` de cancelación y envío/recolección de `Cookie` en CSS, JS e imágenes, más soporte de `data:image/...;base64` percent-encoded.
-     - `user/browser/src/main.rs`: colas de CSS/JS/imágenes asociadas a `tab_id` con cancelación real al navegar o detener, concurrencia ampliada (`3` JS / `3` CSS / `4` img), cachés ampliadas (`128` JS/CSS, `256` img), caché negativa (`failed_urls`) para no reintentar URLs fallidas y contador `[js:X css:Y img:Z]` en barra de estado.
-     - `user/browser/src/html_render.rs`: recolección, descarga y pintado de CSS `background-image: url(...)` (`BgSize`, `BgRepeat`, `BgLen`) y ampliación del límite de `<script src>` por página (8 → 32).
-   - **Hito W-B11 — Renderizado visual fiel y User-Agent de navegador en Vela — implementado ✅:**
-     - `user/web/src/lib.rs`, `user/browser/src/net.rs`: campo opcional `Request::user_agent` (CLI/agente intactos) y cabecera `User-Agent` moderna en Vela para que sitios como Google sirvan su maquetación actual en lugar del fallback legado.
-     - `libs/browser-style/src/selector.rs`: reglas UA `center { display: block; text-align: center }` e `input[type=hidden] { display: none }` (elimina los cuadritos vacíos de campos ocultos).
-     - `user/browser/src/html_render.rs`: soporte de `border_colors` por lado con canal alfa (top/right/bottom/left) en `paint_box` y placeholders de imagen solo para `>= 16x16` px.
-   - **Hito W-B12 (Fase 1) — `libs/browser-paint` (`#![no_std]`) + `box-shadow` / gradientes en Vela — implementado ✅:**
-     - Portado `crates/paint` de `lucid-softworks/browser` (MIT, 0 dependencias externas) a `#![no_std]` en `libs/browser-paint` (`Framebuffer`, `canvas` 2D display-list rasterizer, `fmath.rs`, `16/16` tests en verde).
-     - Integrado en `user/browser/src/html_render.rs` (`fb_to_surface`, pintado de `box_shadows` y `background_gradient` linear/radial).
-   - **Plan Fase 2 (auditado) — Motor JS completo (`lucid-softworks/lumen` + `crates/js`):**
-     - **Auditoría real:** `lumen` sin `jit`/`intl`/`temporal` son **351 archivos** (~1,485 refs `std::` incluyendo `mpsc`, `thread`, `fs`, `env`, `Instant`, `thread_local!`, `OnceLock`, `HashMap`) y `crates/js` son **18 archivos / ~750 KB** (~257 refs `std::`, `fontdue`, `getrandom`).
-     - **Mitigación inmediata aplicada en Vela (`html_render.rs`, `main.rs`):** re-ejecución de `<script>` inline + `<script src>` en **orden real de documento** sobre un mismo contexto `js-lite` (`raw_html` + `collect_ordered_scripts`).
-     - **Etapa 2A (en progreso ✅ bloques 1, 2 y regex):** `libs/browser-lumen` (`#![no_std]`) ya incluye `nostd.rs` (`HashMap` con `entry`/`Extend`/`IntoIterator`, `HashSet`, `Mutex`, `SyncBox`, `OnceLock`, `env`), `fmath64`, `fasthash`, `bigint`, `lstr`, `unicode_props`, `ast/` + `ast.rs`, `token.rs`, `jstr.rs`, `unicode_norm` + `unicode_norm_impl`, `lexer.rs`, `parser.rs` y `regex` + `regex_emoji` + `regex_fold` (`47/47` tests en verde). `value/` + `value.rs` están copiados y pre-adaptados a `core::`/`alloc::` (sin declarar aún en `lib.rs`); pendiente cerrar `value/` (`GC_STATE`/`SHAPES` TLS→`SyncBox`/`Mutex`) junto con `bytecode`/`eval`/`interpreter`/`builtins` sin JIT.
-     - **Etapa 2B (pendiente):** portar `crates/js` (`dom_helpers`, `style_query`, `forced_layout`, `session`, `embedding`) sobre `libs/browser-lumen` y `libs/browser-{dom,css,style,layout,paint}`.
-     - **Etapa 2C (pendiente):** reemplazar `js-lite` en `libs/browser-js` y evaluar `svg.rs` + WebP en `libs/gfx`.
-     - **Handoff para continuar Etapa 2A:** en `libs/browser-lumen/src/lib.rs` hay stubs temporales mínimos para `bytecode`, `eval`, `interpreter` y `value`. Orden pendiente desde `lucid-softworks/lumen` (MIT, sin `jit*`/`cldr*`/`intl*`/`fastalloc*`/`compile_cache`/`snapshot`/`bin`): terminar `value/` + `value.rs` (`GC_STATE`/`SHAPES`/`RECENT`/`KEYS` con `SyncBox`/`Mutex` y retirar `catch_unwind` de tests en `array_builder.rs`) → `bytecode/` + `bytecode.rs` + `eval/` + `eval.rs` → `execution.rs` + `host.rs` + `coroutine*` + `modules.rs` → `interpreter/` + `interpreter.rs` → `builtins/` + `Engine` en `lib.rs` (retirando los stubs temporales). Validar con `cargo test -p maxos-browser-lumen` y `cargo check -p browser`.
+0. **Navegador Web Nativo (`/Apps/browser`):**
+   - Limpiado todo el código de **Vela** (`user/browser`, `libs/browser-*`, entrada en `apps.conf`, `Icon::Globe` y traducciones asociadas) para comenzar un nuevo navegador desde base 0.
+   - Base técnica reutilizable en MaxOS: `libs/http`, `maxos_rt::tls`, `maxos_flate`, `user/web`, `libs/html`, `libs/gfx/src/image.rs`, `libs/ui`, `libs/app`.
 
 1. **Sistema de usuarios y login — validación final en QEMU con `--data`:**
    - Probar `/Apps/profile` como **Estándar** (cambio de contraseña pidiendo la actual) y como **Admin**, `Ajustes → Cuentas` (solo Admin), aislamiento de `<HOME>/.personalization.conf` vs `/Data/Config/desktop.conf`, `Win+L`, elevación Admin y tooltips en barra de tareas.
