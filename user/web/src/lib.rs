@@ -537,6 +537,7 @@ pub fn fetch_with<N: Net>(
         peer: None,
     };
     let mut url = req.url.clone();
+    let cookie_origin = (url.scheme, url.host.clone(), url.port);
     let mut seen: Vec<String> = Vec::new();
     let mut set_cookies: Vec<(String, String)> = Vec::new();
     let mut pending_post = req.post_body.clone();
@@ -554,9 +555,9 @@ pub fn fetch_with<N: Net>(
             String::from("text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5"),
         ));
         r.headers.push((String::from("Accept-Encoding"), String::from("gzip")));
-        if let Some(cookie) = &req.cookie_header {
-            if !cookie.is_empty() {
-                r.headers.push((String::from("Cookie"), cookie.clone()));
+        if (url.scheme, url.host.clone(), url.port) == cookie_origin {
+            if let Some(cookie) = &req.cookie_header {
+                if !cookie.is_empty() { r.headers.push((String::from("Cookie"), cookie.clone())); }
             }
         }
         let opts = http::Options {
