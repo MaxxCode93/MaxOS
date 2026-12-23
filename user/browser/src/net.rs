@@ -23,52 +23,57 @@ const MAX_CSS_BYTES: usize = 2 * 1024 * 1024;
 const MAX_SCRIPT_BYTES: usize = 2 * 1024 * 1024;
 const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
 
-pub type CookieJar = Arc<Mutex<Vec<(String, String, String)>>>;
+// (domain, path, name, value, host_only, secure). Scope is enforced per request.
+pub type CookieJar = Arc<Mutex<Vec<(String, String, String, String, bool, bool)>>>;
 
 pub fn new_cookie_jar() -> CookieJar {
     Arc::new(Mutex::new(Vec::new()))
 }
 
-fn cookies_for_host(jar: &CookieJar, host: &str) -> Option<String> {
+fn domain_matches(host: &str, domain: &str) -> bool {
+    host == domain || host.strip_suffix(domain).is_some_and(|prefix| prefix.ends_with('.'))
+}
+
+fn path_matches(request_path: &str, cookie_path: &str) -> bool {
+    request_path == cookie_path || request_path.strip_prefix(cookie_path).is_some_and(|rest| cookie_path.ends_with('/') || rest.starts_with('/'))
+}
+
+fn cookies_for_url(jar: &CookieJar, url: &url::Url) -> Option<String> {
     let g = jar.lock();
-    let pairs: Vec<String> = g
-        .iter()
-        .filter(|(h, _, _)| host == h || host.ends_with(&format!(".{h}")))
-        .map(|(_, k, v)| format!("{k}={v}"))
-        .collect();
-    if pairs.is_empty() {
-        None
-    } else {
-        Some(pairs.join("; "))
-    }
+    let pairs: Vec<String> = g.iter().filter(|(domain, path, _, _, host_only, secure)| {
+        if (*host_only && url.host != *domain) || (!*host_only && !domain_matches(&url.host, domain)) { return false; }
+        if *secure && url.scheme != url::Scheme::Https { return false; }
+        path_matches(&url.path, path)
+    }).map(|(_, _, name, value, _, _)| format!("{name}={value}")).collect();
+    if pairs.is_empty() { None } else { Some(pairs.join("; ")) }
 }
 
 fn store_set_cookies(jar: &CookieJar, items: &[(String, String)]) {
-    if items.is_empty() {
-        return;
-    }
     let mut g = jar.lock();
-    for (host, raw) in items {
-        let first = raw.split(';').next().unwrap_or("").trim();
-        let Some((name, val)) = first.split_once('=') else {
-            continue;
-        };
-        let name = name.trim();
-        let val = val.trim();
-        if name.is_empty() {
-            continue;
+    for (request_host, raw) in items {
+        let mut parts = raw.split(';');
+        let first = parts.next().unwrap_or("").trim();
+        let Some((name, value)) = first.split_once('=') else { continue; };
+        let name = name.trim(); let value = value.trim();
+        if name.is_empty() || name.bytes().any(|b| b <= 0x20 || b >= 0x7f || b"()<>@,;:\\"/[]?={}\\t".contains(&b)) { continue; }
+        let mut domain = request_host.clone(); let mut host_only = true;
+        let mut path = String::from("/"); let mut secure = false; let mut delete = false;
+        for attr in parts {
+            let attr = attr.trim(); let (key, val) = attr.split_once('=').unwrap_or((attr, ""));
+            if key.eq_ignore_ascii_case("domain") {
+                let candidate = val.trim().trim_start_matches('.').to_ascii_lowercase();
+                if candidate.is_empty() || !domain_matches(request_host, &candidate) { domain.clear(); break; }
+                domain = candidate; host_only = false;
+            } else if key.eq_ignore_ascii_case("path") && val.trim().starts_with('/') {
+                path = String::from(val.trim());
+            } else if key.eq_ignore_ascii_case("secure") { secure = true;
+            } else if key.eq_ignore_ascii_case("max-age") { delete = val.trim().parse::<i64>().is_ok_and(|age| age <= 0); }
         }
-        if let Some(entry) = g.iter_mut().find(|(h, k, _)| h == host && k == name) {
-            entry.2 = String::from(val);
-        } else {
-            if g.len() >= 256 {
-                g.remove(0);
-            }
-            g.push((host.clone(), String::from(name), String::from(val)));
-        }
+        if domain.is_empty() { continue; }
+        if let Some(i) = g.iter().position(|(d,p,n,_,h,_)| d == &domain && p == &path && n == name && *h == host_only) { g.remove(i); }
+        if !delete { if g.len() >= 256 { g.remove(0); } g.push((domain, path, String::from(name), String::from(value), host_only, secure)); }
     }
 }
-
 pub enum FetchOutcome {
     Html {
         final_url: String,
@@ -333,7 +338,7 @@ fn fetch_image_bytes(
     req.limits.connect = Duration::from_secs(5);
     req.limits.total = Duration::from_secs(12);
     req.limits.body = MAX_IMAGE_BYTES;
-    req.cookie_header = cookies_for_host(jar, &parsed.host);
+    req.cookie_header = cookies_for_url(jar, &parsed);
     let mut body: Vec<u8> = Vec::new();
     let mut sink = |chunk: &[u8]| {
         if body.len() < MAX_IMAGE_BYTES {
@@ -550,7 +555,7 @@ fn run_fetch(
         req.post_body = Some((String::from("application/x-www-form-urlencoded"), body_bytes));
     }
     if let Some(j) = jar {
-        req.cookie_header = cookies_for_host(j, &parsed_url.host);
+        req.cookie_header = cookies_for_url(j, &parsed_url);
     }
 
     let mut body: Vec<u8> = Vec::new();
