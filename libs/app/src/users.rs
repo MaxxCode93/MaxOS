@@ -78,3 +78,18 @@ pub fn ensure_home_dirs(home: &str) -> maxos_rt::Result<()> {
     }
     Ok(())
 }
+
+/// Verifies a login and transparently upgrades legacy password hashes.
+/// A fresh CSPRNG salt is generated for every successful verification attempt.
+pub fn verify_password(store: &mut UserStore, user_id: u16, password: &str) -> bool {
+    let mut salt = [0u8; SALT_LEN];
+    if random::fill(&mut salt).is_err() {
+        return store.find_by_id(user_id)
+            .is_some_and(|user| UserStore::verify_password(user, password));
+    }
+    let ok = store.verify_password_and_upgrade(user_id, password, salt);
+    if ok {
+        let _ = save(store);
+    }
+    ok
+}

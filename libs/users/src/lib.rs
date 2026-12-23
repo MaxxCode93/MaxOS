@@ -19,7 +19,8 @@ use maxos_crypto::kdf::pbkdf2::pbkdf2_hmac_sha256;
 use maxos_crypto::zeroize::Zeroize;
 
 /// Default PBKDF2-HMAC-SHA256 iteration count for user passwords.
-pub const PBKDF2_ITERATIONS: u32 = 10_000;
+/// OWASP-recommended work factor for PBKDF2-HMAC-SHA256.
+pub const PBKDF2_ITERATIONS: u32 = 600_000;
 pub const SALT_LEN: usize = 16;
 pub const HASH_LEN: usize = 32;
 
@@ -245,6 +246,18 @@ impl UserStore {
         verify_pbkdf2_hash(&user.password_hash, password)
     }
 
+    /// Verifies a password and upgrades a legacy work factor after successful authentication.
+    /// The caller must supply a fresh cryptographically-random salt.
+    pub fn verify_password_and_upgrade(&mut self, user_id: u16, password: &str, new_salt: [u8; SALT_LEN]) -> bool {
+        let Some(user) = self.find_by_id(user_id) else { return false; };
+        if !Self::verify_password(user, password) { return false; }
+        let needs_upgrade = password_hash_iterations(&user.password_hash).is_some_and(|n| n < PBKDF2_ITERATIONS);
+        if needs_upgrade {
+            if let Some(user) = self.find_by_id_mut(user_id) { user.password_hash = hash_password(password, &new_salt); }
+        }
+        true
+    }
+
     /// Sets a password with an explicit salt.
     pub fn set_password_with_salt(
         &mut self,
@@ -415,6 +428,153 @@ fn hash_password(password: &str, salt: &[u8; SALT_LEN]) -> String {
     );
     dk.zeroize();
     out
+}
+
+fn password_hash_iterations(stored: &str) -> Option<u32> {
+    let mut parts = stored.split('$');
+    if parts.next()? != "pbkdf2-sha256" { return None; }
+    parts.next()?.parse::<u32>().ok()
+}
+
+fn verify_pbkdf2_hash(stored: &str, password: &str) -> bool {
+    let parts: Vec<&str> = stored.split('$').collect();
+    if parts.len() != 4 || parts[0] != "pbkdf2-sha256" { return false; }
+    let Ok(iters) = parts[1].parse::<u32>() else { return false; };
+    if !(1..=1_000_000).contains(&iters) { return false; }
+    let Some(salt) = hex_decode(parts[2]) else { return false; };
+    let Some(expected) = hex_decode(parts[3]) else { return false; };
+    if salt.len() != SALT_LEN || expected.len() != HASH_LEN { return false; }
+    let mut dk = [0u8; HASH_LEN];
+    pbkdf2_hmac_sha256(password.as_bytes(), &salt, iters, &mut dk);
+    let ok = ct::eq_bytes(&dk, &expected).into_bool();
+    dk.zeroize();
+    ok
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        s.push(HEX[(b >> 4) as usize] as char);
+        s.push(HEX[(b & 0xf) as usize] as char);
+    }
+    s
+}
+
+fn hex_decode(s: &str) -> Option<Vec<u8>> {
+    if !s.len().is_multiple_of(2) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(s.len() / 2);
+    let b = s.as_bytes();
+    for pair in b.chunks_exact(2) {
+        let hi = hex_nibble(pair[0])?;
+        let lo = hex_nibble(pair[1])?;
+        out.push((hi << 4) | lo);
+    }
+    Some(out)
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_admin_properties() {
+        let store = UserStore::default_admin();
+        assert_eq!(store.users.len(), 1);
+        let u = &store.users[0];
+        assert_eq!(u.id, 1);
+        assert_eq!(u.username, "admin");
+        assert_eq!(u.role, Role::Admin);
+        assert_eq!(u.home, "/Data/Users/admin");
+        assert!(!store.should_show_login());
+        assert!(UserStore::verify_password(u, ""));
+    }
+
+    #[test]
+    fn password_hash_and_constant_time_verify() {
+        let mut store = UserStore::default_admin();
+        let salt = [0x42u8; SALT_LEN];
+        store.set_password_with_salt(1, "S3cureMaxOS!", salt).unwrap();
+        let u = store.find("admin").unwrap();
+        assert!(u.has_password());
+        assert!(!u.autologin);
+        assert!(store.should_show_login());
+        assert!(UserStore::verify_password(u, "S3cureMaxOS!"));
+        assert!(!UserStore::verify_password(u, "wrong"));
+        assert!(!UserStore::verify_password(u, ""));
+    }
+
+    #[test]
+    fn legacy_hash_upgrades_only_after_correct_password() {
+        let mut store = UserStore::default_admin();
+        let salt = [0x11u8; SALT_LEN];
+        let mut dk = [0u8; HASH_LEN];
+        pbkdf2_hmac_sha256(b"legacy-pass", &salt, 10_000, &mut dk);
+        store.find_by_id_mut(1).unwrap().password_hash =
+            format!("pbkdf2-sha256$10000${}${}", hex_encode(&salt), hex_encode(&dk));
+        dk.zeroize();
+        assert!(!store.verify_password_and_upgrade(1, "wrong", [0x22; SALT_LEN]));
+        assert_eq!(password_hash_iterations(&store.find_by_id(1).unwrap().password_hash), Some(10_000));
+        assert!(store.verify_password_and_upgrade(1, "legacy-pass", [0x22; SALT_LEN]));
+        assert_eq!(password_hash_iterations(&store.find_by_id(1).unwrap().password_hash), Some(PBKDF2_ITERATIONS));
+        assert!(UserStore::verify_password(store.find_by_id(1).unwrap(), "legacy-pass"));
+    }
+
+    #[test]
+    fn serialize_and_parse_roundtrip() {
+        let mut store = UserStore::default_admin();
+        store.set_password_with_salt(1, "alpha", [1u8; SALT_LEN]).unwrap();
+        let id2 = store
+            .add_user_with_salt("maria", "María", Role::Standard, Some("beta"), [2u8; SALT_LEN])
+            .unwrap();
+        assert_eq!(id2, 2);
+
+        let text = store.serialize();
+        let parsed = UserStore::parse(&text);
+        assert_eq!(parsed, store);
+        assert!(UserStore::verify_password(parsed.find("maria").unwrap(), "beta"));
+        assert_eq!(parsed.find("maria").unwrap().allowed_caps(), caps::STANDARD_USER);
+    }
+
+    #[test]
+    fn safety_rules_on_remove_and_demote() {
+        let mut store = UserStore::default_admin();
+        assert_eq!(store.remove_user(1, 2), Err(UserError::LastAdmin));
+        assert_eq!(store.set_role(1, Role::Standard), Err(UserError::LastAdmin));
+
+        let id2 = store
+            .add_user_with_salt("carlos", "Carlos", Role::Standard, None, [0u8; SALT_LEN])
+            .unwrap();
+        assert_eq!(store.remove_user(id2, id2), Err(UserError::CannotRemoveActive));
+        assert_eq!(store.remove_user(id2, 1), Ok(()));
+    }
+
+    #[test]
+    fn username_validation_rejects_unsafe_names() {
+        assert!(is_valid_username("admin"));
+        assert!(is_valid_username("max_93"));
+        assert!(!is_valid_username(""));
+        assert!(!is_valid_username("root"));
+        assert!(!is_valid_username("guest"));
+        assert!(!is_valid_username("../etc"));
+        assert!(!is_valid_username("Max"));
+        assert!(!is_valid_username("-bad"));
+    }
+}
+);
+    if parts.next()? != "pbkdf2-sha256" { return None; }
+    parts.next()?.parse::<u32>().ok()
 }
 
 fn verify_pbkdf2_hash(stored: &str, password: &str) -> bool {
