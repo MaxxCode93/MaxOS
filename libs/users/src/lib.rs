@@ -523,6 +523,22 @@ mod tests {
     }
 
     #[test]
+    fn legacy_hash_upgrades_only_after_correct_password() {
+        let mut store = UserStore::default_admin();
+        let salt = [0x11u8; SALT_LEN];
+        let mut dk = [0u8; HASH_LEN];
+        pbkdf2_hmac_sha256(b"legacy-pass", &salt, 10_000, &mut dk);
+        store.find_by_id_mut(1).unwrap().password_hash =
+            format!("pbkdf2-sha256$10000${}${}", hex_encode(&salt), hex_encode(&dk));
+        dk.zeroize();
+        assert!(!store.verify_password_and_upgrade(1, "wrong", [0x22; SALT_LEN]));
+        assert_eq!(password_hash_iterations(&store.find_by_id(1).unwrap().password_hash), Some(10_000));
+        assert!(store.verify_password_and_upgrade(1, "legacy-pass", [0x22; SALT_LEN]));
+        assert_eq!(password_hash_iterations(&store.find_by_id(1).unwrap().password_hash), Some(PBKDF2_ITERATIONS));
+        assert!(UserStore::verify_password(store.find_by_id(1).unwrap(), "legacy-pass"));
+    }
+
+    #[test]
     fn serialize_and_parse_roundtrip() {
         let mut store = UserStore::default_admin();
         store.set_password_with_salt(1, "alpha", [1u8; SALT_LEN]).unwrap();
