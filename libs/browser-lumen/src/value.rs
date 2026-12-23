@@ -2,7 +2,7 @@
 //! real garbage collector yet (reference counting, so cycles leak — acceptable for the test262
 //! loop). Properties are stored in insertion order in a small map.
 
-#[allow(unused_imports)] use alloc::{borrow::ToOwned, boxed::Box, format, rc::Rc, string::{String, ToString}, vec, vec::Vec};
+#[allow(unused_imports)] use alloc::{borrow::ToOwned, format, string::ToString, vec};
 use crate::ast::Function;
 use crate::interpreter::{Env, Interp};
 use core::cell::{Cell, RefCell};
@@ -948,7 +948,8 @@ impl Object {
 
     #[inline(always)]
     fn allocate(proto: Option<Gc>, props: Props, exotic: Exotic) -> Gc {
-        GC_STATE.with(|current| Self::allocate_in(&current.borrow(), proto, props, exotic))
+        let state = current_gc_state();
+        Self::allocate_in(&state, proto, props, exotic)
     }
 
     #[inline(always)]
@@ -1059,8 +1060,11 @@ struct GcState {
     iterator_result: core::cell::OnceCell<Props>,
 }
 
-thread_local! {
-    static GC_STATE: RefCell<Rc<GcState>> = RefCell::new(Rc::new(GcState {
+static GC_STATE: crate::nostd::sync::Mutex<Option<crate::nostd::sync::SyncBox<Rc<GcState>>>> =
+    crate::nostd::sync::Mutex::new(None);
+
+fn new_gc_state() -> Rc<GcState> {
+    Rc::new(GcState {
         registry: RefCell::new(GcRegistry {
             entries: Vec::new(),
             free: Vec::new(),
@@ -1072,7 +1076,15 @@ thread_local! {
         dropping_props: RefCell::new(None),
         scopes: RefCell::new(Vec::new()),
         iterator_result: core::cell::OnceCell::new(),
-    }));
+    })
+}
+
+fn current_gc_state() -> Rc<GcState> {
+    let mut guard = GC_STATE.lock();
+    guard
+        .get_or_insert_with(|| crate::nostd::sync::SyncBox(new_gc_state()))
+        .0
+        .clone()
 }
 
 /// The heap registry follows the interpreter through strictly serialized coroutine handoffs.
@@ -1080,7 +1092,7 @@ thread_local! {
 pub(crate) struct GcContext(Rc<GcState>);
 
 pub(crate) fn gc_context() -> GcContext {
-    GC_STATE.with(|current| GcContext(current.borrow().clone()))
+    GcContext(current_gc_state())
 }
 
 impl GcContext {
@@ -1092,7 +1104,10 @@ impl GcContext {
     }
 
     pub(crate) fn enter(self) -> GcContextGuard {
-        GC_STATE.with(|current| GcContextGuard(Some(current.replace(self.0))))
+        let mut guard = GC_STATE.lock();
+        let slot = guard.get_or_insert_with(|| crate::nostd::sync::SyncBox(new_gc_state()));
+        let prev = core::mem::replace(&mut slot.0, self.0);
+        GcContextGuard(Some(prev))
     }
 }
 
@@ -1100,25 +1115,31 @@ pub(crate) struct GcContextGuard(Option<Rc<GcState>>);
 
 impl Drop for GcContextGuard {
     fn drop(&mut self) {
-        GC_STATE.with(|current| drop(current.replace(self.0.take().unwrap())));
+        let prev = {
+            let mut guard = GC_STATE.lock();
+            let slot = guard.get_or_insert_with(|| crate::nostd::sync::SyncBox(new_gc_state()));
+            core::mem::replace(&mut slot.0, self.0.take().unwrap())
+        };
+        drop(prev);
     }
 }
 
 pub(crate) fn with_scope_registry<R>(
     f: impl FnOnce(&RefCell<Vec<alloc::rc::Weak<RefCell<crate::interpreter::Scope>>>>) -> R,
 ) -> R {
-    GC_STATE.with(|current| f(&current.borrow().scopes))
+    let state = current_gc_state();
+    f(&state.scopes)
 }
 
 /// Cumulative shallow object bytes, excluding external storage and backing arrays.
 #[cfg(feature = "embed")]
 pub(crate) fn allocated_object_bytes() -> u64 {
-    GC_STATE.with(|state| state.borrow().allocated.get())
+    current_gc_state().allocated.get()
 }
 
 /// Number of live heap objects right now.
 pub fn live_objects() -> i64 {
-    GC_STATE.with(|current| current.borrow().live.get())
+    current_gc_state().live.get()
 }
 
 /// Stable address of the heap's live-object counter. Coroutine workers install the same
@@ -1128,7 +1149,7 @@ pub fn live_objects() -> i64 {
     any(target_os = "macos", target_os = "linux", target_os = "windows")
 ))]
 pub(crate) fn live_objects_ptr() -> *const i64 {
-    GC_STATE.with(|current| current.borrow().live.as_ptr())
+    current_gc_state().live.as_ptr()
 }
 
 /// Strong handles to every currently-live heap object. Registry slots are non-owning raw
@@ -1147,39 +1168,35 @@ pub fn gc_snapshot() -> Vec<Gc> {
 /// separate pass over all objects. Diagnostic snapshots leave slots intact.
 pub(crate) fn gc_snapshot_into<const COLLECT: bool>(live: &mut Vec<Gc>) {
     live.clear();
-    GC_STATE.with(|current| {
-        let state = current.borrow();
-        let mut reg = state.registry.borrow_mut();
-        live.reserve(reg.entries.len() - reg.free.len());
-        if COLLECT && !reg.free.is_empty() {
-            reg.entries.retain(|ptr| !ptr.is_null());
-            reg.free.clear();
+    let state = current_gc_state();
+    let mut reg = state.registry.borrow_mut();
+    live.reserve(reg.entries.len() - reg.free.len());
+    if COLLECT && !reg.free.is_empty() {
+        reg.entries.retain(|ptr| !ptr.is_null());
+        reg.free.clear();
+    }
+    for &ptr in &reg.entries {
+        if !COLLECT && ptr.is_null() {
+            continue;
         }
-        for &ptr in &reg.entries {
-            if !COLLECT && ptr.is_null() {
-                continue;
-            }
-            // As in gc_snapshot, the owning thread has exclusive access to
-            // the heap. Pin every object until after its slot is restored.
-            let object = unsafe {
-                Rc::increment_strong_count(ptr);
-                Rc::from_raw(ptr)
-            };
-            if COLLECT {
-                object.borrow().gc_internal.set(0);
-            }
-            live.push(object);
+        // As in gc_snapshot, the owning thread has exclusive access to
+        // the heap. Pin every object until after its slot is restored.
+        let object = unsafe {
+            Rc::increment_strong_count(ptr);
+            Rc::from_raw(ptr)
+        };
+        if COLLECT {
+            object.borrow().gc_internal.set(0);
         }
-    })
+        live.push(object);
+    }
 }
 
 #[cfg(test)]
 pub(crate) fn gc_registry_stats() -> (usize, usize) {
-    GC_STATE.with(|current| {
-        let state = current.borrow();
-        let reg = state.registry.borrow();
-        (reg.entries.len(), reg.free.len())
-    })
+    let state = current_gc_state();
+    let reg = state.registry.borrow();
+    (reg.entries.len(), reg.free.len())
 }
 
 /// The element type of a TypedArray.

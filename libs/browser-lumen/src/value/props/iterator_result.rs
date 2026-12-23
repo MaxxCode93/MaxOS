@@ -1,5 +1,5 @@
 //! Fixed plain-data layout for fresh `{ value, done }` iterator results.
-#[allow(unused_imports)] use alloc::{borrow::ToOwned, boxed::Box, format, rc::Rc, string::{String, ToString}, vec, vec::Vec};
+#[allow(unused_imports)] use alloc::{borrow::ToOwned, boxed::Box, format, string::String, string::ToString, vec, vec::Vec};
 use super::Props;
 use crate::value::{Property, Value, GC_STATE};
 

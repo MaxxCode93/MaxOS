@@ -1,5 +1,5 @@
 //! Named lookup, slot access, and ordered reflection.
-#[allow(unused_imports)] use alloc::{borrow::ToOwned, boxed::Box, format, rc::Rc, string::{String, ToString}, vec, vec::Vec};
+#[allow(unused_imports)] use alloc::{borrow::ToOwned, boxed::Box, format, string::String, string::ToString, vec, vec::Vec};
 use super::shapes::index_key;
 use super::{Props, NO_SLOT};
 use crate::value::{canonical_index, Property};

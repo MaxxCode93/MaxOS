@@ -1,5 +1,5 @@
 //! Shared array construction from owned values.
-#[allow(unused_imports)] use alloc::{borrow::ToOwned, boxed::Box, format, rc::Rc, string::{String, ToString}, vec, vec::Vec};
+#[allow(unused_imports)] use alloc::{borrow::ToOwned, boxed::Box, format, string::String, string::ToString, vec, vec::Vec};
 use super::shapes::{fn_key, shape_transition, ARRAY_LENGTH_SHAPE, SHAPE_EMPTY};
 use super::storage::{DenseBuffers, DenseStorage, InlinePacked, INLINE_PACKED_CAPACITY};
 use super::{f64_exact_i32, index_key, Props, MIRROR_ALL_I32, MIRROR_NO_HOLES, MIRROR_OK, NO_SLOT};

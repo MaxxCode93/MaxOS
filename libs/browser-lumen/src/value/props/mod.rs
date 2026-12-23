@@ -1,5 +1,5 @@
 //! Named property maps and their shared dense side storage.
-#[allow(unused_imports)] use alloc::{borrow::ToOwned, boxed::Box, format, rc::Rc, string::{String, ToString}, vec, vec::Vec};
+#[allow(unused_imports)] use alloc::{borrow::ToOwned, boxed::Box, format, string::String, string::ToString, vec, vec::Vec};
 use crate::value::{Property, Value};
 use shapes::SHAPE_EMPTY;
 use alloc::rc::Rc;

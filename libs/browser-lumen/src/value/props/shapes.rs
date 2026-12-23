@@ -1,5 +1,5 @@
 //! Shape identities, prototype epochs, and common property keys.
-#[allow(unused_imports)] use alloc::{borrow::ToOwned, boxed::Box, format, rc::Rc, string::{String, ToString}, vec, vec::Vec};
+#[allow(unused_imports)] use alloc::{borrow::ToOwned, boxed::Box, format, string::String, string::ToString, vec, vec::Vec};
 use core::{
     cell::{Cell, RefCell},
     rc::Rc,

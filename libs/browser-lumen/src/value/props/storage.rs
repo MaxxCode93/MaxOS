@@ -1,5 +1,5 @@
 //! Optional dense buffers and inline packed property ownership.
-#[allow(unused_imports)] use alloc::{borrow::ToOwned, boxed::Box, format, rc::Rc, string::{String, ToString}, vec, vec::Vec};
+#[allow(unused_imports)] use alloc::{borrow::ToOwned, boxed::Box, format, string::String, string::ToString, vec, vec::Vec};
 use crate::value::{Property, Value};
 use core::cell::OnceCell;
 use alloc::rc::Rc;

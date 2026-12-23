@@ -2,7 +2,7 @@
 //! tagged storage union so inline entries survive arbitrary moves. Native
 //! readers check the tag before following the vector or borrowing the
 //! inline slice. Only the first `len` inline slots are initialized.
-#[allow(unused_imports)] use alloc::{borrow::ToOwned, boxed::Box, format, rc::Rc, string::{String, ToString}, vec, vec::Vec};
+#[allow(unused_imports)] use alloc::{borrow::ToOwned, boxed::Box, format, string::String, string::ToString, vec, vec::Vec};
 use super::{Property, Props, Rc};
 use crate::bytecode::literal_factory::Strings;
 use crate::value::{Exotic, Gc, Object, Value};

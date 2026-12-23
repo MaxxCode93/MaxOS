@@ -1,5 +1,5 @@
 //! Heap edges for cycle collection, without materializing non-object property values.
-#[allow(unused_imports)] use alloc::{borrow::ToOwned, boxed::Box, format, rc::Rc, string::{String, ToString}, vec, vec::Vec};
+#[allow(unused_imports)] use alloc::{borrow::ToOwned, boxed::Box, format, string::String, string::ToString, vec, vec::Vec};
 use super::{Callable, Gc, Property, Value, PACK_EMPTY, PACK_OBJ};
 
 /// Only shared borrows are held. The collector updates Cells, so self-edges

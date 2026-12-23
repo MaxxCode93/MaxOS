@@ -1,5 +1,5 @@
 //! Property insertion, removal, and secondary index maintenance.
-#[allow(unused_imports)] use alloc::{borrow::ToOwned, boxed::Box, format, rc::Rc, string::{String, ToString}, vec, vec::Vec};
+#[allow(unused_imports)] use alloc::{borrow::ToOwned, boxed::Box, format, string::String, string::ToString, vec, vec::Vec};
 use super::shapes::{shape_fresh, shape_transition, INDEX_THRESHOLD};
 use super::{Props, MIRROR_ALL_I32, MIRROR_HOLE, MIRROR_NO_HOLES, MIRROR_OK, NO_SLOT};
 use crate::value::{canonical_index, Property, Value};

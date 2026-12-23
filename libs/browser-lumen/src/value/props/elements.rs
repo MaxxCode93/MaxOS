@@ -1,6 +1,6 @@
 //! Dense element storage and array length access.
 
-#[allow(unused_imports)] use alloc::{borrow::ToOwned, boxed::Box, format, rc::Rc, string::{String, ToString}, vec, vec::Vec};
+#[allow(unused_imports)] use alloc::{borrow::ToOwned, boxed::Box, format, rc::Rc, string::String, string::ToString, vec, vec::Vec};
 use super::{Props, MIRROR_HOLE, MIRROR_NO_HOLES, MIRROR_OK, NO_SLOT};
 use crate::value::{index_key, Property, Value};
 
@@ -297,7 +297,7 @@ impl Props {
     /// footprint at 128 bytes while becoming smaller than the classic representation once filled.
     #[cfg(lumen_arm64)]
     pub(crate) fn reserve_small_holes(&mut self, len: usize) {
-        static ENABLED: core::sync::OnceLock<bool> = core::sync::OnceLock::new();
+        static ENABLED: crate::nostd::sync::OnceLock<bool> = crate::nostd::sync::OnceLock::new();
         if !*ENABLED.get_or_init(|| core::env::var_os("LUMEN_JIT_NO_PACKED_HOLES").is_none())
             || len == 0
             || len > 8

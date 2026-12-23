@@ -245,6 +245,10 @@ pub mod collections {
     }
 
     #[derive(Clone, Debug)]
+    pub mod hash_map {
+        pub use super::{Entry, HashMap};
+    }
+
     pub struct HashSet<K> {
         inner: HashMap<K, ()>,
     }
@@ -433,6 +437,202 @@ pub mod sync {
                 core::hint::spin_loop();
             }
             self.get().unwrap()
+        }
+    }
+
+    pub mod mpsc {
+        use super::super::collections::VecDeque;
+        use super::{Arc, Mutex};
+
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum TryRecvError {
+            Empty,
+            Disconnected,
+        }
+
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum RecvTimeoutError {
+            Timeout,
+            Disconnected,
+        }
+
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub struct SendError<T>(pub T);
+
+        pub struct Sender<T> {
+            q: Arc<Mutex<VecDeque<T>>>,
+        }
+        impl<T> Clone for Sender<T> {
+            fn clone(&self) -> Self {
+                Self { q: self.q.clone() }
+            }
+        }
+        impl<T> Sender<T> {
+            pub fn send(&self, val: T) -> Result<(), SendError<T>> {
+                self.q.lock().push_back(val);
+                Ok(())
+            }
+        }
+
+        pub struct Receiver<T> {
+            q: Arc<Mutex<VecDeque<T>>>,
+        }
+        impl<T> Receiver<T> {
+            pub fn try_recv(&self) -> Result<T, TryRecvError> {
+                self.q.lock().pop_front().ok_or(TryRecvError::Empty)
+            }
+            pub fn recv(&self) -> Result<T, ()> {
+                self.q.lock().pop_front().ok_or(())
+            }
+            pub fn recv_timeout(&self, _dur: super::super::time::Duration) -> Result<T, RecvTimeoutError> {
+                self.q.lock().pop_front().ok_or(RecvTimeoutError::Timeout)
+            }
+        }
+
+        pub fn channel<T>() -> (Sender<T>, Receiver<T>) {
+            let q = Arc::new(Mutex::new(VecDeque::new()));
+            (Sender { q: q.clone() }, Receiver { q })
+        }
+    }
+
+    pub struct Condvar;
+    impl Condvar {
+        pub const fn new() -> Self {
+            Self
+        }
+        pub fn notify_one(&self) {}
+        pub fn notify_all(&self) {}
+        pub fn wait<'a, T>(&self, guard: MutexGuard<'a, T>) -> Result<MutexGuard<'a, T>, ()> {
+            Ok(guard)
+        }
+        pub fn wait_timeout<'a, T>(
+            &self,
+            guard: MutexGuard<'a, T>,
+            _dur: super::time::Duration,
+        ) -> Result<(MutexGuard<'a, T>, WaitTimeoutResult), ()> {
+            Ok((guard, WaitTimeoutResult(true)))
+        }
+    }
+    pub struct WaitTimeoutResult(bool);
+    impl WaitTimeoutResult {
+        pub fn timed_out(&self) -> bool {
+            self.0
+        }
+    }
+}
+
+#[macro_export]
+macro_rules! lumen_eprintln {
+    ($($t:tt)*) => {};
+}
+
+pub mod time {
+    pub use core::time::Duration;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+    pub struct Instant(pub u64);
+
+    impl Instant {
+        pub fn now() -> Self {
+            Self(crate::host_now_ms().unwrap_or(0.0) as u64)
+        }
+        pub fn elapsed(&self) -> Duration {
+            let now = Self::now().0;
+            Duration::from_millis(now.saturating_sub(self.0))
+        }
+        pub fn checked_add(&self, dur: Duration) -> Option<Self> {
+            self.0.checked_add(dur.as_millis() as u64).map(Self)
+        }
+        pub fn saturating_duration_since(&self, earlier: Instant) -> Duration {
+            Duration::from_millis(self.0.saturating_sub(earlier.0))
+        }
+    }
+
+    impl core::ops::Add<Duration> for Instant {
+        type Output = Instant;
+        fn add(self, rhs: Duration) -> Instant {
+            Instant(self.0.saturating_add(rhs.as_millis() as u64))
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct SystemTime(pub u64);
+    pub const UNIX_EPOCH: SystemTime = SystemTime(0);
+
+    impl SystemTime {
+        pub fn now() -> Self {
+            Self(crate::host_now_ms().unwrap_or(0.0) as u64)
+        }
+        pub fn duration_since(&self, earlier: SystemTime) -> Result<Duration, ()> {
+            if self.0 >= earlier.0 {
+                Ok(Duration::from_millis(self.0 - earlier.0))
+            } else {
+                Err(())
+            }
+        }
+    }
+}
+
+pub mod io {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ErrorKind {
+        Unsupported,
+        NotFound,
+        Other,
+    }
+    #[derive(Debug, Clone)]
+    pub struct Error {
+        kind: ErrorKind,
+        msg: alloc::string::String,
+    }
+    impl Error {
+        pub fn new(kind: ErrorKind, msg: impl alloc::string::ToString) -> Self {
+            Self { kind, msg: msg.to_string() }
+        }
+        pub fn other(msg: impl alloc::string::ToString) -> Self {
+            Self::new(ErrorKind::Other, msg)
+        }
+        pub fn kind(&self) -> ErrorKind {
+            self.kind
+        }
+    }
+    impl core::fmt::Display for Error {
+        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            f.write_str(&self.msg)
+        }
+    }
+    pub type Result<T> = core::result::Result<T, Error>;
+}
+
+pub mod path {
+    use alloc::string::String;
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct PathBuf(String);
+    #[repr(transparent)]
+    #[derive(Debug, PartialEq, Eq)]
+    pub struct Path(str);
+    impl Path {
+        pub fn new<S: AsRef<str> + ?Sized>(s: &S) -> &Path {
+            unsafe { &*(s.as_ref() as *const str as *const Path) }
+        }
+        pub fn to_owned(&self) -> PathBuf {
+            PathBuf(String::from(&self.0))
+        }
+    }
+    impl core::ops::Deref for PathBuf {
+        type Target = Path;
+        fn deref(&self) -> &Path {
+            Path::new(&self.0)
+        }
+    }
+    impl AsRef<Path> for PathBuf {
+        fn as_ref(&self) -> &Path {
+            self
+        }
+    }
+    impl AsRef<Path> for str {
+        fn as_ref(&self) -> &Path {
+            Path::new(self)
         }
     }
 }
