@@ -200,7 +200,7 @@ pub struct Fetched {
     pub partial: Option<Error>,
     pub peer: Option<SocketAddr>,
     /// `(host, raw_set_cookie)` headers received across hops.
-    pub set_cookies: Vec<(String, String)>,
+    pub set_cookies: Vec<(String, String, String)>,
 }
 
 /// Network failures, with the address refusals of this module.
@@ -539,7 +539,7 @@ pub fn fetch_with<N: Net>(
     let mut url = req.url.clone();
     let cookie_origin = (url.scheme, url.host.clone(), url.port);
     let mut seen: Vec<String> = Vec::new();
-    let mut set_cookies: Vec<(String, String)> = Vec::new();
+    let mut set_cookies: Vec<(String, String, String)> = Vec::new();
     let mut pending_post = req.post_body.clone();
     loop {
         if req.cancelled() {
@@ -568,7 +568,7 @@ pub fn fetch_with<N: Net>(
             .map_err(|e| convert(e, &url.host))?;
         for (hn, hv) in &resp.head.headers {
             if hn.eq_ignore_ascii_case("set-cookie") {
-                set_cookies.push((url.host.clone(), hv.clone()));
+                set_cookies.push((url.host.clone(), url.path.clone(), hv.clone()));
             }
         }
         let status = resp.head.status;
