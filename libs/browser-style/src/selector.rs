@@ -1694,6 +1694,7 @@ pub(crate) fn user_agent_stylesheet() -> maxos_browser_css::Stylesheet {
          address { display: block }
          dialog { display: none; margin: auto; padding: 1em; border: 2px solid #767676; background-color: #ffffff; color: #000000 }
          dialog[open] { display: block }
+         center { display: block; text-align: center }
          hr { display: block; margin: 0.5em 0; height: 1px; background-color: #888888; border-top: 1px solid #888888 }
          caption { display: table-caption }
          details:not([open]) > :not(summary) { display: none }
@@ -1719,6 +1720,7 @@ pub(crate) fn user_agent_stylesheet() -> maxos_browser_css::Stylesheet {
          button { text-align: center }
          input[type=submit], input[type=reset], input[type=button], button { background-color: #efefef; padding: 2px 8px }
          input[type=file] { background-color: #efefef; padding: 1px 2px }
+         input[type=hidden] { display: none }
          input[type=checkbox], input[type=radio], input[type=range], input[type=color], progress, meter { border: 0; padding: 0; background-color: transparent }
          label { display: inline-block }";
     maxos_browser_css::parse(&sheet.replace("{TEXT}", &text))

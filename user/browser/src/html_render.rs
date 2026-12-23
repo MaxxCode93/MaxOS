@@ -1064,28 +1064,39 @@ fn paint_box(
 
         let bdr = bx.dimensions.border;
         if bdr.top > 0.0 || bdr.right > 0.0 || bdr.bottom > 0.0 || bdr.left > 0.0 {
-            let (cr, cg, cb) = bx.style.border_color;
-            let col = Color::rgba(cr, cg, cb, (255.0 * alpha_mul) as u8);
+            let side_color = |idx: usize| -> Color {
+                if let Some(cols) = bx.style.border_colors {
+                    let c = cols[idx];
+                    Color::rgba(c.r, c.g, c.b, ((c.a as f32) * alpha_mul) as u8)
+                } else {
+                    let (cr, cg, cb) = bx.style.border_color;
+                    Color::rgba(cr, cg, cb, (255.0 * alpha_mul) as u8)
+                }
+            };
+            let top_col = side_color(0);
+            let right_col = side_color(1);
+            let bottom_col = side_color(2);
+            let left_col = side_color(3);
             let bw = ((bdr.top.max(bdr.left).max(bdr.right).max(bdr.bottom)) * zoom).max(1.0);
             if radius > 0.5 {
-                c.stroke_rounded_rect(r, radius, bw, col);
+                if top_col.a() > 0 {
+                    c.stroke_rounded_rect(r, radius, bw, top_col);
+                }
             } else {
-                let bwi = bw as i32;
-                if bdr.top > 0.0 {
-                    c.fill_rect(Rect::new(r.x, r.y, r.w, (bdr.top * zoom).max(1.0) as i32), col);
+                if bdr.top > 0.0 && top_col.a() > 0 {
+                    c.fill_rect(Rect::new(r.x, r.y, r.w, (bdr.top * zoom).max(1.0) as i32), top_col);
                 }
-                if bdr.bottom > 0.0 {
+                if bdr.bottom > 0.0 && bottom_col.a() > 0 {
                     let bh = (bdr.bottom * zoom).max(1.0) as i32;
-                    c.fill_rect(Rect::new(r.x, r.bottom() - bh, r.w, bh), col);
+                    c.fill_rect(Rect::new(r.x, r.bottom() - bh, r.w, bh), bottom_col);
                 }
-                if bdr.left > 0.0 {
-                    c.fill_rect(Rect::new(r.x, r.y, (bdr.left * zoom).max(1.0) as i32, r.h), col);
+                if bdr.left > 0.0 && left_col.a() > 0 {
+                    c.fill_rect(Rect::new(r.x, r.y, (bdr.left * zoom).max(1.0) as i32, r.h), left_col);
                 }
-                if bdr.right > 0.0 {
+                if bdr.right > 0.0 && right_col.a() > 0 {
                     let rw = (bdr.right * zoom).max(1.0) as i32;
-                    c.fill_rect(Rect::new(r.right() - rw, r.y, rw, r.h), col);
+                    c.fill_rect(Rect::new(r.right() - rw, r.y, rw, r.h), right_col);
                 }
-                let _ = bwi;
             }
         }
 
@@ -1126,7 +1137,7 @@ fn paint_box(
                 if cr.w > 0 && cr.h > 0 {
                     if let Some(surf) = node_images.get(nid) {
                         c.blit_scaled(&surf.view(), surf.bounds(), cr, Filter::Bilinear);
-                    } else {
+                    } else if cr.w >= 16 && cr.h >= 16 {
                         c.fill_rounded_rect(cr, 4.0, t.colors.surface);
                         c.stroke_rounded_rect(cr, 4.0, 1.0, t.colors.border);
                     }

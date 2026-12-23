@@ -274,6 +274,10 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
      - `user/browser/src/net.rs`: timeouts acotados para subrecursos (`connect: 5s`, `total: 12s`; `45s` para HTML principal), `AtomicBool` de cancelación y envío/recolección de `Cookie` en CSS, JS e imágenes, más soporte de `data:image/...;base64` percent-encoded.
      - `user/browser/src/main.rs`: colas de CSS/JS/imágenes asociadas a `tab_id` con cancelación real al navegar o detener, concurrencia ampliada (`3` JS / `3` CSS / `4` img), cachés ampliadas (`128` JS/CSS, `256` img), caché negativa (`failed_urls`) para no reintentar URLs fallidas y contador `[js:X css:Y img:Z]` en barra de estado.
      - `user/browser/src/html_render.rs`: recolección, descarga y pintado de CSS `background-image: url(...)` (`BgSize`, `BgRepeat`, `BgLen`) y ampliación del límite de `<script src>` por página (8 → 32).
+   - **Hito W-B11 — Renderizado visual fiel y User-Agent de navegador en Vela — implementado ✅:**
+     - `user/web/src/lib.rs`, `user/browser/src/net.rs`: campo opcional `Request::user_agent` (CLI/agente intactos) y cabecera `User-Agent` moderna en Vela para que sitios como Google sirvan su maquetación actual en lugar del fallback legado.
+     - `libs/browser-style/src/selector.rs`: reglas UA `center { display: block; text-align: center }` e `input[type=hidden] { display: none }` (elimina los cuadritos vacíos de campos ocultos).
+     - `user/browser/src/html_render.rs`: soporte de `border_colors` por lado con canal alfa (top/right/bottom/left) en `paint_box` y placeholders de imagen solo para `>= 16x16` px.
 
 1. **Sistema de usuarios y login — validación final en QEMU con `--data`:**
    - Probar `/Apps/profile` como **Estándar** (cambio de contraseña pidiendo la actual) y como **Admin**, `Ajustes → Cuentas` (solo Admin), aislamiento de `<HOME>/.personalization.conf` vs `/Data/Config/desktop.conf`, `Win+L`, elevación Admin y tooltips en barra de tareas.

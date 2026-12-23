@@ -22,6 +22,8 @@ const MAX_PAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_CSS_BYTES: usize = 2 * 1024 * 1024;
 const MAX_SCRIPT_BYTES: usize = 2 * 1024 * 1024;
 const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
+const BROWSER_UA: &str =
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 // (domain, path, name, value, host_only, secure). Scope is enforced per request.
 pub type CookieJar = Arc<Mutex<Vec<(String, String, String, String, bool, bool)>>>;
@@ -347,6 +349,7 @@ fn fetch_image_bytes(
     req.limits.connect = Duration::from_secs(5);
     req.limits.total = Duration::from_secs(12);
     req.limits.body = MAX_IMAGE_BYTES;
+    req.user_agent = Some(String::from(BROWSER_UA));
     req.cookie_header = cookies_for_url(jar, &parsed);
     let mut body: Vec<u8> = Vec::new();
     let mut sink = |chunk: &[u8]| {
@@ -384,6 +387,7 @@ fn fetch_text_resource(
     req.limits.connect = Duration::from_secs(5);
     req.limits.total = Duration::from_secs(12);
     req.limits.body = max_bytes;
+    req.user_agent = Some(String::from(BROWSER_UA));
     req.cookie_header = cookies_for_url(jar, &parsed);
     let mut body: Vec<u8> = Vec::new();
     let mut sink = |chunk: &[u8]| {
@@ -560,6 +564,7 @@ fn run_fetch(
     req.cancel = Some(cancel.clone());
     req.limits.total = Duration::from_secs(45);
     req.limits.body = MAX_PAGE_BYTES;
+    req.user_agent = Some(String::from(BROWSER_UA));
     if let Some(body_bytes) = post_body {
         req.post_body = Some((String::from("application/x-www-form-urlencoded"), body_bytes));
     }
@@ -682,6 +687,7 @@ fn run_fetch_raw(
     req.cancel = Some(cancel.clone());
     req.limits.total = Duration::from_secs(45);
     req.limits.body = MAX_PAGE_BYTES;
+    req.user_agent = Some(String::from(BROWSER_UA));
     if let Some(b) = post_body {
         req.post_body = Some((String::from("application/x-www-form-urlencoded"), b));
     }

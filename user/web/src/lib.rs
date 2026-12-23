@@ -122,6 +122,8 @@ pub struct Request {
     pub post_body: Option<(String, Vec<u8>)>,
     /// Optional `Cookie` header value to send (unused by agent/CLI).
     pub cookie_header: Option<String>,
+    /// Optional `User-Agent` override (defaults to `web::USER_AGENT`).
+    pub user_agent: Option<String>,
 }
 
 impl Request {
@@ -137,6 +139,7 @@ impl Request {
             cancel: None,
             post_body: None,
             cookie_header: None,
+            user_agent: None,
         }
     }
 
@@ -564,7 +567,8 @@ pub fn fetch_with<N: Net>(
             follow_redirects: false,
             max_redirects: 0,
         };
-        let mut resp = http::fetch(&mut guard, r, &opts, web::USER_AGENT, &mut |_| {})
+        let ua = req.user_agent.as_deref().unwrap_or(web::USER_AGENT);
+        let mut resp = http::fetch(&mut guard, r, &opts, ua, &mut |_| {})
             .map_err(|e| convert(e, &url.host))?;
         for (hn, hv) in &resp.head.headers {
             if hn.eq_ignore_ascii_case("set-cookie") {
