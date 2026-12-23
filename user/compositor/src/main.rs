@@ -1279,7 +1279,7 @@ impl Compositor {
                 HostAction::LoginAttempt { user_id, password } => {
                     self.user_store = maxos_app::users::load_or_init();
                     if let Some(u) = self.user_store.find_by_id(user_id).cloned() {
-                        if maxos_app::users::UserStore::verify_password(&u, &password) {
+                        if maxos_app::users::verify_password(&mut self.user_store, user_id, &password) {
                             if self.eng.session_state() == maxos_wm::SessionState::Locked {
                                 self.eng.login_succeeded(user_id);
                             } else {
@@ -1306,9 +1306,8 @@ impl Compositor {
                 HostAction::ElevationResponse { id: _, approved, password } => {
                     if approved {
                         self.user_store = maxos_app::users::load_or_init();
-                        let ok = self.user_store.users.iter().any(|u| {
-                            u.is_admin() && maxos_app::users::UserStore::verify_password(u, &password)
-                        });
+                        let admin_id = self.user_store.users.iter().find(|u| u.is_admin()).map(|u| u.id);
+                        let ok = admin_id.is_some_and(|id| maxos_app::users::verify_password(&mut self.user_store, id, &password));
                         if ok {
                             self.eng.close_elevation();
                         } else {
@@ -1467,10 +1466,7 @@ impl Compositor {
                 } => {
                     self.user_store = maxos_app::users::load_or_init();
                     let id = self.active_user.id;
-                    let verified = self
-                        .user_store
-                        .find_by_id(id)
-                        .is_some_and(|u| maxos_app::users::UserStore::verify_password(u, &current_password));
+                    let verified = maxos_app::users::verify_password(&mut self.user_store, id, &current_password);
                     let code = if !verified {
                         1
                     } else {
