@@ -32,7 +32,7 @@ Requiere Linux o WSL2, `qemu-system-x86`, `ovmf` y el Rust fijado en
 `rust-toolchain.toml`.
 
 ```sh
-cargo xtask x86 --gui --ps2 --run                          # escritorio en QEMU
+cargo xtask x86 --userland --gui --ps2 --run                 # escritorio con userland en QEMU
 cargo xtask x86 --selftest --append "test" --run           # self-tests del kernel
 cargo xtask x86 --selftest --append "test" --cpu host --qemu "-enable-kvm -smp 4" --run
 cargo test -p maxos-fs -p maxos-fat -p maxos-exfat -p maxos-ntfs -p maxos-ext -p maxos-i18n
