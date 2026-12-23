@@ -199,7 +199,7 @@ pub struct Fetched {
     /// The body ended with this error (what arrived before is in the outcome).
     pub partial: Option<Error>,
     pub peer: Option<SocketAddr>,
-    /// `(host, raw_set_cookie)` headers received across hops.
+    /// `(request host, request path, raw Set-Cookie)` headers received across hops.
     pub set_cookies: Vec<(String, String, String)>,
 }
 
