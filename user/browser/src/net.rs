@@ -375,7 +375,7 @@ fn fetch_text_resource(
     req.limits.connect = Duration::from_secs(5);
     req.limits.total = Duration::from_secs(12);
     req.limits.body = max_bytes;
-    req.cookie_header = cookies_for_host(jar, &parsed.host);
+    req.cookie_header = cookies_for_url(jar, &parsed);
     let mut body: Vec<u8> = Vec::new();
     let mut sink = |chunk: &[u8]| {
         if body.len() < max_bytes {
@@ -677,7 +677,7 @@ fn run_fetch_raw(
         req.post_body = Some((String::from("application/x-www-form-urlencoded"), b));
     }
     if let Some(j) = jar {
-        req.cookie_header = cookies_for_host(j, &parsed_url.host);
+        req.cookie_header = cookies_for_url(j, &parsed_url);
     }
     let mut body: Vec<u8> = Vec::new();
     let mut sink = |chunk: &[u8]| {
