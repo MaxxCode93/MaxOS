@@ -1,0 +1,328 @@
+//! Minimal `#![no_std]` compatibility layer for `maxos-browser-lumen`.
+#![allow(dead_code)]
+
+use alloc::vec::Vec;
+use core::borrow::Borrow;
+use core::cell::UnsafeCell;
+use core::hash::{Hash, Hasher};
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+
+pub mod collections {
+    use super::*;
+    pub use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
+
+    #[derive(Clone, Copy)]
+    struct FnvHasher(u64);
+    impl Hasher for FnvHasher {
+        fn finish(&self) -> u64 {
+            self.0
+        }
+        fn write(&mut self, bytes: &[u8]) {
+            for &b in bytes {
+                self.0 ^= b as u64;
+                self.0 = self.0.wrapping_mul(0x100000001b3);
+            }
+        }
+    }
+
+    fn hash_key<Q: Hash + ?Sized>(k: &Q) -> u64 {
+        let mut h = FnvHasher(0xcbf29ce484222325);
+        k.hash(&mut h);
+        h.finish()
+    }
+
+    #[derive(Clone, Debug)]
+    pub struct HashMap<K, V> {
+        buckets: Vec<Vec<(u64, K, V)>>,
+        len: usize,
+    }
+
+    impl<K, V> Default for HashMap<K, V> {
+        fn default() -> Self {
+            Self {
+                buckets: Vec::new(),
+                len: 0,
+            }
+        }
+    }
+
+    impl<K, V> HashMap<K, V> {
+        pub fn new() -> Self {
+            Self::default()
+        }
+
+        pub fn with_capacity(cap: usize) -> Self {
+            let mut b = Vec::new();
+            if cap > 0 {
+                let n = cap.next_power_of_two().max(8);
+                b.resize_with(n, Vec::new);
+            }
+            Self { buckets: b, len: 0 }
+        }
+
+        pub fn len(&self) -> usize {
+            self.len
+        }
+
+        pub fn is_empty(&self) -> bool {
+            self.len == 0
+        }
+
+        pub fn clear(&mut self) {
+            for b in &mut self.buckets {
+                b.clear();
+            }
+            self.len = 0;
+        }
+
+        pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+            self.buckets.iter().flat_map(|b| b.iter().map(|(_, k, v)| (k, v)))
+        }
+
+        pub fn iter_mut(&mut self) -> impl Iterator<Item = (&K, &mut V)> {
+            self.buckets.iter_mut().flat_map(|b| b.iter_mut().map(|(_, k, v)| (&*k, v)))
+        }
+
+        pub fn keys(&self) -> impl Iterator<Item = &K> {
+            self.iter().map(|(k, _)| k)
+        }
+
+        pub fn values(&self) -> impl Iterator<Item = &V> {
+            self.iter().map(|(_, v)| v)
+        }
+    }
+
+    impl<K: Eq + Hash, V> HashMap<K, V> {
+        fn rehash(&mut self, new_cap: usize) {
+            let mut nb: Vec<Vec<(u64, K, V)>> = Vec::with_capacity(new_cap);
+            nb.resize_with(new_cap, Vec::new);
+            for b in self.buckets.drain(..) {
+                for (h, k, v) in b {
+                    let idx = (h as usize) & (new_cap - 1);
+                    nb[idx].push((h, k, v));
+                }
+            }
+            self.buckets = nb;
+        }
+
+        pub fn insert(&mut self, k: K, v: V) -> Option<V> {
+            if self.buckets.is_empty() {
+                self.rehash(8);
+            } else if self.len * 4 >= self.buckets.len() * 3 {
+                self.rehash(self.buckets.len() * 2);
+            }
+            let h = hash_key(&k);
+            let idx = (h as usize) & (self.buckets.len() - 1);
+            for (eh, ek, ev) in &mut self.buckets[idx] {
+                if *eh == h && *ek == k {
+                    return Some(core::mem::replace(ev, v));
+                }
+            }
+            self.buckets[idx].push((h, k, v));
+            self.len += 1;
+            None
+        }
+
+        pub fn get<Q: Hash + Eq + ?Sized>(&self, k: &Q) -> Option<&V>
+        where
+            K: Borrow<Q>,
+        {
+            if self.buckets.is_empty() {
+                return None;
+            }
+            let h = hash_key(k);
+            let idx = (h as usize) & (self.buckets.len() - 1);
+            for (eh, ek, ev) in &self.buckets[idx] {
+                if *eh == h && ek.borrow() == k {
+                    return Some(ev);
+                }
+            }
+            None
+        }
+
+        pub fn get_mut<Q: Hash + Eq + ?Sized>(&mut self, k: &Q) -> Option<&mut V>
+        where
+            K: Borrow<Q>,
+        {
+            if self.buckets.is_empty() {
+                return None;
+            }
+            let h = hash_key(k);
+            let idx = (h as usize) & (self.buckets.len() - 1);
+            for (eh, ek, ev) in &mut self.buckets[idx] {
+                if *eh == h && <K as Borrow<Q>>::borrow(ek) == k {
+                    return Some(ev);
+                }
+            }
+            None
+        }
+
+        pub fn contains_key<Q: Hash + Eq + ?Sized>(&self, k: &Q) -> bool
+        where
+            K: Borrow<Q>,
+        {
+            self.get(k).is_some()
+        }
+
+        pub fn remove<Q: Hash + Eq + ?Sized>(&mut self, k: &Q) -> Option<V>
+        where
+            K: Borrow<Q>,
+        {
+            if self.buckets.is_empty() {
+                return None;
+            }
+            let h = hash_key(k);
+            let idx = (h as usize) & (self.buckets.len() - 1);
+            let b = &mut self.buckets[idx];
+            if let Some(pos) = b.iter().position(|(eh, ek, _)| *eh == h && ek.borrow() == k) {
+                self.len -= 1;
+                return Some(b.swap_remove(pos).2);
+            }
+            None
+        }
+    }
+
+    #[derive(Clone, Debug)]
+    pub struct HashSet<K> {
+        inner: HashMap<K, ()>,
+    }
+
+    impl<K> Default for HashSet<K> {
+        fn default() -> Self {
+            Self { inner: HashMap::new() }
+        }
+    }
+
+    impl<K: Eq + Hash> HashSet<K> {
+        pub fn new() -> Self {
+            Self::default()
+        }
+        pub fn insert(&mut self, k: K) -> bool {
+            self.inner.insert(k, ()).is_none()
+        }
+        pub fn contains<Q: Hash + Eq + ?Sized>(&self, k: &Q) -> bool
+        where
+            K: Borrow<Q>,
+        {
+            self.inner.contains_key(k)
+        }
+        pub fn remove<Q: Hash + Eq + ?Sized>(&mut self, k: &Q) -> bool
+        where
+            K: Borrow<Q>,
+        {
+            self.inner.remove(k).is_some()
+        }
+        pub fn len(&self) -> usize {
+            self.inner.len()
+        }
+        pub fn is_empty(&self) -> bool {
+            self.inner.is_empty()
+        }
+        pub fn iter(&self) -> impl Iterator<Item = &K> {
+            self.inner.keys()
+        }
+    }
+}
+
+pub mod sync {
+    use super::*;
+    pub use alloc::sync::{Arc, Weak};
+    pub use core::sync::atomic;
+
+    pub struct Mutex<T> {
+        locked: AtomicBool,
+        val: UnsafeCell<T>,
+    }
+    unsafe impl<T: Send> Send for Mutex<T> {}
+    unsafe impl<T: Send> Sync for Mutex<T> {}
+
+    impl<T> Mutex<T> {
+        pub const fn new(val: T) -> Self {
+            Self {
+                locked: AtomicBool::new(false),
+                val: UnsafeCell::new(val),
+            }
+        }
+        pub fn lock(&self) -> MutexGuard<'_, T> {
+            while self.locked.swap(true, Ordering::Acquire) {
+                core::hint::spin_loop();
+            }
+            MutexGuard(self)
+        }
+    }
+
+    pub struct MutexGuard<'a, T>(&'a Mutex<T>);
+    impl<T> core::ops::Deref for MutexGuard<'_, T> {
+        type Target = T;
+        fn deref(&self) -> &T {
+            unsafe { &*self.0.val.get() }
+        }
+    }
+    impl<T> core::ops::DerefMut for MutexGuard<'_, T> {
+        fn deref_mut(&mut self) -> &mut T {
+            unsafe { &mut *self.0.val.get() }
+        }
+    }
+    impl<T> Drop for MutexGuard<'_, T> {
+        fn drop(&mut self) {
+            self.0.locked.store(false, Ordering::Release);
+        }
+    }
+
+    pub struct OnceLock<T> {
+        state: AtomicU8,
+        val: UnsafeCell<Option<T>>,
+    }
+    unsafe impl<T: Send + Sync> Sync for OnceLock<T> {}
+    unsafe impl<T: Send> Send for OnceLock<T> {}
+
+    impl<T> OnceLock<T> {
+        pub const fn new() -> Self {
+            Self {
+                state: AtomicU8::new(0),
+                val: UnsafeCell::new(None),
+            }
+        }
+        pub fn get(&self) -> Option<&T> {
+            if self.state.load(Ordering::Acquire) == 2 {
+                unsafe { (*self.val.get()).as_ref() }
+            } else {
+                None
+            }
+        }
+        pub fn set(&self, v: T) -> Result<(), T> {
+            if self
+                .state
+                .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                unsafe {
+                    *self.val.get() = Some(v);
+                }
+                self.state.store(2, Ordering::Release);
+                Ok(())
+            } else {
+                Err(v)
+            }
+        }
+        pub fn get_or_init(&self, f: impl FnOnce() -> T) -> &T {
+            if let Some(v) = self.get() {
+                return v;
+            }
+            let _ = self.set(f());
+            while self.state.load(Ordering::Acquire) != 2 {
+                core::hint::spin_loop();
+            }
+            self.get().unwrap()
+        }
+    }
+}
+
+pub mod env {
+    pub fn var(_k: &str) -> Result<alloc::string::String, ()> {
+        Err(())
+    }
+    pub fn var_os(_k: &str) -> Option<alloc::string::String> {
+        None
+    }
+}

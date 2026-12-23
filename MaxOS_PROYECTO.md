@@ -284,7 +284,7 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
    - **Plan Fase 2 (auditado) — Motor JS completo (`lucid-softworks/lumen` + `crates/js`):**
      - **Auditoría real:** `lumen` sin `jit`/`intl`/`temporal` son **351 archivos** (~1,485 refs `std::` incluyendo `mpsc`, `thread`, `fs`, `env`, `Instant`, `thread_local!`, `OnceLock`, `HashMap`) y `crates/js` son **18 archivos / ~750 KB** (~257 refs `std::`, `fontdue`, `getrandom`).
      - **Mitigación inmediata aplicada en Vela (`html_render.rs`, `main.rs`):** re-ejecución de `<script>` inline + `<script src>` en **orden real de documento** sobre un mismo contexto `js-lite` (`raw_html` + `collect_ordered_scripts`).
-     - **Etapa 2A (pendiente):** crear `libs/browser-lumen` (`#![no_std]`) con shim interno de `std` (`alloc` + `maxos_rt` + `BTreeMap` + `F64Ext`), desacoplando `jit`/`compile_cache`/`coroutine`.
+     - **Etapa 2A (en progreso ✅ base creada):** creado `libs/browser-lumen` (`#![no_std]`) con shim interno (`nostd.rs`: `HashMap`/`HashSet`/`Mutex`/`OnceLock`/`env`), matemática `f64` pura (`fmath64.rs`), `fasthash`, `bigint`, `lstr` y `unicode_props` (`13/13` tests en verde); pendiente portar `ast`/`lexer`/`parser`/`value`/`bytecode`/`interpreter`/`builtins` sin JIT.
      - **Etapa 2B (pendiente):** portar `crates/js` (`dom_helpers`, `style_query`, `forced_layout`, `session`, `embedding`) sobre `libs/browser-lumen` y `libs/browser-{dom,css,style,layout,paint}`.
      - **Etapa 2C (pendiente):** reemplazar `js-lite` en `libs/browser-js` y evaluar `svg.rs` + WebP en `libs/gfx`.
 
