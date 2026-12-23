@@ -63,7 +63,7 @@ fn store_set_cookies(jar: &CookieJar, items: &[(String, String, String)]) {
         let first = parts.next().unwrap_or("").trim();
         let Some((name, value)) = first.split_once('=') else { continue; };
         let name = name.trim(); let value = value.trim();
-        if name.is_empty() || name.bytes().any(|b| b <= 0x20 || b >= 0x7f || b"()<>@,;:\\"/[]?={}\\t".contains(&b)) { continue; }
+        if name.is_empty() || name.bytes().any(|b| b.is_ascii_control() || b == b' ' || matches!(b, b'(' | b')' | b'<' | b'>' | b'@' | b',' | b';' | b':' | b'\\' | b'"' | b'/' | b'[' | b']' | b'?' | b'=' | b'{' | b'}')) { continue; }
         let mut domain = request_host.clone(); let mut host_only = true;
         let mut path = default_cookie_path(request_path); let mut secure = false; let mut delete = false;
         for attr in parts {
