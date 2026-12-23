@@ -431,26 +431,19 @@ fn hash_password(password: &str, salt: &[u8; SALT_LEN]) -> String {
 }
 
 fn password_hash_iterations(stored: &str) -> Option<u32> {
-    let mut parts = stored.split('
+    let mut parts = stored.split('$');
+    if parts.next()? != "pbkdf2-sha256" { return None; }
+    parts.next()?.parse::<u32>().ok()
+}
+
+fn verify_pbkdf2_hash(stored: &str, password: &str) -> bool {
     let parts: Vec<&str> = stored.split('$').collect();
-    if parts.len() != 4 || parts[0] != "pbkdf2-sha256" {
-        return false;
-    }
-    let Ok(iters) = parts[1].parse::<u32>() else {
-        return false;
-    };
-    if !(1..=1_000_000).contains(&iters) {
-        return false;
-    }
-    let Some(salt) = hex_decode(parts[2]) else {
-        return false;
-    };
-    let Some(expected) = hex_decode(parts[3]) else {
-        return false;
-    };
-    if salt.is_empty() || expected.len() != HASH_LEN {
-        return false;
-    }
+    if parts.len() != 4 || parts[0] != "pbkdf2-sha256" { return false; }
+    let Ok(iters) = parts[1].parse::<u32>() else { return false; };
+    if !(1..=1_000_000).contains(&iters) { return false; }
+    let Some(salt) = hex_decode(parts[2]) else { return false; };
+    let Some(expected) = hex_decode(parts[3]) else { return false; };
+    if salt.len() != SALT_LEN || expected.len() != HASH_LEN { return false; }
     let mut dk = [0u8; HASH_LEN];
     pbkdf2_hmac_sha256(password.as_bytes(), &salt, iters, &mut dk);
     let ok = ct::eq_bytes(&dk, &expected).into_bool();
