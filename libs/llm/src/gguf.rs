@@ -373,8 +373,8 @@ impl GgufFile {
     /// Reads the GGUF header, metadata, and tensor directory from a random-access reader.
     /// Reads in progressive chunks until the full header is parsed.
     pub fn parse_reader<R: GgufReader + ?Sized>(r: &mut R, file_len: u64) -> Result<Self, Error> {
-        // Most GGUF headers + metadata + tensor tables fit within 16–64 MiB.
-        let mut cap = (1usize << 20).min(file_len as usize);
+        // Most GGUF headers + metadata + tensor tables (even 151k-vocab Qwen2) fit within 8–16 MiB.
+        let mut cap = (8usize << 20).min(file_len as usize);
         loop {
             let mut buf = alloc::vec![0u8; cap];
             r.read_at(0, &mut buf)?;

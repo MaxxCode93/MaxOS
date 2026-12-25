@@ -352,6 +352,152 @@ impl RunState {
     }
 }
 
+/// Progress returned by [`ModelLoader::step`].
+pub enum LoadStep {
+    /// Still loading (`done_layers` of `total_layers`, `percent` 0..=99).
+    Progress {
+        done_layers: usize,
+        total_layers: usize,
+        percent: u8,
+    },
+    /// All weights loaded; ready for inference.
+    Done(Model),
+}
+
+/// Incremental layer-by-layer GGUF loader so UI apps can repaint and show `%` progress.
+pub struct ModelLoader<R> {
+    reader: R,
+    file_len: u64,
+    gguf: Option<GgufFile>,
+    tokenizer: Option<Tokenizer>,
+    config: Option<ModelConfig>,
+    token_embd: Option<QuantTensor>,
+    output_norm: Option<Vec<f32>>,
+    output_weight: Option<QuantTensor>,
+    layers: Vec<LayerWeights>,
+    next_layer: usize,
+}
+
+impl<R: GgufReader> ModelLoader<R> {
+    pub fn new(reader: R, file_len: u64) -> Self {
+        Self {
+            reader,
+            file_len,
+            gguf: None,
+            tokenizer: None,
+            config: None,
+            token_embd: None,
+            output_norm: None,
+            output_weight: None,
+            layers: Vec::new(),
+            next_layer: 0,
+        }
+    }
+
+    /// Advances loading by one stage (header -> embeddings -> 1 transformer layer per call).
+    pub fn step(&mut self) -> Result<LoadStep, Error> {
+        if self.gguf.is_none() {
+            let gguf = GgufFile::parse_reader(&mut self.reader, self.file_len)?;
+            let tokenizer = Tokenizer::from_gguf(&gguf)?;
+            let config = ModelConfig::from_gguf(&gguf, tokenizer.vocab_size())?;
+            let n_layers = config.n_layers;
+            self.layers = Vec::with_capacity(n_layers);
+            self.gguf = Some(gguf);
+            self.tokenizer = Some(tokenizer);
+            self.config = Some(config);
+            return Ok(LoadStep::Progress {
+                done_layers: 0,
+                total_layers: n_layers,
+                percent: 2,
+            });
+        }
+
+        let gguf = self.gguf.as_ref().unwrap();
+        let cfg = self.config.as_ref().unwrap();
+
+        if self.token_embd.is_none() {
+            self.token_embd = Some(QuantTensor::from_reader(
+                gguf,
+                &mut self.reader,
+                "token_embd.weight",
+            )?);
+            self.output_norm = Some(load_f32_vec_reader(
+                gguf,
+                &mut self.reader,
+                "output_norm.weight",
+            )?);
+            self.output_weight =
+                QuantTensor::try_from_reader(gguf, &mut self.reader, "output.weight")?;
+            return Ok(LoadStep::Progress {
+                done_layers: 0,
+                total_layers: cfg.n_layers,
+                percent: 8,
+            });
+        }
+
+        if self.next_layer < cfg.n_layers {
+            let l = self.next_layer;
+            self.layers.push(LayerWeights {
+                attn_norm: load_f32_vec_reader(
+                    gguf,
+                    &mut self.reader,
+                    &format!("blk.{l}.attn_norm.weight"),
+                )?,
+                wq: QuantTensor::from_reader(gguf, &mut self.reader, &format!("blk.{l}.attn_q.weight"))?,
+                wk: QuantTensor::from_reader(gguf, &mut self.reader, &format!("blk.{l}.attn_k.weight"))?,
+                wv: QuantTensor::from_reader(gguf, &mut self.reader, &format!("blk.{l}.attn_v.weight"))?,
+                wo: QuantTensor::from_reader(
+                    gguf,
+                    &mut self.reader,
+                    &format!("blk.{l}.attn_output.weight"),
+                )?,
+                bq: try_load_f32_vec_reader(gguf, &mut self.reader, &format!("blk.{l}.attn_q.bias"))?,
+                bk: try_load_f32_vec_reader(gguf, &mut self.reader, &format!("blk.{l}.attn_k.bias"))?,
+                bv: try_load_f32_vec_reader(gguf, &mut self.reader, &format!("blk.{l}.attn_v.bias"))?,
+                ffn_norm: load_f32_vec_reader(
+                    gguf,
+                    &mut self.reader,
+                    &format!("blk.{l}.ffn_norm.weight"),
+                )?,
+                w_gate: QuantTensor::from_reader(
+                    gguf,
+                    &mut self.reader,
+                    &format!("blk.{l}.ffn_gate.weight"),
+                )?,
+                w_up: QuantTensor::from_reader(
+                    gguf,
+                    &mut self.reader,
+                    &format!("blk.{l}.ffn_up.weight"),
+                )?,
+                w_down: QuantTensor::from_reader(
+                    gguf,
+                    &mut self.reader,
+                    &format!("blk.{l}.ffn_down.weight"),
+                )?,
+            });
+            self.next_layer += 1;
+            let pct = 8 + ((self.next_layer * 90) / cfg.n_layers.max(1));
+            return Ok(LoadStep::Progress {
+                done_layers: self.next_layer,
+                total_layers: cfg.n_layers,
+                percent: (pct as u8).min(99),
+            });
+        }
+
+        let config = self.config.take().unwrap();
+        let state = RunState::new(&config);
+        Ok(LoadStep::Done(Model {
+            config,
+            tokenizer: self.tokenizer.take().unwrap(),
+            token_embd: self.token_embd.take().unwrap(),
+            output_norm: self.output_norm.take().unwrap(),
+            output_weight: self.output_weight.take(),
+            layers: core::mem::take(&mut self.layers),
+            state,
+        }))
+    }
+}
+
 /// Complete loaded LLM (config, tokenizer, quantized weights, KV-cache state).
 pub struct Model {
     pub config: ModelConfig,

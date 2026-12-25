@@ -4,9 +4,10 @@ use alloc::format;
 use alloc::string::String;
 
 use aichat::ChatState;
+use maxos_agent::local::LocalEngine;
 use maxos_app::dialogs::{DialogMsg, Dialogs, FileDialog};
-use maxos_app::{Context, WindowOptions};
-use maxos_llm::{Error as LlmError, GgufReader};
+use maxos_app::{Context, SourceId, WindowOptions};
+use maxos_llm::{Error as LlmError, GgufReader, LoadStep, ModelLoader, Sampler};
 use maxos_rt::fs::{File, SeekFrom};
 use maxos_rt::println;
 use maxos_rt::time::Instant;
@@ -20,6 +21,7 @@ const DEFAULT_MAX_TOKENS: usize = 256;
 enum Msg {
     OpenModel,
     OpenChosen(Option<String>),
+    LoadTick,
     Clear,
     Send,
     Dialog(DialogMsg),
@@ -32,11 +34,14 @@ impl From<DialogMsg> for Msg {
 }
 
 struct AiChatApp {
+    cx: Context<Msg>,
     state: ChatState,
     dialogs: Dialogs<Msg>,
     status: WidgetId,
     transcript: WidgetId,
     input: WidgetId,
+    loader: Option<(String, u64, ModelLoader<RtFileReader>)>,
+    load_timer: Option<SourceId>,
 }
 
 struct RtFileReader(File);
@@ -59,7 +64,7 @@ impl GgufReader for RtFileReader {
 }
 
 impl AiChatApp {
-    fn new(ui: &mut Ui<Msg>, _cx: &Context<Msg>) -> Self {
+    fn new(ui: &mut Ui<Msg>, cx: &Context<Msg>) -> Self {
         let mut status = WidgetId::NONE;
         let mut transcript = WidgetId::NONE;
         let mut input = WidgetId::NONE;
@@ -106,16 +111,26 @@ impl AiChatApp {
         ui.focus(input);
 
         Self {
+            cx: cx.clone(),
             state,
             dialogs: Dialogs::new(),
             status,
             transcript,
             input,
+            loader: None,
+            load_timer: None,
         }
     }
 
-    fn load_model(&mut self, ui: &mut Ui<Msg>, path: &str) {
-        ui.set_text(self.status, &format!("Cargando {path}..."));
+    fn stop_loader(&mut self) {
+        self.loader = None;
+        if let Some(id) = self.load_timer.take() {
+            self.cx.cancel(id);
+        }
+    }
+
+    fn start_load_model(&mut self, ui: &mut Ui<Msg>, path: &str) {
+        self.stop_loader();
         println!("aichat: opening {path}");
         let file = match File::open(path) {
             Ok(f) => f,
@@ -133,18 +148,64 @@ impl AiChatApp {
                 return;
             }
         };
-        println!("aichat: loading GGUF ({} MiB)...", file_len / (1024 * 1024));
-        let label = path.rsplit('/').next().unwrap_or(path);
-        let mut reader = RtFileReader(file);
-        match self.state.load_gguf_reader(label, &mut reader, file_len) {
-            Ok(_) => {
+        let mib = file_len / (1024 * 1024);
+        let label = String::from(path.rsplit('/').next().unwrap_or(path));
+        println!("aichat: loading GGUF ({mib} MiB) incrementally...");
+        ui.set_text(self.status, &format!("Cargando {label} ({mib} MiB)... 0%"));
+        ui.set_text(
+            self.transcript,
+            &format!("Cargando modelo {label} ({mib} MiB)...\nLeyendo cabecera GGUF y vocabulario..."),
+        );
+        self.loader = Some((label, mib, ModelLoader::new(RtFileReader(file), file_len)));
+        self.load_timer = Some(self.cx.every(1, Msg::LoadTick));
+    }
+
+    fn step_load(&mut self, ui: &mut Ui<Msg>) {
+        let Some((label, mib, mut loader)) = self.loader.take() else {
+            self.stop_loader();
+            return;
+        };
+        match loader.step() {
+            Ok(LoadStep::Progress {
+                done_layers,
+                total_layers,
+                percent,
+            }) => {
+                println!("aichat: {label} {percent}% ({done_layers}/{total_layers})");
+                ui.set_text(
+                    self.status,
+                    &format!("Cargando {label}: {percent}% (capa {done_layers}/{total_layers} · {mib} MiB)"),
+                );
+                ui.set_text(
+                    self.transcript,
+                    &format!(
+                        "Cargando {label} ({mib} MiB)...\nProgreso: {percent}% (capa {done_layers} de {total_layers})"
+                    ),
+                );
+                self.loader = Some((label, mib, loader));
+            }
+            Ok(LoadStep::Done(model)) => {
+                self.stop_loader();
+                let engine = LocalEngine {
+                    model,
+                    sampler: Sampler::greedy(),
+                };
+                self.state.engine = Some(engine);
+                self.state.model_label = label;
+                self.state.messages.clear();
                 println!("aichat: loaded {}", self.state.status_text());
                 ui.set_text(self.status, &self.state.status_text());
                 ui.set_text(self.transcript, &self.state.transcript());
+                ui.focus(self.input);
             }
             Err(e) => {
+                self.stop_loader();
                 println!("aichat: invalid GGUF: {e:?}");
                 ui.set_text(self.status, &format!("GGUF inválido: {e:?}"));
+                ui.set_text(
+                    self.transcript,
+                    &format!("No se pudo cargar {label}: {e:?}"),
+                );
             }
         }
     }
@@ -200,10 +261,10 @@ impl App for AiChatApp {
                 self.dialogs.file(ui, d, Msg::OpenChosen);
             }
             Msg::OpenChosen(Some(path)) => {
-                self.load_model(ui, &path);
-                ui.focus(self.input);
+                self.start_load_model(ui, &path);
             }
             Msg::OpenChosen(None) => ui.focus(self.input),
+            Msg::LoadTick => self.step_load(ui),
             Msg::Clear => {
                 self.state.clear();
                 ui.set_text(self.transcript, &self.state.transcript());
