@@ -8,6 +8,7 @@ use maxos_app::dialogs::{DialogMsg, Dialogs, FileDialog};
 use maxos_app::{Context, WindowOptions};
 use maxos_llm::{Error as LlmError, GgufReader};
 use maxos_rt::fs::{File, SeekFrom};
+use maxos_rt::println;
 use maxos_rt::time::Instant;
 use maxos_ui::*;
 
@@ -115,9 +116,11 @@ impl AiChatApp {
 
     fn load_model(&mut self, ui: &mut Ui<Msg>, path: &str) {
         ui.set_text(self.status, &format!("Cargando {path}..."));
-        let mut file = match File::open(path) {
+        println!("aichat: opening {path}");
+        let file = match File::open(path) {
             Ok(f) => f,
             Err(e) => {
+                println!("aichat: open failed: {e:?}");
                 ui.set_text(self.status, &format!("Error abriendo {path}: {e:?}"));
                 return;
             }
@@ -125,18 +128,22 @@ impl AiChatApp {
         let file_len = match file.seek(SeekFrom::End(0)) {
             Ok(len) => len,
             Err(e) => {
+                println!("aichat: seek failed: {e:?}");
                 ui.set_text(self.status, &format!("Error leyendo tamaño de {path}: {e:?}"));
                 return;
             }
         };
+        println!("aichat: loading GGUF ({} MiB)...", file_len / (1024 * 1024));
         let label = path.rsplit('/').next().unwrap_or(path);
         let mut reader = RtFileReader(file);
         match self.state.load_gguf_reader(label, &mut reader, file_len) {
             Ok(_) => {
+                println!("aichat: loaded {}", self.state.status_text());
                 ui.set_text(self.status, &self.state.status_text());
                 ui.set_text(self.transcript, &self.state.transcript());
             }
             Err(e) => {
+                println!("aichat: invalid GGUF: {e:?}");
                 ui.set_text(self.status, &format!("GGUF inválido: {e:?}"));
             }
         }

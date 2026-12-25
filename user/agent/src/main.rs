@@ -835,7 +835,7 @@ fn run_local_gguf(
     mut input: term::In,
     ui: &mut Ui,
 ) -> i32 {
-    let mut file = match File::open(path) {
+    let file = match File::open(path) {
         Ok(f) => f,
         Err(e) => {
             ui.error(&format!("cannot open {path}: {e:?}"));
@@ -849,6 +849,7 @@ fn run_local_gguf(
             return 1;
         }
     };
+    ui.note(&format!("loading GGUF ({} MiB)...", file_len / (1024 * 1024)));
     let mut reader = LocalFileReader(file);
     let mut engine = match maxos_agent::local::LocalEngine::from_gguf_reader(&mut reader, file_len) {
         Ok(e) => e,
