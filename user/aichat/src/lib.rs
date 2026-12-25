@@ -1,0 +1,107 @@
+//! `aichat` core state (`no_std` + `alloc`), tested on host with `cargo test -p aichat`.
+
+#![no_std]
+
+extern crate alloc;
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use maxos_agent::Role;
+use maxos_agent::local::LocalEngine;
+use maxos_llm::Error as LlmError;
+
+/// Holds the active local GGUF engine and chat transcript.
+pub struct ChatState {
+    pub engine: Option<LocalEngine>,
+    pub model_label: String,
+    pub messages: Vec<(Role, String)>,
+}
+
+impl Default for ChatState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ChatState {
+    pub fn new() -> Self {
+        Self {
+            engine: None,
+            model_label: String::new(),
+            messages: Vec::new(),
+        }
+    }
+
+    /// Loads a `.gguf` model from bytes and resets the conversation.
+    pub fn load_gguf(&mut self, label: &str, bytes: &[u8]) -> Result<String, LlmError> {
+        let engine = LocalEngine::from_gguf_bytes(bytes)?;
+        let summary = engine.summary();
+        self.engine = Some(engine);
+        self.model_label = String::from(label);
+        self.messages.clear();
+        Ok(summary)
+    }
+
+    /// Returns the status bar text.
+    pub fn status_text(&self) -> String {
+        match &self.engine {
+            Some(e) => format!("{} ({})", self.model_label, e.summary()),
+            None => String::from("Sin modelo cargado — pulsa 'Abrir .gguf'"),
+        }
+    }
+
+    /// Clears the chat history and resets the model's KV cache.
+    pub fn clear(&mut self) {
+        self.messages.clear();
+        if let Some(e) = &mut self.engine {
+            e.model.reset_cache();
+        }
+    }
+
+    /// Appends a user prompt, runs inference, and stores the assistant reply.
+    pub fn send_prompt<F>(
+        &mut self,
+        prompt: &str,
+        max_tokens: usize,
+        on_piece: F,
+    ) -> Result<String, &'static str>
+    where
+        F: FnMut(&str),
+    {
+        let trimmed = prompt.trim();
+        if trimmed.is_empty() {
+            return Err("empty prompt");
+        }
+        let Some(engine) = &mut self.engine else {
+            return Err("no model loaded");
+        };
+        let reply = engine.chat_turn(&self.messages, trimmed, max_tokens, on_piece);
+        self.messages.push((Role::User, String::from(trimmed)));
+        self.messages.push((Role::Assistant, reply.clone()));
+        Ok(reply)
+    }
+
+    /// Formats the conversation transcript for the UI text view.
+    pub fn transcript(&self) -> String {
+        if self.messages.is_empty() {
+            return String::from(
+                "Bienvenido a MaxOS AI Chat (100% offline).\n\
+                 Abre un archivo .gguf desde /Storage o /Data y escribe abajo para conversar.",
+            );
+        }
+        let mut out = String::new();
+        for (i, (role, text)) in self.messages.iter().enumerate() {
+            if i > 0 {
+                out.push_str("\n\n");
+            }
+            match role {
+                Role::User => out.push_str("Tú: "),
+                Role::Assistant => out.push_str("IA: "),
+            }
+            out.push_str(text);
+        }
+        out
+    }
+}

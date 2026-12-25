@@ -1,0 +1,26 @@
+[package]
+name = "aichat"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+path = "src/lib.rs"
+bench = false
+doctest = false
+
+[[bin]]
+name = "aichat"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+maxos-agent = { workspace = true }
+maxos-llm = { workspace = true }
+
+[target.'cfg(target_os = "none")'.dependencies]
+maxos-rt = { workspace = true }
+maxos-ui = { workspace = true }
+maxos-gfx = { workspace = true }
+maxos-app = { workspace = true }
+maxos-i18n = { workspace = true }
