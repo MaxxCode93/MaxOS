@@ -75,7 +75,7 @@ use ui::Ui;
 
 maxos_rt::entry!(main);
 
-const USAGE: &str = "usage: agent [-p PROMPT] [--yes] [--continue] [--workspace DIR] [--provider anthropic|deepseek] [--model M] [--endpoint URL] [--max-tokens N] [--fetch-origin URL]... [--fetch-private ADDR[:PORT]]...\n       agent key status | key set anthropic|deepseek [https://host[:port]] [--yes] | key remove anthropic|deepseek [--yes]\n";
+const USAGE: &str = "usage: agent [-p PROMPT] [--yes] [--continue] [--workspace DIR] [--provider anthropic|deepseek] [--model M] [--endpoint URL] [--max-tokens N] [--gguf FILE.gguf] [--fetch-origin URL]... [--fetch-private ADDR[:PORT]]...\n       agent key status | key set anthropic|deepseek [https://host[:port]] [--yes] | key remove anthropic|deepseek [--yes]\n";
 
 /// How requests travel.
 enum Via {
@@ -136,6 +136,8 @@ struct Args {
     cont: bool,
     workspace: Option<String>,
     cli: Config,
+    /// `--gguf`: run a local quantized GGUF model offline.
+    gguf: Option<String>,
     /// `--fetch-origin`: origins fetched without asking.
     fetch_origins: Vec<String>,
 }
@@ -147,6 +149,7 @@ fn parse_args() -> Result<Args, String> {
         cont: false,
         workspace: None,
         cli: Config::default(),
+        gguf: None,
         fetch_origins: Vec::new(),
     };
     let argv: Vec<&str> = process::args().skip(1).collect();
@@ -168,6 +171,7 @@ fn parse_args() -> Result<Args, String> {
                     Some(ProviderId::parse(&v).ok_or_else(|| format!("unknown provider '{v}'"))?);
             }
             "--model" => a.cli.model = Some(val()?),
+            "--gguf" => a.gguf = Some(val()?),
             "--endpoint" => a.cli.endpoint = Some(val()?),
             "--max-tokens" => {
                 a.cli.max_tokens = Some(val()?.parse().map_err(|_| "bad --max-tokens")?)
@@ -253,6 +257,16 @@ fn main() -> i32 {
     // Colours for a person at a terminal; `-p` output is plain text for scripts.
     let color = interactive && input.is_terminal() && !input.is_console();
     let mut ui = Ui::new(out, color, interactive);
+
+    if let Some(gguf_path) = args.gguf.as_deref() {
+        return run_local_gguf(
+            gguf_path,
+            args.prompt.as_deref(),
+            args.cli.max_tokens.unwrap_or(256) as usize,
+            input,
+            &mut ui,
+        );
+    }
 
     // Configuration: the file, then the command line.
     let mut conf = Config::default();
@@ -792,4 +806,76 @@ fn run_tools(
             return;
         }
     }
+}
+
+/// Offline local GGUF inference mode (`agent --gguf <FILE.gguf>`).
+fn run_local_gguf(
+    path: &str,
+    prompt: Option<&str>,
+    max_tokens: usize,
+    mut input: term::In,
+    ui: &mut Ui,
+) -> i32 {
+    let bytes = match fs::read(path) {
+        Ok(b) => b,
+        Err(e) => {
+            ui.error(&format!("cannot read {path}: {e:?}"));
+            return 1;
+        }
+    };
+    let mut engine = match maxos_agent::local::LocalEngine::from_gguf_bytes(&bytes) {
+        Ok(e) => e,
+        Err(e) => {
+            ui.error(&format!("invalid GGUF {path}: {e:?}"));
+            return 1;
+        }
+    };
+    drop(bytes);
+
+    let mut history: Vec<(maxos_agent::Role, String)> = Vec::new();
+    if let Some(p) = prompt {
+        engine.chat_turn(&history, p, max_tokens, |piece| {
+            ui.event(maxos_agent::Event::Text(piece));
+        });
+        ui.end_turn();
+        return 0;
+    }
+
+    ui.note(&format!("local GGUF: {}", engine.summary()));
+    ui.note("commands: /reset, /mem, /help, /exit (or Ctrl-D)");
+    loop {
+        let line = match input.read_line(&mut ui.out, "\n> ") {
+            Line::Text(t) => t,
+            Line::Interrupted => continue,
+            Line::Eof => break,
+        };
+        let line = line.trim();
+        match line {
+            "" => continue,
+            "/exit" | "/quit" => break,
+            "/reset" => {
+                history.clear();
+                engine.model.reset_cache();
+                ui.note("conversation reset");
+                continue;
+            }
+            "/mem" => {
+                let mib = engine.memory_bytes() / (1024 * 1024);
+                ui.note(&format!("model + KV-cache RAM: {mib} MiB"));
+                continue;
+            }
+            "/help" => {
+                ui.note("type a prompt; /reset clears history, /mem shows RAM used, /exit quits.");
+                continue;
+            }
+            _ => {}
+        }
+        let reply = engine.chat_turn(&history, line, max_tokens, |piece| {
+            ui.event(maxos_agent::Event::Text(piece));
+        });
+        ui.end_turn();
+        history.push((maxos_agent::Role::User, String::from(line)));
+        history.push((maxos_agent::Role::Assistant, reply));
+    }
+    0
 }

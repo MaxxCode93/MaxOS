@@ -26,6 +26,7 @@ pub mod config;
 pub mod direct;
 pub mod fake;
 pub mod keystore;
+pub mod local;
 pub mod message;
 pub mod prompt;
 pub mod provider;

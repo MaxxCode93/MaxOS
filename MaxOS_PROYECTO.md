@@ -265,9 +265,10 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
        - `[x]` Forward pass arquitectura **Llama / Qwen2 / Mistral** con `KV-Cache`, GQA y muestreo (`greedy`, `temperature`, `top-k`, `top-p`).
        - `[x]` Tokenizador **BPE** desde los metadatos del `.gguf` (SentencePiece + GPT-2/Qwen2).
        - `[x]` Suite `cargo test -p maxos-llm` en host (4/4 tests en verde).
-     - **Etapa 2 — Integración en `libs/agent` y CLI (`/bin/agent`):** `[ ]`
-       - `[ ]` Nuevo proveedor `LocalGguf` detrás del trait `Provider` en `libs/agent`.
-       - `[ ]` Carga de `.gguf` desde disco en MaxOS (`/Storage` / `/Data`), pruebas en QEMU y medición de RAM + tokens/s.
+     - **Etapa 2 — Integración en `libs/agent` y CLI (`/bin/agent`):** `[x]` *(código y tests en verde; falta prueba en QEMU con `.gguf` real)*
+       - `[x]` Nuevo módulo `libs/agent/src/local.rs` (`LocalEngine`) conectado a `maxos-llm` (`libs/agent/tests/local.rs` en verde).
+       - `[x]` Modo `--gguf <FILE.gguf>` en `user/agent` (`/bin/agent -p "..."` e interactivo con `/reset`, `/mem`, `/exit`).
+       - `[ ]` Carga de `.gguf` real desde `/Storage` / `/Data` en QEMU/hardware real y medición de RAM + tokens/s.
      - **Etapa 3 — App Gráfica Nativa (`user/aichat` o UI en `user/agent`):** `[ ]`
        - `[ ]` Ventana nativa con `libs/ui` + `libs/wm` (selector `.gguf`, historial, streaming en vivo, botón detener, indicador de RAM y tok/s).
        - `[ ]` Alta en `assets/etc/apps.conf` e icono en el lanzador.
@@ -276,7 +277,8 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
        - `[ ]` Soporte `XSAVE`/`XRSTOR` en `kernel/src/arch/x86_64/fpu.rs` para habilitar **AVX2 + FMA** en userland.
    - **Bitácora de ejecución (`libs/llm`):**
      - *(2026-12-25)* Plan maestro registrado en `MaxOS_PROYECTO.md` (`e09967c`). Decidido Camino 2 (inferencia nativa offline) + app gráfica nativa; confirmado SSD 1 TB SATA (`ahci.rs`) y política de cero crates salvo necesidad estricta.
-     - *(2026-12-25)* **Etapa 1 completada:** creado `libs/llm` (`math.rs`, `quant.rs`, `gguf.rs`, `tokenizer.rs`, `model.rs`, `lib.rs`) con cero crates externos (`#![no_std]` + `alloc`). Verificado con `cargo test -p maxos-llm`: 4/4 tests en verde (`math_no_std_accuracy`, `quant_q8_0_and_q4_0_vec_dot`, `gguf_rejects_corrupt_inputs`, `tiny_llama_gguf_forward_and_generate`). Próximo paso: **Etapa 2** (integrar `LocalGguf` en `libs/agent` y `/bin/agent` + prueba con `.gguf` real en QEMU/WSL).
+     - *(2026-12-25)* **Etapa 1 completada (`6aecb40`):** creado `libs/llm` (`math.rs`, `quant.rs`, `gguf.rs`, `tokenizer.rs`, `model.rs`, `lib.rs`) con cero crates externos (`#![no_std]` + `alloc`). Verificado con `cargo test -p maxos-llm`: 4/4 tests en verde.
+     - *(2026-12-25)* **Etapa 2 integrada (código + tests en verde):** añadido `libs/agent/src/local.rs` (`LocalEngine`) y soporte `--gguf <FILE.gguf>` en `user/agent` (`/bin/agent` modo `-p` e interactivo con `/reset`, `/mem`, `/exit`). Verificado con `cargo test -p maxos-llm -p maxos-agent` (32/32 tests en verde, 0 warnings). Pendiente probar en QEMU/hardware real con un `.gguf` real y pasar a **Etapa 3** (App Gráfica Nativa).
 
 ---
 

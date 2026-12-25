@@ -8,3 +8,4 @@ maxos-abi = { workspace = true }
 maxos-json = { workspace = true }
 maxos-http = { workspace = true }
 maxos-crypto = { workspace = true }
+maxos-llm = { workspace = true }
