@@ -210,11 +210,91 @@ pub fn silu(x: f32) -> f32 {
     x / (1.0 + expf(-x))
 }
 
-/// Dot product of two equal-length `f32` slices, using SSE2 on `x86_64`.
+/// Returns `true` on `x86_64` when OSXSAVE (XCR0 AVX enabled), AVX2, and FMA are present.
+#[inline]
+pub fn has_avx2_fma() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use core::sync::atomic::{AtomicU8, Ordering};
+        static CACHED: AtomicU8 = AtomicU8::new(0);
+        let v = CACHED.load(Ordering::Relaxed);
+        if v != 0 {
+            return v == 2;
+        }
+        // SAFETY: CPUID leaves 0, 1, 7 and XGETBV(0) when OSXSAVE=1 are safe to query.
+        let supported = unsafe {
+            let max_leaf = core::arch::x86_64::__cpuid(0).eax;
+            if max_leaf < 7 {
+                false
+            } else {
+                let l1 = core::arch::x86_64::__cpuid(1);
+                let osxsave = (l1.ecx & (1 << 27)) != 0;
+                let fma = (l1.ecx & (1 << 12)) != 0;
+                let avx = (l1.ecx & (1 << 28)) != 0;
+                if !(osxsave && fma && avx) {
+                    false
+                } else {
+                    let xcr0 = core::arch::x86_64::_xgetbv(0);
+                    let avx_os = (xcr0 & 0b110) == 0b110;
+                    let l7 = core::arch::x86_64::__cpuid_count(7, 0);
+                    let avx2 = (l7.ebx & (1 << 5)) != 0;
+                    avx_os && avx2
+                }
+            }
+        };
+        CACHED.store(if supported { 2 } else { 1 }, Ordering::Relaxed);
+        supported
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        false
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn dot_f32_avx2_fma(a: &[f32], b: &[f32], n: usize) -> f32 {
+    use core::arch::x86_64::{
+        _mm256_castps256_ps128, _mm256_extractf128_ps, _mm256_fmadd_ps, _mm256_loadu_ps,
+        _mm256_setzero_ps, _mm_add_ps, _mm_add_ss, _mm_cvtss_f32, _mm_movehl_ps, _mm_shuffle_ps,
+    };
+    let mut i = 0;
+    let mut acc = _mm256_setzero_ps();
+    // SAFETY: caller ensures `n <= a.len()` and `n <= b.len()`.
+    unsafe {
+        while i + 8 <= n {
+            let va = _mm256_loadu_ps(a.as_ptr().add(i));
+            let vb = _mm256_loadu_ps(b.as_ptr().add(i));
+            acc = _mm256_fmadd_ps(va, vb, acc);
+            i += 8;
+        }
+        let hi128 = _mm256_extractf128_ps(acc, 1);
+        let lo128 = _mm256_castps256_ps128(acc);
+        let sum4 = _mm_add_ps(lo128, hi128);
+        let hi64 = _mm_movehl_ps(sum4, sum4);
+        let sum2 = _mm_add_ps(sum4, hi64);
+        let shuf = _mm_shuffle_ps(sum2, sum2, 1);
+        let mut sum = _mm_cvtss_f32(_mm_add_ss(sum2, shuf));
+        while i < n {
+            sum += *a.get_unchecked(i) * *b.get_unchecked(i);
+            i += 1;
+        }
+        sum
+    }
+}
+
+/// Dot product of two equal-length `f32` slices, using AVX2+FMA (or SSE2) on `x86_64`.
 #[inline]
 pub fn dot_f32(a: &[f32], b: &[f32]) -> f32 {
     debug_assert_eq!(a.len(), b.len());
     let n = a.len().min(b.len());
+    #[cfg(target_arch = "x86_64")]
+    {
+        if n >= 8 && has_avx2_fma() {
+            // SAFETY: `has_avx2_fma()` verified OSXSAVE+AVX2+FMA; `n <= a.len(), b.len()`.
+            return unsafe { dot_f32_avx2_fma(a, b, n) };
+        }
+    }
     #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
     {
         use core::arch::x86_64::{

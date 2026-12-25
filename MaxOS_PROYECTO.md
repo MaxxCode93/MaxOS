@@ -272,14 +272,16 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
      - **Etapa 3 — App Gráfica Nativa (`user/aichat`):** `[x]` *(código y tests en verde; falta compilar/probar ventana en QEMU)*
        - `[x]` Ventana nativa en `user/aichat` (`libs/ui` + `libs/app` + `ChatState` en `no_std`): selector `.gguf` (`FileDialog`), historial scrollable, botón limpiar, entrada con Enter, indicador de RAM y `tok/s`.
        - `[x]` Alta en `assets/etc/apps.conf` (`AI Chat, star, /Apps/aichat`).
-     - **Etapa 4 — Aceleración en hardware real (i3-1115G4):** `[ ]`
-       - `[ ]` Paralelismo multi-hilo (SMP) en `matmul`.
-       - `[ ]` Soporte `XSAVE`/`XRSTOR` en `kernel/src/arch/x86_64/fpu.rs` para habilitar **AVX2 + FMA** en userland.
+     - **Etapa 4 — Aceleración en hardware real (i3-1115G4):** `[x]` *(XSAVE + AVX2/FMA implementados; falta probar en QEMU/portátil y paralelizar SMP)*
+       - `[x]` Soporte `XSAVE`/`XRSTOR` (832 B, `XCR0 = 0b111`) en `kernel/src/arch/x86_64/fpu.rs` + `cpu.rs` (`CR4_OSXSAVE`) con fallback automático a `FXSAVE64`.
+       - `[x]` Ruta rápida **AVX2 + FMA** con detección en tiempo real por `CPUID`/`XGETBV` en `libs/llm/src/math.rs` (`has_avx2_fma`, `dot_f32_avx2_fma`).
+       - `[ ]` Paralelismo multi-hilo (SMP) en `matmul` y validación de rendimiento en QEMU + portátil físico.
    - **Bitácora de ejecución (`libs/llm`):**
      - *(2026-12-25)* Plan maestro registrado en `MaxOS_PROYECTO.md` (`e09967c`). Decidido Camino 2 (inferencia nativa offline) + app gráfica nativa; confirmado SSD 1 TB SATA (`ahci.rs`) y política de cero crates salvo necesidad estricta.
      - *(2026-12-25)* **Etapa 1 completada (`6aecb40`):** creado `libs/llm` (`math.rs`, `quant.rs`, `gguf.rs`, `tokenizer.rs`, `model.rs`, `lib.rs`) con cero crates externos (`#![no_std]` + `alloc`). Verificado con `cargo test -p maxos-llm`: 4/4 tests en verde.
      - *(2026-12-25)* **Etapa 2 completada (`73ea3d7`):** añadido `libs/agent/src/local.rs` (`LocalEngine`) y soporte `--gguf <FILE.gguf>` en `user/agent` (32/32 tests en verde).
-     - *(2026-12-25)* **Etapa 3 creada (`user/aichat` + `apps.conf`):** app gráfica nativa de chat offline con `FileDialog` para `.gguf`, historial, indicador de RAM y `tok/s`. Verificado con `cargo test -p maxos-llm -p maxos-agent -p aichat` (**33/33 tests en verde**, 0 warnings). Pendiente compilar userland/arrancar QEMU en WSL y pasar a **Etapa 4** (SMP + `XSAVE`/AVX2).
+     - *(2026-12-25)* **Etapa 3 creada (`184483a`):** app gráfica nativa `user/aichat` + entrada en `apps.conf` (33/33 tests en verde).
+     - *(2026-12-25)* **Etapa 4 (`XSAVE` + `AVX2/FMA`) implementada:** `kernel/src/arch/x86_64/fpu.rs` (`xsave64`/`xrstor64` 832 B con `CR4_OSXSAVE` y fallback `fxsave64`) + `libs/llm/src/math.rs` (`has_avx2_fma` + `dot_f32_avx2_fma`). Verificado con `cargo test -p maxos-llm -p maxos-agent -p aichat` (33/33 tests en verde, 0 warnings). Pendiente compilar kernel+userland en WSL (`cargo xtask x86 --userland --gui ...`), probar un `.gguf` real y añadir paralelismo SMP en `matmul`.
 
 ---
 
