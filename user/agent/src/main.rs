@@ -808,6 +808,25 @@ fn run_tools(
     }
 }
 
+struct LocalFileReader(File);
+
+impl maxos_llm::GgufReader for LocalFileReader {
+    fn read_at(&mut self, offset: u64, dst: &mut [u8]) -> Result<(), maxos_llm::Error> {
+        let mut done = 0usize;
+        while done < dst.len() {
+            let n = self
+                .0
+                .read_at(&mut dst[done..], offset + done as u64)
+                .map_err(|_| maxos_llm::Error::Io)?;
+            if n == 0 {
+                return Err(maxos_llm::Error::Truncated);
+            }
+            done += n;
+        }
+        Ok(())
+    }
+}
+
 /// Offline local GGUF inference mode (`agent --gguf <FILE.gguf>`).
 fn run_local_gguf(
     path: &str,
@@ -816,21 +835,28 @@ fn run_local_gguf(
     mut input: term::In,
     ui: &mut Ui,
 ) -> i32 {
-    let bytes = match fs::read(path) {
-        Ok(b) => b,
+    let mut file = match File::open(path) {
+        Ok(f) => f,
         Err(e) => {
-            ui.error(&format!("cannot read {path}: {e:?}"));
+            ui.error(&format!("cannot open {path}: {e:?}"));
             return 1;
         }
     };
-    let mut engine = match maxos_agent::local::LocalEngine::from_gguf_bytes(&bytes) {
+    let file_len = match file.seek(fs::SeekFrom::End(0)) {
+        Ok(len) => len,
+        Err(e) => {
+            ui.error(&format!("cannot stat {path}: {e:?}"));
+            return 1;
+        }
+    };
+    let mut reader = LocalFileReader(file);
+    let mut engine = match maxos_agent::local::LocalEngine::from_gguf_reader(&mut reader, file_len) {
         Ok(e) => e,
         Err(e) => {
             ui.error(&format!("invalid GGUF {path}: {e:?}"));
             return 1;
         }
     };
-    drop(bytes);
 
     let mut history: Vec<(maxos_agent::Role, String)> = Vec::new();
     if let Some(p) = prompt {

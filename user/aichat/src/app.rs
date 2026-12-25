@@ -6,7 +6,8 @@ use alloc::string::String;
 use aichat::ChatState;
 use maxos_app::dialogs::{DialogMsg, Dialogs, FileDialog};
 use maxos_app::{Context, WindowOptions};
-use maxos_rt::fs;
+use maxos_llm::{Error as LlmError, GgufReader};
+use maxos_rt::fs::{File, SeekFrom};
 use maxos_rt::time::Instant;
 use maxos_ui::*;
 
@@ -35,6 +36,25 @@ struct AiChatApp {
     status: WidgetId,
     transcript: WidgetId,
     input: WidgetId,
+}
+
+struct RtFileReader(File);
+
+impl GgufReader for RtFileReader {
+    fn read_at(&mut self, offset: u64, dst: &mut [u8]) -> Result<(), LlmError> {
+        let mut done = 0usize;
+        while done < dst.len() {
+            let n = self
+                .0
+                .read_at(&mut dst[done..], offset + done as u64)
+                .map_err(|_| LlmError::Io)?;
+            if n == 0 {
+                return Err(LlmError::Truncated);
+            }
+            done += n;
+        }
+        Ok(())
+    }
 }
 
 impl AiChatApp {
@@ -95,15 +115,23 @@ impl AiChatApp {
 
     fn load_model(&mut self, ui: &mut Ui<Msg>, path: &str) {
         ui.set_text(self.status, &format!("Cargando {path}..."));
-        let bytes = match fs::read(path) {
-            Ok(b) => b,
+        let mut file = match File::open(path) {
+            Ok(f) => f,
             Err(e) => {
-                ui.set_text(self.status, &format!("Error leyendo {path}: {e:?}"));
+                ui.set_text(self.status, &format!("Error abriendo {path}: {e:?}"));
+                return;
+            }
+        };
+        let file_len = match file.seek(SeekFrom::End(0)) {
+            Ok(len) => len,
+            Err(e) => {
+                ui.set_text(self.status, &format!("Error leyendo tamaño de {path}: {e:?}"));
                 return;
             }
         };
         let label = path.rsplit('/').next().unwrap_or(path);
-        match self.state.load_gguf(label, &bytes) {
+        let mut reader = RtFileReader(file);
+        match self.state.load_gguf_reader(label, &mut reader, file_len) {
             Ok(_) => {
                 ui.set_text(self.status, &self.state.status_text());
                 ui.set_text(self.transcript, &self.state.transcript());

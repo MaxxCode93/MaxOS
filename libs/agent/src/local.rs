@@ -3,7 +3,7 @@
 use alloc::format;
 use alloc::string::String;
 
-use maxos_llm::{Error as LlmError, Model, Sampler};
+use maxos_llm::{Error as LlmError, GgufReader, Model, Sampler};
 
 use crate::message::Role;
 
@@ -17,6 +17,18 @@ impl LocalEngine {
     /// Loads a quantized GGUF model from raw bytes.
     pub fn from_gguf_bytes(bytes: &[u8]) -> Result<Self, LlmError> {
         let model = Model::from_gguf_bytes(bytes)?;
+        Ok(Self {
+            model,
+            sampler: Sampler::greedy(),
+        })
+    }
+
+    /// Streams a quantized GGUF model tensor-by-tensor (`1x` peak RAM).
+    pub fn from_gguf_reader<R: GgufReader + ?Sized>(
+        r: &mut R,
+        file_len: u64,
+    ) -> Result<Self, LlmError> {
+        let model = Model::from_gguf_reader(r, file_len)?;
         Ok(Self {
             model,
             sampler: Sampler::greedy(),

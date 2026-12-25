@@ -14,7 +14,7 @@ pub mod model;
 pub mod quant;
 pub mod tokenizer;
 
-pub use gguf::{Error, GgufFile, TensorInfo, Value};
+pub use gguf::{Error, GgufFile, GgufReader, TensorInfo, Value};
 pub use model::{Model, ModelConfig, Sampler};
 pub use quant::GgmlType;
 pub use tokenizer::Tokenizer;

@@ -8,7 +8,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::gguf::{Error, GgufFile};
+use crate::gguf::{Error, GgufFile, GgufReader};
 use crate::math::{cosf, f16_to_f32, powf, rmsnorm, silu, sinf, softmax, sqrtf};
 use crate::quant::{
     GgmlType, dequantize_row_q4_0, dequantize_row_q4_k, dequantize_row_q6_k, dequantize_row_q8_0,
@@ -134,6 +134,53 @@ impl QuantTensor {
         }
     }
 
+    fn from_reader<R: GgufReader + ?Sized>(
+        gguf: &GgufFile,
+        r: &mut R,
+        name: &str,
+    ) -> Result<Self, Error> {
+        let info = gguf.tensor(name)?;
+        match info.ggml_type {
+            GgmlType::F32
+            | GgmlType::F16
+            | GgmlType::Q8_0
+            | GgmlType::Q4_0
+            | GgmlType::Q4K
+            | GgmlType::Q6K => {}
+            other => return Err(Error::UnsupportedTensorType(String::from(name), other)),
+        }
+        let cols = usize::try_from(info.dims[0]).map_err(|_| Error::OutOfBounds)?;
+        let rows = if info.n_dims >= 2 {
+            usize::try_from(info.dims[1]).map_err(|_| Error::OutOfBounds)?
+        } else {
+            1
+        };
+        let row_bytes = info
+            .ggml_type
+            .row_bytes(cols)
+            .ok_or(Error::OutOfBounds)?;
+        let data = gguf.read_tensor_vec(r, info)?;
+        Ok(Self {
+            ggml_type: info.ggml_type,
+            rows,
+            cols,
+            row_bytes,
+            data,
+        })
+    }
+
+    fn try_from_reader<R: GgufReader + ?Sized>(
+        gguf: &GgufFile,
+        r: &mut R,
+        name: &str,
+    ) -> Result<Option<Self>, Error> {
+        if gguf.tensors.contains_key(name) {
+            Self::from_reader(gguf, r, name).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
     fn row_slice(&self, row: usize) -> &[u8] {
         let start = row * self.row_bytes;
         &self.data[start..start + self.row_bytes]
@@ -222,6 +269,31 @@ fn try_load_f32_vec(
 ) -> Result<Option<Vec<f32>>, Error> {
     if gguf.tensors.contains_key(name) {
         load_f32_vec(gguf, file_bytes, name).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+fn load_f32_vec_reader<R: GgufReader + ?Sized>(
+    gguf: &GgufFile,
+    r: &mut R,
+    name: &str,
+) -> Result<Vec<f32>, Error> {
+    let t = QuantTensor::from_reader(gguf, r, name)?;
+    let mut out = vec![0.0f32; t.cols * t.rows];
+    for r_idx in 0..t.rows {
+        t.decode_row(r_idx, &mut out[r_idx * t.cols..(r_idx + 1) * t.cols]);
+    }
+    Ok(out)
+}
+
+fn try_load_f32_vec_reader<R: GgufReader + ?Sized>(
+    gguf: &GgufFile,
+    r: &mut R,
+    name: &str,
+) -> Result<Option<Vec<f32>>, Error> {
+    if gguf.tensors.contains_key(name) {
+        load_f32_vec_reader(gguf, r, name).map(Some)
     } else {
         Ok(None)
     }
@@ -329,6 +401,49 @@ impl Model {
                     file_bytes,
                     &format!("blk.{l}.ffn_down.weight"),
                 )?,
+            });
+        }
+
+        let state = RunState::new(&config);
+        Ok(Self {
+            config,
+            tokenizer,
+            token_embd,
+            output_norm,
+            output_weight,
+            layers,
+            state,
+        })
+    }
+
+    /// Streams tensors one by one from a random-access reader (`1x` peak RAM).
+    pub fn from_gguf_reader<R: GgufReader + ?Sized>(
+        r: &mut R,
+        file_len: u64,
+    ) -> Result<Self, Error> {
+        let gguf = GgufFile::parse_reader(r, file_len)?;
+        let tokenizer = Tokenizer::from_gguf(&gguf)?;
+        let config = ModelConfig::from_gguf(&gguf, tokenizer.vocab_size())?;
+
+        let token_embd = QuantTensor::from_reader(&gguf, r, "token_embd.weight")?;
+        let output_norm = load_f32_vec_reader(&gguf, r, "output_norm.weight")?;
+        let output_weight = QuantTensor::try_from_reader(&gguf, r, "output.weight")?;
+
+        let mut layers = Vec::with_capacity(config.n_layers);
+        for l in 0..config.n_layers {
+            layers.push(LayerWeights {
+                attn_norm: load_f32_vec_reader(&gguf, r, &format!("blk.{l}.attn_norm.weight"))?,
+                wq: QuantTensor::from_reader(&gguf, r, &format!("blk.{l}.attn_q.weight"))?,
+                wk: QuantTensor::from_reader(&gguf, r, &format!("blk.{l}.attn_k.weight"))?,
+                wv: QuantTensor::from_reader(&gguf, r, &format!("blk.{l}.attn_v.weight"))?,
+                wo: QuantTensor::from_reader(&gguf, r, &format!("blk.{l}.attn_output.weight"))?,
+                bq: try_load_f32_vec_reader(&gguf, r, &format!("blk.{l}.attn_q.bias"))?,
+                bk: try_load_f32_vec_reader(&gguf, r, &format!("blk.{l}.attn_k.bias"))?,
+                bv: try_load_f32_vec_reader(&gguf, r, &format!("blk.{l}.attn_v.bias"))?,
+                ffn_norm: load_f32_vec_reader(&gguf, r, &format!("blk.{l}.ffn_norm.weight"))?,
+                w_gate: QuantTensor::from_reader(&gguf, r, &format!("blk.{l}.ffn_gate.weight"))?,
+                w_up: QuantTensor::from_reader(&gguf, r, &format!("blk.{l}.ffn_up.weight"))?,
+                w_down: QuantTensor::from_reader(&gguf, r, &format!("blk.{l}.ffn_down.weight"))?,
             });
         }
 

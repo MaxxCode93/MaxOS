@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 
 use maxos_agent::Role;
 use maxos_agent::local::LocalEngine;
-use maxos_llm::Error as LlmError;
+use maxos_llm::{Error as LlmError, GgufReader};
 
 /// Holds the active local GGUF engine and chat transcript.
 pub struct ChatState {
@@ -37,6 +37,21 @@ impl ChatState {
     /// Loads a `.gguf` model from bytes and resets the conversation.
     pub fn load_gguf(&mut self, label: &str, bytes: &[u8]) -> Result<String, LlmError> {
         let engine = LocalEngine::from_gguf_bytes(bytes)?;
+        let summary = engine.summary();
+        self.engine = Some(engine);
+        self.model_label = String::from(label);
+        self.messages.clear();
+        Ok(summary)
+    }
+
+    /// Streams a `.gguf` model tensor-by-tensor (`1x` peak RAM) and resets the conversation.
+    pub fn load_gguf_reader<R: GgufReader + ?Sized>(
+        &mut self,
+        label: &str,
+        r: &mut R,
+        file_len: u64,
+    ) -> Result<String, LlmError> {
+        let engine = LocalEngine::from_gguf_reader(r, file_len)?;
         let summary = engine.summary();
         self.engine = Some(engine);
         self.model_label = String::from(label);

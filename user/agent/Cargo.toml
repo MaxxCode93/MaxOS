@@ -13,4 +13,5 @@ maxos-rt = { workspace = true }
 maxos-http = { workspace = true }
 maxos-json = { workspace = true }
 maxos-agent = { workspace = true }
+maxos-llm = { workspace = true }
 web = { path = "../web" }

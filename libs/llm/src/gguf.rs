@@ -15,6 +15,7 @@ pub const GGUF_DEFAULT_ALIGNMENT: usize = 32;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     Truncated,
+    Io,
     BadMagic,
     UnsupportedVersion(u32),
     InvalidUtf8,
@@ -248,6 +249,24 @@ impl<'a> Cursor<'a> {
     }
 }
 
+/// Random-access reader for streaming GGUF headers and tensors without loading the
+/// entire file into a single contiguous buffer (`1x` peak RAM instead of `2x`).
+pub trait GgufReader {
+    fn read_at(&mut self, offset: u64, dst: &mut [u8]) -> Result<(), Error>;
+}
+
+impl GgufReader for [u8] {
+    fn read_at(&mut self, offset: u64, dst: &mut [u8]) -> Result<(), Error> {
+        let start = usize::try_from(offset).map_err(|_| Error::OutOfBounds)?;
+        let end = start.checked_add(dst.len()).ok_or(Error::OutOfBounds)?;
+        if end > self.len() {
+            return Err(Error::Truncated);
+        }
+        dst.copy_from_slice(&self[start..end]);
+        Ok(())
+    }
+}
+
 impl GgufFile {
     /// Parses a GGUF v2 or v3 file from an in-memory byte slice.
     pub fn parse(buf: &[u8]) -> Result<Self, Error> {
@@ -349,5 +368,37 @@ impl GgufFile {
             return Err(Error::Truncated);
         }
         Ok(&file_bytes[start..end])
+    }
+
+    /// Reads the GGUF header, metadata, and tensor directory from a random-access reader.
+    /// Reads in progressive chunks until the full header is parsed.
+    pub fn parse_reader<R: GgufReader + ?Sized>(r: &mut R, file_len: u64) -> Result<Self, Error> {
+        // Most GGUF headers + metadata + tensor tables fit within 16–64 MiB.
+        let mut cap = (1usize << 20).min(file_len as usize);
+        loop {
+            let mut buf = alloc::vec![0u8; cap];
+            r.read_at(0, &mut buf)?;
+            match Self::parse(&buf) {
+                Ok(g) => return Ok(g),
+                Err(Error::Truncated) if (cap as u64) < file_len && cap < (128 << 20) => {
+                    cap = (cap * 2).min(file_len as usize).min(128 << 20);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    /// Reads one tensor's raw bytes directly into a newly allocated `Vec<u8>`.
+    pub fn read_tensor_vec<R: GgufReader + ?Sized>(
+        &self,
+        r: &mut R,
+        info: &TensorInfo,
+    ) -> Result<Vec<u8>, Error> {
+        let rel = usize::try_from(info.offset).map_err(|_| Error::OutOfBounds)?;
+        let start = self.data_offset.checked_add(rel).ok_or(Error::OutOfBounds)?;
+        let len = info.byte_len().ok_or(Error::OutOfBounds)?;
+        let mut out = alloc::vec![0u8; len];
+        r.read_at(start as u64, &mut out)?;
+        Ok(out)
     }
 }
