@@ -1,0 +1,632 @@
+//! Quantized Llama / Qwen2 / Mistral Transformer inference engine (`no_std` + `alloc`).
+//!
+//! Weights remain in their native GGUF quantization (`Q4_0`, `Q8_0`, `F16`, `F32`) in RAM
+//! and are multiplied on the fly via fused dot products, keeping memory usage minimal.
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use crate::gguf::{Error, GgufFile};
+use crate::math::{cosf, f16_to_f32, powf, rmsnorm, silu, sinf, softmax, sqrtf};
+use crate::quant::{
+    GgmlType, dequantize_row_q4_0, dequantize_row_q8_0, vec_dot_f16_f32, vec_dot_f32_bytes,
+    vec_dot_q4_0_f32, vec_dot_q8_0_f32,
+};
+use crate::tokenizer::Tokenizer;
+
+#[derive(Clone, Debug)]
+pub struct ModelConfig {
+    pub arch: String,
+    pub dim: usize,
+    pub hidden_dim: usize,
+    pub n_layers: usize,
+    pub n_heads: usize,
+    pub n_kv_heads: usize,
+    pub head_dim: usize,
+    pub vocab_size: usize,
+    pub max_seq_len: usize,
+    pub rms_eps: f32,
+    pub rope_freq_base: f32,
+}
+
+impl ModelConfig {
+    pub fn from_gguf(gguf: &GgufFile, vocab_size: usize) -> Result<Self, Error> {
+        let arch = gguf.meta_str("general.architecture").unwrap_or("llama");
+        if arch != "llama" && arch != "qwen2" && arch != "mistral" {
+            return Err(Error::UnsupportedArchitecture(String::from(arch)));
+        }
+
+        let get_u32 = |suffix: &str| -> Result<usize, Error> {
+            let key = format!("{arch}.{suffix}");
+            gguf.meta_u32(&key)
+                .map(|v| v as usize)
+                .ok_or(Error::MissingMetadata("architecture hyperparameter"))
+        };
+
+        let dim = get_u32("embedding_length")?;
+        let hidden_dim = get_u32("feed_forward_length")?;
+        let n_layers = get_u32("block_count")?;
+        let n_heads = get_u32("attention.head_count")?;
+        let n_kv_heads = gguf
+            .meta_u32(&format!("{arch}.attention.head_count_kv"))
+            .map(|v| v as usize)
+            .unwrap_or(n_heads);
+        let max_seq_len = gguf
+            .meta_u32(&format!("{arch}.context_length"))
+            .map(|v| (v as usize).min(4096))
+            .unwrap_or(2048);
+        let rms_eps = gguf
+            .meta_f32(&format!("{arch}.attention.layer_norm_rms_epsilon"))
+            .unwrap_or(1e-5);
+        let rope_freq_base = gguf
+            .meta_f32(&format!("{arch}.rope.freq_base"))
+            .unwrap_or(10000.0);
+
+        if n_heads == 0 || n_kv_heads == 0 || !dim.is_multiple_of(n_heads) {
+            return Err(Error::MissingMetadata("invalid head geometry"));
+        }
+
+        Ok(Self {
+            arch: String::from(arch),
+            dim,
+            hidden_dim,
+            n_layers,
+            n_heads,
+            n_kv_heads,
+            head_dim: dim / n_heads,
+            vocab_size,
+            max_seq_len,
+            rms_eps,
+            rope_freq_base,
+        })
+    }
+}
+
+#[derive(Clone)]
+struct QuantTensor {
+    ggml_type: GgmlType,
+    rows: usize,
+    cols: usize,
+    row_bytes: usize,
+    data: Vec<u8>,
+}
+
+impl QuantTensor {
+    fn from_gguf(gguf: &GgufFile, file_bytes: &[u8], name: &str) -> Result<Self, Error> {
+        let info = gguf.tensor(name)?;
+        match info.ggml_type {
+            GgmlType::F32 | GgmlType::F16 | GgmlType::Q8_0 | GgmlType::Q4_0 => {}
+            other => return Err(Error::UnsupportedTensorType(String::from(name), other)),
+        }
+        let cols = usize::try_from(info.dims[0]).map_err(|_| Error::OutOfBounds)?;
+        let rows = if info.n_dims >= 2 {
+            usize::try_from(info.dims[1]).map_err(|_| Error::OutOfBounds)?
+        } else {
+            1
+        };
+        let row_bytes = info
+            .ggml_type
+            .row_bytes(cols)
+            .ok_or(Error::OutOfBounds)?;
+        let bytes = gguf.tensor_bytes(file_bytes, info)?;
+        Ok(Self {
+            ggml_type: info.ggml_type,
+            rows,
+            cols,
+            row_bytes,
+            data: bytes.to_vec(),
+        })
+    }
+
+    fn try_from_gguf(gguf: &GgufFile, file_bytes: &[u8], name: &str) -> Result<Option<Self>, Error> {
+        if gguf.tensors.contains_key(name) {
+            Self::from_gguf(gguf, file_bytes, name).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn row_slice(&self, row: usize) -> &[u8] {
+        let start = row * self.row_bytes;
+        &self.data[start..start + self.row_bytes]
+    }
+
+    /// Decodes a single row into `out` (`out.len() == self.cols`).
+    fn decode_row(&self, row: usize, out: &mut [f32]) {
+        let src = self.row_slice(row);
+        match self.ggml_type {
+            GgmlType::F32 => {
+                for (i, dst) in out.iter_mut().enumerate() {
+                    *dst = f32::from_le_bytes([
+                        src[4 * i],
+                        src[4 * i + 1],
+                        src[4 * i + 2],
+                        src[4 * i + 3],
+                    ]);
+                }
+            }
+            GgmlType::F16 => {
+                for (i, dst) in out.iter_mut().enumerate() {
+                    *dst = f16_to_f32(u16::from_le_bytes([src[2 * i], src[2 * i + 1]]));
+                }
+            }
+            GgmlType::Q8_0 => dequantize_row_q8_0(src, out),
+            GgmlType::Q4_0 => dequantize_row_q4_0(src, out),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Matrix-vector multiply: `out[r] = dot(W[r, :], x)`.
+    fn matmul(&self, out: &mut [f32], x: &[f32]) {
+        debug_assert_eq!(out.len(), self.rows);
+        debug_assert_eq!(x.len(), self.cols);
+        match self.ggml_type {
+            GgmlType::F32 => {
+                for (r, dst) in out.iter_mut().enumerate() {
+                    *dst = vec_dot_f32_bytes(self.row_slice(r), x);
+                }
+            }
+            GgmlType::F16 => {
+                for (r, dst) in out.iter_mut().enumerate() {
+                    *dst = vec_dot_f16_f32(self.row_slice(r), x);
+                }
+            }
+            GgmlType::Q8_0 => {
+                for (r, dst) in out.iter_mut().enumerate() {
+                    *dst = vec_dot_q8_0_f32(self.row_slice(r), x);
+                }
+            }
+            GgmlType::Q4_0 => {
+                for (r, dst) in out.iter_mut().enumerate() {
+                    *dst = vec_dot_q4_0_f32(self.row_slice(r), x);
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
+fn load_f32_vec(gguf: &GgufFile, file_bytes: &[u8], name: &str) -> Result<Vec<f32>, Error> {
+    let t = QuantTensor::from_gguf(gguf, file_bytes, name)?;
+    let mut out = vec![0.0f32; t.cols * t.rows];
+    for r in 0..t.rows {
+        t.decode_row(r, &mut out[r * t.cols..(r + 1) * t.cols]);
+    }
+    Ok(out)
+}
+
+fn try_load_f32_vec(
+    gguf: &GgufFile,
+    file_bytes: &[u8],
+    name: &str,
+) -> Result<Option<Vec<f32>>, Error> {
+    if gguf.tensors.contains_key(name) {
+        load_f32_vec(gguf, file_bytes, name).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+struct LayerWeights {
+    attn_norm: Vec<f32>,
+    wq: QuantTensor,
+    wk: QuantTensor,
+    wv: QuantTensor,
+    wo: QuantTensor,
+    bq: Option<Vec<f32>>,
+    bk: Option<Vec<f32>>,
+    bv: Option<Vec<f32>>,
+    ffn_norm: Vec<f32>,
+    w_gate: QuantTensor,
+    w_up: QuantTensor,
+    w_down: QuantTensor,
+}
+
+struct RunState {
+    x: Vec<f32>,
+    xb: Vec<f32>,
+    xb2: Vec<f32>,
+    hb: Vec<f32>,
+    hb2: Vec<f32>,
+    q: Vec<f32>,
+    k: Vec<f32>,
+    v: Vec<f32>,
+    att: Vec<f32>,
+    logits: Vec<f32>,
+    /// Key cache: `[layer][pos * kv_dim .. (pos + 1) * kv_dim]`
+    key_cache: Vec<Vec<f32>>,
+    /// Value cache: `[layer][pos * kv_dim .. (pos + 1) * kv_dim]`
+    val_cache: Vec<Vec<f32>>,
+}
+
+impl RunState {
+    fn new(cfg: &ModelConfig) -> Self {
+        let kv_dim = cfg.n_kv_heads * cfg.head_dim;
+        let cache_len = cfg.max_seq_len * kv_dim;
+        Self {
+            x: vec![0.0; cfg.dim],
+            xb: vec![0.0; cfg.dim],
+            xb2: vec![0.0; cfg.dim],
+            hb: vec![0.0; cfg.hidden_dim],
+            hb2: vec![0.0; cfg.hidden_dim],
+            q: vec![0.0; cfg.dim],
+            k: vec![0.0; kv_dim],
+            v: vec![0.0; kv_dim],
+            att: vec![0.0; cfg.n_heads * cfg.max_seq_len],
+            logits: vec![0.0; cfg.vocab_size],
+            key_cache: (0..cfg.n_layers).map(|_| vec![0.0; cache_len]).collect(),
+            val_cache: (0..cfg.n_layers).map(|_| vec![0.0; cache_len]).collect(),
+        }
+    }
+}
+
+/// Complete loaded LLM (config, tokenizer, quantized weights, KV-cache state).
+pub struct Model {
+    pub config: ModelConfig,
+    pub tokenizer: Tokenizer,
+    token_embd: QuantTensor,
+    output_norm: Vec<f32>,
+    output_weight: Option<QuantTensor>,
+    layers: Vec<LayerWeights>,
+    state: RunState,
+}
+
+impl Model {
+    /// Loads a quantized GGUF model from an in-memory byte slice.
+    pub fn from_gguf_bytes(file_bytes: &[u8]) -> Result<Self, Error> {
+        let gguf = GgufFile::parse(file_bytes)?;
+        let tokenizer = Tokenizer::from_gguf(&gguf)?;
+        let config = ModelConfig::from_gguf(&gguf, tokenizer.vocab_size())?;
+
+        let token_embd = QuantTensor::from_gguf(&gguf, file_bytes, "token_embd.weight")?;
+        let output_norm = load_f32_vec(&gguf, file_bytes, "output_norm.weight")?;
+        let output_weight = QuantTensor::try_from_gguf(&gguf, file_bytes, "output.weight")?;
+
+        let mut layers = Vec::with_capacity(config.n_layers);
+        for l in 0..config.n_layers {
+            layers.push(LayerWeights {
+                attn_norm: load_f32_vec(&gguf, file_bytes, &format!("blk.{l}.attn_norm.weight"))?,
+                wq: QuantTensor::from_gguf(&gguf, file_bytes, &format!("blk.{l}.attn_q.weight"))?,
+                wk: QuantTensor::from_gguf(&gguf, file_bytes, &format!("blk.{l}.attn_k.weight"))?,
+                wv: QuantTensor::from_gguf(&gguf, file_bytes, &format!("blk.{l}.attn_v.weight"))?,
+                wo: QuantTensor::from_gguf(
+                    &gguf,
+                    file_bytes,
+                    &format!("blk.{l}.attn_output.weight"),
+                )?,
+                bq: try_load_f32_vec(&gguf, file_bytes, &format!("blk.{l}.attn_q.bias"))?,
+                bk: try_load_f32_vec(&gguf, file_bytes, &format!("blk.{l}.attn_k.bias"))?,
+                bv: try_load_f32_vec(&gguf, file_bytes, &format!("blk.{l}.attn_v.bias"))?,
+                ffn_norm: load_f32_vec(&gguf, file_bytes, &format!("blk.{l}.ffn_norm.weight"))?,
+                w_gate: QuantTensor::from_gguf(
+                    &gguf,
+                    file_bytes,
+                    &format!("blk.{l}.ffn_gate.weight"),
+                )?,
+                w_up: QuantTensor::from_gguf(&gguf, file_bytes, &format!("blk.{l}.ffn_up.weight"))?,
+                w_down: QuantTensor::from_gguf(
+                    &gguf,
+                    file_bytes,
+                    &format!("blk.{l}.ffn_down.weight"),
+                )?,
+            });
+        }
+
+        let state = RunState::new(&config);
+        Ok(Self {
+            config,
+            tokenizer,
+            token_embd,
+            output_norm,
+            output_weight,
+            layers,
+            state,
+        })
+    }
+
+    /// Approximate RAM footprint of loaded weights + KV cache in bytes.
+    pub fn memory_bytes(&self) -> usize {
+        let mut total = self.token_embd.data.len() + self.output_norm.len() * 4;
+        if let Some(ow) = &self.output_weight {
+            total += ow.data.len();
+        }
+        for l in &self.layers {
+            total += l.wq.data.len()
+                + l.wk.data.len()
+                + l.wv.data.len()
+                + l.wo.data.len()
+                + l.w_gate.data.len()
+                + l.w_up.data.len()
+                + l.w_down.data.len()
+                + (l.attn_norm.len() + l.ffn_norm.len()) * 4;
+        }
+        for kc in &self.state.key_cache {
+            total += kc.len() * 4;
+        }
+        for vc in &self.state.val_cache {
+            total += vc.len() * 4;
+        }
+        total
+    }
+
+    /// Clears the KV cache (starts a fresh conversation).
+    pub fn reset_cache(&mut self) {
+        for kc in &mut self.state.key_cache {
+            kc.fill(0.0);
+        }
+        for vc in &mut self.state.val_cache {
+            vc.fill(0.0);
+        }
+    }
+
+    /// Runs one forward pass for `token` at sequence position `pos`, returning `logits`.
+    pub fn forward(&mut self, token: u32, pos: usize) -> &[f32] {
+        let cfg = &self.config;
+        let pos = pos.min(cfg.max_seq_len - 1);
+        let dim = cfg.dim;
+        let kv_dim = cfg.n_kv_heads * cfg.head_dim;
+        let kv_mul = cfg.n_heads / cfg.n_kv_heads;
+        let head_dim = cfg.head_dim;
+
+        let tok_idx = (token as usize).min(self.token_embd.rows - 1);
+        self.token_embd.decode_row(tok_idx, &mut self.state.x);
+
+        for (l, layer) in self.layers.iter().enumerate() {
+            rmsnorm(&mut self.state.xb, &self.state.x, &layer.attn_norm, cfg.rms_eps);
+
+            layer.wq.matmul(&mut self.state.q, &self.state.xb);
+            layer.wk.matmul(&mut self.state.k, &self.state.xb);
+            layer.wv.matmul(&mut self.state.v, &self.state.xb);
+
+            if let Some(bq) = &layer.bq {
+                for (q, b) in self.state.q.iter_mut().zip(bq.iter()) {
+                    *q += *b;
+                }
+            }
+            if let Some(bk) = &layer.bk {
+                for (k, b) in self.state.k.iter_mut().zip(bk.iter()) {
+                    *k += *b;
+                }
+            }
+            if let Some(bv) = &layer.bv {
+                for (v, b) in self.state.v.iter_mut().zip(bv.iter()) {
+                    *v += *b;
+                }
+            }
+
+            // RoPE rotary embeddings (pairwise rotation per head)
+            for h in 0..cfg.n_heads {
+                let q_head = &mut self.state.q[h * head_dim..(h + 1) * head_dim];
+                for i in (0..head_dim).step_by(2) {
+                    let freq = 1.0 / powf(cfg.rope_freq_base, (i as f32) / (head_dim as f32));
+                    let val = (pos as f32) * freq;
+                    let fcr = cosf(val);
+                    let fci = sinf(val);
+                    let v0 = q_head[i];
+                    let v1 = q_head[i + 1];
+                    q_head[i] = v0 * fcr - v1 * fci;
+                    q_head[i + 1] = v0 * fci + v1 * fcr;
+                }
+            }
+            for h in 0..cfg.n_kv_heads {
+                let k_head = &mut self.state.k[h * head_dim..(h + 1) * head_dim];
+                for i in (0..head_dim).step_by(2) {
+                    let freq = 1.0 / powf(cfg.rope_freq_base, (i as f32) / (head_dim as f32));
+                    let val = (pos as f32) * freq;
+                    let fcr = cosf(val);
+                    let fci = sinf(val);
+                    let v0 = k_head[i];
+                    let v1 = k_head[i + 1];
+                    k_head[i] = v0 * fcr - v1 * fci;
+                    k_head[i + 1] = v0 * fci + v1 * fcr;
+                }
+            }
+
+            // Store K, V into KV cache
+            let cache_off = pos * kv_dim;
+            self.state.key_cache[l][cache_off..cache_off + kv_dim]
+                .copy_from_slice(&self.state.k);
+            self.state.val_cache[l][cache_off..cache_off + kv_dim]
+                .copy_from_slice(&self.state.v);
+
+            // Multi-head grouped-query attention
+            let inv_sqrt_d = 1.0 / sqrtf(head_dim as f32);
+            for h in 0..cfg.n_heads {
+                let q_head = &self.state.q[h * head_dim..(h + 1) * head_dim];
+                let kv_h = h / kv_mul;
+                let att = &mut self.state.att[h * cfg.max_seq_len..h * cfg.max_seq_len + pos + 1];
+
+                for t in 0..=pos {
+                    let k_off = t * kv_dim + kv_h * head_dim;
+                    let k_head = &self.state.key_cache[l][k_off..k_off + head_dim];
+                    let mut score = 0.0f32;
+                    for i in 0..head_dim {
+                        score += q_head[i] * k_head[i];
+                    }
+                    att[t] = score * inv_sqrt_d;
+                }
+
+                softmax(att);
+
+                let out_head = &mut self.state.xb[h * head_dim..(h + 1) * head_dim];
+                out_head.fill(0.0);
+                for t in 0..=pos {
+                    let a = att[t];
+                    let v_off = t * kv_dim + kv_h * head_dim;
+                    let v_head = &self.state.val_cache[l][v_off..v_off + head_dim];
+                    for i in 0..head_dim {
+                        out_head[i] += a * v_head[i];
+                    }
+                }
+            }
+
+            layer.wo.matmul(&mut self.state.xb2, &self.state.xb);
+            for i in 0..dim {
+                self.state.x[i] += self.state.xb2[i];
+            }
+
+            // SwiGLU Feed-Forward Network
+            rmsnorm(&mut self.state.xb, &self.state.x, &layer.ffn_norm, cfg.rms_eps);
+            layer.w_gate.matmul(&mut self.state.hb, &self.state.xb);
+            layer.w_up.matmul(&mut self.state.hb2, &self.state.xb);
+            for i in 0..cfg.hidden_dim {
+                self.state.hb[i] = silu(self.state.hb[i]) * self.state.hb2[i];
+            }
+            layer.w_down.matmul(&mut self.state.xb, &self.state.hb);
+            for i in 0..dim {
+                self.state.x[i] += self.state.xb[i];
+            }
+        }
+
+        rmsnorm(&mut self.state.xb, &self.state.x, &self.output_norm, cfg.rms_eps);
+        let lm_head = self.output_weight.as_ref().unwrap_or(&self.token_embd);
+        lm_head.matmul(&mut self.state.logits, &self.state.xb);
+
+        &self.state.logits
+    }
+
+    /// Generates up to `max_tokens` from `prompt`, streaming each decoded piece to `on_piece`.
+    pub fn generate<F>(
+        &mut self,
+        prompt: &str,
+        max_tokens: usize,
+        sampler: &mut Sampler,
+        mut on_piece: F,
+    ) -> Vec<u32>
+    where
+        F: FnMut(&str),
+    {
+        self.reset_cache();
+        let prompt_tokens = self.tokenizer.encode(prompt, true);
+        if prompt_tokens.is_empty() {
+            return Vec::new();
+        }
+
+        let mut generated = Vec::new();
+        let mut pos = 0usize;
+        let mut token = prompt_tokens[0];
+
+        let total_steps = (prompt_tokens.len() + max_tokens).min(self.config.max_seq_len);
+        while pos < total_steps {
+            let logits = self.forward(token, pos);
+            let next = if pos + 1 < prompt_tokens.len() {
+                prompt_tokens[pos + 1]
+            } else {
+                sampler.sample(logits)
+            };
+            pos += 1;
+
+            if pos >= prompt_tokens.len() {
+                if next == self.tokenizer.eos_id {
+                    break;
+                }
+                generated.push(next);
+                let piece = self.tokenizer.decode_token(next);
+                on_piece(&piece);
+            }
+            token = next;
+        }
+        generated
+    }
+}
+
+/// Token sampler (`argmax` when `temperature == 0.0`, otherwise `top-k` / `top-p`).
+#[derive(Clone, Debug)]
+pub struct Sampler {
+    pub temperature: f32,
+    pub top_k: usize,
+    pub top_p: f32,
+    rng_state: u64,
+}
+
+impl Sampler {
+    pub fn greedy() -> Self {
+        Self {
+            temperature: 0.0,
+            top_k: 1,
+            top_p: 1.0,
+            rng_state: 0x9e37_79b9_7f4a_7c15,
+        }
+    }
+
+    pub fn new(temperature: f32, top_k: usize, top_p: f32, seed: u64) -> Self {
+        Self {
+            temperature,
+            top_k: top_k.max(1),
+            top_p: top_p.clamp(0.0, 1.0),
+            rng_state: if seed == 0 { 0x9e37_79b9_7f4a_7c15 } else { seed },
+        }
+    }
+
+    fn next_f32(&mut self) -> f32 {
+        let mut x = self.rng_state;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.rng_state = x;
+        ((x >> 40) as f32) / ((1u32 << 24) as f32)
+    }
+
+    pub fn sample(&mut self, logits: &[f32]) -> u32 {
+        if self.temperature <= 0.0 || logits.len() <= 1 {
+            return argmax(logits);
+        }
+
+        let mut probs: Vec<(u32, f32)> = logits
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| (i as u32, v / self.temperature))
+            .collect();
+
+        // Keep top-k candidates
+        probs.sort_unstable_by(|a, b| b.1.total_cmp(&a.1));
+        probs.truncate(self.top_k.min(probs.len()));
+
+        let max_l = probs[0].1;
+        let mut sum = 0.0f32;
+        for (_, p) in probs.iter_mut() {
+            *p = crate::math::expf(*p - max_l);
+            sum += *p;
+        }
+        let inv = 1.0 / sum;
+        for (_, p) in probs.iter_mut() {
+            *p *= inv;
+        }
+
+        // Top-p (nucleus) cutoff
+        let mut cum = 0.0f32;
+        let mut cutoff = probs.len();
+        for (idx, &(_, p)) in probs.iter().enumerate() {
+            cum += p;
+            if cum >= self.top_p {
+                cutoff = idx + 1;
+                break;
+            }
+        }
+        let slice = &probs[..cutoff];
+        let total_p: f32 = slice.iter().map(|x| x.1).sum();
+        let r = self.next_f32() * total_p;
+        let mut acc = 0.0f32;
+        for &(id, p) in slice {
+            acc += p;
+            if acc >= r {
+                return id;
+            }
+        }
+        slice[0].0
+    }
+}
+
+pub fn argmax(logits: &[f32]) -> u32 {
+    let mut best_i = 0usize;
+    let mut best_v = f32::NEG_INFINITY;
+    for (i, &v) in logits.iter().enumerate() {
+        if v > best_v {
+            best_v = v;
+            best_i = i;
+        }
+    }
+    best_i as u32
+}

@@ -257,14 +257,14 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
      - **Gestión de memoria (RAM + SSD):** modelos de 0.5B–7B Q4 caben íntegros en los 8 GB de RAM (máxima velocidad); lectura directa/por bloques desde SSD SATA para evitar duplicar buffers al cargar y dejar base para streaming por capas en modelos > RAM.
    - **Plan de etapas (marcar `[x]` y registrar en la bitácora al completar cada paso):**
      - **Etapa 0 — Investigación y diseño base:** `[x]` Evaluado `BerriAI/litellm` vs `MaxOS` (`no_std`), verificado `ahci.rs` (SATA) y `fxsave64` (SSE2), documentado plan en `MaxOS_PROYECTO.md`.
-     - **Etapa 1 — Motor `libs/llm` (`no_std` + tests en host):** `[ ]`
-       - `[ ]` Crear crate `libs/llm` (`no_std` + `alloc`) en el workspace.
-       - `[ ]` Parser binario `GGUF` (cabecera, metadatos KV, tabla de tensores).
-       - `[ ]` Descuantización `Q8_0` y `Q4_0` (+ `Q4_K_M` en fase siguiente).
-       - `[ ]` Kernels matemáticos `no_std` (`expf`, `sqrtf`, `sinf`, `cosf`, `RMSNorm`, `RoPE`, `SwiGLU`, `matmul` con SSE2).
-       - `[ ]` Forward pass arquitectura **Llama / Qwen2** con `KV-Cache` y muestreo (`greedy`, `temperature`, `top-k`, `top-p`).
-       - `[ ]` Tokenizador **BPE** desde los metadatos del `.gguf`.
-       - `[ ]` Suite `cargo test -p maxos-llm` en host con modelo pequeño de prueba.
+     - **Etapa 1 — Motor `libs/llm` (`no_std` + tests en host):** `[x]`
+       - `[x]` Crear crate `libs/llm` (`no_std` + `alloc`, cero crates externos) en el workspace.
+       - `[x]` Parser binario `GGUF` v2/v3 (cabecera, metadatos KV, tabla de tensores).
+       - `[x]` Descuantización y dot-product fusionado `Q8_0` y `Q4_0` (+ `F16`/`F32`; `Q4_K_M` en fase siguiente).
+       - `[x]` Kernels matemáticos `no_std` (`expf`, `lnf`, `powf`, `sqrtf`, `sinf`, `cosf`, `RMSNorm`, `RoPE`, `SwiGLU`, `matmul` con SSE2).
+       - `[x]` Forward pass arquitectura **Llama / Qwen2 / Mistral** con `KV-Cache`, GQA y muestreo (`greedy`, `temperature`, `top-k`, `top-p`).
+       - `[x]` Tokenizador **BPE** desde los metadatos del `.gguf` (SentencePiece + GPT-2/Qwen2).
+       - `[x]` Suite `cargo test -p maxos-llm` en host (4/4 tests en verde).
      - **Etapa 2 — Integración en `libs/agent` y CLI (`/bin/agent`):** `[ ]`
        - `[ ]` Nuevo proveedor `LocalGguf` detrás del trait `Provider` en `libs/agent`.
        - `[ ]` Carga de `.gguf` desde disco en MaxOS (`/Storage` / `/Data`), pruebas en QEMU y medición de RAM + tokens/s.
@@ -275,7 +275,8 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
        - `[ ]` Paralelismo multi-hilo (SMP) en `matmul`.
        - `[ ]` Soporte `XSAVE`/`XRSTOR` en `kernel/src/arch/x86_64/fpu.rs` para habilitar **AVX2 + FMA** en userland.
    - **Bitácora de ejecución (`libs/llm`):**
-     - *(2026-12-25)* Plan maestro registrado en `MaxOS_PROYECTO.md`. Decidido Camino 2 (inferencia nativa offline) + app gráfica nativa; confirmado SSD 1 TB SATA (`ahci.rs`) y política de cero crates salvo necesidad estricta.
+     - *(2026-12-25)* Plan maestro registrado en `MaxOS_PROYECTO.md` (`e09967c`). Decidido Camino 2 (inferencia nativa offline) + app gráfica nativa; confirmado SSD 1 TB SATA (`ahci.rs`) y política de cero crates salvo necesidad estricta.
+     - *(2026-12-25)* **Etapa 1 completada:** creado `libs/llm` (`math.rs`, `quant.rs`, `gguf.rs`, `tokenizer.rs`, `model.rs`, `lib.rs`) con cero crates externos (`#![no_std]` + `alloc`). Verificado con `cargo test -p maxos-llm`: 4/4 tests en verde (`math_no_std_accuracy`, `quant_q8_0_and_q4_0_vec_dot`, `gguf_rejects_corrupt_inputs`, `tiny_llama_gguf_forward_and_generate`). Próximo paso: **Etapa 2** (integrar `LocalGguf` en `libs/agent` y `/bin/agent` + prueba con `.gguf` real en QEMU/WSL).
 
 ---
 

@@ -1,0 +1,6 @@
+[package]
+name = "maxos-llm"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

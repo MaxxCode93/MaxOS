@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["kernel", "boot/efi", "xtask", "libs/abi", "libs/gfx", "libs/ui", "libs/proto", "libs/wm", "libs/term", "libs/fs", "libs/fat", "libs/exfat", "libs/ntfs", "libs/ext", "libs/fdt", "libs/http", "libs/html", "libs/json", "libs/agent", "libs/net", "libs/crypto", "libs/ssh", "libs/tls", "libs/flate", "libs/archive", "libs/text", "libs/rt", "libs/app", "libs/users", "libs/i18n", "libs/iwm-fw", "user/*"]
+members = ["kernel", "boot/efi", "xtask", "libs/abi", "libs/gfx", "libs/ui", "libs/proto", "libs/wm", "libs/term", "libs/fs", "libs/fat", "libs/exfat", "libs/ntfs", "libs/ext", "libs/fdt", "libs/http", "libs/html", "libs/json", "libs/agent", "libs/llm", "libs/net", "libs/crypto", "libs/ssh", "libs/tls", "libs/flate", "libs/archive", "libs/text", "libs/rt", "libs/app", "libs/users", "libs/i18n", "libs/iwm-fw", "user/*"]
 default-members = ["xtask"]
 
 [workspace.package]
@@ -24,6 +24,7 @@ maxos-http = { path = "libs/http" }
 maxos-html = { path = "libs/html" }
 maxos-json = { path = "libs/json" }
 maxos-agent = { path = "libs/agent" }
+maxos-llm = { path = "libs/llm" }
 maxos-net = { path = "libs/net" }
 maxos-crypto = { path = "libs/crypto" }
 maxos-ssh = { path = "libs/ssh" }
