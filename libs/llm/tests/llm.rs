@@ -1,8 +1,9 @@
 use maxos_llm::gguf::{Error, GgufFile};
 use maxos_llm::math::{cosf, dot_f32, expf, f16_to_f32, powf, rmsnorm, sinf, softmax, sqrtf};
 use maxos_llm::quant::{
-    BLOCK_Q4_0_BYTES, BLOCK_Q8_0_BYTES, GgmlType, dequantize_row_q4_0, dequantize_row_q8_0,
-    vec_dot_q4_0_f32, vec_dot_q8_0_f32,
+    BLOCK_Q4_0_BYTES, BLOCK_Q4_K_BYTES, BLOCK_Q6_K_BYTES, BLOCK_Q8_0_BYTES, GgmlType, QK_K,
+    dequantize_row_q4_0, dequantize_row_q4_k, dequantize_row_q6_k, dequantize_row_q8_0,
+    vec_dot_q4_0_f32, vec_dot_q4_k_f32, vec_dot_q6_k_f32, vec_dot_q8_0_f32,
 };
 use maxos_llm::{Model, Sampler};
 
@@ -135,6 +136,48 @@ fn quant_q8_0_and_q4_0_vec_dot() {
     assert!((deq4[0] - 0.5).abs() < 1e-3);
     assert!((deq4[31] - 0.5).abs() < 1e-3);
     assert!((vec_dot_q4_0_f32(&q4, &x) - 24.0).abs() < 1e-2);
+}
+
+#[test]
+fn quant_q4_k_and_q6_k_vec_dot_match_dequant() {
+    let mut x = [0.0f32; QK_K];
+    for (i, xi) in x.iter_mut().enumerate() {
+        *xi = ((i as f32) - 128.0) * 0.05;
+    }
+
+    // Q4_K block: d = 0.5, dmin = 0.25, scales/qs patterned
+    let mut q4k = [0u8; BLOCK_Q4_K_BYTES];
+    q4k[0..2].copy_from_slice(&f32_to_f16_bits(0.5).to_le_bytes());
+    q4k[2..4].copy_from_slice(&f32_to_f16_bits(0.25).to_le_bytes());
+    for (i, s) in q4k[4..16].iter_mut().enumerate() {
+        *s = ((i * 7 + 3) & 0x3f) as u8;
+    }
+    for (i, q) in q4k[16..144].iter_mut().enumerate() {
+        *q = (((i * 3 + 1) & 0x0f) | (((i * 5 + 2) & 0x0f) << 4)) as u8;
+    }
+    let mut deq4k = [0.0f32; QK_K];
+    dequantize_row_q4_k(&q4k, &mut deq4k);
+    let ref4k = dot_f32(&deq4k, &x);
+    let fused4k = vec_dot_q4_k_f32(&q4k, &x);
+    assert!((ref4k - fused4k).abs() < 1e-2, "q4k: {ref4k} vs {fused4k}");
+
+    // Q6_K block: d = 0.5, scales = 1..16, ql/qh patterned
+    let mut q6k = [0u8; BLOCK_Q6_K_BYTES];
+    for (i, q) in q6k[0..128].iter_mut().enumerate() {
+        *q = ((i * 11 + 5) & 0xff) as u8;
+    }
+    for (i, q) in q6k[128..192].iter_mut().enumerate() {
+        *q = ((i * 13 + 7) & 0xff) as u8;
+    }
+    for (i, s) in q6k[192..208].iter_mut().enumerate() {
+        *s = ((i as i8) - 8) as u8;
+    }
+    q6k[208..210].copy_from_slice(&f32_to_f16_bits(0.5).to_le_bytes());
+    let mut deq6k = [0.0f32; QK_K];
+    dequantize_row_q6_k(&q6k, &mut deq6k);
+    let ref6k = dot_f32(&deq6k, &x);
+    let fused6k = vec_dot_q6_k_f32(&q6k, &x);
+    assert!((ref6k - fused6k).abs() < 1e-2, "q6k: {ref6k} vs {fused6k}");
 }
 
 #[test]

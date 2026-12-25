@@ -11,8 +11,9 @@ use alloc::vec::Vec;
 use crate::gguf::{Error, GgufFile};
 use crate::math::{cosf, f16_to_f32, powf, rmsnorm, silu, sinf, softmax, sqrtf};
 use crate::quant::{
-    GgmlType, dequantize_row_q4_0, dequantize_row_q8_0, vec_dot_f16_f32, vec_dot_f32_bytes,
-    vec_dot_q4_0_f32, vec_dot_q8_0_f32,
+    GgmlType, dequantize_row_q4_0, dequantize_row_q4_k, dequantize_row_q6_k, dequantize_row_q8_0,
+    vec_dot_f16_f32, vec_dot_f32_bytes, vec_dot_q4_0_f32, vec_dot_q4_k_f32, vec_dot_q6_k_f32,
+    vec_dot_q8_0_f32,
 };
 use crate::tokenizer::Tokenizer;
 
@@ -97,7 +98,12 @@ impl QuantTensor {
     fn from_gguf(gguf: &GgufFile, file_bytes: &[u8], name: &str) -> Result<Self, Error> {
         let info = gguf.tensor(name)?;
         match info.ggml_type {
-            GgmlType::F32 | GgmlType::F16 | GgmlType::Q8_0 | GgmlType::Q4_0 => {}
+            GgmlType::F32
+            | GgmlType::F16
+            | GgmlType::Q8_0
+            | GgmlType::Q4_0
+            | GgmlType::Q4K
+            | GgmlType::Q6K => {}
             other => return Err(Error::UnsupportedTensorType(String::from(name), other)),
         }
         let cols = usize::try_from(info.dims[0]).map_err(|_| Error::OutOfBounds)?;
@@ -154,6 +160,8 @@ impl QuantTensor {
             }
             GgmlType::Q8_0 => dequantize_row_q8_0(src, out),
             GgmlType::Q4_0 => dequantize_row_q4_0(src, out),
+            GgmlType::Q4K => dequantize_row_q4_k(src, out),
+            GgmlType::Q6K => dequantize_row_q6_k(src, out),
             _ => unreachable!(),
         }
     }
@@ -181,6 +189,16 @@ impl QuantTensor {
             GgmlType::Q4_0 => {
                 for (r, dst) in out.iter_mut().enumerate() {
                     *dst = vec_dot_q4_0_f32(self.row_slice(r), x);
+                }
+            }
+            GgmlType::Q4K => {
+                for (r, dst) in out.iter_mut().enumerate() {
+                    *dst = vec_dot_q4_k_f32(self.row_slice(r), x);
+                }
+            }
+            GgmlType::Q6K => {
+                for (r, dst) in out.iter_mut().enumerate() {
+                    *dst = vec_dot_q6_k_f32(self.row_slice(r), x);
                 }
             }
             _ => unreachable!(),
@@ -396,33 +414,25 @@ impl Model {
                 }
             }
 
-            // RoPE rotary embeddings (pairwise rotation per head)
-            for h in 0..cfg.n_heads {
-                let q_head = &mut self.state.q[h * head_dim..(h + 1) * head_dim];
-                for i in (0..head_dim).step_by(2) {
-                    let freq = 1.0 / powf(cfg.rope_freq_base, (i as f32) / (head_dim as f32));
-                    let val = (pos as f32) * freq;
-                    let fcr = cosf(val);
-                    let fci = sinf(val);
-                    let v0 = q_head[i];
-                    let v1 = q_head[i + 1];
-                    q_head[i] = v0 * fcr - v1 * fci;
-                    q_head[i + 1] = v0 * fci + v1 * fcr;
-                }
-            }
-            for h in 0..cfg.n_kv_heads {
-                let k_head = &mut self.state.k[h * head_dim..(h + 1) * head_dim];
-                for i in (0..head_dim).step_by(2) {
-                    let freq = 1.0 / powf(cfg.rope_freq_base, (i as f32) / (head_dim as f32));
-                    let val = (pos as f32) * freq;
-                    let fcr = cosf(val);
-                    let fci = sinf(val);
-                    let v0 = k_head[i];
-                    let v1 = k_head[i + 1];
-                    k_head[i] = v0 * fcr - v1 * fci;
-                    k_head[i + 1] = v0 * fci + v1 * fcr;
-                }
-            }
+            // RoPE rotary embeddings: Qwen2 uses split-half (i, i + head_dim/2),
+            // Llama/Mistral use adjacent pairs (2i, 2i+1).
+            let neox_rope = cfg.arch == "qwen2";
+            apply_rope(
+                &mut self.state.q,
+                cfg.n_heads,
+                head_dim,
+                pos,
+                cfg.rope_freq_base,
+                neox_rope,
+            );
+            apply_rope(
+                &mut self.state.k,
+                cfg.n_kv_heads,
+                head_dim,
+                pos,
+                cfg.rope_freq_base,
+                neox_rope,
+            );
 
             // Store K, V into KV cache
             let cache_off = pos * kv_dim;
@@ -629,4 +639,41 @@ pub fn argmax(logits: &[f32]) -> u32 {
         }
     }
     best_i as u32
+}
+
+fn apply_rope(
+    vecs: &mut [f32],
+    n_heads: usize,
+    head_dim: usize,
+    pos: usize,
+    freq_base: f32,
+    neox: bool,
+) {
+    let half = head_dim / 2;
+    for h in 0..n_heads {
+        let head = &mut vecs[h * head_dim..(h + 1) * head_dim];
+        if neox {
+            for i in 0..half {
+                let freq = 1.0 / powf(freq_base, ((2 * i) as f32) / (head_dim as f32));
+                let val = (pos as f32) * freq;
+                let fcr = cosf(val);
+                let fci = sinf(val);
+                let v0 = head[i];
+                let v1 = head[i + half];
+                head[i] = v0 * fcr - v1 * fci;
+                head[i + half] = v0 * fci + v1 * fcr;
+            }
+        } else {
+            for i in (0..head_dim).step_by(2) {
+                let freq = 1.0 / powf(freq_base, (i as f32) / (head_dim as f32));
+                let val = (pos as f32) * freq;
+                let fcr = cosf(val);
+                let fci = sinf(val);
+                let v0 = head[i];
+                let v1 = head[i + 1];
+                head[i] = v0 * fcr - v1 * fci;
+                head[i + 1] = v0 * fci + v1 * fcr;
+            }
+        }
+    }
 }

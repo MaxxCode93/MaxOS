@@ -8,6 +8,10 @@ pub const BLOCK_Q8_0_BYTES: usize = 2 + QK8_0; // 34 bytes: f16 scale + 32 x i8
 pub const QK4_0: usize = 32;
 pub const BLOCK_Q4_0_BYTES: usize = 2 + QK4_0 / 2; // 18 bytes: f16 scale + 16 x u8
 
+pub const QK_K: usize = 256;
+pub const BLOCK_Q4_K_BYTES: usize = 144; // 2 (d) + 2 (dmin) + 12 (scales) + 128 (qs)
+pub const BLOCK_Q6_K_BYTES: usize = 210; // 128 (ql) + 64 (qh) + 16 (scales) + 2 (d)
+
 /// GGML tensor element encoding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -203,4 +207,167 @@ pub fn vec_dot_f32_bytes(f32_row: &[u8], x: &[f32]) -> f32 {
         sum += v * xi;
     }
     sum
+}
+
+#[inline]
+fn get_scale_min_k4(j: usize, q: &[u8]) -> (u8, u8) {
+    if j < 4 {
+        (q[j] & 63, q[j + 4] & 63)
+    } else {
+        (
+            (q[j + 4] & 0x0f) | ((q[j - 4] >> 6) << 4),
+            (q[j + 4] >> 4) | ((q[j] >> 6) << 4),
+        )
+    }
+}
+
+/// Dequantizes a `Q4_K` row (`n` elements, multiple of 256) into `out`.
+pub fn dequantize_row_q4_k(src: &[u8], out: &mut [f32]) {
+    let nb = out.len() / QK_K;
+    debug_assert_eq!(src.len(), nb * BLOCK_Q4_K_BYTES);
+    for b in 0..nb {
+        let blk = &src[b * BLOCK_Q4_K_BYTES..];
+        let d = f16_to_f32(u16::from_le_bytes([blk[0], blk[1]]));
+        let dmin = f16_to_f32(u16::from_le_bytes([blk[2], blk[3]]));
+        let scales = &blk[4..16];
+        let qs = &blk[16..144];
+        let dst = &mut out[b * QK_K..(b + 1) * QK_K];
+
+        let mut is = 0usize;
+        let mut q_off = 0usize;
+        let mut out_off = 0usize;
+        for _ in 0..4 {
+            let (sc1, m1) = get_scale_min_k4(is, scales);
+            let (sc2, m2) = get_scale_min_k4(is + 1, scales);
+            let d1 = d * (sc1 as f32);
+            let min1 = dmin * (m1 as f32);
+            let d2 = d * (sc2 as f32);
+            let min2 = dmin * (m2 as f32);
+
+            for l in 0..32 {
+                dst[out_off + l] = d1 * ((qs[q_off + l] & 0x0f) as f32) - min1;
+            }
+            for l in 0..32 {
+                dst[out_off + 32 + l] = d2 * ((qs[q_off + l] >> 4) as f32) - min2;
+            }
+            q_off += 32;
+            out_off += 64;
+            is += 2;
+        }
+    }
+}
+
+/// Fused dot product between a `Q4_K` quantized row and an `f32` vector.
+#[inline]
+pub fn vec_dot_q4_k_f32(q_row: &[u8], x: &[f32]) -> f32 {
+    let nb = x.len() / QK_K;
+    let mut total = 0.0f32;
+    for b in 0..nb {
+        let blk = &q_row[b * BLOCK_Q4_K_BYTES..];
+        let d = f16_to_f32(u16::from_le_bytes([blk[0], blk[1]]));
+        let dmin = f16_to_f32(u16::from_le_bytes([blk[2], blk[3]]));
+        let scales = &blk[4..16];
+        let qs = &blk[16..144];
+        let xb = &x[b * QK_K..(b + 1) * QK_K];
+
+        let mut is = 0usize;
+        let mut q_off = 0usize;
+        let mut x_off = 0usize;
+        for _ in 0..4 {
+            let (sc1, m1) = get_scale_min_k4(is, scales);
+            let (sc2, m2) = get_scale_min_k4(is + 1, scales);
+            let d1 = d * (sc1 as f32);
+            let min1 = dmin * (m1 as f32);
+            let d2 = d * (sc2 as f32);
+            let min2 = dmin * (m2 as f32);
+
+            let mut s1 = 0.0f32;
+            let mut sum_x1 = 0.0f32;
+            for l in 0..32 {
+                let xi = xb[x_off + l];
+                s1 += ((qs[q_off + l] & 0x0f) as f32) * xi;
+                sum_x1 += xi;
+            }
+            let mut s2 = 0.0f32;
+            let mut sum_x2 = 0.0f32;
+            for l in 0..32 {
+                let xi = xb[x_off + 32 + l];
+                s2 += ((qs[q_off + l] >> 4) as f32) * xi;
+                sum_x2 += xi;
+            }
+            total += d1 * s1 - min1 * sum_x1 + d2 * s2 - min2 * sum_x2;
+            q_off += 32;
+            x_off += 64;
+            is += 2;
+        }
+    }
+    total
+}
+
+/// Dequantizes a `Q6_K` row (`n` elements, multiple of 256) into `out`.
+pub fn dequantize_row_q6_k(src: &[u8], out: &mut [f32]) {
+    let nb = out.len() / QK_K;
+    debug_assert_eq!(src.len(), nb * BLOCK_Q6_K_BYTES);
+    for b in 0..nb {
+        let blk = &src[b * BLOCK_Q6_K_BYTES..];
+        let ql = &blk[0..128];
+        let qh = &blk[128..192];
+        let scales = &blk[192..208];
+        let d = f16_to_f32(u16::from_le_bytes([blk[208], blk[209]]));
+        let dst = &mut out[b * QK_K..(b + 1) * QK_K];
+
+        for half in 0..2 {
+            let ql_h = &ql[half * 64..];
+            let qh_h = &qh[half * 32..];
+            let sc_h = &scales[half * 8..];
+            let y = &mut dst[half * 128..];
+            for l in 0..32 {
+                let is = l / 16;
+                let q1 = (((ql_h[l] & 0x0f) | ((qh_h[l] & 3) << 4)) as i32) - 32;
+                let q2 = (((ql_h[l + 32] & 0x0f) | (((qh_h[l] >> 2) & 3) << 4)) as i32) - 32;
+                let q3 = (((ql_h[l] >> 4) | (((qh_h[l] >> 4) & 3) << 4)) as i32) - 32;
+                let q4 = (((ql_h[l + 32] >> 4) | (((qh_h[l] >> 6) & 3) << 4)) as i32) - 32;
+                y[l] = d * (sc_h[is] as i8 as f32) * (q1 as f32);
+                y[l + 32] = d * (sc_h[is + 2] as i8 as f32) * (q2 as f32);
+                y[l + 64] = d * (sc_h[is + 4] as i8 as f32) * (q3 as f32);
+                y[l + 96] = d * (sc_h[is + 6] as i8 as f32) * (q4 as f32);
+            }
+        }
+    }
+}
+
+/// Fused dot product between a `Q6_K` quantized row and an `f32` vector.
+#[inline]
+pub fn vec_dot_q6_k_f32(q_row: &[u8], x: &[f32]) -> f32 {
+    let nb = x.len() / QK_K;
+    let mut total = 0.0f32;
+    for b in 0..nb {
+        let blk = &q_row[b * BLOCK_Q6_K_BYTES..];
+        let ql = &blk[0..128];
+        let qh = &blk[128..192];
+        let scales = &blk[192..208];
+        let d = f16_to_f32(u16::from_le_bytes([blk[208], blk[209]]));
+        let xb = &x[b * QK_K..(b + 1) * QK_K];
+
+        let mut block_sum = 0.0f32;
+        for half in 0..2 {
+            let ql_h = &ql[half * 64..];
+            let qh_h = &qh[half * 32..];
+            let sc_h = &scales[half * 8..];
+            let x_h = &xb[half * 128..];
+            for l in 0..32 {
+                let is = l / 16;
+                let q1 = (((ql_h[l] & 0x0f) | ((qh_h[l] & 3) << 4)) as i32) - 32;
+                let q2 = (((ql_h[l + 32] & 0x0f) | (((qh_h[l] >> 2) & 3) << 4)) as i32) - 32;
+                let q3 = (((ql_h[l] >> 4) | (((qh_h[l] >> 4) & 3) << 4)) as i32) - 32;
+                let q4 = (((ql_h[l + 32] >> 4) | (((qh_h[l] >> 6) & 3) << 4)) as i32) - 32;
+                block_sum += (sc_h[is] as i8 as f32) * (q1 as f32) * x_h[l]
+                    + (sc_h[is + 2] as i8 as f32) * (q2 as f32) * x_h[l + 32]
+                    + (sc_h[is + 4] as i8 as f32) * (q3 as f32) * x_h[l + 64]
+                    + (sc_h[is + 6] as i8 as f32) * (q4 as f32) * x_h[l + 96];
+            }
+        }
+        total += d * block_sum;
+    }
+    total
 }

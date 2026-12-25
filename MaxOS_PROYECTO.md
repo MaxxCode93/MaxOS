@@ -260,7 +260,7 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
      - **Etapa 1 — Motor `libs/llm` (`no_std` + tests en host):** `[x]`
        - `[x]` Crear crate `libs/llm` (`no_std` + `alloc`, cero crates externos) en el workspace.
        - `[x]` Parser binario `GGUF` v2/v3 (cabecera, metadatos KV, tabla de tensores).
-       - `[x]` Descuantización y dot-product fusionado `Q8_0` y `Q4_0` (+ `F16`/`F32`; `Q4_K_M` en fase siguiente).
+       - `[x]` Descuantización y dot-product fusionado `Q8_0`, `Q4_0`, `Q4_K` (`Q4_K_M`) y `Q6_K` (+ `F16`/`F32`), más RoPE split-half para `qwen2`.
        - `[x]` Kernels matemáticos `no_std` (`expf`, `lnf`, `powf`, `sqrtf`, `sinf`, `cosf`, `RMSNorm`, `RoPE`, `SwiGLU`, `matmul` con SSE2).
        - `[x]` Forward pass arquitectura **Llama / Qwen2 / Mistral** con `KV-Cache`, GQA y muestreo (`greedy`, `temperature`, `top-k`, `top-p`).
        - `[x]` Tokenizador **BPE** desde los metadatos del `.gguf` (SentencePiece + GPT-2/Qwen2).
@@ -281,7 +281,8 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
      - *(2026-12-25)* **Etapa 1 completada (`6aecb40`):** creado `libs/llm` (`math.rs`, `quant.rs`, `gguf.rs`, `tokenizer.rs`, `model.rs`, `lib.rs`) con cero crates externos (`#![no_std]` + `alloc`). Verificado con `cargo test -p maxos-llm`: 4/4 tests en verde.
      - *(2026-12-25)* **Etapa 2 completada (`73ea3d7`):** añadido `libs/agent/src/local.rs` (`LocalEngine`) y soporte `--gguf <FILE.gguf>` en `user/agent` (32/32 tests en verde).
      - *(2026-12-25)* **Etapa 3 creada (`184483a`):** app gráfica nativa `user/aichat` + entrada en `apps.conf` (33/33 tests en verde).
-     - *(2026-12-25)* **Etapa 4 (`XSAVE` + `AVX2/FMA`) implementada:** `kernel/src/arch/x86_64/fpu.rs` (`xsave64`/`xrstor64` 832 B con `CR4_OSXSAVE` y fallback `fxsave64`) + `libs/llm/src/math.rs` (`has_avx2_fma` + `dot_f32_avx2_fma`). Verificado con `cargo test -p maxos-llm -p maxos-agent -p aichat` (33/33 tests en verde, 0 warnings). Pendiente compilar kernel+userland en WSL (`cargo xtask x86 --userland --gui ...`), probar un `.gguf` real y añadir paralelismo SMP en `matmul`.
+     - *(2026-12-25)* **Etapa 4 (`XSAVE` + `AVX2/FMA`) + validación QEMU (`62b575b`):** el usuario confirmó compilación completa y apertura de `AI Chat` en QEMU.
+     - *(2026-12-25)* **Soporte `Q4_K_M` + `Q6_K` + `qwen2` RoPE:** implementada descuantización y `vec_dot` fusionado para `Q4_K` y `Q6_K` en `libs/llm/src/quant.rs` + RoPE split-half para `qwen2` en `model.rs` (listo para modelos `.gguf` directos de HuggingFace).
 
 ---
 
