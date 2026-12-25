@@ -282,7 +282,11 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
      - *(2026-12-25)* **Etapa 2 completada (`73ea3d7`):** añadido `libs/agent/src/local.rs` (`LocalEngine`) y soporte `--gguf <FILE.gguf>` en `user/agent` (32/32 tests en verde).
      - *(2026-12-25)* **Etapa 3 creada (`184483a`):** app gráfica nativa `user/aichat` + entrada en `apps.conf` (33/33 tests en verde).
      - *(2026-12-25)* **Etapa 4 (`XSAVE` + `AVX2/FMA`) + validación QEMU (`62b575b`):** el usuario confirmó compilación completa y apertura de `AI Chat` en QEMU.
-     - *(2026-12-25)* **Optimización `libs/fat` + auto-montaje (`kernel/src/fs/volumes.rs`):** añadido caché de sector FAT (`read_fat_cached`), caché de `free_clusters` + lectura directa de `FSInfo` en FAT32, y `seek_cache` lock-free para lectura O(N) en archivos grandes; habilitado auto-montaje seguro (read-only para protegidos, nunca `sda`) de discos extra en `automount_all()`.
+     - *(2026-12-25)* **Optimización `libs/fat` + auto-montaje (`d12c9af`) + progreso UI (`9ee04d3`) + icono `Icon::Chat` (`679dbdd`):** `/Storage/sdb` auto-montado en `34 ms` y listado en `Archivos` bajó de `2845 ms → 12 ms`.
+     - *(2026-12-25)* **Diagnóstico de bloqueo UI + CPU al 100% en 1 núcleo:**
+       1. En MaxOS, los núcleos secundarios quedan apagados salvo que se pase `--append "smptest"` en QEMU (sin `smptest`, `-smp 4` solo usa **CPU 0**).
+       2. `aichat` cargaba `token_embd.weight` (~255 MB) en el hilo de la UI mientras `libs/fat` lee sector por sector (512 B/op en `BlockDevice`).
+       3. **Solución aplicada en `user/aichat/src/app.rs`:** carga de modelo e inferencia movidas a un hilo en segundo plano (`maxos_rt::thread::spawn`) con polling UI cada `100 ms`, manteniendo la ventana 100% fluida con `%` y streaming en vivo. Pendiente futuro: `read_blocks` multi-sector en `BlockDevice`/`ahci.rs` para acelerar lecturas de gigabytes.
 
 ---
 
