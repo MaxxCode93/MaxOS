@@ -280,7 +280,7 @@ impl App for AiChatApp {
 fn main() -> i32 {
     maxos_app::run(
         WindowOptions::new("MaxOS AI Chat", 760, 560)
-            .app("AI Chat", Icon::Star)
+            .app("AI Chat", Icon::Chat)
             .min_size(520, 400)
             .centered(),
         AiChatApp::new,

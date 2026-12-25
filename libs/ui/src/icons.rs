@@ -79,6 +79,7 @@ pub enum Icon {
     Bell,
     Computer,
     Ethernet,
+    Chat,
 }
 
 impl Icon {
@@ -139,6 +140,7 @@ impl Icon {
         Icon::Bell,
         Icon::Computer,
         Icon::Ethernet,
+        Icon::Chat,
     ];
 
     /// Stable lower-case names (kebab-case of the variant), parallel to [`Icon::ALL`]: used
@@ -199,6 +201,7 @@ impl Icon {
         "bell",
         "computer",
         "ethernet",
+        "chat",
     ];
 
     /// The icon's stable name, e.g. `"file-text"` for [`Icon::FileText`].
@@ -591,6 +594,28 @@ pub fn icon_ops(icon: Icon, ops: &mut Vec<IconOp>) {
             }
             s.close();
             stroke(ops, s);
+        }
+        Chat => {
+            let mut b = p();
+            b.move_to(5.0, 4.0)
+                .line_to(19.0, 4.0)
+                .quad_to(21.0, 4.0, 21.0, 6.0)
+                .line_to(21.0, 15.0)
+                .quad_to(21.0, 17.0, 19.0, 17.0)
+                .line_to(10.0, 17.0)
+                .line_to(6.0, 20.5)
+                .line_to(6.5, 17.0)
+                .line_to(5.0, 17.0)
+                .quad_to(3.0, 17.0, 3.0, 15.0)
+                .line_to(3.0, 6.0)
+                .quad_to(3.0, 4.0, 5.0, 4.0)
+                .close();
+            stroke(ops, b);
+            for cx in [8.5, 12.0, 15.5] {
+                let mut d = p();
+                d.circle(cx, 10.5, 1.1);
+                ops.push(IconOp::Fill(d));
+            }
         }
         Sun => {
             let mut c = p();

@@ -111,6 +111,7 @@ pub fn has_color_icon(icon: Icon) -> bool {
             | Icon::Cpu
             | Icon::Info
             | Icon::Star
+            | Icon::Chat
             | Icon::Edit
             | Icon::Grid
     )
@@ -350,6 +351,30 @@ fn build(icon: Icon, full: bool, out: &mut Vec<Layer>) {
                 .close();
             fill(out, spark, Color::hex(0x3CF2D0));
             fill(out, circle(32.0, 32.0, 4.0), Color::hex(0xFFFFFF));
+        }
+        Icon::Chat => {
+            ground(out, 23.0);
+            fill(out, rr(8.0, 8.0, 48.0, 48.0, 12.0), Color::hex(0x0D9488));
+            sheen(out, rr(8.0, 8.0, 48.0, 48.0, 12.0));
+            let mut bubble = Path::new();
+            bubble
+                .move_to(18.0, 18.0)
+                .line_to(46.0, 18.0)
+                .quad_to(50.0, 18.0, 50.0, 22.0)
+                .line_to(50.0, 38.0)
+                .quad_to(50.0, 42.0, 46.0, 42.0)
+                .line_to(29.0, 42.0)
+                .line_to(21.0, 49.0)
+                .line_to(22.0, 42.0)
+                .line_to(18.0, 42.0)
+                .quad_to(14.0, 42.0, 14.0, 38.0)
+                .line_to(14.0, 22.0)
+                .quad_to(14.0, 18.0, 18.0, 18.0)
+                .close();
+            fill(out, bubble, Color::hex(0xFFFFFF));
+            fill(out, circle(24.0, 30.0, 2.8), Color::hex(0x0D9488));
+            fill(out, circle(32.0, 30.0, 2.8), Color::hex(0x0D9488));
+            fill(out, circle(40.0, 30.0, 2.8), Color::hex(0x0D9488));
         }
         Icon::Edit => {
             ground(out, 22.0);
