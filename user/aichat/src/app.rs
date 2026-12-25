@@ -28,6 +28,7 @@ const DEFAULT_MAX_TOKENS: usize = 256;
 enum Msg {
     OpenModel,
     OpenChosen(Option<String>),
+    Cancel,
     Poll,
     Clear,
     Send,
@@ -40,15 +41,22 @@ impl From<DialogMsg> for Msg {
     }
 }
 
-struct RtFileReader(File);
+struct RtFileReader {
+    file: File,
+    cancel: Arc<AtomicBool>,
+}
 
 impl GgufReader for RtFileReader {
     fn read_at(&mut self, offset: u64, dst: &mut [u8]) -> Result<(), LlmError> {
         let mut done = 0usize;
         while done < dst.len() {
+            if self.cancel.load(Ordering::Acquire) {
+                return Err(LlmError::Io);
+            }
+            let chunk_end = (done + 64 * 1024).min(dst.len());
             let n = self
-                .0
-                .read_at(&mut dst[done..], offset + done as u64)
+                .file
+                .read_at(&mut dst[done..chunk_end], offset + done as u64)
                 .map_err(|_| LlmError::Io)?;
             if n == 0 {
                 return Err(LlmError::Truncated);
@@ -68,6 +76,7 @@ enum WorkerEvent {
 
 struct SharedWorker {
     busy: AtomicBool,
+    cancel: Arc<AtomicBool>,
     percent: AtomicU8,
     done_layers: AtomicUsize,
     total_layers: AtomicUsize,
@@ -79,6 +88,7 @@ impl SharedWorker {
     fn new() -> Arc<Self> {
         Arc::new(Self {
             busy: AtomicBool::new(false),
+            cancel: Arc::new(AtomicBool::new(false)),
             percent: AtomicU8::new(0),
             done_layers: AtomicUsize::new(0),
             total_layers: AtomicUsize::new(0),
@@ -92,10 +102,14 @@ struct AiChatApp {
     cx: Context<Msg>,
     state: ChatState,
     dialogs: Dialogs<Msg>,
+    open_btn: WidgetId,
+    clear_btn: WidgetId,
+    cancel_btn: WidgetId,
+    send_btn: WidgetId,
     status: WidgetId,
     transcript: WidgetId,
     input: WidgetId,
-    worker: Arc<SharedWorker>,
+    active_job: Option<Arc<SharedWorker>>,
     poll_timer: Option<SourceId>,
     loading_label: Option<(String, u64)>,
     generating: bool,
@@ -103,6 +117,10 @@ struct AiChatApp {
 
 impl AiChatApp {
     fn new(ui: &mut Ui<Msg>, cx: &Context<Msg>) -> Self {
+        let mut open_btn = WidgetId::NONE;
+        let mut clear_btn = WidgetId::NONE;
+        let mut cancel_btn = WidgetId::NONE;
+        let mut send_btn = WidgetId::NONE;
         let mut status = WidgetId::NONE;
         let mut transcript = WidgetId::NONE;
         let mut input = WidgetId::NONE;
@@ -121,8 +139,16 @@ impl AiChatApp {
                         .spacing(8)
                         .align_items(Align::Center)
                         .children(|b| {
-                            b.button("Abrir .gguf").on_click(Msg::OpenModel);
-                            b.button("Limpiar").on_click(Msg::Clear);
+                            b.button("Abrir .gguf")
+                                .on_click(Msg::OpenModel)
+                                .bind(&mut open_btn);
+                            b.button("Limpiar")
+                                .on_click(Msg::Clear)
+                                .bind(&mut clear_btn);
+                            b.button("Cancelar")
+                                .visible(false)
+                                .on_click(Msg::Cancel)
+                                .bind(&mut cancel_btn);
                             b.label(&initial_status).dim().fill().bind(&mut status);
                         });
 
@@ -139,7 +165,10 @@ impl AiChatApp {
                                 .on_submit(Msg::Send)
                                 .fill()
                                 .bind(&mut input);
-                            b.button("Enviar").primary().on_click(Msg::Send);
+                            b.button("Enviar")
+                                .primary()
+                                .on_click(Msg::Send)
+                                .bind(&mut send_btn);
                         });
                 });
         });
@@ -149,14 +178,34 @@ impl AiChatApp {
             cx: cx.clone(),
             state,
             dialogs: Dialogs::new(),
+            open_btn,
+            clear_btn,
+            cancel_btn,
+            send_btn,
             status,
             transcript,
             input,
-            worker: SharedWorker::new(),
+            active_job: None,
             poll_timer: None,
             loading_label: None,
             generating: false,
         }
+    }
+
+    fn is_busy(&self) -> bool {
+        self.active_job
+            .as_ref()
+            .is_some_and(|w| w.busy.load(Ordering::Acquire))
+    }
+
+    fn set_busy_ui(&self, ui: &mut Ui<Msg>, loading: bool, busy: bool) {
+        let idle = !busy;
+        ui.set_enabled(self.open_btn, idle);
+        ui.set_enabled(self.clear_btn, idle);
+        ui.set_enabled(self.input, idle);
+        ui.set_enabled(self.send_btn, idle);
+        ui.set_visible(self.cancel_btn, loading);
+        ui.set_enabled(self.cancel_btn, loading);
     }
 
     fn ensure_poll(&mut self) {
@@ -172,7 +221,7 @@ impl AiChatApp {
     }
 
     fn start_load_model(&mut self, ui: &mut Ui<Msg>, path: &str) {
-        if self.worker.busy.load(Ordering::Acquire) {
+        if self.is_busy() {
             ui.set_text(self.status, "Espera a que termine la operación actual...");
             return;
         }
@@ -197,48 +246,63 @@ impl AiChatApp {
         let label = String::from(path.rsplit('/').next().unwrap_or(path));
         println!("aichat: loading GGUF ({mib} MiB) in background thread...");
 
-        self.worker.busy.store(true, Ordering::Release);
-        self.worker.percent.store(0, Ordering::Release);
-        self.worker.done_layers.store(0, Ordering::Release);
-        self.worker.total_layers.store(0, Ordering::Release);
-        *self.worker.result.lock() = WorkerEvent::None;
+        let w = SharedWorker::new();
+        w.busy.store(true, Ordering::Release);
+        self.active_job = Some(w.clone());
         self.loading_label = Some((label.clone(), mib));
         self.generating = false;
 
+        self.set_busy_ui(ui, true, true);
         ui.set_text(self.status, &format!("Cargando {label} ({mib} MiB)... 0%"));
         ui.set_text(
             self.transcript,
             &format!("Cargando modelo {label} ({mib} MiB)...\nLeyendo cabecera GGUF en segundo plano..."),
         );
 
-        let w = self.worker.clone();
         let label_bg = label;
+        let cancel_flag = w.cancel.clone();
         let _ = thread::spawn(move || {
-            let mut loader = ModelLoader::new(RtFileReader(file), file_len);
+            let reader = RtFileReader {
+                file,
+                cancel: cancel_flag,
+            };
+            let mut loader = ModelLoader::new(reader, file_len);
             loop {
+                if w.cancel.load(Ordering::Acquire) {
+                    w.busy.store(false, Ordering::Release);
+                    break;
+                }
                 match loader.step() {
                     Ok(LoadStep::Progress {
                         done_layers,
                         total_layers,
                         percent,
                     }) => {
+                        if w.cancel.load(Ordering::Acquire) {
+                            w.busy.store(false, Ordering::Release);
+                            break;
+                        }
                         w.done_layers.store(done_layers, Ordering::Release);
                         w.total_layers.store(total_layers, Ordering::Release);
                         w.percent.store(percent, Ordering::Release);
                         println!("aichat: {label_bg} {percent}% ({done_layers}/{total_layers})");
                     }
                     Ok(LoadStep::Done(model)) => {
-                        let engine = LocalEngine {
-                            model,
-                            sampler: Sampler::greedy(),
-                        };
-                        *w.result.lock() = WorkerEvent::Loaded(label_bg, engine);
+                        if !w.cancel.load(Ordering::Acquire) {
+                            let engine = LocalEngine {
+                                model,
+                                sampler: Sampler::greedy(),
+                            };
+                            *w.result.lock() = WorkerEvent::Loaded(label_bg, engine);
+                        }
                         w.busy.store(false, Ordering::Release);
                         break;
                     }
                     Err(e) => {
-                        *w.result.lock() =
-                            WorkerEvent::LoadFailed(label_bg, format!("{e:?}"));
+                        if !w.cancel.load(Ordering::Acquire) {
+                            *w.result.lock() =
+                                WorkerEvent::LoadFailed(label_bg, format!("{e:?}"));
+                        }
                         w.busy.store(false, Ordering::Release);
                         break;
                     }
@@ -249,8 +313,24 @@ impl AiChatApp {
         self.ensure_poll();
     }
 
+    fn cancel_load(&mut self, ui: &mut Ui<Msg>) {
+        if let Some(w) = self.active_job.take() {
+            w.cancel.store(true, Ordering::Release);
+            println!("aichat: model load cancelled by user");
+        }
+        self.stop_poll();
+        self.loading_label = None;
+        self.generating = false;
+        self.state.clear();
+        ui.set_text(self.input, "");
+        ui.set_text(self.status, &self.state.status_text());
+        ui.set_text(self.transcript, &self.state.transcript());
+        self.set_busy_ui(ui, false, false);
+        ui.focus(self.input);
+    }
+
     fn send(&mut self, ui: &mut Ui<Msg>) {
-        if self.worker.busy.load(Ordering::Acquire) {
+        if self.is_busy() {
             ui.set_text(self.status, "Espera a que termine la operación actual...");
             return;
         }
@@ -270,15 +350,15 @@ impl AiChatApp {
             .push((maxos_agent::Role::User, prompt_owned.clone()));
 
         let history = self.state.messages[..self.state.messages.len() - 1].to_vec();
-        self.worker.busy.store(true, Ordering::Release);
-        self.worker.streaming_text.lock().clear();
-        *self.worker.result.lock() = WorkerEvent::None;
+        let w = SharedWorker::new();
+        w.busy.store(true, Ordering::Release);
+        self.active_job = Some(w.clone());
         self.generating = true;
 
+        self.set_busy_ui(ui, false, true);
         ui.set_text(self.status, &format!("{} · pensando...", self.state.status_text()));
         ui.set_text(self.transcript, &format!("{}\n\nIA: ...", self.state.transcript()));
 
-        let w = self.worker.clone();
         let _ = thread::spawn(move || {
             let start = Instant::now();
             let mut tokens = 0usize;
@@ -294,15 +374,21 @@ impl AiChatApp {
     }
 
     fn poll(&mut self, ui: &mut Ui<Msg>) {
-        let ev = core::mem::replace(&mut *self.worker.result.lock(), WorkerEvent::None);
+        let Some(w) = self.active_job.clone() else {
+            self.stop_poll();
+            return;
+        };
+        let ev = core::mem::replace(&mut *w.result.lock(), WorkerEvent::None);
         match ev {
             WorkerEvent::Loaded(label, engine) => {
                 self.stop_poll();
+                self.active_job = None;
                 self.loading_label = None;
                 self.state.engine = Some(engine);
                 self.state.model_label = label;
                 self.state.messages.clear();
                 println!("aichat: loaded {}", self.state.status_text());
+                self.set_busy_ui(ui, false, false);
                 ui.set_text(self.status, &self.state.status_text());
                 ui.set_text(self.transcript, &self.state.transcript());
                 ui.focus(self.input);
@@ -310,14 +396,17 @@ impl AiChatApp {
             }
             WorkerEvent::LoadFailed(label, err) => {
                 self.stop_poll();
+                self.active_job = None;
                 self.loading_label = None;
                 println!("aichat: load failed: {err}");
+                self.set_busy_ui(ui, false, false);
                 ui.set_text(self.status, &format!("GGUF inválido: {err}"));
                 ui.set_text(self.transcript, &format!("No se pudo cargar {label}: {err}"));
                 return;
             }
             WorkerEvent::Generated(engine, reply, elapsed_ms, tokens) => {
                 self.stop_poll();
+                self.active_job = None;
                 self.generating = false;
                 self.state.engine = Some(engine);
                 self.state
@@ -326,6 +415,7 @@ impl AiChatApp {
                 let tok_s_x10 = (tokens as u128 * 10_000) / elapsed_ms;
                 let whole = tok_s_x10 / 10;
                 let frac = tok_s_x10 % 10;
+                self.set_busy_ui(ui, false, false);
                 ui.set_text(
                     self.status,
                     &format!("{} · {whole}.{frac} tok/s", self.state.status_text()),
@@ -338,9 +428,9 @@ impl AiChatApp {
         }
 
         if let Some((ref label, mib)) = self.loading_label {
-            let pct = self.worker.percent.load(Ordering::Acquire);
-            let done = self.worker.done_layers.load(Ordering::Acquire);
-            let total = self.worker.total_layers.load(Ordering::Acquire);
+            let pct = w.percent.load(Ordering::Acquire);
+            let done = w.done_layers.load(Ordering::Acquire);
+            let total = w.total_layers.load(Ordering::Acquire);
             ui.set_text(
                 self.status,
                 &format!("Cargando {label}: {pct}% (capa {done}/{total} · {mib} MiB)"),
@@ -352,7 +442,7 @@ impl AiChatApp {
                 ),
             );
         } else if self.generating {
-            let partial = self.worker.streaming_text.lock().clone();
+            let partial = w.streaming_text.lock().clone();
             if !partial.is_empty() {
                 ui.set_text(
                     self.transcript,
@@ -369,6 +459,9 @@ impl App for AiChatApp {
     fn update(&mut self, ui: &mut Ui<Msg>, msg: Msg) {
         match msg {
             Msg::OpenModel => {
+                if self.is_busy() {
+                    return;
+                }
                 let d = FileDialog::open().filter("GGUF models", &["gguf"]);
                 self.dialogs.file(ui, d, Msg::OpenChosen);
             }
@@ -376,9 +469,10 @@ impl App for AiChatApp {
                 self.start_load_model(ui, &path);
             }
             Msg::OpenChosen(None) => ui.focus(self.input),
+            Msg::Cancel => self.cancel_load(ui),
             Msg::Poll => self.poll(ui),
             Msg::Clear => {
-                if self.worker.busy.load(Ordering::Acquire) {
+                if self.is_busy() {
                     return;
                 }
                 self.state.clear();
