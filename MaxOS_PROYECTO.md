@@ -248,6 +248,35 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
    - **Batería ACPI/EC:** en VirtualBox ya está confirmada en tiempo real; falta probar en el portátil físico (con y sin cargador, comparando con Windows) la corrección del parser AML en `kernel/src/drivers/acpi_bat.rs` (`PkgLength`, `Name` locales, `_BIX`, fallback EC). Si falla, extraer `maxos-usb.log` con `tools/read_usblog.ps1` y revisar `acpi:` / `ec:`. Confirmar también `test=acpi_` en QEMU/KVM.
    - **Fecha/Hora, CMOS RTC y escritorio:** comprobar persistencia manual en CMOS RTC (`0x70/0x71`), steppers/reloj analógico en Ajustes, tooltips de bandeja, personalización U1–U5 (`/Data/Users/Max/.personalization.conf`), Escritorio seguro/cómodo (Fases 1–2) e integración `Archivos` ↔ Escritorio en QEMU (`--data`) y en el portátil.
 
+3. **Motor de IA Local Nativo (`libs/llm`) + App Nativa de Chat (Camino 2 — 100% offline en MaxOS):**
+   - **Objetivo:** ejecutar modelos LLM cuantizados (`.gguf`, ej. 0.5B–3B/7B en `Q4_0`/`Q4_K_M`/`Q8_0`) directamente dentro de MaxOS sin depender de red, servidor externo ni `BerriAI/litellm` (inviable en `no_std` por Python/Tokio/crates pesados), con una **app gráfica nativa** (`libs/ui` + `libs/wm`) en lugar de navegador web.
+   - **Hardware objetivo:** portátil **Intel Core i3-1115G4** (11.ª gen), **8 GB RAM** (~7.5 GB libres en MaxOS), **SSD 1 TB SATA** (ya soportado por `kernel/src/drivers/ahci.rs`).
+   - **Notas técnicas clave del estado actual:**
+     - `kernel/src/arch/x86_64/fpu.rs` usa `fxsave64` (512 B): soporta **SSE/SSE2** inmediato en userland; activar **AVX2 + FMA** requerirá migrar a `XSAVE`/`XRSTOR` en kernel (Etapa 4).
+     - **Política de crates:** mantener **cero crates de terceros** (`core` + `alloc` + `core::arch::x86_64` + funciones matemáticas propias `expf`/`sqrtf`/`sinf`/`cosf` en `no_std`); solo flexibilizar con un crate mínimo (ej. `libm`) si es estrictamente indispensable.
+     - **Gestión de memoria (RAM + SSD):** modelos de 0.5B–7B Q4 caben íntegros en los 8 GB de RAM (máxima velocidad); lectura directa/por bloques desde SSD SATA para evitar duplicar buffers al cargar y dejar base para streaming por capas en modelos > RAM.
+   - **Plan de etapas (marcar `[x]` y registrar en la bitácora al completar cada paso):**
+     - **Etapa 0 — Investigación y diseño base:** `[x]` Evaluado `BerriAI/litellm` vs `MaxOS` (`no_std`), verificado `ahci.rs` (SATA) y `fxsave64` (SSE2), documentado plan en `MaxOS_PROYECTO.md`.
+     - **Etapa 1 — Motor `libs/llm` (`no_std` + tests en host):** `[ ]`
+       - `[ ]` Crear crate `libs/llm` (`no_std` + `alloc`) en el workspace.
+       - `[ ]` Parser binario `GGUF` (cabecera, metadatos KV, tabla de tensores).
+       - `[ ]` Descuantización `Q8_0` y `Q4_0` (+ `Q4_K_M` en fase siguiente).
+       - `[ ]` Kernels matemáticos `no_std` (`expf`, `sqrtf`, `sinf`, `cosf`, `RMSNorm`, `RoPE`, `SwiGLU`, `matmul` con SSE2).
+       - `[ ]` Forward pass arquitectura **Llama / Qwen2** con `KV-Cache` y muestreo (`greedy`, `temperature`, `top-k`, `top-p`).
+       - `[ ]` Tokenizador **BPE** desde los metadatos del `.gguf`.
+       - `[ ]` Suite `cargo test -p maxos-llm` en host con modelo pequeño de prueba.
+     - **Etapa 2 — Integración en `libs/agent` y CLI (`/bin/agent`):** `[ ]`
+       - `[ ]` Nuevo proveedor `LocalGguf` detrás del trait `Provider` en `libs/agent`.
+       - `[ ]` Carga de `.gguf` desde disco en MaxOS (`/Storage` / `/Data`), pruebas en QEMU y medición de RAM + tokens/s.
+     - **Etapa 3 — App Gráfica Nativa (`user/aichat` o UI en `user/agent`):** `[ ]`
+       - `[ ]` Ventana nativa con `libs/ui` + `libs/wm` (selector `.gguf`, historial, streaming en vivo, botón detener, indicador de RAM y tok/s).
+       - `[ ]` Alta en `assets/etc/apps.conf` e icono en el lanzador.
+     - **Etapa 4 — Aceleración en hardware real (i3-1115G4):** `[ ]`
+       - `[ ]` Paralelismo multi-hilo (SMP) en `matmul`.
+       - `[ ]` Soporte `XSAVE`/`XRSTOR` en `kernel/src/arch/x86_64/fpu.rs` para habilitar **AVX2 + FMA** en userland.
+   - **Bitácora de ejecución (`libs/llm`):**
+     - *(2026-12-25)* Plan maestro registrado en `MaxOS_PROYECTO.md`. Decidido Camino 2 (inferencia nativa offline) + app gráfica nativa; confirmado SSD 1 TB SATA (`ahci.rs`) y política de cero crates salvo necesidad estricta.
+
 ---
 
 ## 7. Preguntas abiertas
