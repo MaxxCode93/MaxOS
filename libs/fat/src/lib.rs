@@ -578,6 +578,41 @@ impl<D: BlockDevice> Fat32<D> {
         let mut written = 0usize;
 
         while cur >= 2 && cur < self.total_clusters + 2 && written < max_read {
+            if pos >= offset && (max_read - written) >= cb {
+                let start_cur = cur;
+                let max_clusters = ((max_read - written) / cb).min((64 * 1024 / cb).max(1));
+                let mut run = 1usize;
+                loop {
+                    let next = self.read_fat_cached(cur, &mut cached_fat_sec, &mut fat_buf)?;
+                    if run < max_clusters
+                        && !self.is_eoc(next)
+                        && next == cur + 1
+                        && next < self.total_clusters + 2
+                    {
+                        cur = next;
+                        run += 1;
+                    } else {
+                        let bytes = run * cb;
+                        self.dev.read_block(
+                            self.cluster_lba(start_cur),
+                            &mut out[written..written + bytes],
+                        )?;
+                        written += bytes;
+                        pos += bytes as u64;
+                        pos_idx += run as u64;
+                        if self.is_eoc(next) {
+                            cur = u32::MAX;
+                        } else {
+                            cur = next;
+                        }
+                        break;
+                    }
+                }
+                if cur == u32::MAX {
+                    break;
+                }
+                continue;
+            }
             let c_end = pos + cb as u64;
             if c_end > offset {
                 let base = self.cluster_lba(cur);

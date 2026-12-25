@@ -286,7 +286,11 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
      - *(2026-12-25)* **Diagnóstico de bloqueo UI + CPU al 100% en 1 núcleo:**
        1. En MaxOS, los núcleos secundarios quedan apagados salvo que se pase `--append "smptest"` en QEMU (sin `smptest`, `-smp 4` solo usa **CPU 0**).
        2. `aichat` cargaba `token_embd.weight` (~255 MB) en el hilo de la UI mientras `libs/fat` lee sector por sector (512 B/op en `BlockDevice`).
-       3. **Solución aplicada en `user/aichat/src/app.rs`:** carga de modelo e inferencia movidas a un hilo en segundo plano (`maxos_rt::thread::spawn`) con polling UI cada `100 ms`, manteniendo la ventana 100% fluida con `%` y streaming en vivo. Pendiente futuro: `read_blocks` multi-sector en `BlockDevice`/`ahci.rs` para acelerar lecturas de gigabytes.
+       3. **Solución aplicada en `user/aichat/src/app.rs`:** carga de modelo e inferencia movidas a un hilo en segundo plano (`maxos_rt::thread::spawn`) con polling UI cada `100 ms`, manteniendo la ventana 100% fluida con `%` y streaming en vivo.
+     - *(2026-12-25)* **Bloqueo de UI + botón `Cancelar` (`41942b4`) + solución al atasco en `2%` (`libs/fat` + `libs/llm`):**
+       - **`user/aichat/src/app.rs`:** mientras se carga el modelo (o se genera una respuesta), se deshabilitan `Abrir .gguf`, `Limpiar`, el campo de texto y `Enviar`; durante la carga aparece el botón `Cancelar`, que aborta la lectura (`AtomicBool` por trabajo en bloques de 64 KiB), libera el `ModelLoader` parcial y limpia la UI.
+       - **Causa del atasco en `2% (0/36)`:** `libs/fat::read_file` leía **1 sector (512 B) por comando AHCI** (~1,044,000 comandos para los ~510 MiB de `token_embd.weight` + `output.weight` de Qwen2.5-3B Q6_K), y `ModelLoader::step()` cargaba ambos tensores en un solo paso (`2% -> 8%`).
+       - **Solución:** `libs/fat/src/lib.rs` ahora agrupa **clusters contiguos (hasta 64 KiB por llamada `read_block`)** directo al buffer de salida (zero-copy, ~128x menos comandos AHCI), y `ModelLoader::step()` en `libs/llm/src/model.rs` separa `token_embd.weight` (`5%`) de `output_norm` + `output.weight` (`8%`).
 
 ---
 

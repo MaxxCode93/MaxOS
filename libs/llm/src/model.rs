@@ -421,6 +421,14 @@ impl<R: GgufReader> ModelLoader<R> {
                 &mut self.reader,
                 "token_embd.weight",
             )?);
+            return Ok(LoadStep::Progress {
+                done_layers: 0,
+                total_layers: cfg.n_layers,
+                percent: 5,
+            });
+        }
+
+        if self.output_norm.is_none() {
             self.output_norm = Some(load_f32_vec_reader(
                 gguf,
                 &mut self.reader,
