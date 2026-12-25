@@ -282,7 +282,7 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
      - *(2026-12-25)* **Etapa 2 completada (`73ea3d7`):** añadido `libs/agent/src/local.rs` (`LocalEngine`) y soporte `--gguf <FILE.gguf>` en `user/agent` (32/32 tests en verde).
      - *(2026-12-25)* **Etapa 3 creada (`184483a`):** app gráfica nativa `user/aichat` + entrada en `apps.conf` (33/33 tests en verde).
      - *(2026-12-25)* **Etapa 4 (`XSAVE` + `AVX2/FMA`) + validación QEMU (`62b575b`):** el usuario confirmó compilación completa y apertura de `AI Chat` en QEMU.
-     - *(2026-12-25)* **Soporte `Q4_K_M` + `Q6_K` + `qwen2` RoPE:** implementada descuantización y `vec_dot` fusionado para `Q4_K` y `Q6_K` en `libs/llm/src/quant.rs` + RoPE split-half para `qwen2` en `model.rs` (listo para modelos `.gguf` directos de HuggingFace).
+     - *(2026-12-25)* **Optimización `libs/fat` + auto-montaje (`kernel/src/fs/volumes.rs`):** añadido caché de sector FAT (`read_fat_cached`), caché de `free_clusters` + lectura directa de `FSInfo` en FAT32, y `seek_cache` lock-free para lectura O(N) en archivos grandes; habilitado auto-montaje seguro (read-only para protegidos, nunca `sda`) de discos extra en `automount_all()`.
 
 ---
 

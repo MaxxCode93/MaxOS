@@ -526,11 +526,11 @@ pub fn mount_dev(dev: &str) -> KResult<String> {
     Ok(path)
 }
 
-/// Automatically mounts all non-hidden, non-protected supported volumes (MaxFS, FAT32)
-/// that are not mounted yet (never touches `sda` or protected internal disks).
+/// Automatically mounts all non-hidden supported volumes on extra/removable disks
+/// (`sda` is never auto-mounted; protected volumes are mounted read-only by `mount_dev`).
 pub fn automount_all() {
     for v in scan() {
-        if v.hidden || v.state != State::NotMounted || !v.fs.supported() || v.policy == Policy::Protected {
+        if v.hidden || v.state != State::NotMounted || !v.fs.supported() || v.disk == "sda" {
             continue;
         }
         if let Err(e) = mount_dev(&v.dev) {

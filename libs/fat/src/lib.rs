@@ -7,6 +7,7 @@ extern crate alloc;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -73,6 +74,9 @@ pub struct Fat32<D: BlockDevice> {
     pub data_start: u64,
     pub total_clusters: u32,
     pub read_only: bool,
+    free_cache: AtomicU64,
+    /// Single-slot lock-free cluster seek cache: `(first_cluster[20] | pos_idx[20] | cur[24])`.
+    seek_cache: AtomicU64,
 }
 
 fn le16(b: &[u8], o: usize) -> u16 {
@@ -167,6 +171,8 @@ impl<D: BlockDevice> Fat32<D> {
             data_start,
             total_clusters,
             read_only,
+            free_cache: AtomicU64::new(u64::MAX),
+            seek_cache: AtomicU64::new(0),
         })
     }
 
@@ -241,6 +247,8 @@ impl<D: BlockDevice> Fat32<D> {
         if cluster < 2 || cluster >= self.total_clusters + 2 {
             return Err(Error::Invalid);
         }
+        self.free_cache.store(u64::MAX, Ordering::Relaxed);
+        self.seek_cache.store(0, Ordering::Relaxed);
         let bs = self.bytes_per_sector as u64;
         let mut buf = vec![0u8; self.bytes_per_sector];
         for f in 0..self.num_fats {
@@ -336,8 +344,62 @@ impl<D: BlockDevice> Fat32<D> {
         Ok(())
     }
 
+    /// Fast cached FAT lookup reusing `buf` and `cached_sec` (`u64::MAX` = empty).
+    fn read_fat_cached(
+        &self,
+        cluster: u32,
+        cached_sec: &mut u64,
+        buf: &mut [u8],
+    ) -> Result<u32, Error> {
+        if cluster < 2 || cluster >= self.total_clusters + 2 {
+            return Err(Error::Invalid);
+        }
+        let bs = self.bytes_per_sector as u64;
+        match self.kind {
+            FatKind::Fat32 => {
+                let byte_off = cluster as u64 * 4;
+                let sec = self.reserved_sectors + byte_off / bs;
+                let off = (byte_off % bs) as usize;
+                if *cached_sec != sec {
+                    self.dev.read_block(sec, buf)?;
+                    *cached_sec = sec;
+                }
+                Ok(le32(buf, off) & 0x0FFF_FFFF)
+            }
+            FatKind::Fat16 => {
+                let byte_off = cluster as u64 * 2;
+                let sec = self.reserved_sectors + byte_off / bs;
+                let off = (byte_off % bs) as usize;
+                if *cached_sec != sec {
+                    self.dev.read_block(sec, buf)?;
+                    *cached_sec = sec;
+                }
+                Ok(le16(buf, off) as u32)
+            }
+            FatKind::Fat12 => self.read_fat(cluster),
+        }
+    }
+
     pub fn free_clusters(&self) -> Result<u32, Error> {
+        let cached = self.free_cache.load(Ordering::Relaxed);
+        if cached != u64::MAX {
+            return Ok(cached as u32);
+        }
         let max_c = self.total_clusters + 2;
+        if self.kind == FatKind::Fat32 && self.reserved_sectors > 1 {
+            let mut fsinfo = vec![0u8; self.bytes_per_sector];
+            if self.dev.read_block(1, &mut fsinfo).is_ok()
+                && fsinfo.len() >= 512
+                && le32(&fsinfo, 0) == 0x4161_5252
+                && le32(&fsinfo, 484) == 0x6141_7272
+            {
+                let cnt = le32(&fsinfo, 488);
+                if cnt <= self.total_clusters {
+                    self.free_cache.store(cnt as u64, Ordering::Relaxed);
+                    return Ok(cnt);
+                }
+            }
+        }
         let mut free = 0u32;
         if self.kind == FatKind::Fat12 {
             for c in 2..max_c {
@@ -345,6 +407,7 @@ impl<D: BlockDevice> Fat32<D> {
                     free += 1;
                 }
             }
+            self.free_cache.store(free as u64, Ordering::Relaxed);
             return Ok(free);
         }
         let mut buf = vec![0u8; self.bytes_per_sector];
@@ -358,6 +421,7 @@ impl<D: BlockDevice> Fat32<D> {
                     continue;
                 }
                 if c >= max_c {
+                    self.free_cache.store(free as u64, Ordering::Relaxed);
                     return Ok(free);
                 }
                 let val = if step == 2 {
@@ -370,6 +434,7 @@ impl<D: BlockDevice> Fat32<D> {
                 }
             }
         }
+        self.free_cache.store(free as u64, Ordering::Relaxed);
         Ok(free)
     }
 
@@ -490,9 +555,26 @@ impl<D: BlockDevice> Fat32<D> {
         }
         let max_read = ((file_size as u64 - offset) as usize).min(out.len());
         let cb = self.cluster_bytes();
+        let target_idx = offset / (cb as u64);
         let mut cur = first_cluster;
-        let mut pos = 0u64;
+        let mut pos_idx = 0u64;
+
+        // Jump from the last sequential position if this read continues forward in the same file.
+        let packed = self.seek_cache.load(Ordering::Relaxed);
+        if packed != 0 && (first_cluster as u64) < (1 << 20) {
+            let c_first = (packed >> 44) & 0xF_FFFF;
+            let c_idx = (packed >> 24) & 0xF_FFFF;
+            let c_cur = (packed & 0xFF_FFFF) as u32;
+            if c_first == first_cluster as u64 && c_idx <= target_idx && c_cur >= 2 {
+                cur = c_cur;
+                pos_idx = c_idx;
+            }
+        }
+
+        let mut pos = pos_idx * (cb as u64);
         let mut sec_buf = vec![0u8; self.bytes_per_sector];
+        let mut fat_buf = vec![0u8; self.bytes_per_sector];
+        let mut cached_fat_sec = u64::MAX;
         let mut written = 0usize;
 
         while cur >= 2 && cur < self.total_clusters + 2 && written < max_read {
@@ -516,11 +598,20 @@ impl<D: BlockDevice> Fat32<D> {
                 }
             }
             pos = c_end;
-            let next = self.read_fat(cur)?;
+            pos_idx += 1;
+            let next = self.read_fat_cached(cur, &mut cached_fat_sec, &mut fat_buf)?;
             if self.is_eoc(next) {
                 break;
             }
             cur = next;
+        }
+        if (first_cluster as u64) < (1 << 20)
+            && pos_idx < (1 << 20)
+            && (cur as u64) < (1 << 24)
+            && cur >= 2
+        {
+            let val = ((first_cluster as u64) << 44) | (pos_idx << 24) | (cur as u64);
+            self.seek_cache.store(val, Ordering::Relaxed);
         }
         Ok(written)
     }
