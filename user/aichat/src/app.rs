@@ -4,7 +4,7 @@ use alloc::format;
 use alloc::string::String;
 
 use aichat::ChatState;
-use maxos_app::dialogs::{Dialogs, FileDialog};
+use maxos_app::dialogs::{DialogMsg, Dialogs, FileDialog};
 use maxos_app::{Context, WindowOptions};
 use maxos_rt::fs;
 use maxos_rt::time::Instant;
@@ -20,7 +20,13 @@ enum Msg {
     OpenChosen(Option<String>),
     Clear,
     Send,
-    InputChanged(String),
+    Dialog(DialogMsg),
+}
+
+impl From<DialogMsg> for Msg {
+    fn from(m: DialogMsg) -> Msg {
+        Msg::Dialog(m)
+    }
 }
 
 struct AiChatApp {
@@ -29,7 +35,6 @@ struct AiChatApp {
     status: WidgetId,
     transcript: WidgetId,
     input: WidgetId,
-    draft: String,
 }
 
 impl AiChatApp {
@@ -70,7 +75,6 @@ impl AiChatApp {
                         .children(|b| {
                             b.text_field("")
                                 .placeholder("Escribe un mensaje y pulsa Enter...")
-                                .on_change(Msg::InputChanged)
                                 .on_submit(Msg::Send)
                                 .fill()
                                 .bind(&mut input);
@@ -86,7 +90,6 @@ impl AiChatApp {
             status,
             transcript,
             input,
-            draft: String::new(),
         }
     }
 
@@ -112,7 +115,8 @@ impl AiChatApp {
     }
 
     fn send(&mut self, ui: &mut Ui<Msg>) {
-        let prompt = self.draft.trim();
+        let raw = ui.text(self.input);
+        let prompt = raw.trim();
         if prompt.is_empty() {
             return;
         }
@@ -121,7 +125,6 @@ impl AiChatApp {
             return;
         }
         let prompt_owned = String::from(prompt);
-        self.draft.clear();
         ui.set_text(self.input, "");
 
         let start = Instant::now();
@@ -172,8 +175,8 @@ impl App for AiChatApp {
                 ui.set_text(self.status, &self.state.status_text());
                 ui.focus(self.input);
             }
-            Msg::InputChanged(t) => self.draft = t,
             Msg::Send => self.send(ui),
+            Msg::Dialog(d) => self.dialogs.handle(ui, d),
         }
     }
 }
