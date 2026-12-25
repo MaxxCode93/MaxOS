@@ -176,7 +176,7 @@ impl App for AiChatApp {
                 ui.focus(self.input);
             }
             Msg::Send => self.send(ui),
-            Msg::Dialog(d) => self.dialogs.handle(ui, d),
+            Msg::Dialog(d) => self.dialogs.update(ui, d),
         }
     }
 }
