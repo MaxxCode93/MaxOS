@@ -14,7 +14,7 @@ Sustituye a lo que contradiga en secciones anteriores o en traspasos viejos. Bas
 - Responder en español, breve y directo. Él suele pedir «procede»: elegir el siguiente paso, decir cuál y hacerlo.
 - La IA no compila: compila y prueba él en WSL (`~/vibeOS`, como root) y pega la salida. Revisar el código contra las firmas reales y decir que no está compilado.
 - Entrega: un parche `apply-*.py`, todo o nada (anclas que aparecen una sola vez) e idempotente, que también añade su «Dec. N» a este md. **Adjuntar el archivo**. El md entero solo si él lo pide.
-- Antes de numerar: `grep -o "Dec\. 2[0-9][0-9]" MaxOS_PROYECTO.md`. Siguiente libre: **225**.
+- Antes de numerar: `grep -o "Dec\. 2[0-9][0-9]" MaxOS_PROYECTO.md`. Siguiente libre: **226**.
 - Antes de empezar: leer el repo MaxxCode93/MaxOS (puede haber cambios suyos).
 - Terminar siempre con los comandos exactos.
 
@@ -36,7 +36,10 @@ Caja de mensaje de varias líneas (`text_area` con `on_submit`: Enter envía, Ma
 
 ### Dec. 224 (sin confirmar en pantalla)
 Selector de archivos (`libs/app/src/dialogs.rs`): «Este equipo» con las unidades montadas, Documentos y Descargas; la ubicación se muestra como «Este equipo › unidad › carpeta». Abrir empieza en Este equipo. Dec. 221-223 confirmadas por Maxwell; `/Data` funciona con `~/maxos-data.img`.
-**Sigue (Dec. 225):** `<HOME>/.AppsData/<app>/{ajustes,datos,cache}` con una API común en `libs/app`; AI Chat guarda conversaciones y último modelo. Después: migrar preferencias, panel en Ajustes y copia de seguridad.
+Confirmada por Maxwell el 2026-12-26.
+
+### Dec. 225 (sin confirmar en pantalla)
+Nuevo diseño del selector (`dialogs.rs` + `chooser_art.rs`): tarjetas de unidades con icono según el tipo (datos, interna, extraíble) y barra de uso, **sin etiquetas de escritura/solo lectura**, carpetas del usuario, iconos a color en las listas y panel de vista previa. Boceto aprobado: https://claude.ai/artifact/92yRuY9FrmptGq7JHjNpud
 
 ### Dónde está cada cosa
 - `user/aichat/src/app.rs`: estado, hilos de carga e inferencia, widgets, `Msg`, `add_message`, `on_piece`.
@@ -47,7 +50,24 @@ Selector de archivos (`libs/app/src/dialogs.rs`): «Este equipo» con las unidad
 ### Diseño (criterio de Maxwell)
 Fidelidad 100 % al mockup y creatividad sobre el estilo del sistema. Mockups: zip «MaxOS AI Chat: Obsidiana y aurora» (`Main`, `Inicio`, `Carga`, `Claro` `.dc.html`); **pedírselo a Maxwell**. Paleta oscuro / claro: fondo `#0B1417` / `#F1F7F6`; superficie `#142429` / `#FFFFFF`; acento `#32DFC0` / `#0B766C`; laguna `#5AB8F5` / `#1D6495`; ámbar `#F2B35B` / `#8A5300`; coral `#F2788C` / `#B32C45`. Fuentes Lato y Source Code Pro, radios 8/12 px.
 
-### Pendiente, en orden
+### PLAN VIGENTE (2026-12-26)
+| Dec. | Qué | Estado |
+|---|---|---|
+| 224 | Selector: «Este equipo», unidades, sin rutas internas | hecho |
+| 225 | Selector: diseño nuevo | por probar |
+| 226 | `<HOME>/.AppsData/<app>/{ajustes,datos,cache}` con API común en `libs/app` (p. ej. `AppDir::new("aichat")`); AI Chat guarda conversaciones (`.md`) y el último modelo | sigue |
+| 227 | Migrar ahí las preferencias de las demás apps sin perder las actuales | pendiente |
+| 228 | Ajustes: «Almacenamiento por app» (tamaño, vaciar caché, restablecer) | pendiente |
+| 229 | Copia de seguridad de `.AppsData` en `.tar.gz` a una USB | pendiente |
+
+Otros: mejorar los ítems de chat (por concretar con Maxwell); quitar las trazas `ps2: key byte`; `cargo test -p maxos-app` no enlaza en el host (`_start` duplicado de `libs/rt`); aislar `.AppsData` por app exige permisos en el kernel (oculto no es protegido). La configuración del sistema sigue en `/Data/Config`.
+Disco de datos en QEMU: `~/maxos-data.img` en `ide.2` (ver Dec. 224).
+
+```sh
+cargo xtask x86 --release --userland --gui --ps2 --cpu host --append "smptest" --data /mnt/d/models.img --qemu "-enable-kvm -smp 4 -m 4096 -drive file=/root/maxos-data.img,format=raw,if=none,id=datos -device ide-hd,drive=datos,bus=ide.2" --run
+```
+
+### Pendiente antiguo (el plan vigente manda)
 1. **Mockup, bloque 3:** «Recientes» con varias conversaciones (ahora solo la actual); revisar el tema claro; barra de título de 40 px con icono (la dibuja el sistema y afecta a todas las ventanas: **preguntado, sin respuesta**).
 2. **Etapa 2:** entrada de varias líneas (Enter envía, Mayús+Enter salta; `text_area` tiene `.plain()` pero hoy no tiene envío con Enter); «Copiar respuesta»; progreso mientras procesa el prompt; recordar el último modelo.
 3. **Etapa 3:** guardar conversaciones; mensaje de sistema; ajustes de longitud y temperatura.

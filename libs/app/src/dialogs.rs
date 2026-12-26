@@ -61,8 +61,11 @@ use crate::format::{self, Clock};
 use maxos_rt::fs;
 use maxos_rt::sync::Mutex;
 use maxos_ui::{
-    Align, Column, Icon, Insets, Key, ListItem, PanelStyle, Tone, Ui, VecModel, WidgetId,
+    Align, CanvasEvent, Column, Icon, Insets, Key, MouseButton, PanelStyle, Tone, Ui, WidgetId,
 };
+
+#[path = "chooser_art.rs"]
+mod art;
 
 /// Events of the open dialog: route them back with [`Dialogs::update`] (the app's message
 /// type implements `From<DialogMsg>`).
@@ -87,6 +90,8 @@ enum Inner {
     TypeAheadReset(u32),
     Replace,
     KeepEditing,
+    Pc(CanvasEvent),
+    Preview(CanvasEvent),
     Button(usize),
 }
 
@@ -101,6 +106,12 @@ fn on_select<M: From<DialogMsg>>(i: usize) -> M {
 }
 fn on_activate<M: From<DialogMsg>>(i: usize) -> M {
     m(Inner::Activate(i))
+}
+fn on_pc<M: From<DialogMsg>>(e: CanvasEvent) -> M {
+    m(Inner::Pc(e))
+}
+fn on_preview<M: From<DialogMsg>>(e: CanvasEvent) -> M {
+    m(Inner::Preview(e))
 }
 fn on_filter<M: From<DialogMsg>>(i: usize) -> M {
     m(Inner::Filter(i))
@@ -344,7 +355,10 @@ struct Drive {
     name: String,
     path: String,
     detail: String,
-    read_only: bool,
+    /// `art::DATA`, `art::INTERNAL` or `art::REMOVABLE`.
+    kind: u8,
+    size: u64,
+    free: u64,
 }
 
 /// Names the user gave to drives in Files (`dev=name` lines).
@@ -403,7 +417,15 @@ fn drives() -> Vec<Drive> {
             name,
             path,
             detail,
-            read_only: v.policy != 0,
+            kind: if is_data {
+                art::DATA
+            } else if v.flags & 2 != 0 {
+                art::REMOVABLE
+            } else {
+                art::INTERNAL
+            },
+            size: v.size_bytes,
+            free: v.free_bytes,
         });
         devs.push(dev);
     }
@@ -454,11 +476,12 @@ fn friendly(dir: &str, drives: &[Drive]) -> String {
 }
 
 /// The sidebar places, named in the current language.
-fn place_table() -> [(&'static str, Icon); 3] {
+fn place_table() -> [(&'static str, Icon); 4] {
     [
-        (maxos_i18n::tr("This PC"), Icon::Grid),
-        (maxos_i18n::tr("Documents"), Icon::FileText),
-        (maxos_i18n::tr("Downloads"), Icon::Download),
+        (maxos_i18n::tr("This PC"), Icon::Computer),
+        (maxos_i18n::tr("Documents"), Icon::Folder),
+        (maxos_i18n::tr("Downloads"), Icon::Folder),
+        (maxos_i18n::tr("Pictures"), Icon::Image),
     ]
 }
 
@@ -466,6 +489,7 @@ fn place_path(i: usize) -> String {
     let folder = match i {
         1 => "Documents",
         2 => "Downloads",
+        3 => "Pictures",
         _ => return String::from(PC),
     };
     let p = fs::path::join(&home_dir(), folder);
@@ -499,6 +523,13 @@ struct FileState<M> {
     replace_btn: WidgetId,
     newrow: WidgetId,
     newname: WidgetId,
+    cards: WidgetId,
+    preview: WidgetId,
+    /// Room for the preview pane.
+    wide: bool,
+    rects: Vec<(maxos_gfx::Rect, usize)>,
+    pc_sel: Option<usize>,
+    last_click: u64,
 }
 
 struct MsgState<M> {
@@ -661,13 +692,22 @@ impl<M: Clone + From<DialogMsg> + 'static> Dialogs<M> {
             replace_btn: WidgetId::NONE,
             newrow: WidgetId::NONE,
             newname: WidgetId::NONE,
+            cards: WidgetId::NONE,
+            preview: WidgetId::NONE,
+            wide: false,
+            rects: Vec::new(),
+            pc_sel: None,
+            last_click: 0,
         });
         let k = ui.scale();
         let size = ui.size();
         let (w, h) = (
-            (k.logical(size.w) - 40).clamp(320, 700),
-            (k.logical(size.h) - 40).clamp(260, 480),
+            (k.logical(size.w) - 40).clamp(320, 780),
+            (k.logical(size.h) - 40).clamp(260, 540),
         );
+        s.wide = w >= 640;
+        let bg = ui.theme().colors.bg;
+        let surface = ui.theme().colors.surface;
         let save = s.opts.mode == FileMode::Save;
         let filter_names: Vec<String> = s.filters.iter().map(|f| f.name.clone()).collect();
         let names: Vec<&str> = filter_names.iter().map(String::as_str).collect();
@@ -680,18 +720,20 @@ impl<M: Clone + From<DialogMsg> + 'static> Dialogs<M> {
         let date_w = mw(s.clock.widest_short()).max(mw("28 Sep 2026"));
         let st = &mut *s;
         ui.open_modal(|b| {
-            b.card().width(w).height(h).children(|b| {
+            b.card().width(w).height(h).padding(1).spacing(0).children(|b| {
                 b.row()
-                    .insets(Insets::new(18, 14, 14, 8))
-                    .spacing(6)
+                    .insets(Insets::new(16, 10, 10, 10))
+                    .spacing(10)
                     .children(|b| {
+                        b.icon(Icon::Folder, 24).tone(Tone::Accent);
                         b.heading(&st.opts.title).fill();
                         b.icon_button(Icon::Close)
                             .flat()
                             .tooltip(maxos_i18n::tr("Cancel (Escape)"))
                             .on_click(m(Inner::Cancel));
                     });
-                b.row().insets(Insets::xy(14, 4)).spacing(6).children(|b| {
+                b.separator();
+                b.row().insets(Insets::xy(12, 8)).spacing(8).children(|b| {
                     b.icon_button(Icon::ArrowUp)
                         .tooltip(maxos_i18n::tr("Parent folder (Backspace)"))
                         .on_click(m(Inner::Up));
@@ -717,23 +759,38 @@ impl<M: Clone + From<DialogMsg> + 'static> Dialogs<M> {
                         b.button(maxos_i18n::tr("Create")).primary().on_click(m(Inner::NewFolderOk));
                         b.button(maxos_i18n::tr("Cancel")).on_click(m(Inner::NewFolderCancel));
                     });
+                b.separator();
                 b.row()
                     .fill()
-                    .insets(Insets::new(14, 6, 14, 6))
-                    .spacing(10)
+                    .spacing(0)
                     .align_items(Align::Stretch)
                     .children(|b| {
-                        let places: Vec<String> =
-                            place_table().iter().map(|p| String::from(p.0)).collect();
-                        let items = VecModel {
-                            items: place_table()
+                        let places = art::Side(
+                            place_table()
                                 .iter()
-                                .zip(&places)
-                                .map(|(p, n)| ListItem::new(n).icon(p.1, Tone::Accent))
+                                .map(|p| (String::from(p.0), p.1))
                                 .collect(),
-                        };
-                        b.list(items).width(130).on_select(on_place::<M>);
-                        b.list(VecModel::new())
+                        );
+                        b.column()
+                            .width(176)
+                            .padding(8)
+                            .style(PanelStyle::Sidebar)
+                            .children(|b| {
+                                b.list(places)
+                                    .row_height(44)
+                                    .transparent()
+                                    .fill()
+                                    .on_select(on_place::<M>);
+                            });
+                        b.separator();
+                        b.canvas(bg)
+                            .fill()
+                            .on_event(on_pc::<M>)
+                            .focusable()
+                            .visible(false)
+                            .bind(&mut st.cards);
+                        b.list(art::Files(Vec::new()))
+                            .row_height(40)
                             .columns(alloc::vec![
                                 Column::flex(maxos_i18n::tr("Name"), 1),
                                 Column::fixed(maxos_i18n::tr("Size"), size_w).right(),
@@ -744,7 +801,13 @@ impl<M: Clone + From<DialogMsg> + 'static> Dialogs<M> {
                             .on_select(on_select::<M>)
                             .on_activate(on_activate::<M>)
                             .bind(&mut st.list);
+                        b.canvas(surface)
+                            .width(190)
+                            .on_event(on_preview::<M>)
+                            .visible(false)
+                            .bind(&mut st.preview);
                     });
+                b.separator();
                 if save {
                     b.row().insets(Insets::xy(14, 4)).spacing(8).children(|b| {
                         b.label(maxos_i18n::tr("Name"));
@@ -815,7 +878,7 @@ impl<M: Clone + From<DialogMsg> + 'static> Dialogs<M> {
             let stem = s.opts.name.rfind('.').filter(|&i| i > 0).unwrap_or(n);
             ui.select_text(s.name, 0..stem);
         } else {
-            ui.focus(s.list);
+            s.focus_main(ui);
         }
         self.state = Some(State::File(s));
     }
@@ -875,27 +938,26 @@ impl<M: Clone + From<DialogMsg> + 'static> FileState<M> {
         arrange_entries(&mut v, Some(self.filter()));
         self.dir = String::from(dir);
         *LAST_DIR.lock() = Some(self.dir.clone());
-        let items = v
+        let rows = v
             .iter()
             .map(|e| {
-                let (icon, tone) = if e.dir {
-                    (Icon::Folder, Tone::Accent)
-                } else {
-                    (Icon::FileText, Tone::Dim)
-                };
                 // As the file manager shows them: a folder's size is its entry count.
                 let size = if e.dir {
                     format::items(e.size)
                 } else {
                     format::size(e.size)
                 };
-                ListItem::new(&e.name)
-                    .icon(icon, tone)
-                    .cell(&size)
-                    .cell(&self.clock.short(e.mtime))
+                (e.name.clone(), e.dir, size, self.clock.short(e.mtime))
             })
             .collect();
-        ui.set_list_model(self.list, VecModel { items });
+        let was_pc = !ui.is_visible(self.list);
+        ui.set_visible(self.cards, false);
+        ui.set_visible(self.preview, false);
+        ui.set_visible(self.list, true);
+        ui.set_list_model(self.list, art::Files(rows));
+        if was_pc {
+            ui.focus(self.list);
+        }
         let (nd, nf) = (
             v.iter().filter(|e| e.dir).count(),
             v.iter().filter(|e| !e.dir).count(),
@@ -923,16 +985,6 @@ impl<M: Clone + From<DialogMsg> + 'static> FileState<M> {
         self.drives = drives();
         self.dir = String::from(PC);
         *LAST_DIR.lock() = Some(self.dir.clone());
-        let items = self
-            .drives
-            .iter()
-            .map(|d| {
-                let icon = if d.read_only { Icon::Lock } else { Icon::Memory };
-                let text = alloc::format!("{} \u{b7} {}", d.name, d.detail);
-                ListItem::new(&text).icon(icon, Tone::Accent)
-            })
-            .collect();
-        ui.set_list_model(self.list, VecModel { items });
         self.entries = self
             .drives
             .iter()
@@ -953,6 +1005,93 @@ impl<M: Clone + From<DialogMsg> + 'static> FileState<M> {
         ui.set_text(self.status, &n);
         self.show_error(ui, "");
         self.typed.clear();
+        self.pc_sel = None;
+        ui.set_visible(self.list, false);
+        ui.set_visible(self.preview, false);
+        ui.set_visible(self.cards, true);
+        self.paint_pc(ui);
+        ui.focus(self.cards);
+    }
+
+    fn focus_main(&self, ui: &mut Ui<M>) {
+        ui.focus(if self.dir == PC { self.cards } else { self.list });
+    }
+
+    fn paint_pc(&mut self, ui: &mut Ui<M>) {
+        let names = place_table();
+        let folders = [names[1].0, names[2].0, names[3].0];
+        let home = maxos_rt::env::home();
+        let user = fs::path::file_name(&home);
+        ui.draw_canvas(self.cards, |d| {
+            self.rects = art::this_pc(d, &self.drives, &folders, user, self.pc_sel);
+        });
+    }
+
+    /// Where tile `k` of «This PC» leads: the drives, then the folders.
+    fn tile_path(&self, k: usize) -> Option<String> {
+        if let Some(d) = self.drives.get(k) {
+            return Some(d.path.clone());
+        }
+        let folder = k - self.drives.len();
+        (folder < 3).then(|| place_path(folder + 1))
+    }
+
+    fn open_tile(&mut self, ui: &mut Ui<M>) {
+        if let Some(p) = self.pc_sel.and_then(|k| self.tile_path(k)) {
+            self.navigate(ui, &p);
+        }
+    }
+
+    fn pc_event(&mut self, ui: &mut Ui<M>, e: CanvasEvent) {
+        if self.dir != PC {
+            return;
+        }
+        let count = self.drives.len() + 3;
+        match e {
+            CanvasEvent::Resized(_) => self.paint_pc(ui),
+            CanvasEvent::PointerDown { pos, button: MouseButton::Left, .. } => {
+                let hit = self.rects.iter().find(|(r, _)| r.contains(pos)).map(|(_, k)| *k);
+                let now = maxos_rt::time::wall_clock_ns().unwrap_or(0);
+                let double = hit.is_some()
+                    && hit == self.pc_sel
+                    && now.saturating_sub(self.last_click) < 500_000_000;
+                self.pc_sel = hit;
+                self.last_click = now;
+                if double {
+                    self.open_tile(ui);
+                } else {
+                    self.paint_pc(ui);
+                }
+            }
+            CanvasEvent::KeyDown { key, .. } => match key {
+                Key::Enter => self.open_tile(ui),
+                Key::Left | Key::Up => {
+                    self.pc_sel = Some(self.pc_sel.map_or(0, |k| k.saturating_sub(1)));
+                    self.paint_pc(ui);
+                }
+                Key::Right | Key::Down => {
+                    self.pc_sel = Some(self.pc_sel.map_or(0, |k| (k + 1).min(count - 1)));
+                    self.paint_pc(ui);
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    /// Shows the preview pane while a file is selected.
+    fn paint_preview(&mut self, ui: &mut Ui<M>) {
+        let file = ui
+            .selected(self.list)
+            .and_then(|k| self.entries.get(k))
+            .filter(|e| !e.dir && self.wide && self.dir != PC)
+            .cloned();
+        ui.set_visible(self.preview, file.is_some());
+        if let Some(e) = file {
+            let size = format::size(e.size);
+            let date = self.clock.short(e.mtime);
+            ui.draw_canvas(self.preview, |d| art::preview(d, &e.name, &size, &date));
+        }
     }
 
     /// The path row `i` of the list leads to.
@@ -987,7 +1126,7 @@ impl<M: Clone + From<DialogMsg> + 'static> FileState<M> {
             Inner::Place(i) => {
                 let p = place_path(i);
                 self.navigate(ui, &p);
-                ui.focus(self.list);
+                self.focus_main(ui);
             }
             Inner::Up => {
                 if self.dir == PC {
@@ -999,9 +1138,8 @@ impl<M: Clone + From<DialogMsg> + 'static> FileState<M> {
                 {
                     let from = self.dir.clone();
                     self.show_pc(ui);
-                    if let Some(k) = self.drives.iter().position(|d| d.path == from) {
-                        ui.set_selected(self.list, Some(k));
-                    }
+                    self.pc_sel = self.drives.iter().position(|d| d.path == from);
+                    self.paint_pc(ui);
                 } else if let Some(p) = fs::path::parent(&self.dir).map(String::from) {
                     let from = String::from(fs::path::file_name(&self.dir));
                     if self.navigate(ui, &p)
@@ -1024,7 +1162,7 @@ impl<M: Clone + From<DialogMsg> + 'static> FileState<M> {
                 match fs::metadata(&p) {
                     Ok(md) if md.is_dir() => {
                         self.navigate(ui, &p);
-                        ui.focus(self.list);
+                        self.focus_main(ui);
                     }
                     Ok(_) if !save => return Some((self.done)(Some(p))),
                     Ok(_) | Err(_) if save => {
@@ -1040,7 +1178,14 @@ impl<M: Clone + From<DialogMsg> + 'static> FileState<M> {
                     _ => self.show_error(ui, &maxos_i18n::tr_fmt("{0} does not exist", &[&*p])),
                 }
             }
+            Inner::Pc(e) => self.pc_event(ui, e),
+            Inner::Preview(e) => {
+                if matches!(e, CanvasEvent::Resized(_)) {
+                    self.paint_preview(ui);
+                }
+            }
             Inner::Select(i) => {
+                self.paint_preview(ui);
                 if save
                     && let Some(e) = self.entries.get(i)
                     && !e.dir
@@ -1142,6 +1287,10 @@ impl<M: Clone + From<DialogMsg> + 'static> FileState<M> {
     }
 
     fn accept(&mut self, ui: &mut Ui<M>) -> Option<M> {
+        if self.dir == PC && self.opts.mode == FileMode::Open {
+            self.open_tile(ui);
+            return None;
+        }
         if self.opts.mode == FileMode::Open {
             let sel = ui
                 .selected(self.list)
