@@ -12,6 +12,41 @@ use maxos_agent::Role;
 use maxos_agent::local::LocalEngine;
 use maxos_llm::{Error as LlmError, GgufReader};
 
+/// A piece of a reply: plain text (`lang` is `None`) or a fenced code block.
+#[derive(Debug, PartialEq)]
+pub struct Segment<'a> {
+    pub lang: Option<&'a str>,
+    pub text: &'a str,
+}
+
+/// Splits a reply at its Markdown code fences. An unclosed fence runs to the end.
+pub fn segments(reply: &str) -> Vec<Segment<'_>> {
+    let mut out = Vec::new();
+    let mut lang = None;
+    let (mut start, mut pos) = (0, 0);
+    for line in reply.split_inclusive('\n') {
+        if let Some(rest) = line.trim_start().strip_prefix("```") {
+            push_segment(&mut out, lang, &reply[start..pos]);
+            lang = match lang {
+                Some(_) => None,
+                None if rest.trim().is_empty() => Some("código"),
+                None => Some(rest.trim()),
+            };
+            start = pos + line.len();
+        }
+        pos += line.len();
+    }
+    push_segment(&mut out, lang, &reply[start..]);
+    out
+}
+
+fn push_segment<'a>(out: &mut Vec<Segment<'a>>, lang: Option<&'a str>, text: &'a str) {
+    let text = text.trim_matches('\n');
+    if !text.trim().is_empty() {
+        out.push(Segment { lang, text });
+    }
+}
+
 /// Holds the active local GGUF engine and chat transcript.
 pub struct ChatState {
     pub engine: Option<LocalEngine>,

@@ -11,6 +11,7 @@ extern crate alloc;
 pub mod gguf;
 pub mod math;
 pub mod model;
+pub mod par;
 pub mod quant;
 pub mod tokenizer;
 

@@ -10,6 +10,9 @@ use core::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 
 use aichat::ChatState;
 use maxos_agent::local::LocalEngine;
+use maxos_llm::par::{Pool, Waiter};
+use maxos_rt::{sys, sysinfo};
+use core::sync::atomic::AtomicU32;
 use maxos_app::dialogs::{DialogMsg, Dialogs, FileDialog};
 use maxos_app::{Context, SourceId, WindowOptions};
 use maxos_llm::{Error as LlmError, GgufReader, LoadStep, ModelLoader, Sampler};
@@ -32,13 +35,49 @@ enum Msg {
     Poll,
     Clear,
     Send,
+    Suggest(usize),
+    Copy(usize, usize),
+    Resize(Size),
+    Theme,
     Dialog(DialogMsg),
 }
+
+/// Sugerencias de la pantalla de inicio: texto del botón y lo que pone en la entrada.
+const SUGGESTIONS: [(&str, &str); 4] = [
+    ("Escribir código", "Escribe una función en Rust que "),
+    ("Cazar un error", "Explica este error del compilador: "),
+    ("Explicar", "Explica cómo funciona FAT32"),
+    ("Conversar", ""),
+];
 
 impl From<DialogMsg> for Msg {
     fn from(m: DialogMsg) -> Msg {
         Msg::Dialog(m)
     }
+}
+
+struct Futex;
+
+impl Waiter for Futex {
+    fn wait(&self, word: &AtomicU32, expected: u32) {
+        let _ = sys::futex_wait(word.as_ptr(), expected, u64::MAX);
+    }
+    fn wake_all(&self, word: &AtomicU32) {
+        let _ = sys::futex_wake(word.as_ptr(), u32::MAX);
+    }
+}
+
+static POOL: Pool = Pool::new(&Futex);
+
+/// One inference thread per CPU: the caller of `generate` plus these.
+fn start_workers() {
+    let cpus = sysinfo::system().map_or(1, |s| s.cpu_count);
+    for _ in 1..cpus.min(8) {
+        if thread::spawn(|| POOL.worker()).is_ok() {
+            POOL.add_worker();
+        }
+    }
+    println!("aichat: diag hilos de inferencia={}", POOL.threads());
 }
 
 struct RtFileReader {
@@ -129,93 +168,269 @@ struct AiChatApp {
     cx: Context<Msg>,
     state: ChatState,
     dialogs: Dialogs<Msg>,
+    sidebar: WidgetId,
+    model_name: WidgetId,
+    ctx_label: WidgetId,
+    tide: WidgetId,
+    title: WidgetId,
     open_btn: WidgetId,
     clear_btn: WidgetId,
-    cancel_btn: WidgetId,
     send_btn: WidgetId,
     status: WidgetId,
-    transcript: WidgetId,
+    home: WidgetId,
+    home_hint: WidgetId,
+    loading: WidgetId,
+    percent: WidgetId,
+    load_name: WidgetId,
+    load_bar: WidgetId,
+    load_detail: WidgetId,
+    chat: WidgetId,
+    live: WidgetId,
     input: WidgetId,
     active_job: Option<Arc<SharedWorker>>,
     poll_timer: Option<SourceId>,
     loading_label: Option<(String, u64)>,
     generating: bool,
+    ctx_used: usize,
+    ctx_total: usize,
 }
 
 impl AiChatApp {
     fn new(ui: &mut Ui<Msg>, cx: &Context<Msg>) -> Self {
-        let mut open_btn = WidgetId::NONE;
-        let mut clear_btn = WidgetId::NONE;
-        let mut cancel_btn = WidgetId::NONE;
-        let mut send_btn = WidgetId::NONE;
-        let mut status = WidgetId::NONE;
-        let mut transcript = WidgetId::NONE;
-        let mut input = WidgetId::NONE;
-
-        let state = ChatState::new();
-        let initial_status = state.status_text();
-        let initial_transcript = state.transcript();
+        let none = WidgetId::NONE;
+        let (mut sidebar, mut model_name, mut ctx_label, mut tide) = (none, none, none, none);
+        let (mut title, mut open_btn, mut clear_btn, mut send_btn) = (none, none, none, none);
+        let (mut status, mut home, mut home_hint, mut loading) = (none, none, none, none);
+        let (mut percent, mut load_name, mut load_bar, mut load_detail) = (none, none, none, none);
+        let (mut chat, mut input) = (none, none);
+        let background = ui.theme().colors.chrome;
 
         ui.build(|b| {
-            b.column()
-                .padding(12)
-                .spacing(10)
-                .fill()
-                .children(|b| {
-                    b.row()
-                        .spacing(8)
-                        .align_items(Align::Center)
-                        .children(|b| {
-                            b.button("Abrir .gguf")
-                                .on_click(Msg::OpenModel)
-                                .bind(&mut open_btn);
-                            b.button("Limpiar")
+            b.row().spacing(0).align_items(Align::Stretch).fill().children(|b| {
+                b.column()
+                    .width(200)
+                    .spacing(0)
+                    .style(PanelStyle::Sidebar)
+                    .bind(&mut sidebar)
+                    .children(|b| {
+                        b.column().padding(12).spacing(8).children(|b| {
+                            b.button("Nueva conversación")
+                                .primary()
+                                .icon(Icon::Plus)
                                 .on_click(Msg::Clear)
                                 .bind(&mut clear_btn);
-                            b.button("Cancelar")
-                                .visible(false)
-                                .on_click(Msg::Cancel)
-                                .bind(&mut cancel_btn);
-                            b.label(&initial_status).dim().fill().bind(&mut status);
                         });
-
-                    b.text_area(&initial_transcript)
-                        .fill()
-                        .bind(&mut transcript);
-
-                    b.row()
-                        .spacing(8)
-                        .align_items(Align::Center)
-                        .children(|b| {
-                            b.text_field("")
-                                .placeholder("Escribe un mensaje y pulsa Enter...")
-                                .on_submit(Msg::Send)
-                                .fill()
-                                .bind(&mut input);
-                            b.button("Enviar")
-                                .primary()
-                                .on_click(Msg::Send)
-                                .bind(&mut send_btn);
+                        b.spacer();
+                        b.column().padding(12).spacing(2).children(|b| {
+                            b.label("").wrap().bind(&mut model_name);
+                            b.label("").small().dim().wrap().bind(&mut ctx_label);
                         });
+                        b.canvas(background).height(72).bind(&mut tide);
+                    });
+
+                b.column().padding(12).spacing(10).fill().children(|b| {
+                    b.row().spacing(8).align_items(Align::Center).children(|b| {
+                        b.heading("").fill().bind(&mut title);
+                        b.button("Abrir .gguf")
+                            .on_click(Msg::OpenModel)
+                            .bind(&mut open_btn);
+                    });
+                    b.label("").small().dim().bind(&mut status);
+
+                    b.column().spacing(10).fill().bind(&mut home).children(|b| {
+                        b.spacer();
+                        b.title("¿Qué construimos hoy?");
+                        b.label("").dim().wrap().bind(&mut home_hint);
+                        for row in 0..2 {
+                            b.row().spacing(10).children(|b| {
+                                for i in [row * 2, row * 2 + 1] {
+                                    b.button(SUGGESTIONS[i].0)
+                                        .fill()
+                                        .on_click(Msg::Suggest(i));
+                                }
+                            });
+                        }
+                        b.spacer();
+                    });
+
+                    b.column().spacing(10).fill().bind(&mut loading).children(|b| {
+                        b.spacer();
+                        b.title("0 %").bind(&mut percent);
+                        b.label("").wrap().bind(&mut load_name);
+                        b.progress(0.0).bind(&mut load_bar);
+                        b.label("").dim().wrap().bind(&mut load_detail);
+                        b.row().children(|b| {
+                            b.button("Cancelar carga").on_click(Msg::Cancel);
+                        });
+                        b.spacer();
+                    });
+
+                    b.scroll().spacing(10).fill().bind(&mut chat);
+
+                    b.row().spacing(8).align_items(Align::Center).children(|b| {
+                        b.text_field("")
+                            .placeholder("Escribe un mensaje y pulsa Enter...")
+                            .on_submit(Msg::Send)
+                            .fill()
+                            .bind(&mut input);
+                        b.button("Enviar")
+                            .primary()
+                            .on_click(Msg::Send)
+                            .bind(&mut send_btn);
+                    });
                 });
+            });
         });
+        ui.on_resize(Msg::Resize);
+        cx.on_theme_change(|_| Msg::Theme);
         ui.focus(input);
 
-        Self {
+        let mut app = Self {
             cx: cx.clone(),
-            state,
+            state: ChatState::new(),
             dialogs: Dialogs::new(),
+            sidebar,
+            model_name,
+            ctx_label,
+            tide,
+            title,
             open_btn,
             clear_btn,
-            cancel_btn,
             send_btn,
             status,
-            transcript,
+            home,
+            home_hint,
+            loading,
+            percent,
+            load_name,
+            load_bar,
+            load_detail,
+            chat,
+            live: none,
             input,
             active_job: None,
             poll_timer: None,
             loading_label: None,
             generating: false,
+            ctx_used: 0,
+            ctx_total: 0,
+        };
+        ui.set_text(app.status, &app.state.status_text());
+        app.refresh(ui);
+        app
+    }
+
+    /// Vuelve a montar lo que depende del estado: vista central, barra lateral y marea.
+    fn refresh(&mut self, ui: &mut Ui<Msg>) {
+        let loading = self.loading_label.is_some();
+        let empty = self.state.messages.is_empty();
+        ui.set_visible(self.loading, loading);
+        ui.set_visible(self.home, !loading && empty);
+        ui.set_visible(self.chat, !loading && !empty);
+
+        let title = match self.state.messages.first() {
+            _ if loading => "Preparando el modelo",
+            Some((_, text)) => text.lines().next().unwrap_or(""),
+            None => "Nueva conversación",
+        };
+        ui.set_text(self.title, title);
+
+        let has_model = !self.state.model_label.is_empty();
+        ui.set_text(
+            self.home_hint,
+            if has_model {
+                "Todo se ejecuta en tu equipo, sin conexión."
+            } else {
+                "Abre un archivo .gguf desde /Storage o /Data para empezar."
+            },
+        );
+        ui.set_text(
+            self.model_name,
+            if has_model {
+                &self.state.model_label
+            } else {
+                "Sin modelo"
+            },
+        );
+        let ctx = if self.ctx_total == 0 {
+            String::new()
+        } else {
+            format!("Contexto {} de {}", self.ctx_used, self.ctx_total)
+        };
+        ui.set_text(self.ctx_label, &ctx);
+
+        let messages = &self.state.messages;
+        let generating = self.generating;
+        let mut live = WidgetId::NONE;
+        ui.rebuild(self.chat, |b| {
+            for (m, (role, text)) in messages.iter().enumerate() {
+                if matches!(role, maxos_agent::Role::User) {
+                    b.card().padding(10).spacing(4).children(|b| {
+                        b.label("Tú").small().tone(Tone::Accent);
+                        b.label(text).wrap();
+                    });
+                    continue;
+                }
+                b.column().spacing(8).children(|b| {
+                    b.label("IA").small().dim();
+                    for (n, seg) in aichat::segments(text).iter().enumerate() {
+                        let Some(lang) = seg.lang else {
+                            b.label(seg.text).wrap();
+                            continue;
+                        };
+                        b.card().padding(10).spacing(6).children(|b| {
+                            b.row().spacing(8).align_items(Align::Center).children(|b| {
+                                b.label(lang).small().dim().fill();
+                                b.button("Copiar").flat().on_click(Msg::Copy(m, n));
+                            });
+                            b.label(seg.text).mono().wrap();
+                        });
+                    }
+                });
+            }
+            if generating {
+                b.column().spacing(8).children(|b| {
+                    b.label("IA").small().dim();
+                    b.label("...").wrap().bind(&mut live);
+                });
+            }
+        });
+        self.live = live;
+        ui.scroll_to_end(self.chat);
+        self.draw_tide(ui);
+    }
+
+    /// La marea: dos olas cuya altura sigue al contexto usado.
+    fn draw_tide(&self, ui: &mut Ui<Msg>) {
+        let (used, total) = (self.ctx_used, self.ctx_total.max(1));
+        ui.draw_canvas(self.tide, |d| {
+            let size = d.size();
+            let colors = d.theme.colors;
+            let (amp, low, room) = (d.px(5), d.px(14), d.px(40));
+            d.canvas.clear(colors.chrome);
+            let level = (room as usize * used.min(total) / total) as i32;
+            let half = (size.w / 3).max(1);
+            for (color, shift, lift) in [
+                (colors.accent.fade(50), 0, d.px(8)),
+                (colors.accent.fade(100), half, 0),
+            ] {
+                for x in 0..size.w {
+                    let t = (x + shift) % (2 * half);
+                    let u = t % half;
+                    let bump = 4 * amp * u * (half - u) / (half * half);
+                    let wave = if t < half { -bump } else { bump };
+                    let top = (size.h - low - lift - level + wave).clamp(0, size.h);
+                    d.canvas.fill_rect(Rect::new(x, top, 1, size.h - top), color);
+                }
+            }
+        });
+    }
+
+    /// Lee del motor cuánto contexto va usado.
+    fn read_context(&mut self) {
+        if let Some(e) = &self.state.engine {
+            self.ctx_used = e.model.cached_tokens();
+            self.ctx_total = e.model.config.max_seq_len;
         }
     }
 
@@ -225,14 +440,12 @@ impl AiChatApp {
             .is_some_and(|w| w.busy.load(Ordering::Acquire))
     }
 
-    fn set_busy_ui(&self, ui: &mut Ui<Msg>, loading: bool, busy: bool) {
+    fn set_busy_ui(&self, ui: &mut Ui<Msg>, busy: bool) {
         let idle = !busy;
         ui.set_enabled(self.open_btn, idle);
         ui.set_enabled(self.clear_btn, idle);
         ui.set_enabled(self.input, idle);
         ui.set_enabled(self.send_btn, idle);
-        ui.set_visible(self.cancel_btn, loading);
-        ui.set_enabled(self.cancel_btn, loading);
     }
 
     fn ensure_poll(&mut self) {
@@ -279,12 +492,13 @@ impl AiChatApp {
         self.loading_label = Some((label.clone(), mib));
         self.generating = false;
 
-        self.set_busy_ui(ui, true, true);
+        self.set_busy_ui(ui, true);
         ui.set_text(self.status, &format!("Cargando {label} ({mib} MiB)... 0%"));
-        ui.set_text(
-            self.transcript,
-            &format!("Cargando modelo {label} ({mib} MiB)...\nLeyendo cabecera GGUF en segundo plano..."),
-        );
+        ui.set_text(self.percent, "0 %");
+        ui.set_text(self.load_name, &format!("Cargando {label} ({mib} MiB)"));
+        ui.set_text(self.load_detail, "Leyendo cabecera GGUF en segundo plano...");
+        ui.set_value(self.load_bar, 0.0);
+        self.refresh(ui);
 
         let label_bg = label;
         let cancel_flag = w.cancel.clone();
@@ -317,7 +531,8 @@ impl AiChatApp {
                         w.percent.store(percent, Ordering::Release);
                         println!("aichat: {label_bg} {percent}% ({done_layers}/{total_layers})");
                     }
-                    Ok(LoadStep::Done(model)) => {
+                    Ok(LoadStep::Done(mut model)) => {
+                        model.set_pool(&POOL);
                         if !w.cancel.load(Ordering::Acquire) {
                             let engine = LocalEngine {
                                 model,
@@ -352,10 +567,11 @@ impl AiChatApp {
         self.loading_label = None;
         self.generating = false;
         self.state.clear();
+        self.ctx_used = 0;
         ui.set_text(self.input, "");
         ui.set_text(self.status, &self.state.status_text());
-        ui.set_text(self.transcript, &self.state.transcript());
-        self.set_busy_ui(ui, false, false);
+        self.set_busy_ui(ui, false);
+        self.refresh(ui);
         ui.focus(self.input);
     }
 
@@ -385,9 +601,12 @@ impl AiChatApp {
         self.active_job = Some(w.clone());
         self.generating = true;
 
-        self.set_busy_ui(ui, false, true);
-        ui.set_text(self.status, &format!("{} · pensando...", self.state.status_text()));
-        ui.set_text(self.transcript, &format!("{}\n\nIA: ...", self.state.transcript()));
+        self.set_busy_ui(ui, true);
+        ui.set_text(
+            self.status,
+            &format!("{} · pensando...", self.state.model_label),
+        );
+        self.refresh(ui);
 
         let _ = thread::spawn(move || {
             let start = Instant::now();
@@ -422,75 +641,64 @@ impl AiChatApp {
             return;
         };
         let ev = core::mem::replace(&mut *w.result.lock(), WorkerEvent::None);
+        if !matches!(ev, WorkerEvent::None) {
+            self.stop_poll();
+            self.active_job = None;
+            self.loading_label = None;
+            self.generating = false;
+            self.set_busy_ui(ui, false);
+        }
         match ev {
             WorkerEvent::Loaded(label, engine) => {
-                self.stop_poll();
-                self.active_job = None;
-                self.loading_label = None;
                 self.state.engine = Some(engine);
                 self.state.model_label = label;
                 self.state.messages.clear();
+                self.read_context();
                 println!("aichat: loaded {}", self.state.status_text());
-                self.set_busy_ui(ui, false, false);
                 ui.set_text(self.status, &self.state.status_text());
-                ui.set_text(self.transcript, &self.state.transcript());
+                self.refresh(ui);
                 ui.focus(self.input);
-                return;
             }
             WorkerEvent::LoadFailed(label, err) => {
-                self.stop_poll();
-                self.active_job = None;
-                self.loading_label = None;
                 println!("aichat: load failed: {err}");
-                self.set_busy_ui(ui, false, false);
-                ui.set_text(self.status, &format!("GGUF inválido: {err}"));
-                ui.set_text(self.transcript, &format!("No se pudo cargar {label}: {err}"));
-                return;
+                ui.set_text(self.status, &format!("No se pudo cargar {label}: {err}"));
+                self.refresh(ui);
             }
             WorkerEvent::Generated(engine, reply, elapsed_ms, tokens) => {
-                self.stop_poll();
-                self.active_job = None;
-                self.generating = false;
                 self.state.engine = Some(engine);
                 self.state
                     .messages
                     .push((maxos_agent::Role::Assistant, reply));
+                self.read_context();
                 let tok_s_x10 = (tokens as u128 * 10_000) / elapsed_ms;
-                let whole = tok_s_x10 / 10;
-                let frac = tok_s_x10 % 10;
-                self.set_busy_ui(ui, false, false);
                 ui.set_text(
                     self.status,
-                    &format!("{} · {whole}.{frac} tok/s", self.state.status_text()),
+                    &format!(
+                        "{} · {}.{} tok/s",
+                        self.state.status_text(),
+                        tok_s_x10 / 10,
+                        tok_s_x10 % 10
+                    ),
                 );
-                ui.set_text(self.transcript, &self.state.transcript());
+                self.refresh(ui);
                 ui.focus(self.input);
-                return;
             }
-            WorkerEvent::None => {}
-        }
-
-        if let Some((ref label, mib)) = self.loading_label {
-            let pct = w.percent.load(Ordering::Acquire);
-            let done = w.done_layers.load(Ordering::Acquire);
-            let total = w.total_layers.load(Ordering::Acquire);
-            ui.set_text(
-                self.status,
-                &format!("Cargando {label}: {pct}% (capa {done}/{total} · {mib} MiB)"),
-            );
-            ui.set_text(
-                self.transcript,
-                &format!(
-                    "Cargando {label} ({mib} MiB) en segundo plano...\nProgreso: {pct}% (capa {done} de {total})"
-                ),
-            );
-        } else if self.generating {
-            let partial = w.streaming_text.lock().clone();
-            if !partial.is_empty() {
-                ui.set_text(
-                    self.transcript,
-                    &format!("{}\n\nIA: {partial}", self.state.transcript()),
-                );
+            WorkerEvent::None => {
+                if let Some((ref label, mib)) = self.loading_label {
+                    let pct = w.percent.load(Ordering::Acquire);
+                    let done = w.done_layers.load(Ordering::Acquire);
+                    let total = w.total_layers.load(Ordering::Acquire);
+                    ui.set_text(self.percent, &format!("{pct} %"));
+                    ui.set_text(self.load_name, &format!("Cargando {label} ({mib} MiB)"));
+                    ui.set_text(self.load_detail, &format!("Capa {done} de {total}"));
+                    ui.set_value(self.load_bar, f32::from(pct) / 100.0);
+                } else if self.generating {
+                    let partial = w.streaming_text.lock().clone();
+                    if !partial.is_empty() {
+                        ui.set_text(self.live, &partial);
+                        ui.scroll_to_end(self.chat);
+                    }
+                }
             }
         }
     }
@@ -519,17 +727,36 @@ impl App for AiChatApp {
                     return;
                 }
                 self.state.clear();
-                ui.set_text(self.transcript, &self.state.transcript());
+                self.ctx_used = 0;
                 ui.set_text(self.status, &self.state.status_text());
+                self.refresh(ui);
                 ui.focus(self.input);
             }
             Msg::Send => self.send(ui),
+            Msg::Suggest(i) => {
+                ui.set_text(self.input, SUGGESTIONS[i].1);
+                ui.focus(self.input);
+            }
+            Msg::Copy(m, n) => {
+                if let Some((_, text)) = self.state.messages.get(m)
+                    && let Some(seg) = aichat::segments(text).get(n)
+                {
+                    ui.request(Request::SetClipboard(String::from(seg.text)));
+                }
+            }
+            Msg::Resize(size) => {
+                let wide = size.w >= ui.theme().px(640);
+                ui.set_visible(self.sidebar, wide);
+                self.draw_tide(ui);
+            }
+            Msg::Theme => self.draw_tide(ui),
             Msg::Dialog(d) => self.dialogs.update(ui, d),
         }
     }
 }
 
 fn main() -> i32 {
+    start_workers();
     maxos_app::run(
         WindowOptions::new("MaxOS AI Chat", 760, 560)
             .app("AI Chat", Icon::Chat)

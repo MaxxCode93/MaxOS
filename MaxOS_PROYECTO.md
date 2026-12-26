@@ -334,8 +334,24 @@ Modelo: /Storage/sdb/qwen2.5-coder-3b-instruct-q6_k.gguf (FAT32). La imagen no c
 
 El aviso `ec: no battery found` no tiene relación.
 
-**Dec. 208** (2026-12-26): aichat con Qwen usa ChatML (`<|im_start|>`/`<|im_end|>` como tokens \u00fanicos, sin BOS, parada en `<|im_end|>`) y el tokenizador GPT-2 codifica y decodifica por bytes (acentos y \u00f1). Script: apply-chatml.py. Pendiente de probar en MaxOS. Medido antes: ~3,4 s por token. Siguiente: AVX2 para Q6_K, matmul en 4 CPUs, reutilizar la cach\u00e9 KV.
+**Dec. 208** (2026-12-26): aichat con Qwen usa ChatML (`<|im_start|>`/`<|im_end|>` como tokens únicos, sin BOS, parada en `<|im_end|>`) y el tokenizador GPT-2 codifica y decodifica por bytes (acentos y ñ). Script: apply-chatml.py. Pendiente de probar en MaxOS. Medido antes: ~3,4 s por token. Siguiente: AVX2 para Q6_K, matmul en 4 CPUs, reutilizar la caché KV.
 
-**Dec. 209** (2026-12-26): ruta AVX2+FMA en `vec_dot_q6_k_f32`. ChatML (Dec. 208) probado en MaxOS: respuesta coherente y con acentos, ~3,4 s por token; la parada en `<|im_end|>` sigue sin confirmar. La prueba se hac\u00eda sin `--release` (userland con opt-level 1): medir con `--release`. Script: apply-avx2-q6k.py. Siguiente: matmul en 4 CPUs, reutilizar la cach\u00e9 KV.
+**Dec. 209** (2026-12-26): ruta AVX2+FMA en `vec_dot_q6_k_f32`. ChatML (Dec. 208) probado en MaxOS: respuesta coherente y con acentos, ~3,4 s por token; la parada en `<|im_end|>` sigue sin confirmar. La prueba se hacía sin `--release` (userland con opt-level 1): medir con `--release`. Script: apply-avx2-q6k.py. Siguiente: matmul en 4 CPUs, reutilizar la caché KV.
 
-**Dec. 210** (2026-12-26): Dec. 209 medida en MaxOS con `--release`: ~0,5 s por token (antes ~3,4) y parada en `<|im_end|>` confirmada. La cach\u00e9 KV se reutiliza entre turnos hasta el primer token distinto. Script: apply-kv-cache.py. Pendiente de medir en el 2.\u00ba turno. Siguiente: matmul en 4 CPUs, mensaje de sistema, quitar trazas diag.
+**Dec. 210** (2026-12-26): Dec. 209 medida en MaxOS con `--release`: ~0,5 s por token (antes ~3,4) y parada en `<|im_end|>` confirmada. La caché KV se reutiliza entre turnos hasta el primer token distinto. Script: apply-kv-cache.py. Pendiente de medir en el 2.º turno. Siguiente: matmul en 4 CPUs, mensaje de sistema, quitar trazas diag.
+
+**Dec. 211** (2026-12-26): matmul repartido entre los CPUs (libs/llm/src/par.rs, hilos en aichat con futex). Script: apply-matmul-smp.py. Pendiente de medir en MaxOS (referencia: ~0,5 s por token). Dec. 210 probada: 2.º turno con primer token en 6,5 s.
+
+**Dec. 212** (2026-12-26): propuestas de rediseño de aichat, SIN implementar y pendientes de elegir: A conversación centrada, B con historial y panel del modelo, C taller de código. Mejoras propuestas: detener respuesta, estado y tok/s, bloques de código con copiar, ajustes (mensaje de sistema, límite de tokens), medidor de contexto, reabrir el último modelo y guardar conversaciones.
+
+**Dec. 213** (2026-12-26): UI de aichat: elegida la propuesta B (con historial), en version oscura. SIN implementar.
+- Ventana 1080x700 (hoy 760x560). Barra lateral de 248 px: logo, nueva conversacion, buscar, historial por fecha y tarjeta del modelo (cuantizacion, RAM, CPUs, contexto usado, cambiar modelo).
+- Area principal: titulo, estado y tok/s, ajustes, burbujas, avatar, bloques de codigo con resaltado y copiar, detener respuesta, caja de mensaje redondeada.
+- Pantalla de inicio: logo, saludo y cuatro tarjetas de sugerencias.
+- Colores: fondo #141829, lateral #0f1220, tarjetas #1b2035, borde #2b3252, texto #e8eaf6, secundario #9aa3c0, violeta #8b7cff, turquesa #3ddcbb.
+- Fases: 1) widget propio de conversacion y tema oscuro; 2) detener y estado; 3) bloques de codigo y copiar; 4) historial en disco; 5) ajustes, sugerencias y buscar.
+- Por comprobar en libs/ui: burbujas, degradado, esquinas redondeadas, fuente monoespaciada y portapapeles.
+
+**Estado de la sesion 2026-12-26**: probadas en MaxOS Dec. 208 (ChatML y UTF-8), 209 (AVX2 con --release: de ~3,4 a ~0,5 s por token) y 210 (cache KV). Dec. 211 (matmul en varios CPUs) pendiente de probar. Pendiente ademas: mensaje de sistema, limite de 256 tokens, quitar trazas diag.
+
+**Dec. 212** (2026-12-26): `user/aichat` con la interfaz de la propuesta B (barra lateral con marea de contexto, inicio con sugerencias, vista de carga, mensajes separados, bloques de código con «Copiar»). Nuevos `Ui::scroll_to_end` y `Model::cached_tokens`; `aichat::segments` separa los bloques de código. Sin «Detener respuesta»: `generate` no se puede cancelar aún. Script: apply-aichat-b.py. SIN compilar ni probar. Siguiente: compilar y probar, cancelar generación, matmul en 4 CPUs, mensaje de sistema, quitar trazas diag.

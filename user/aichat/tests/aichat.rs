@@ -135,3 +135,11 @@ fn chat_state_loads_sends_and_clears() {
     chat.clear();
     assert!(chat.messages.is_empty());
 }
+
+#[test]
+fn segments_split_code_fences() {
+    let s = aichat::segments("Hola:\n```rust\n    fn a() {}\n```\nFin");
+    assert_eq!(s.len(), 3);
+    assert_eq!((s[1].lang, s[1].text), (Some("rust"), "    fn a() {}"));
+    assert_eq!(aichat::segments("```\nsin cerrar")[0].text, "sin cerrar");
+}

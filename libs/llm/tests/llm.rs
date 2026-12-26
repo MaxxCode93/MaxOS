@@ -394,6 +394,34 @@ fn qwen_tokenizer_specials_and_utf8_bytes() {
     assert_eq!(t.decode(&ids[1..5]), " a\u{f1}");
 }
 
+struct Yield;
+
+impl maxos_llm::par::Waiter for Yield {
+    fn wait(&self, _: &std::sync::atomic::AtomicU32, _: u32) {
+        std::thread::yield_now();
+    }
+    fn wake_all(&self, _: &std::sync::atomic::AtomicU32) {}
+}
+
+static POOL: maxos_llm::par::Pool = maxos_llm::par::Pool::new(&Yield);
+
+#[test]
+fn pooled_matmul_gives_the_same_logits() {
+    for _ in 0..3 {
+        POOL.add_worker();
+        std::thread::spawn(|| POOL.worker());
+    }
+    POOL.set_min_work(0);
+    let bytes = build_tiny_llama_gguf();
+    let mut one = Model::from_gguf_bytes(&bytes).expect("gguf");
+    let mut many = Model::from_gguf_bytes(&bytes).expect("gguf");
+    many.set_pool(&POOL);
+    for (pos, token) in [1u32, 3, 4, 5].into_iter().enumerate() {
+        let want = one.forward(token, pos).to_vec();
+        assert_eq!(many.forward(token, pos), want.as_slice());
+    }
+}
+
 #[test]
 fn kv_cache_reuse_matches_a_fresh_run() {
     let mut bytes = build_tiny_llama_gguf();

@@ -903,6 +903,17 @@ impl<M: Clone + 'static> Ui<M> {
         }
     }
 
+    /// Scrolls a [`scroll`](crate::Builder::scroll) container to its last child.
+    pub fn scroll_to_end(&mut self, id: WidgetId) {
+        self.core.layout();
+        let Some(i) = self.core.index(id) else { return };
+        let Kind::Scroll(sv) = &mut self.core.nodes[i].kind else { return };
+        let end = sv.bar.max_offset();
+        if sv.bar.set_offset(end) {
+            self.core.rearrange(i);
+        }
+    }
+
     /// Draws into a canvas widget's pixels; the whole canvas is repainted on screen.
     pub fn draw_canvas(&mut self, id: WidgetId, f: impl FnOnce(&mut CanvasDraw<'_>)) {
         self.draw_canvas_rect(id, None, f);

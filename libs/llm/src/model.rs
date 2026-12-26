@@ -15,6 +15,7 @@ use crate::quant::{
     vec_dot_f16_f32, vec_dot_f32_bytes, vec_dot_q4_0_f32, vec_dot_q4_k_f32, vec_dot_q6_k_f32,
     vec_dot_q8_0_f32,
 };
+use crate::par::Pool;
 use crate::tokenizer::Tokenizer;
 
 #[derive(Clone, Debug)]
@@ -214,38 +215,63 @@ impl QuantTensor {
     }
 
     /// Matrix-vector multiply: `out[r] = dot(W[r, :], x)`.
-    fn matmul(&self, out: &mut [f32], x: &[f32]) {
+    fn matmul(&self, pool: Option<&Pool>, out: &mut [f32], x: &[f32]) {
         debug_assert_eq!(out.len(), self.rows);
         debug_assert_eq!(x.len(), self.cols);
+        let rows = out.len();
+        let Some(pool) = pool.filter(|p| p.threads() > 1 && rows * self.cols >= p.min_work()) else {
+            self.matmul_rows(0, out, x);
+            return;
+        };
+        // Several chunks per thread, so a slower CPU does not hold the others back.
+        let chunk = rows.div_ceil(pool.threads() * 4).max(1);
+        let base = core::sync::atomic::AtomicPtr::new(out.as_mut_ptr());
+        pool.run(rows.div_ceil(chunk), &|i| {
+            let first = i * chunk;
+            let len = chunk.min(rows - first);
+            // SAFETY: the chunks are disjoint parts of `out`, and `run` returns only after
+            // all of them have finished.
+            let part = unsafe {
+                core::slice::from_raw_parts_mut(
+                    base.load(core::sync::atomic::Ordering::Relaxed).add(first),
+                    len,
+                )
+            };
+            self.matmul_rows(first, part, x);
+        });
+    }
+
+    /// `out[i] = dot(W[first + i, :], x)`.
+    fn matmul_rows(&self, first: usize, out: &mut [f32], x: &[f32]) {
         match self.ggml_type {
             GgmlType::F32 => {
                 for (r, dst) in out.iter_mut().enumerate() {
-                    *dst = vec_dot_f32_bytes(self.row_slice(r), x);
+                    *dst = vec_dot_f32_bytes(self.row_slice(first + r), x);
                 }
             }
             GgmlType::F16 => {
                 for (r, dst) in out.iter_mut().enumerate() {
-                    *dst = vec_dot_f16_f32(self.row_slice(r), x);
+                    *dst = vec_dot_f16_f32(self.row_slice(first + r), x);
                 }
             }
             GgmlType::Q8_0 => {
                 for (r, dst) in out.iter_mut().enumerate() {
-                    *dst = vec_dot_q8_0_f32(self.row_slice(r), x);
+                    *dst = vec_dot_q8_0_f32(self.row_slice(first + r), x);
                 }
             }
             GgmlType::Q4_0 => {
                 for (r, dst) in out.iter_mut().enumerate() {
-                    *dst = vec_dot_q4_0_f32(self.row_slice(r), x);
+                    *dst = vec_dot_q4_0_f32(self.row_slice(first + r), x);
                 }
             }
             GgmlType::Q4K => {
                 for (r, dst) in out.iter_mut().enumerate() {
-                    *dst = vec_dot_q4_k_f32(self.row_slice(r), x);
+                    *dst = vec_dot_q4_k_f32(self.row_slice(first + r), x);
                 }
             }
             GgmlType::Q6K => {
                 for (r, dst) in out.iter_mut().enumerate() {
-                    *dst = vec_dot_q6_k_f32(self.row_slice(r), x);
+                    *dst = vec_dot_q6_k_f32(self.row_slice(first + r), x);
                 }
             }
             _ => unreachable!(),
@@ -329,6 +355,7 @@ struct RunState {
     key_cache: Vec<Vec<f32>>,
     /// Value cache: `[layer][pos * kv_dim .. (pos + 1) * kv_dim]`
     val_cache: Vec<Vec<f32>>,
+    pool: Option<&'static Pool>,
     /// Token stored at each position of the KV cache.
     cached: Vec<u32>,
     /// Prompt tokens the last `generate` took from the cache.
@@ -352,6 +379,7 @@ impl RunState {
             logits: vec![0.0; cfg.vocab_size],
             key_cache: (0..cfg.n_layers).map(|_| vec![0.0; cache_len]).collect(),
             val_cache: (0..cfg.n_layers).map(|_| vec![0.0; cache_len]).collect(),
+            pool: None,
             cached: Vec::new(),
             reused: 0,
         }
@@ -664,6 +692,7 @@ impl Model {
     /// Like [`Self::forward`]; with `want_logits == false` only fills the KV cache and skips
     /// the output layer (the returned logits are then stale).
     fn forward_inner(&mut self, token: u32, pos: usize, want_logits: bool) -> &[f32] {
+        let pool = self.state.pool;
         let cfg = &self.config;
         let pos = pos.min(cfg.max_seq_len - 1);
         let dim = cfg.dim;
@@ -685,9 +714,9 @@ impl Model {
         for (l, layer) in self.layers.iter().enumerate() {
             rmsnorm(&mut self.state.xb, &self.state.x, &layer.attn_norm, cfg.rms_eps);
 
-            layer.wq.matmul(&mut self.state.q, &self.state.xb);
-            layer.wk.matmul(&mut self.state.k, &self.state.xb);
-            layer.wv.matmul(&mut self.state.v, &self.state.xb);
+            layer.wq.matmul(pool, &mut self.state.q, &self.state.xb);
+            layer.wk.matmul(pool, &mut self.state.k, &self.state.xb);
+            layer.wv.matmul(pool, &mut self.state.v, &self.state.xb);
 
             if let Some(bq) = &layer.bq {
                 for (q, b) in self.state.q.iter_mut().zip(bq.iter()) {
@@ -763,19 +792,19 @@ impl Model {
                 }
             }
 
-            layer.wo.matmul(&mut self.state.xb2, &self.state.xb);
+            layer.wo.matmul(pool, &mut self.state.xb2, &self.state.xb);
             for i in 0..dim {
                 self.state.x[i] += self.state.xb2[i];
             }
 
             // SwiGLU Feed-Forward Network
             rmsnorm(&mut self.state.xb, &self.state.x, &layer.ffn_norm, cfg.rms_eps);
-            layer.w_gate.matmul(&mut self.state.hb, &self.state.xb);
-            layer.w_up.matmul(&mut self.state.hb2, &self.state.xb);
+            layer.w_gate.matmul(pool, &mut self.state.hb, &self.state.xb);
+            layer.w_up.matmul(pool, &mut self.state.hb2, &self.state.xb);
             for i in 0..cfg.hidden_dim {
                 self.state.hb[i] = silu(self.state.hb[i]) * self.state.hb2[i];
             }
-            layer.w_down.matmul(&mut self.state.xb, &self.state.hb);
+            layer.w_down.matmul(pool, &mut self.state.xb, &self.state.hb);
             for i in 0..dim {
                 self.state.x[i] += self.state.xb[i];
             }
@@ -784,10 +813,20 @@ impl Model {
         if want_logits {
             rmsnorm(&mut self.state.xb, &self.state.x, &self.output_norm, cfg.rms_eps);
             let lm_head = self.output_weight.as_ref().unwrap_or(&self.token_embd);
-            lm_head.matmul(&mut self.state.logits, &self.state.xb);
+            lm_head.matmul(pool, &mut self.state.logits, &self.state.xb);
         }
 
         &self.state.logits
+    }
+
+    /// Splits the large matrix products across the threads of `pool`.
+    pub fn set_pool(&mut self, pool: &'static Pool) {
+        self.state.pool = Some(pool);
+    }
+
+    /// Tokens held in the KV cache: the part of the context in use.
+    pub fn cached_tokens(&self) -> usize {
+        self.state.cached.len()
     }
 
     /// Prompt tokens the last [`Self::generate`] did not have to evaluate again.
