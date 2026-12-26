@@ -1,0 +1,364 @@
+//! Dibujo de las piezas del mockup «Obsidiana y aurora» (Dec. 218). Las medidas son las
+//! del mockup, en unidades lógicas.
+
+use maxos_gfx::{Color, Font, Path, Point, Rasterizer, Rect, TextStyle, Transform};
+use maxos_ui::{CanvasDraw, Theme};
+
+#[derive(Clone, Copy)]
+pub enum Glyph {
+    None,
+    Plus,
+    Send,
+    Stop,
+    Code,
+    Bug,
+    Book,
+    Talk,
+}
+
+#[derive(Clone, Copy)]
+pub enum Look {
+    /// Acento relleno, texto en negrita.
+    Primary,
+    /// Superficie con borde.
+    Outline,
+}
+
+#[derive(Clone, Copy)]
+pub struct Press {
+    pub hover: bool,
+    pub down: bool,
+    pub enabled: bool,
+}
+
+/// El azul «laguna» de los mockups, que no está en la paleta del sistema.
+pub fn laguna(t: &Theme) -> Color {
+    Color::hex(if t.dark { 0x5AB8F5 } else { 0x1D6495 })
+}
+
+fn width(f: &'static Font<'static>, size: f32, s: &str) -> i32 {
+    maxos_gfx::measure(&TextStyle::new(f, size, Color::BLACK), s) as i32 + 1
+}
+
+/// Texto centrado en vertical en la franja `y..y+h`, recortado con «…» a `max`.
+#[allow(clippy::too_many_arguments)]
+fn text(
+    d: &mut CanvasDraw<'_>,
+    f: &'static Font<'static>,
+    size: f32,
+    color: Color,
+    x: i32,
+    y: i32,
+    h: i32,
+    s: &str,
+    max: i32,
+) {
+    let cap = f.cap_height() as f32 * f.scale(size);
+    let base = y + ((h as f32 + cap) * 0.5 + 0.5) as i32;
+    let st = TextStyle::new(f, size, color);
+    maxos_gfx::draw_text_elided(
+        &mut d.canvas,
+        d.glyphs,
+        &st,
+        Point::new(x, base),
+        s,
+        max.max(0) as f32,
+    );
+}
+
+/// Caja con borde de 1 px.
+fn boxed(d: &mut CanvasDraw<'_>, r: Rect, radius: i32, fill: Color, border: Color) {
+    let (rad, l) = (d.pxf(radius as f32), d.px(1));
+    d.canvas.fill_rounded_rect(r, rad, border);
+    d.canvas
+        .fill_rounded_rect(r.inset(l, l), (rad - l as f32).max(0.0), fill);
+}
+
+/// Icono de línea sobre la rejilla de 24, con los trazados del mockup.
+fn glyph(d: &mut CanvasDraw<'_>, g: Glyph, x: i32, y: i32, size: i32, color: Color) {
+    let mut p = Path::new();
+    match g {
+        Glyph::None => return,
+        Glyph::Plus => {
+            p.move_to(12.0, 5.0).line_to(12.0, 19.0);
+            p.move_to(5.0, 12.0).line_to(19.0, 12.0);
+        }
+        Glyph::Send => {
+            p.move_to(12.0, 19.0).line_to(12.0, 5.0);
+            p.move_to(6.0, 11.0).line_to(12.0, 5.0).line_to(18.0, 11.0);
+        }
+        Glyph::Stop => {
+            p.move_to(7.0, 7.0)
+                .line_to(17.0, 7.0)
+                .line_to(17.0, 17.0)
+                .line_to(7.0, 17.0)
+                .close();
+        }
+        Glyph::Code => {
+            p.move_to(8.0, 7.0).line_to(3.0, 12.0).line_to(8.0, 17.0);
+            p.move_to(16.0, 7.0).line_to(21.0, 12.0).line_to(16.0, 17.0);
+        }
+        Glyph::Bug => {
+            p.move_to(8.0, 9.0)
+                .line_to(16.0, 9.0)
+                .line_to(16.0, 15.0)
+                .cubic_to(16.0, 17.2, 14.2, 19.0, 12.0, 19.0)
+                .cubic_to(9.8, 19.0, 8.0, 17.2, 8.0, 15.0)
+                .close();
+            p.move_to(9.0, 6.0).line_to(10.0, 8.0);
+            p.move_to(15.0, 6.0).line_to(14.0, 8.0);
+            p.move_to(4.0, 13.0).line_to(8.0, 13.0);
+            p.move_to(16.0, 13.0).line_to(20.0, 13.0);
+        }
+        Glyph::Book => {
+            p.move_to(5.0, 4.0)
+                .line_to(18.0, 4.0)
+                .line_to(18.0, 20.0)
+                .line_to(7.0, 20.0)
+                .cubic_to(5.9, 20.0, 5.0, 19.1, 5.0, 18.0)
+                .close();
+            p.move_to(5.0, 17.0).line_to(18.0, 17.0);
+        }
+        Glyph::Talk => {
+            p.move_to(4.0, 5.0)
+                .line_to(20.0, 5.0)
+                .line_to(20.0, 16.0)
+                .line_to(9.0, 16.0)
+                .line_to(4.0, 20.0)
+                .close();
+        }
+    }
+    let s = size as f32 / 24.0;
+    let xf = Transform::scale(s, s).then(&Transform::translate(x as f32, y as f32));
+    Rasterizer::new().stroke_path(&mut d.canvas, &p, &xf, 1.7 * s, color);
+}
+
+/// Botón de 44 px con icono opcional y texto, centrado.
+pub fn button(
+    d: &mut CanvasDraw<'_>,
+    bold: &'static Font<'static>,
+    under: Color,
+    look: Look,
+    icon: Glyph,
+    label: &str,
+    st: Press,
+) {
+    let c = d.theme.colors;
+    let size = d.size();
+    let r = Rect::new(0, 0, size.w, size.h);
+    d.canvas.clear(under);
+    let (mut fill, mut border, mut fg, font) = match look {
+        Look::Primary => (c.accent, c.accent, c.on_accent, bold),
+        Look::Outline => (c.surface, c.border, c.text, d.theme.fonts.ui),
+    };
+    if st.enabled && (st.hover || st.down) {
+        fill = match look {
+            Look::Primary if st.down => c.accent_pressed,
+            Look::Primary => c.accent_hover,
+            Look::Outline if st.down => c.control_hover,
+            Look::Outline => c.control,
+        };
+        if matches!(look, Look::Primary) {
+            border = fill;
+        }
+    }
+    if !st.enabled {
+        fill = under.lerp(fill, 115);
+        border = under.lerp(border, 115);
+        fg = under.lerp(fg, 115);
+    }
+    boxed(d, r, 8, fill, border);
+    let fs = d.theme.font_size;
+    let isz = if matches!(icon, Glyph::None) { 0 } else { d.px(16) };
+    let gap = if isz == 0 || label.is_empty() { 0 } else { d.px(8) };
+    let tw = if label.is_empty() {
+        0
+    } else {
+        width(font, fs, label)
+    };
+    let x = ((size.w - isz - gap - tw) / 2).max(0);
+    glyph(d, icon, x, (size.h - isz) / 2, isz, fg);
+    text(d, font, fs, fg, x + isz + gap, 0, size.h, label, size.w - x);
+}
+
+/// «Recientes» y, debajo, la conversación actual marcada.
+pub fn recent(d: &mut CanvasDraw<'_>, title: &str) {
+    let c = d.theme.colors;
+    let size = d.size();
+    let ui = d.theme.fonts.ui;
+    d.canvas.clear(c.chrome);
+    let (small, body) = (d.theme.small_size, d.theme.font_size);
+    let (pad, head, row) = (d.px(10), d.px(34), d.px(44));
+    let v1 = d.px(8);
+    let v2 = d.px(24);
+    text(d, ui, small, c.text_dim, pad, v1, v2, "Recientes", size.w);
+    if title.is_empty() {
+        return;
+    }
+    let r = Rect::new(0, head, size.w, row);
+    let rad = d.pxf(8.0);
+    d.canvas.fill_rounded_rect(r, rad, c.accent);
+    let bar = d.px(3);
+    d.canvas.fill_rounded_rect(
+        Rect::new(bar, head, size.w - bar, row),
+        (rad - bar as f32).max(0.0),
+        c.accent_soft,
+    );
+    let x = d.px(15);
+    text(d, ui, body, c.text, x, head, row, title, size.w - x - pad);
+}
+
+/// Pie de la barra lateral: modelo, contexto y la marea, que sube con el contexto usado.
+pub fn footer(
+    d: &mut CanvasDraw<'_>,
+    bold: &'static Font<'static>,
+    model: &str,
+    context: &str,
+    used: usize,
+    total: usize,
+) {
+    let c = d.theme.colors;
+    let size = d.size();
+    let ui = d.theme.fonts.ui;
+    d.canvas.clear(c.chrome);
+    let (body, small) = (d.theme.font_size, d.theme.small_size);
+    let x = d.px(16);
+    let v3 = d.px(21);
+    text(d, bold, body, c.text, x, 0, v3, model, size.w - 2 * x);
+    let v4 = d.px(22);
+    let v5 = d.px(19);
+    text(d, ui, small, c.text_dim, x, v4, v5, context, size.w - 2 * x);
+
+    let h = d.px(96);
+    let lift = used.min(total.max(1)) as f32 * 82.0 / total.max(1) as f32;
+    let y = 92.0 - lift;
+    let mut back = Path::new();
+    back.move_to(0.0, y)
+        .cubic_to(40.0, y - 12.0, 70.0, y + 12.0, 115.0, y)
+        .cubic_to(160.0, y - 12.0, 190.0, y - 10.0, 220.0, y)
+        .line_to(220.0, 96.0)
+        .line_to(0.0, 96.0)
+        .close();
+    let y = 99.0 - lift;
+    let mut front = Path::new();
+    front
+        .move_to(0.0, y)
+        .cubic_to(50.0, y + 11.0, 80.0, y - 13.0, 130.0, y - 1.0)
+        .cubic_to(180.0, y + 11.0, 195.0, y + 7.0, 220.0, y - 3.0)
+        .line_to(220.0, 96.0)
+        .line_to(0.0, 96.0)
+        .close();
+    let xf = Transform::scale(size.w as f32 / 220.0, h as f32 / 96.0)
+        .then(&Transform::translate(0.0, (size.h - h) as f32));
+    let mut raster = Rasterizer::new();
+    raster.fill_path(&mut d.canvas, &back, &xf, laguna(d.theme).fade(56));
+    raster.fill_path(&mut d.canvas, &front, &xf, c.accent.fade(89));
+    let l = d.px(1);
+    d.canvas
+        .fill_rect(Rect::new(size.w - l, 0, l, size.h), c.border);
+}
+
+/// Título de la conversación y, a la derecha, «● estado».
+pub fn header(
+    d: &mut CanvasDraw<'_>,
+    bold: &'static Font<'static>,
+    title: &str,
+    status: &str,
+    color: Color,
+) {
+    let c = d.theme.colors;
+    let size = d.size();
+    let ui = d.theme.fonts.ui;
+    d.canvas.clear(c.bg);
+    let (head, small) = (d.theme.heading_size, d.theme.small_size);
+    let sw = width(ui, small, status).min(size.w * 2 / 3);
+    let dot = d.px(13);
+    let x = size.w - sw - dot;
+    let r = d.pxf(3.5);
+    d.canvas
+        .fill_circle(x as f32 + r, size.h as f32 * 0.5, r, color);
+    text(d, ui, small, color, x + dot, 0, size.h, status, sw);
+    let v6 = d.px(12);
+    text(d, bold, head, c.text, 0, 0, size.h, title, x - v6);
+}
+
+/// «¿Qué construimos hoy?».
+pub fn hero(d: &mut CanvasDraw<'_>, sub: &str) {
+    let c = d.theme.colors;
+    let size = d.size();
+    let (ui, light) = (d.theme.fonts.ui, d.theme.fonts.light);
+    d.canvas.clear(c.bg);
+    let (big, body) = (d.pxf(36.0), d.theme.font_size);
+    let v7 = d.px(43);
+    text(d, light, big, c.text, 0, 0, v7, "¿Qué construimos hoy?", size.w);
+    let v8 = d.px(43);
+    let v9 = d.px(21);
+    text(d, ui, body, c.text_dim, 0, v8, v9, sub, size.w);
+}
+
+/// Tarjeta de sugerencia.
+pub fn card(
+    d: &mut CanvasDraw<'_>,
+    bold: &'static Font<'static>,
+    icon: Glyph,
+    color: Color,
+    title: &str,
+    sub: &str,
+    st: Press,
+) {
+    let c = d.theme.colors;
+    let size = d.size();
+    let ui = d.theme.fonts.ui;
+    d.canvas.clear(c.bg);
+    let fill = if st.down {
+        c.control_hover
+    } else if st.hover {
+        c.control
+    } else {
+        c.surface
+    };
+    boxed(d, Rect::new(0, 0, size.w, size.h), 12, fill, c.border);
+    let body = d.theme.font_size;
+    let isz = d.px(26);
+    let gx = d.px(17);
+    glyph(d, icon, gx, (size.h - isz) / 2, isz, color);
+    let x = d.px(57);
+    let max = size.w - x - d.px(12);
+    let v10 = d.px(17);
+    let v11 = d.px(21);
+    text(d, bold, body, c.text, x, v10, v11, title, max);
+    let v12 = d.px(38);
+    let v13 = d.px(21);
+    text(d, ui, body, c.text_dim, x, v12, v13, sub, max);
+}
+
+/// Vista de carga: porcentaje grande, nombre, barra en degradado y detalle.
+pub fn loading(d: &mut CanvasDraw<'_>, pct: u8, name: &str, detail: &str) {
+    let c = d.theme.colors;
+    let size = d.size();
+    let (ui, light) = (d.theme.fonts.ui, d.theme.fonts.light);
+    d.canvas.clear(c.bg);
+    let x = d.px(32);
+    let w = (size.w - 2 * x).max(1);
+    let (huge, head, body) = (d.pxf(64.0), d.theme.heading_size, d.theme.font_size);
+    let big = alloc::format!("{pct} %");
+    let v14 = d.px(64);
+    text(d, light, huge, c.text, x, 0, v14, &big, w);
+    let v15 = d.px(78);
+    let v16 = d.px(23);
+    text(d, ui, head, c.text, x, v15, v16, name, w);
+    let (y, h) = (d.px(115), d.px(8));
+    let rad = d.pxf(4.0);
+    d.canvas
+        .fill_rounded_rect(Rect::new(x, y, w, h), rad, c.border);
+    let fill = (w * i32::from(pct.min(100)) / 100).max(0);
+    let from = laguna(d.theme);
+    for i in 0..fill {
+        let mix = (i * 255 / fill.max(1)) as u8;
+        d.canvas
+            .fill_rect(Rect::new(x + i, y, 1, h), from.lerp(c.accent, mix));
+    }
+    let v17 = d.px(137);
+    let v18 = d.px(21);
+    text(d, ui, body, c.text_dim, x, v17, v18, detail, w);
+}

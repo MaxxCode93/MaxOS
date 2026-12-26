@@ -47,6 +47,45 @@ fn push_segment<'a>(out: &mut Vec<Segment<'a>>, lang: Option<&'a str>, text: &'a
     }
 }
 
+/// Nombre legible de un archivo de modelo: «qwen2.5-coder-3b-instruct-q6_k.gguf» queda
+/// en «Qwen Coder 3B».
+pub fn pretty_name(file: &str) -> String {
+    let stem = file.strip_suffix(".gguf").unwrap_or(file);
+    let mut out = String::new();
+    for (i, part) in stem.split(['-', '_']).enumerate() {
+        let low = part.to_ascii_lowercase();
+        let quant = low.len() > 1 && low.starts_with('q') && low.as_bytes()[1].is_ascii_digit();
+        if quant || matches!(low.as_str(), "instruct" | "chat" | "it") {
+            break;
+        }
+        let part = if i == 0 {
+            part.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.')
+        } else {
+            part
+        };
+        if part.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        if part.starts_with(|c: char| c.is_ascii_digit()) {
+            out.push_str(&part.to_ascii_uppercase());
+        } else {
+            let mut chars = part.chars();
+            if let Some(first) = chars.next() {
+                out.push(first.to_ascii_uppercase());
+                out.push_str(chars.as_str());
+            }
+        }
+    }
+    if out.is_empty() {
+        String::from(file)
+    } else {
+        out
+    }
+}
+
 /// Holds the active local GGUF engine and chat transcript.
 pub struct ChatState {
     pub engine: Option<LocalEngine>,

@@ -39,6 +39,8 @@ pub(crate) struct TextField {
     pub placeholder: String,
     /// Enter emits `Submit` (otherwise Enter falls through to the default button).
     pub submits: bool,
+    /// Sin marco: para un campo dentro de una tarjeta.
+    pub plain: bool,
     pub blink_start: u64,
     scroll_x: i32,
     inner_w: i32,
@@ -57,6 +59,7 @@ impl TextField {
             buf: EditBuffer::new(text, false),
             placeholder: String::new(),
             submits: false,
+            plain: false,
             blink_start: 0,
             scroll_x: 0,
             inner_w: 0,
@@ -136,7 +139,9 @@ impl TextField {
         let rad = p.t.radius;
         let active = s.focused && s.active;
         let two = p.t.px(2);
-        if active {
+        if self.plain {
+            p.c.fill_rect(r, c.surface);
+        } else if active {
             p.c.fill_rounded_rect(r, rad, c.accent);
             p.c.fill_rounded_rect(r.inset(two, two), rad - p.t.pxf(1.5), c.input);
         } else {

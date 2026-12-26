@@ -143,3 +143,11 @@ fn segments_split_code_fences() {
     assert_eq!((s[1].lang, s[1].text), (Some("rust"), "    fn a() {}"));
     assert_eq!(aichat::segments("```\nsin cerrar")[0].text, "sin cerrar");
 }
+
+#[test]
+fn nombre_legible_del_modelo() {
+    assert_eq!(
+        aichat::pretty_name("qwen2.5-coder-3b-instruct-q6_k.gguf"),
+        "Qwen Coder 3B"
+    );
+}

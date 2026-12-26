@@ -14,7 +14,7 @@ Sustituye a lo que contradiga en secciones anteriores o en traspasos viejos. Bas
 - Responder en español, breve y directo. Él suele pedir «procede»: elegir el siguiente paso, decir cuál y hacerlo.
 - La IA no compila: compila y prueba él en WSL (`~/vibeOS`, como root) y pega la salida. Revisar el código contra las firmas reales antes de entregarlo y decir que no está compilado.
 - Entrega: un parche `apply-*.py`, todo o nada (anclas que deben aparecer una sola vez) e idempotente, que también añade su «Dec. N» a este md. **Adjuntar el archivo** (una vez se olvidó). El md entero solo si él lo pide.
-- Antes de numerar: `grep -o "Dec\. 2[0-9][0-9]" MaxOS_PROYECTO.md`. Ya hubo un choque con el 211. Siguiente libre: **218**.
+- Antes de numerar: `grep -o "Dec\. 2[0-9][0-9]" MaxOS_PROYECTO.md`. Ya hubo un choque con el 211. Siguiente libre: **219**.
 - Antes de empezar: leer el repo MaxxCode93/MaxOS (puede haber cambios suyos nuevos).
 - Terminar siempre con los comandos exactos (abajo).
 
@@ -29,6 +29,9 @@ Maxwell confirma el 2026-12-26 que, con la Dec. 216, **todo funciona**. No hay c
 - `libs/agent/src/local.rs`: `LocalEngine`, `format_chatml`, `history_start`.
 - `libs/llm/src/model.rs`: `generate`, `set_stop`, `limit_hit`, `cached_tokens`, `set_pool`; contexto limitado a 4096. `par.rs`: reparto entre CPUs.
 - `libs/ui/src/theme.rs`: paleta. `ui.rs`: `scroll_to_end`, `scrolled_to_end`.
+
+### Dec. 218: UI fiel al mockup, bloque 1
+Barra lateral de 240, «Recientes» (solo la conversación actual), modelo y marea con curvas, cabecera con «● estado», inicio con título de 36 px y tarjetas con icono, carga con barra en degradado y caja de entrada compuesta. Piezas dibujadas en `user/aichat/src/paint.rs`; Lato Bold en `assets/fonts`; `TextField::plain` en el toolkit. Sin confirmar en pantalla. Falta: bloque 2 (burbujas, tarjetas de código con color, cursor, negritas) y bloque 3 (lista de Recientes, barra de título de 40 px, revisar el tema claro). Los mockups vienen en el zip «MaxOS AI Chat: Obsidiana y aurora».
 
 ### Diseño (criterio de Maxwell)
 Colores y temas parecidos a los del sistema pero mejorados, con creatividad; mejorar la UI del sistema es esencial a futuro. Fuentes Lato y Source Code Pro, radios 8/12 px, mockups en oscuro (el claro también existe).

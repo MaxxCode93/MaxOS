@@ -612,6 +612,12 @@ impl<'a, M: Clone + 'static> WidgetRef<'a, M, marker::TextField> {
         self.on(Trigger::Change, Handler::Msg(msg))
     }
 
+    /// No frame: the surface colour of the card around it.
+    pub fn plain(mut self) -> Self {
+        self.field().plain = true;
+        self
+    }
+
     /// Sends `msg` when Enter is pressed in the field.
     pub fn on_submit(mut self, msg: M) -> Self {
         self.field().submits = true;
