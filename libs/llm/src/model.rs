@@ -361,6 +361,11 @@ struct RunState {
     /// Prompt tokens the last `generate` took from the cache.
     reused: usize,
     stop: Option<&'static core::sync::atomic::AtomicBool>,
+    /// Prompt tokens evaluated and to evaluate.
+    progress: Option<(
+        &'static core::sync::atomic::AtomicUsize,
+        &'static core::sync::atomic::AtomicUsize,
+    )>,
     limit_hit: bool,
 }
 
@@ -385,6 +390,7 @@ impl RunState {
             cached: Vec::new(),
             reused: 0,
             stop: None,
+            progress: None,
             limit_hit: false,
         }
     }
@@ -823,6 +829,15 @@ impl Model {
         &self.state.logits
     }
 
+    /// While [`Self::generate`] reads the prompt, `done` counts up to `total`.
+    pub fn set_progress(
+        &mut self,
+        done: &'static core::sync::atomic::AtomicUsize,
+        total: &'static core::sync::atomic::AtomicUsize,
+    ) {
+        self.state.progress = Some((done, total));
+    }
+
     /// [`Self::generate`] returns early once `stop` is true (checked before every token).
     pub fn set_stop(&mut self, stop: &'static core::sync::atomic::AtomicBool) {
         self.state.stop = Some(stop);
@@ -882,6 +897,14 @@ impl Model {
             .min(prompt_tokens.len() - 1)
             .min(self.config.max_seq_len - 1);
         self.state.reused = pos;
+        let first = pos;
+        if let Some((done, total)) = self.state.progress {
+            done.store(0, core::sync::atomic::Ordering::Release);
+            total.store(
+                prompt_tokens.len() - first,
+                core::sync::atomic::Ordering::Release,
+            );
+        }
         let mut token = prompt_tokens[pos];
 
         let total_steps = (prompt_tokens.len() + max_tokens).min(self.config.max_seq_len);
@@ -903,6 +926,11 @@ impl Model {
                 sampler.sample(logits)
             };
             pos += 1;
+            if pos <= prompt_tokens.len()
+                && let Some((done, _)) = self.state.progress
+            {
+                done.store(pos - first, core::sync::atomic::Ordering::Release);
+            }
 
             if pos >= prompt_tokens.len() {
                 if self.tokenizer.is_stop(next) {

@@ -227,6 +227,8 @@ pub(crate) struct TextArea {
     pub bar: ScrollBar,
     pub opts: TextAreaOptions,
     pub autoscroll: Option<Point>,
+    /// Enter emite `Submit` y Mayús+Enter salta de línea (caja de mensaje).
+    pub submits: bool,
     hbar: HBar,
     rows: RowIndex,
     scratch: Vec<Row>,
@@ -280,6 +282,7 @@ impl TextArea {
             bar: ScrollBar::default(),
             opts: TextAreaOptions::default(),
             autoscroll: None,
+            submits: false,
             hbar: HBar::default(),
             rows: RowIndex::default(),
             scratch: Vec::new(),
@@ -331,7 +334,11 @@ impl TextArea {
         let gutter_pad = t.px(GUTTER_PAD);
         let gutter = if self.opts.line_numbers { ceil(digits(lines).max(3) as f32 * digit) as i32 + 2 * gutter_pad } else { 0 };
         let (wi, wm) = (measure(&st, "i"), measure(&st, "M"));
-        let (pad_x, pad_y) = if self.opts.plain { (8, 4) } else { (PAD_X, PAD_Y) };
+        let (pad_x, pad_y) = match (self.opts.plain, self.submits) {
+            (true, true) => (12, 13),
+            (true, false) => (8, 4),
+            _ => (PAD_X, PAD_Y),
+        };
         Metrics {
             lh,
             base: iround((lh as f32 - (lm.ascent + lm.descent)) * 0.5 + lm.ascent),
@@ -624,7 +631,9 @@ impl TextArea {
     pub fn paint(&self, p: &mut Painter<'_, '_>, r: Rect, s: State) {
         let c = p.t.colors;
         let active = s.focused && s.active;
-        if self.opts.plain {
+        if self.opts.plain && self.submits {
+            p.c.fill_rect(r, c.surface);
+        } else if self.opts.plain {
             p.c.fill_rect(r, if s.enabled { c.input } else { c.bg });
         } else if active {
             let i = p.t.px(2);
@@ -928,6 +937,10 @@ impl TextArea {
             }
             Key::Backspace => self.edit(t, |b| b.backspace(mods.word())),
             Key::Delete => self.edit(t, |b| b.delete(mods.word())),
+            Key::Enter if self.submits && !mods.shift && !mods.ctrl && !mods.alt => {
+                cx.action(Action::Submit);
+                return true;
+            }
             Key::Enter if !mods.ctrl && !mods.alt => {
                 if ro {
                     return true;

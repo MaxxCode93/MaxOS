@@ -30,6 +30,9 @@ mod paint;
 
 /// El botón «Detener» la pone a true; `generate` la mira antes de cada token.
 static STOP: AtomicBool = AtomicBool::new(false);
+/// Tokens del prompt ya leídos y por leer, para la cabecera.
+static PROMPT_DONE: AtomicUsize = AtomicUsize::new(0);
+static PROMPT_TOTAL: AtomicUsize = AtomicUsize::new(0);
 
 maxos_rt::entry!(main);
 
@@ -44,6 +47,7 @@ enum Msg {
     Clear,
     Open(usize),
     Send,
+    Typing,
     Stop,
     Continue,
     Suggest(usize),
@@ -320,13 +324,14 @@ impl AiChatApp {
                                     .style(PanelStyle::Card)
                                     .padding(6)
                                     .spacing(8)
-                                    .align_items(Align::Center)
+                                    .align_items(Align::End)
                                     .children(|b| {
-                                        b.text_field("")
-                                            .placeholder("Escribe un mensaje…")
+                                        b.text_area("")
+                                            .placeholder("Escribe un mensaje… (Mayús+Enter: otra línea)")
                                             .plain()
                                             .height(44)
                                             .on_submit(Msg::Send)
+                                            .on_change(Msg::Typing)
                                             .fill()
                                             .bind(&mut input);
                                         piece(b, &mut ids, SEND, ev::<SEND>, 46, 44, surface);
@@ -547,7 +552,13 @@ impl AiChatApp {
                 .map_or(0, |w| w.tokens.load(Ordering::Acquire));
             let ms = self.gen_start.as_ref().map_or(0, |s| s.elapsed().as_millis());
             let text = if tokens == 0 {
-                String::from("Pensando")
+                let total = PROMPT_TOTAL.load(Ordering::Acquire);
+                let done = PROMPT_DONE.load(Ordering::Acquire);
+                if total > 8 && done < total {
+                    format!("Leyendo el mensaje, {} %", done * 100 / total)
+                } else {
+                    String::from("Pensando")
+                }
             } else {
                 let x10 = tokens as u128 * 10_000 / u128::from(ms).max(1);
                 format!("Generando, {}.{} tokens/s", x10 / 10, x10 % 10)
@@ -869,6 +880,9 @@ impl AiChatApp {
         };
         let prompt_owned = String::from(prompt);
         ui.set_text(self.input, "");
+        ui.set_height(self.input, 44);
+        PROMPT_DONE.store(0, Ordering::Release);
+        PROMPT_TOTAL.store(0, Ordering::Release);
         self.state
             .messages
             .push((maxos_agent::Role::User, prompt_owned.clone()));
@@ -891,6 +905,7 @@ impl AiChatApp {
         let _ = thread::spawn(move || {
             let mut tokens = 0usize;
             engine.model.set_stop(&STOP);
+            engine.model.set_progress(&PROMPT_DONE, &PROMPT_TOTAL);
             let Some(from) = engine.history_start(&history, &prompt_owned, DEFAULT_MAX_TOKENS)
             else {
                 let reply = String::from("El mensaje es demasiado largo para el contexto.");
@@ -974,6 +989,9 @@ impl AiChatApp {
                         self.draw(ui, LOADV);
                     }
                 } else if self.generating {
+                    if w.tokens.load(Ordering::Acquire) == 0 {
+                        self.draw(ui, HEADER);
+                    }
                     let partial = w.streaming_text.lock().clone();
                     if partial != self.live_text {
                         self.live_text = partial;
@@ -1033,6 +1051,11 @@ impl App for AiChatApp {
                 ui.focus(self.input);
             }
             Msg::Send => self.send(ui),
+            Msg::Typing => {
+                // La caja crece con el texto, hasta cinco líneas.
+                let rows = ui.text_stats(self.input).rows.clamp(1, 5) as i32;
+                ui.set_height(self.input, 27 + rows * 17);
+            }
             Msg::Stop => {
                 STOP.store(true, Ordering::Release);
             }

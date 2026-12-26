@@ -686,6 +686,12 @@ impl<'a, M: Clone + 'static> WidgetRef<'a, M, marker::TextArea> {
         self
     }
 
+    /// Enter sends `msg`; Shift+Enter inserts a new line.
+    pub fn on_submit(mut self, msg: M) -> Self {
+        self.area().submits = true;
+        self.on(Trigger::Submit, Handler::Msg(msg))
+    }
+
     /// No frame: for an editor that fills its window.
     pub fn plain(mut self) -> Self {
         let a = self.area();
