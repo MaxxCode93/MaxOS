@@ -20,8 +20,8 @@ unsafe extern "Rust" {
 
 /// ELF entry point: the kernel jumps here with `x0` = startup block (see
 /// `maxos_abi::StartupInfo`) and a 16-byte aligned stack.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn _start(info: *mut StartupInfo) -> ! {
+#[cfg_attr(not(all(target_arch = "x86_64", target_os = "none")), unsafe(export_name = "_start"))]
+unsafe extern "C" fn rt_start(info: *mut StartupInfo) -> ! {
     // SAFETY: the kernel passes a valid, initialised startup block at the top of our stack;
     // it lives as long as the main thread's stack (the whole process).
     if !info.is_null() && unsafe { (*info).magic } == STARTUP_MAGIC {
@@ -31,6 +31,19 @@ unsafe extern "C" fn _start(info: *mut StartupInfo) -> ! {
     let code = unsafe { __maxos_main() };
     process::exit(code as i64)
 }
+
+// x86_64: the kernel enters with a 16-byte aligned stack, but a function expects it as after
+// a `call`. Align and call, or aligned SSE accesses fault. `rdi` (the argument) is untouched.
+#[cfg(all(target_arch = "x86_64", target_os = "none"))]
+core::arch::global_asm!(
+    ".section .text._start,\"ax\"",
+    ".global _start",
+    "_start:",
+    "and rsp, -16",
+    "call {entry}",
+    "ud2",
+    entry = sym rt_start,
+);
 
 fn startup() -> Option<&'static StartupInfo> {
     let p = STARTUP.load(Ordering::Acquire);

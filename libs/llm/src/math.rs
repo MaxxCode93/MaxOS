@@ -213,7 +213,7 @@ pub fn silu(x: f32) -> f32 {
 /// Returns `true` on `x86_64` host builds when OSXSAVE (XCR0 AVX enabled), AVX2, and FMA are present.
 #[inline]
 pub fn has_avx2_fma() -> bool {
-    #[cfg(all(target_arch = "x86_64", not(target_os = "none")))]
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
     {
         use core::sync::atomic::{AtomicU8, Ordering};
         static CACHED: AtomicU8 = AtomicU8::new(0);
@@ -245,13 +245,13 @@ pub fn has_avx2_fma() -> bool {
         CACHED.store(if supported { 2 } else { 1 }, Ordering::Relaxed);
         supported
     }
-    #[cfg(not(all(target_arch = "x86_64", not(target_os = "none"))))]
+    #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2")))]
     {
         false
     }
 }
 
-#[cfg(all(target_arch = "x86_64", not(target_os = "none")))]
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn dot_f32_avx2_fma(a: &[f32], b: &[f32], n: usize) -> f32 {
     use core::arch::x86_64::{
@@ -288,7 +288,7 @@ unsafe fn dot_f32_avx2_fma(a: &[f32], b: &[f32], n: usize) -> f32 {
 pub fn dot_f32(a: &[f32], b: &[f32]) -> f32 {
     debug_assert_eq!(a.len(), b.len());
     let n = a.len().min(b.len());
-    #[cfg(all(target_arch = "x86_64", not(target_os = "none")))]
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
     {
         if n >= 8 && has_avx2_fma() {
             // SAFETY: `has_avx2_fma()` verified OSXSAVE+AVX2+FMA; `n <= a.len(), b.len()`.

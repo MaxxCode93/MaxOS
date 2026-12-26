@@ -44,16 +44,27 @@ impl From<DialogMsg> for Msg {
 struct RtFileReader {
     file: File,
     cancel: Arc<AtomicBool>,
+    start: Instant,
+    total: u64,
+    next_log: u64,
 }
 
 impl GgufReader for RtFileReader {
     fn read_at(&mut self, offset: u64, dst: &mut [u8]) -> Result<(), LlmError> {
         let mut done = 0usize;
+        let big = dst.len() >= 1024 * 1024;
+        if big {
+            println!(
+                "aichat: diag pide off={offset} len={} t={} ms",
+                dst.len(),
+                self.start.elapsed().as_millis()
+            );
+        }
         while done < dst.len() {
             if self.cancel.load(Ordering::Acquire) {
                 return Err(LlmError::Io);
             }
-            let chunk_end = (done + 64 * 1024).min(dst.len());
+            let chunk_end = (done + 1024 * 1024).min(dst.len());
             let n = self
                 .file
                 .read_at(&mut dst[done..chunk_end], offset + done as u64)
@@ -62,6 +73,22 @@ impl GgufReader for RtFileReader {
                 return Err(LlmError::Truncated);
             }
             done += n;
+            self.total += n as u64;
+            if self.total >= self.next_log {
+                let ms = self.start.elapsed().as_millis().max(1);
+                println!(
+                    "aichat: diag leidos {} MiB, {} KiB/s de media",
+                    self.total / (1024 * 1024),
+                    (self.total as u128 * 1000 / 1024) / ms as u128
+                );
+                self.next_log = self.total + 8 * 1024 * 1024;
+            }
+        }
+        if big {
+            println!(
+                "aichat: diag servido off={offset} t={} ms",
+                self.start.elapsed().as_millis()
+            );
         }
         Ok(())
     }
@@ -265,6 +292,9 @@ impl AiChatApp {
             let reader = RtFileReader {
                 file,
                 cancel: cancel_flag,
+                start: Instant::now(),
+                total: 0,
+                next_log: 8 * 1024 * 1024,
             };
             let mut loader = ModelLoader::new(reader, file_len);
             loop {
@@ -362,8 +392,13 @@ impl AiChatApp {
         let _ = thread::spawn(move || {
             let start = Instant::now();
             let mut tokens = 0usize;
+            println!("aichat: diag generando...");
             let reply = engine.chat_turn(&history, &prompt_owned, DEFAULT_MAX_TOKENS, |piece| {
                 tokens += 1;
+                println!(
+                    "aichat: diag token {tokens} t={} ms {piece:?}",
+                    start.elapsed().as_millis()
+                );
                 w.streaming_text.lock().push_str(piece);
             });
             let elapsed_ms = start.elapsed().as_millis().max(1);

@@ -194,11 +194,22 @@ pub fn build_for(root: &Path, release: bool, target: &str) -> Result<PathBuf, St
     if !progs.is_empty() {
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
         let mut cmd = Command::new(cargo);
-        cmd.current_dir(root)
-            .args(["build", "--target", target]);
-        if target.starts_with("x86_64") {
+        cmd.current_dir(root).arg("build");
+        let x86 = target.starts_with("x86_64");
+        if !x86 {
+            cmd.args(["--target", target]);
+        } else {
+            // Hard-float userland: `x86_64-unknown-none` is soft-float (the kernel needs
+            // that). A custom target has no prebuilt `core`, so it is built from rust-src.
+            cmd.env("RUSTC_BOOTSTRAP", "1").args([
+                "--target",
+                "targets/x86_64-maxos-user.json",
+                "-Zjson-target-spec",
+                "-Zbuild-std=core,alloc,compiler_builtins",
+                "-Zbuild-std-features=compiler-builtins-mem",
+            ]);
             // Same layout as the aarch64 userland (page-aligned segments, zero-copy map).
-            cmd.env("CARGO_TARGET_X86_64_UNKNOWN_NONE_RUSTFLAGS",
+            cmd.env("CARGO_TARGET_X86_64_MAXOS_USER_RUSTFLAGS",
                 "-C link-arg=-zmax-page-size=4096 -C link-arg=-zseparate-loadable-segments \
                  -C force-unwind-tables=no -C relocation-model=static");
         }
@@ -212,7 +223,8 @@ pub fn build_for(root: &Path, release: bool, target: &str) -> Result<PathBuf, St
         if !st.success() {
             return Err("userland build failed".into());
         }
-        let bin_dir = root.join("target").join(&target).join(profile);
+        let out_dir = if x86 { "x86_64-maxos-user" } else { target };
+        let bin_dir = root.join("target").join(out_dir).join(profile);
         let mut sizes = Vec::new();
         for p in &progs {
             let elf = std::fs::read(bin_dir.join(p)).map_err(|e| format!("{p}: {e}"))?;

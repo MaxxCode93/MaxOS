@@ -60,8 +60,8 @@ const ATA_FLUSH_EXT: u8 = 0xea;
 const ATA_IDENTIFY: u8 = 0xec;
 
 const SECTOR: usize = 512;
-/// Sectors per command (bounce buffer size = 64 KiB).
-const MAX_SECT: usize = 128;
+/// Sectors per command (bounce buffer size = 256 KiB).
+const MAX_SECT: usize = 512;
 
 // Layout of a port's DMA area: command list (1 KiB, slot 0 used), received FIS (256 B),
 // command table (CFIS + PRDT), then the bounce buffer.

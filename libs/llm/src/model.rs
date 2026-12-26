@@ -650,6 +650,12 @@ impl Model {
 
     /// Runs one forward pass for `token` at sequence position `pos`, returning `logits`.
     pub fn forward(&mut self, token: u32, pos: usize) -> &[f32] {
+        self.forward_inner(token, pos, true)
+    }
+
+    /// Like [`Self::forward`]; with `want_logits == false` only fills the KV cache and skips
+    /// the output layer (the returned logits are then stale).
+    fn forward_inner(&mut self, token: u32, pos: usize, want_logits: bool) -> &[f32] {
         let cfg = &self.config;
         let pos = pos.min(cfg.max_seq_len - 1);
         let dim = cfg.dim;
@@ -759,9 +765,11 @@ impl Model {
             }
         }
 
-        rmsnorm(&mut self.state.xb, &self.state.x, &self.output_norm, cfg.rms_eps);
-        let lm_head = self.output_weight.as_ref().unwrap_or(&self.token_embd);
-        lm_head.matmul(&mut self.state.logits, &self.state.xb);
+        if want_logits {
+            rmsnorm(&mut self.state.xb, &self.state.x, &self.output_norm, cfg.rms_eps);
+            let lm_head = self.output_weight.as_ref().unwrap_or(&self.token_embd);
+            lm_head.matmul(&mut self.state.logits, &self.state.xb);
+        }
 
         &self.state.logits
     }
@@ -789,7 +797,8 @@ impl Model {
 
         let total_steps = (prompt_tokens.len() + max_tokens).min(self.config.max_seq_len);
         while pos < total_steps {
-            let logits = self.forward(token, pos);
+            let last_of_prompt = pos + 1 >= prompt_tokens.len();
+            let logits = self.forward_inner(token, pos, last_of_prompt);
             let next = if pos + 1 < prompt_tokens.len() {
                 prompt_tokens[pos + 1]
             } else {

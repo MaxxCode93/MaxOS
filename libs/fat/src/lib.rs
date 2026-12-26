@@ -7,6 +7,7 @@ extern crate alloc;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,8 +76,8 @@ pub struct Fat32<D: BlockDevice> {
     pub total_clusters: u32,
     pub read_only: bool,
     free_cache: AtomicU64,
-    /// Single-slot lock-free cluster seek cache: `(first_cluster[20] | pos_idx[20] | cur[24])`.
-    seek_cache: AtomicU64,
+    /// Extents of the last file read: `(first_cluster, [(start_cluster, count)])`.
+    extents: RefCell<(u32, Vec<(u32, u32)>)>,
 }
 
 fn le16(b: &[u8], o: usize) -> u16 {
@@ -172,7 +173,7 @@ impl<D: BlockDevice> Fat32<D> {
             total_clusters,
             read_only,
             free_cache: AtomicU64::new(u64::MAX),
-            seek_cache: AtomicU64::new(0),
+            extents: RefCell::new((0, Vec::new())),
         })
     }
 
@@ -248,7 +249,7 @@ impl<D: BlockDevice> Fat32<D> {
             return Err(Error::Invalid);
         }
         self.free_cache.store(u64::MAX, Ordering::Relaxed);
-        self.seek_cache.store(0, Ordering::Relaxed);
+        self.extents.get_mut().0 = 0;
         let bs = self.bytes_per_sector as u64;
         let mut buf = vec![0u8; self.bytes_per_sector];
         for f in 0..self.num_fats {
@@ -342,42 +343,6 @@ impl<D: BlockDevice> Fat32<D> {
             cur = next;
         }
         Ok(())
-    }
-
-    /// Fast cached FAT lookup reusing `buf` and `cached_sec` (`u64::MAX` = empty).
-    fn read_fat_cached(
-        &self,
-        cluster: u32,
-        cached_sec: &mut u64,
-        buf: &mut [u8],
-    ) -> Result<u32, Error> {
-        if cluster < 2 || cluster >= self.total_clusters + 2 {
-            return Err(Error::Invalid);
-        }
-        let bs = self.bytes_per_sector as u64;
-        match self.kind {
-            FatKind::Fat32 => {
-                let byte_off = cluster as u64 * 4;
-                let sec = self.reserved_sectors + byte_off / bs;
-                let off = (byte_off % bs) as usize;
-                if *cached_sec != sec {
-                    self.dev.read_block(sec, buf)?;
-                    *cached_sec = sec;
-                }
-                Ok(le32(buf, off) & 0x0FFF_FFFF)
-            }
-            FatKind::Fat16 => {
-                let byte_off = cluster as u64 * 2;
-                let sec = self.reserved_sectors + byte_off / bs;
-                let off = (byte_off % bs) as usize;
-                if *cached_sec != sec {
-                    self.dev.read_block(sec, buf)?;
-                    *cached_sec = sec;
-                }
-                Ok(le16(buf, off) as u32)
-            }
-            FatKind::Fat12 => self.read_fat(cluster),
-        }
     }
 
     pub fn free_clusters(&self) -> Result<u32, Error> {
@@ -549,104 +514,95 @@ impl<D: BlockDevice> Fat32<D> {
             .ok_or(Error::NotFound)
     }
 
-    pub fn read_file(&self, first_cluster: u32, file_size: u32, offset: u64, out: &mut [u8]) -> Result<usize, Error> {
-        if offset >= file_size as u64 || out.is_empty() || first_cluster < 2 {
-            return Ok(0);
-        }
-        let max_read = ((file_size as u64 - offset) as usize).min(out.len());
-        let cb = self.cluster_bytes();
-        let target_idx = offset / (cb as u64);
-        let mut cur = first_cluster;
-        let mut pos_idx = 0u64;
-
-        // Jump from the last sequential position if this read continues forward in the same file.
-        let packed = self.seek_cache.load(Ordering::Relaxed);
-        if packed != 0 && (first_cluster as u64) < (1 << 20) {
-            let c_first = (packed >> 44) & 0xF_FFFF;
-            let c_idx = (packed >> 24) & 0xF_FFFF;
-            let c_cur = (packed & 0xFF_FFFF) as u32;
-            if c_first == first_cluster as u64 && c_idx <= target_idx && c_cur >= 2 {
-                cur = c_cur;
-                pos_idx = c_idx;
+    /// Walks the chain once, reading the FAT 64 sectors at a time, and returns contiguous runs.
+    fn build_extents(&self, first: u32) -> Result<Vec<(u32, u32)>, Error> {
+        let bs = self.bytes_per_sector;
+        let width: u64 = match self.kind {
+            FatKind::Fat32 => 4,
+            FatKind::Fat16 => 2,
+            FatKind::Fat12 => 0,
+        };
+        let mut block = vec![0u8; bs * 64];
+        let mut loaded = u64::MAX;
+        let mut ext: Vec<(u32, u32)> = Vec::new();
+        let mut cur = first;
+        let mut seen = 0u32;
+        while cur >= 2 && cur < self.total_clusters + 2 && seen < self.total_clusters {
+            match ext.last_mut() {
+                Some((s, n)) if *s + *n == cur => *n += 1,
+                _ => ext.push((cur, 1)),
             }
-        }
-
-        let mut pos = pos_idx * (cb as u64);
-        let mut sec_buf = vec![0u8; self.bytes_per_sector];
-        let mut fat_buf = vec![0u8; self.bytes_per_sector];
-        let mut cached_fat_sec = u64::MAX;
-        let mut written = 0usize;
-
-        while cur >= 2 && cur < self.total_clusters + 2 && written < max_read {
-            if pos >= offset && (max_read - written) >= cb {
-                let start_cur = cur;
-                let max_clusters = ((max_read - written) / cb).min((64 * 1024 / cb).max(1));
-                let mut run = 1usize;
-                loop {
-                    let next = self.read_fat_cached(cur, &mut cached_fat_sec, &mut fat_buf)?;
-                    if run < max_clusters
-                        && !self.is_eoc(next)
-                        && next == cur + 1
-                        && next < self.total_clusters + 2
-                    {
-                        cur = next;
-                        run += 1;
-                    } else {
-                        let bytes = run * cb;
-                        self.dev.read_block(
-                            self.cluster_lba(start_cur),
-                            &mut out[written..written + bytes],
-                        )?;
-                        written += bytes;
-                        pos += bytes as u64;
-                        pos_idx += run as u64;
-                        if self.is_eoc(next) {
-                            cur = u32::MAX;
-                        } else {
-                            cur = next;
-                        }
-                        break;
-                    }
+            seen += 1;
+            let next = if width == 0 {
+                self.read_fat(cur)?
+            } else {
+                let byte = cur as u64 * width;
+                let sec = byte / bs as u64;
+                let base = sec - sec % 64;
+                if base != loaded {
+                    let len = (self.fat_size - base).min(64) as usize * bs;
+                    self.dev.read_block(self.reserved_sectors + base, &mut block[..len])?;
+                    loaded = base;
                 }
-                if cur == u32::MAX {
-                    break;
+                let off = (byte - base * bs as u64) as usize;
+                if width == 4 {
+                    le32(&block, off) & 0x0FFF_FFFF
+                } else {
+                    le16(&block, off) as u32
                 }
-                continue;
-            }
-            let c_end = pos + cb as u64;
-            if c_end > offset {
-                let base = self.cluster_lba(cur);
-                for s in 0..self.sectors_per_cluster as u64 {
-                    let s_start = pos + s * self.bytes_per_sector as u64;
-                    let s_end = s_start + self.bytes_per_sector as u64;
-                    if s_end <= offset {
-                        continue;
-                    }
-                    if written >= max_read {
-                        break;
-                    }
-                    self.dev.read_block(base + s, &mut sec_buf)?;
-                    let in_sec = offset.saturating_sub(s_start) as usize;
-                    let avail = (self.bytes_per_sector - in_sec).min(max_read - written);
-                    out[written..written + avail].copy_from_slice(&sec_buf[in_sec..in_sec + avail]);
-                    written += avail;
-                }
-            }
-            pos = c_end;
-            pos_idx += 1;
-            let next = self.read_fat_cached(cur, &mut cached_fat_sec, &mut fat_buf)?;
+            };
             if self.is_eoc(next) {
                 break;
             }
             cur = next;
         }
-        if (first_cluster as u64) < (1 << 20)
-            && pos_idx < (1 << 20)
-            && (cur as u64) < (1 << 24)
-            && cur >= 2
-        {
-            let val = ((first_cluster as u64) << 44) | (pos_idx << 24) | (cur as u64);
-            self.seek_cache.store(val, Ordering::Relaxed);
+        Ok(ext)
+    }
+
+    pub fn read_file(&self, first_cluster: u32, file_size: u32, offset: u64, out: &mut [u8]) -> Result<usize, Error> {
+        if offset >= file_size as u64 || out.is_empty() || first_cluster < 2 {
+            return Ok(0);
+        }
+        let max_read = ((file_size as u64 - offset) as usize).min(out.len());
+        let bs = self.bytes_per_sector;
+        let cb = self.cluster_bytes() as u64;
+        let mut map = self.extents.borrow_mut();
+        if map.0 != first_cluster {
+            map.0 = 0;
+            map.1 = self.build_extents(first_cluster)?;
+            map.0 = first_cluster;
+        }
+        let mut bounce = vec![0u8; bs];
+        let mut written = 0usize;
+        let mut run_start = 0u64;
+        for &(start, count) in map.1.iter() {
+            let run_end = run_start + count as u64 * cb;
+            while written < max_read {
+                let pos = offset + written as u64;
+                if pos >= run_end {
+                    break;
+                }
+                let in_run = pos - run_start;
+                let lba = self.cluster_lba(start) + in_run / bs as u64;
+                let in_sec = (in_run % bs as u64) as usize;
+                let left = (max_read - written).min((run_end - pos) as usize);
+                written += if in_sec != 0 || left < bs {
+                    // Partial sector: through the bounce buffer.
+                    self.dev.read_block(lba, &mut bounce)?;
+                    let n = (bs - in_sec).min(left);
+                    out[written..written + n].copy_from_slice(&bounce[in_sec..in_sec + n]);
+                    n
+                } else {
+                    // All whole sectors of this run in one request.
+                    let n = left - left % bs;
+                    self.dev.read_block(lba, &mut out[written..written + n])?;
+                    n
+                };
+            }
+            if written >= max_read {
+                break;
+            }
+            run_start = run_end;
         }
         Ok(written)
     }
@@ -1300,7 +1256,7 @@ mod tests {
         fn read_block(&self, lba: u64, buf: &mut [u8]) -> Result<(), Error> {
             let d = self.data.borrow();
             let off = lba as usize * 512;
-            buf.copy_from_slice(&d[off..off + 512]);
+            buf.copy_from_slice(&d[off..off + buf.len()]);
             Ok(())
         }
         fn write_block(&self, lba: u64, buf: &[u8]) -> Result<(), Error> {
@@ -1361,6 +1317,52 @@ mod tests {
             fs.remove(dir.first_cluster, "Prueba Larga.txt", false).unwrap();
             fs.remove(root, "Mis Archivos", true).unwrap();
             assert!(fs.read_dir(root).unwrap().is_empty());
+        }
+    }
+
+    struct Counting(MemDisk, core::cell::Cell<usize>);
+
+    impl BlockDevice for Counting {
+        fn block_size(&self) -> usize {
+            512
+        }
+        fn num_blocks(&self) -> u64 {
+            self.0.num_blocks()
+        }
+        fn read_block(&self, lba: u64, buf: &mut [u8]) -> Result<(), Error> {
+            self.1.set(self.1.get() + 1);
+            self.0.read_block(lba, buf)
+        }
+        fn write_block(&self, lba: u64, buf: &[u8]) -> Result<(), Error> {
+            self.0.write_block(lba, buf)
+        }
+        fn flush(&self) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn lectura_desalineada_con_pocas_ordenes() {
+        let dev = Counting(MemDisk::new_fat32(512), core::cell::Cell::new(0));
+        let mut fs = Fat32::mount(dev, false).unwrap();
+        let root = fs.root_cluster;
+        let mut f = fs.create(root, "grande.bin", false).unwrap();
+        let mut g = fs.create(root, "otro.bin", false).unwrap();
+        let data: Vec<u8> = (0..100 * 512).map(|i| (i % 251) as u8).collect();
+        // Dos tramos separados por otro archivo (cadena fragmentada).
+        fs.write_file(&mut f, 0, &data[..40 * 512]).unwrap();
+        fs.write_file(&mut g, 0, &data[..512]).unwrap();
+        fs.write_file(&mut f, 40 * 512, &data[40 * 512..]).unwrap();
+
+        let mut buf = vec![0u8; 3000];
+        for (i, off) in [100usize, 19_000, 45_000, 7, 20_000].into_iter().enumerate() {
+            let before = fs.dev.1.get();
+            let n = fs.read_file(f.first_cluster, f.size, off as u64, &mut buf).unwrap();
+            assert_eq!(n, buf.len());
+            assert_eq!(&buf[..], &data[off..off + n]);
+            if i > 0 {
+                assert!(fs.dev.1.get() - before <= 5);
+            }
         }
     }
 

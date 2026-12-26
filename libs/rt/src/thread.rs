@@ -101,7 +101,8 @@ impl Builder {
         let arg = Box::into_raw(start);
         match sys::thread_create(
             trampoline::<F, T> as *const () as u64,
-            (stack + size) as u64,
+            // x86_64 expects the stack at function entry as after a `call`.
+            (stack + size - if cfg!(target_arch = "x86_64") { 8 } else { 0 }) as u64,
             arg as u64,
             self.cpu,
         ) {

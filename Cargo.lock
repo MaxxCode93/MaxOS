@@ -20,8 +20,22 @@ dependencies = [
  "maxos-agent",
  "maxos-http",
  "maxos-json",
+ "maxos-llm",
  "maxos-rt",
  "web",
+]
+
+[[package]]
+name = "aichat"
+version = "0.1.0"
+dependencies = [
+ "maxos-agent",
+ "maxos-app",
+ "maxos-gfx",
+ "maxos-i18n",
+ "maxos-llm",
+ "maxos-rt",
+ "maxos-ui",
 ]
 
 [[package]]
@@ -195,6 +209,7 @@ dependencies = [
  "maxos-crypto",
  "maxos-http",
  "maxos-json",
+ "maxos-llm",
 ]
 
 [[package]]
@@ -299,6 +314,10 @@ dependencies = [
  "maxos-net",
  "maxos-ntfs",
 ]
+
+[[package]]
+name = "maxos-llm"
+version = "0.1.0"
 
 [[package]]
 name = "maxos-net"

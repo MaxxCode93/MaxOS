@@ -298,3 +298,38 @@ Para un diagnóstico de pantalla, el historial usaba `"debug ps2 screenlog scree
 - **Hardware real:** ¿traerán otros PCs `_PRT` con métodos AML (`If`/`LNKx`) o múltiples puentes PCI no cubiertos por el parser actual? ¿Funcionan teclado USB y hub USB físicos en el portátil?
 - **VirtualBox / QEMU:** vigilar si vuelve a aparecer el bloqueo puntual del cursor PS/2 en QEMU GTK o `compositor: needs the display and input handles` al final de `maxos.log` en VirtualBox.
 - **Self-tests:** `console_output_keeps_interrupt_latency_low` y `net_works_without_large_free_blocks` pueden saltar por timing de `irqwatch` en anfitriones lentos.
+
+## Traspaso 2026-12-26: carga e inferencia GGUF en aichat
+
+**Dec. 207**: punto de partida vigente para la carga e inferencia GGUF.
+
+### Cómo trabajar con Maxwell
+- La IA no compila: él compila en su máquina (WSL, ~/vibeOS) y pega la salida.
+- El md maestro nunca se entrega entero: parches .py, todo o nada e idempotentes, con «Dec. N».
+- Repo MaxxCode93/MaxOS (público). Si no se puede leer, pedir `git archive` (ojo: solo trae HEAD, no los cambios sin commit).
+
+### Comando de prueba
+    cargo xtask x86 --userland --gui --ps2 --cpu host --append "smptest" --data /mnt/d/models.img --qemu "-enable-kvm -smp 4 -m 4096" --run
+Modelo: /Storage/sdb/qwen2.5-coder-3b-instruct-q6_k.gguf (FAT32). La imagen no cabe copiada dentro de WSL.
+
+### Hecho y VERIFICADO
+- Carga: antes no pasaba del 2 % (lectura a <400 KiB/s); ahora termina en ~40-50 s (36/36, 2945 MiB RAM).
+- Causa: la caché de posición de libs/fat quedaba un cluster adelantada y cada lectura desalineada recorría la cadena FAT entera (apply-fat-seek-cache.py, apply-fat-test-memdisk.py).
+- apply-lectura-rapida.py: mapa de extensiones en maxos-fat, AHCI 256 KiB por orden, aichat pide 1 MiB. `cargo test -p maxos-fat` 4/4.
+- apply-aichat-diag-carga.py: trazas `aichat: diag` en user/aichat/src/app.rs (temporales).
+
+### Aplicado, SIN confirmar resultado
+- apply-inferencia-paso1.py: no calcula la capa de salida durante el prompt y registra cada token. Tras «hola» se quedaba en «diag generando...».
+- apply-userland-hardfloat.py (Maxwell lo está aplicando; NO compilado aún): causa probable de la lentitud, los programas usaban x86_64-unknown-none (soft-float). Crea targets/x86_64-maxos-user.json, xtask usa build-std + -Zjson-target-spec + RUSTC_BOOTSTRAP (requiere `rustup component add rust-src`; Rust 1.100.1), alinea la pila en _start e hilos, y permite la ruta AVX2 en math.rs. El kernel no cambia (ya guarda registros AVX).
+  - Deshacer antes de commit: `git checkout -- xtask/src/userland.rs libs/rt libs/llm/src/math.rs && rm -r targets`
+
+### Siguiente (en orden)
+1. Compilar; comprobar que Archivos, Monitor, etc. no se cierran; probar «hola» y leer `aichat: diag token`.
+2. Rutina AVX2 para Q6_K (libs/llm/src/quant.rs, vec_dot_q6_k_f32); hoy AVX2 solo cubre dot_f32 (F32).
+3. Repartir matmul entre los 4 CPUs (forward es de un solo hilo).
+4. Plantilla ChatML para Qwen (hoy `User:/Assistant:` en libs/agent/src/local.rs) y revisar el tokenizador (BPE por bytes, tokens especiales).
+5. No reprocesar todo el historial en cada turno (generate hace reset_cache).
+6. Más velocidad de carga: AHCI espera sondeando (yield) en vez de interrupciones.
+7. Quitar las trazas diag y hacer commit (no consta ningún commit de estos parches).
+
+El aviso `ec: no battery found` no tiene relación.
