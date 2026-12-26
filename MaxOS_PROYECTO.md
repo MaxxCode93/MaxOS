@@ -6,54 +6,48 @@
 
 ---
 
-## 0. TRASPASO VIGENTE (Dec. 217, 2026-12-26): empieza aquí
+## 0. TRASPASO VIGENTE (Dec. 220, 2026-12-26): empieza aquí
 
-Sustituye a lo que contradiga en secciones anteriores o en traspasos viejos. Base: commit `3e29a1a` (Dec. 216).
+Sustituye a lo que contradiga en secciones anteriores o en traspasos viejos. Base: commit `51d8d48` (Dec. 219). Trabajo en pausa por falta de créditos.
 
 ### Cómo trabajar con Maxwell
 - Responder en español, breve y directo. Él suele pedir «procede»: elegir el siguiente paso, decir cuál y hacerlo.
-- La IA no compila: compila y prueba él en WSL (`~/vibeOS`, como root) y pega la salida. Revisar el código contra las firmas reales antes de entregarlo y decir que no está compilado.
-- Entrega: un parche `apply-*.py`, todo o nada (anclas que deben aparecer una sola vez) e idempotente, que también añade su «Dec. N» a este md. **Adjuntar el archivo** (una vez se olvidó). El md entero solo si él lo pide.
-- Antes de numerar: `grep -o "Dec\. 2[0-9][0-9]" MaxOS_PROYECTO.md`. Ya hubo un choque con el 211. Siguiente libre: **220**.
-- Antes de empezar: leer el repo MaxxCode93/MaxOS (puede haber cambios suyos nuevos).
-- Terminar siempre con los comandos exactos (abajo).
+- La IA no compila: compila y prueba él en WSL (`~/vibeOS`, como root) y pega la salida. Revisar el código contra las firmas reales y decir que no está compilado.
+- Entrega: un parche `apply-*.py`, todo o nada (anclas que aparecen una sola vez) e idempotente, que también añade su «Dec. N» a este md. **Adjuntar el archivo**. El md entero solo si él lo pide.
+- Antes de numerar: `grep -o "Dec\. 2[0-9][0-9]" MaxOS_PROYECTO.md`. Siguiente libre: **221**.
+- Antes de empezar: leer el repo MaxxCode93/MaxOS (puede haber cambios suyos).
+- Terminar siempre con los comandos exactos.
 
-### Estado: AI Chat (`/Apps/aichat`)
-Maxwell confirma el 2026-12-26 que, con la Dec. 216, **todo funciona**. No hay cifras de velocidad con 4 CPUs.
-- Inferencia local GGUF (Qwen2.5-Coder 3B Q6_K), ChatML, AVX2+FMA, caché KV, matmul en varios CPUs (Dec. 208-211). Último dato medido: ~0,5 s/token antes del reparto entre CPUs.
-- UI «propuesta B» (Dec. 212): barra lateral (Nueva conversación, modelo, contexto, marea), inicio con 4 sugerencias, vista de carga, mensajes, bloques de código con «Copiar».
-- Dec. 216: «Detener», recorte del historial al llenar el contexto, «Continuar respuesta» al cortar en 256 tokens, autoscroll solo al final, cancelar carga conserva el chat.
+### Hecho
+- **AI Chat funciona** (Dec. 208-216): GGUF local (Qwen2.5-Coder 3B Q6_K), ChatML, AVX2+FMA, caché KV, matmul en varios CPUs, detener, continuar, recorte de contexto, cancelar carga.
+- **Dec. 218, UI fiel al mockup, bloque 1:** barra lateral, cabecera con «● estado», inicio con tarjetas, carga, caja de entrada compuesta, Lato Bold, `TextField::plain`.
+- **Dec. 219, bloque 2:** burbuja del usuario a la derecha, negritas, listas, código en línea, tarjetas de código con color y «Copiar», cursor, bloques formados en vivo, `canvas(..).passive()`.
+- Maxwell probó la 218 y la 219 el 2026-12-26: **todo funciona**.
 
 ### Dónde está cada cosa
-- `user/aichat/src/app.rs`: UI, hilos de carga e inferencia, `POOL`, `STOP`, `DEFAULT_MAX_TOKENS`. `src/lib.rs`: `ChatState`, `segments`. Pruebas: `tests/aichat.rs`.
-- `libs/agent/src/local.rs`: `LocalEngine`, `format_chatml`, `history_start`.
-- `libs/llm/src/model.rs`: `generate`, `set_stop`, `limit_hit`, `cached_tokens`, `set_pool`; contexto limitado a 4096. `par.rs`: reparto entre CPUs.
-- `libs/ui/src/theme.rs`: paleta. `ui.rs`: `scroll_to_end`, `scrolled_to_end`.
-
-### Dec. 218: UI fiel al mockup, bloque 1
-Barra lateral de 240, «Recientes» (solo la conversación actual), modelo y marea con curvas, cabecera con «● estado», inicio con título de 36 px y tarjetas con icono, carga con barra en degradado y caja de entrada compuesta. Piezas dibujadas en `user/aichat/src/paint.rs`; Lato Bold en `assets/fonts`; `TextField::plain` en el toolkit. Maxwell lo compiló y lo da por bueno (commit a3c2f73). Falta: bloque 3 (lista de Recientes, barra de título de 40 px, revisar el tema claro). Los mockups vienen en el zip «MaxOS AI Chat: Obsidiana y aurora».
-
-### Dec. 219: UI fiel al mockup, bloque 2 (conversación)
-Burbuja del usuario a la derecha, respuesta sin rótulos, negritas, listas y `código` en línea, tarjetas con nombre de archivo, «Copiar» y color de sintaxis, y cursor mientras genera. Los bloques de código ya se forman durante la respuesta. Maquetado y color en `user/aichat/src/text.rs` (con prueba), dibujo en `paint.rs`; `canvas(..).passive()` nuevo en el toolkit para no robar la rueda del ratón. Sin confirmar en pantalla.
+- `user/aichat/src/app.rs`: estado, hilos de carga e inferencia, widgets, `Msg`, `add_message`, `on_piece`.
+- `src/paint.rs`: todo el dibujo (medidas del mockup). `src/text.rs`: ajuste de línea y color de sintaxis (se prueba en host). `src/lib.rs`: `ChatState`, `segments`, `pretty_name`. Pruebas: `tests/aichat.rs`.
+- `libs/agent/src/local.rs`: `LocalEngine`, ChatML. `libs/llm/src/model.rs` y `par.rs`: inferencia.
+- `libs/ui`: `theme.rs` (paleta), `build.rs`, `widgets/` (`textfield.rs`, `textarea.rs`, `canvas.rs`).
 
 ### Diseño (criterio de Maxwell)
-Colores y temas parecidos a los del sistema pero mejorados, con creatividad; mejorar la UI del sistema es esencial a futuro. Fuentes Lato y Source Code Pro, radios 8/12 px, mockups en oscuro (el claro también existe).
-Paleta «Obsidiana y aurora» (Dec. 214), oscuro / claro: fondo `#0B1417` / `#F1F7F6`; superficie `#142429` / `#FFFFFF`; acento `#32DFC0` / `#0B766C`; ámbar `#F2B35B` / `#8A5300`; coral `#F2788C` / `#B32C45`. Laguna `#5AB8F5` / `#1D6495` solo está en los mockups.
-Mockups (privados de Maxwell; pedirle capturas): https://claude.ai/artifact/VW9PxAb3BptjBjLH7oFGnE
+Fidelidad 100 % al mockup y creatividad sobre el estilo del sistema. Mockups: zip «MaxOS AI Chat: Obsidiana y aurora» (`Main`, `Inicio`, `Carga`, `Claro` `.dc.html`); **pedírselo a Maxwell**. Paleta oscuro / claro: fondo `#0B1417` / `#F1F7F6`; superficie `#142429` / `#FFFFFF`; acento `#32DFC0` / `#0B766C`; laguna `#5AB8F5` / `#1D6495`; ámbar `#F2B35B` / `#8A5300`; coral `#F2788C` / `#B32C45`. Fuentes Lato y Source Code Pro, radios 8/12 px.
 
 ### Pendiente, en orden
-0. **UI fiel al mockup (bloque 3):** lista de Recientes, barra de título de 40 px (la dibuja el sistema: pendiente de que Maxwell decida) y tema claro.
-1. **Etapa 2, comodidad:** entrada de varias líneas (Enter envía, Mayús+Enter salta); «Copiar respuesta»; progreso mientras procesa el prompt; recordar el último modelo.
-2. **Etapa 3, producto:** guardar conversaciones y listarlas en la barra lateral; mensaje de sistema; ajustes de longitud y temperatura; color de sintaxis; mensajes del usuario a la derecha.
-3. **Limpieza y rendimiento:** quitar trazas `aichat: diag`; medir tokens/s con 4 CPUs; medir cuánto tarda reprocesar tras un recorte (a 0,5 s/token, 2000 tokens serían unos 17 min).
-4. **UI del sistema:** extender el diseño a otras apps; iconos de `libs/ui/src/color_icons.rs` aún usan el turquesa antiguo `#0D9488`.
+1. **Mockup, bloque 3:** «Recientes» con varias conversaciones (ahora solo la actual); revisar el tema claro; barra de título de 40 px con icono (la dibuja el sistema y afecta a todas las ventanas: **preguntado, sin respuesta**).
+2. **Etapa 2:** entrada de varias líneas (Enter envía, Mayús+Enter salta; `text_area` tiene `.plain()` pero hoy no tiene envío con Enter); «Copiar respuesta»; progreso mientras procesa el prompt; recordar el último modelo.
+3. **Etapa 3:** guardar conversaciones; mensaje de sistema; ajustes de longitud y temperatura.
+4. **Limpieza y rendimiento:** quitar trazas `aichat: diag`; medir tokens/s con 4 CPUs y cuánto tarda reprocesar tras un recorte.
+5. **UI del sistema:** extender el diseño a otras apps; `libs/ui/src/color_icons.rs` aún usa el turquesa antiguo `#0D9488`.
 
 ### Comandos
 ```sh
 cd ~/vibeOS
+git pull
 cp /mnt/c/Users/*/Downloads/apply-NOMBRE.py .
 python3 apply-NOMBRE.py
 cargo test -p aichat
+cargo test -p maxos-ui
 cargo test -p maxos-llm
 cargo xtask x86 --release --userland --gui --ps2 --cpu host --append "smptest" --data /mnt/d/models.img --qemu "-enable-kvm -smp 4 -m 4096" --run
 git add <archivos cambiados> MaxOS_PROYECTO.md
