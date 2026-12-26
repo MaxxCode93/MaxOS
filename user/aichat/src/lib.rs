@@ -4,6 +4,8 @@
 
 extern crate alloc;
 
+pub mod text;
+
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;

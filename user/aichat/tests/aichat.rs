@@ -151,3 +151,19 @@ fn nombre_legible_del_modelo() {
         "Qwen Coder 3B"
     );
 }
+
+#[test]
+fn maquetado_y_color_de_sintaxis() {
+    use aichat::text::{Face, Ink, code_lines, highlight, spans, wrap};
+    assert_eq!(
+        spans("la macro **println!** imprime"),
+        [("la macro ", Face::Normal), ("println!", Face::Bold), (" imprime", Face::Normal)]
+    );
+    let width = |s: &str, _: Face| s.chars().count() as f32;
+    assert_eq!(wrap("uno dos tres", 7.0, true, width).lines, 2);
+    assert_eq!(wrap("abcdefghij", 4.0, false, width).lines, 3);
+    let inks = highlight("fn main() {", "rust");
+    assert!(inks.iter().any(|(t, i)| t == "fn" && *i == Ink::Keyword));
+    assert!(inks.iter().any(|(t, i)| t == "main" && *i == Ink::Func));
+    assert_eq!(code_lines("0123456789", "rust", 8).len(), 2);
+}

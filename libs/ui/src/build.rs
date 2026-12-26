@@ -809,6 +809,14 @@ impl<'a, M: Clone + 'static> WidgetRef<'a, M, marker::Canvas> {
         self
     }
 
+    /// Only paints: wheel scrolling goes on to the scrolling container.
+    pub fn passive(mut self) -> Self {
+        if let Kind::Canvas(c) = self.kind() {
+            c.passive = true;
+        }
+        self
+    }
+
     /// Cursor shape over the canvas.
     pub fn cursor(mut self, c: CursorShape) -> Self {
         if let Kind::Canvas(cw) = self.kind() {

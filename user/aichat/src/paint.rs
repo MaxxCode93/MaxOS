@@ -1,6 +1,10 @@
 //! Dibujo de las piezas del mockup «Obsidiana y aurora» (Dec. 218). Las medidas son las
 //! del mockup, en unidades lógicas.
 
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use aichat::text::{Face, Ink, Layout};
 use maxos_gfx::{Color, Font, Path, Point, Rasterizer, Rect, TextStyle, Transform};
 use maxos_ui::{CanvasDraw, Theme};
 
@@ -361,4 +365,130 @@ pub fn loading(d: &mut CanvasDraw<'_>, pct: u8, name: &str, detail: &str) {
     let v17 = d.px(137);
     let v18 = d.px(21);
     text(d, ui, body, c.text_dim, x, v17, v18, detail, w);
+}
+
+// --- Conversación (Dec. 219) ------------------------------------------------------------------
+
+/// Alto de línea del texto (14 px x 1,5) y del código (13 px x 1,8).
+const LINE: i32 = 21;
+const CODE_LINE: i32 = 23;
+
+fn face(t: &Theme, bold: &'static Font<'static>, f: Face) -> (&'static Font<'static>, f32) {
+    match f {
+        Face::Normal => (t.fonts.ui, t.font_size),
+        Face::Bold => (bold, t.font_size),
+        Face::Mono => (t.fonts.mono, t.mono_size),
+    }
+}
+
+pub fn layout(
+    t: &Theme,
+    bold: &'static Font<'static>,
+    src: &str,
+    max: i32,
+    markdown: bool,
+) -> Layout {
+    aichat::text::wrap(src, max.max(1) as f32, markdown, |s, f| {
+        let (font, size) = face(t, bold, f);
+        maxos_gfx::measure(&TextStyle::new(font, size, Color::BLACK), s)
+    })
+}
+
+pub fn prose_height(t: &Theme, l: &Layout) -> i32 {
+    l.lines as i32 * t.px(LINE)
+}
+
+pub fn bubble_height(t: &Theme, l: &Layout) -> i32 {
+    prose_height(t, l) + t.px(20)
+}
+
+fn runs(d: &mut CanvasDraw<'_>, bold: &'static Font<'static>, l: &Layout, x: i32, y: i32) {
+    let color = d.theme.colors.text;
+    let lh = d.px(LINE);
+    let max = d.size().w;
+    for r in &l.runs {
+        let (font, size) = face(d.theme, bold, r.face);
+        let top = y + r.line as i32 * lh;
+        text(d, font, size, color, x + r.x as i32, top, lh, &r.text, max);
+    }
+}
+
+fn cursor(d: &mut CanvasDraw<'_>, x: i32, y: i32) {
+    let color = d.theme.colors.accent;
+    let r = Rect::new(x, y, d.px(8), d.px(15));
+    d.canvas.fill_rect(r, color);
+}
+
+/// Texto de la IA; `live` añade el cursor al final.
+pub fn prose(d: &mut CanvasDraw<'_>, bold: &'static Font<'static>, l: &Layout, live: bool) {
+    let under = d.theme.colors.bg;
+    d.canvas.clear(under);
+    runs(d, bold, l, 0, 0);
+    if live {
+        let (lh, up) = (d.px(LINE), d.px(3));
+        let x = (l.end_x as i32).min(d.size().w - d.px(8));
+        cursor(d, x, (l.lines as i32 - 1) * lh + up);
+    }
+}
+
+/// Burbuja del usuario, a la derecha, con la esquina inferior derecha casi recta.
+pub fn bubble(d: &mut CanvasDraw<'_>, bold: &'static Font<'static>, l: &Layout) {
+    let c = d.theme.colors;
+    let size = d.size();
+    d.canvas.clear(c.bg);
+    let pad = d.px(16);
+    let w = (l.width as i32 + 1 + 2 * pad).min(size.w);
+    let h = prose_height(d.theme, l) + d.px(20);
+    let x = size.w - w;
+    let (big, small, corner) = (d.pxf(12.0), d.pxf(2.0), d.px(14));
+    d.canvas
+        .fill_rounded_rect(Rect::new(x, 0, w, h), big, c.accent_soft);
+    d.canvas.fill_rounded_rect(
+        Rect::new(size.w - corner, h - corner, corner, corner),
+        small,
+        c.accent_soft,
+    );
+    let top = d.px(10);
+    runs(d, bold, l, x + pad, top);
+}
+
+/// Parte el código según las columnas que caben en `max` píxeles.
+pub fn code_layout(t: &Theme, src: &str, lang: &str, max: i32) -> Vec<Vec<(String, Ink)>> {
+    let st = TextStyle::new(t.fonts.mono, t.mono_size, Color::BLACK);
+    let one = maxos_gfx::measure(&st, "0000000000") / 10.0;
+    aichat::text::code_lines(src, lang, (max as f32 / one.max(1.0)) as usize)
+}
+
+pub fn code_height(t: &Theme, rows: usize) -> i32 {
+    t.px(14) + rows as i32 * t.px(CODE_LINE) + t.px(6)
+}
+
+pub fn code(d: &mut CanvasDraw<'_>, rows: &[Vec<(String, Ink)>], live: bool) {
+    let c = d.theme.colors;
+    d.canvas.clear(c.surface);
+    let blue = laguna(d.theme);
+    let (font, size) = (d.theme.fonts.mono, d.theme.mono_size);
+    let (lh, pad, top) = (d.px(CODE_LINE), d.px(15), d.px(14));
+    let max = d.size().w;
+    let mut x = pad as f32;
+    for (n, row) in rows.iter().enumerate() {
+        x = pad as f32;
+        for (part, ink) in row {
+            let color = match ink {
+                Ink::Plain => c.text,
+                Ink::Keyword => blue,
+                Ink::Func => c.accent,
+                Ink::Str => c.warning,
+                Ink::Comment => c.text_dim,
+            };
+            let y = top + n as i32 * lh;
+            text(d, font, size, color, x as i32, y, lh, part, max);
+            x += maxos_gfx::measure(&TextStyle::new(font, size, color), part);
+        }
+    }
+    if live {
+        let up = d.px(4);
+        let last = rows.len().max(1) as i32 - 1;
+        cursor(d, x as i32, top + last * lh + up);
+    }
 }

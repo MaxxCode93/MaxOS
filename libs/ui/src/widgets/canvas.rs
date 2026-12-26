@@ -15,12 +15,14 @@ pub(crate) struct CanvasWidget {
     pub cursor: CursorShape,
     /// Tab goes to the app instead of moving focus (terminals).
     pub tab: bool,
+    /// Solo pinta: la rueda pasa al contenedor con scroll.
+    pub passive: bool,
     origin: Point,
 }
 
 impl CanvasWidget {
     pub fn new(background: Color) -> CanvasWidget {
-        CanvasWidget { surface: Surface::new(0, 0), background, focusable: false, cursor: CursorShape::Default, tab: false, origin: Point::ZERO }
+        CanvasWidget { surface: Surface::new(0, 0), background, focusable: false, cursor: CursorShape::Default, tab: false, passive: false, origin: Point::ZERO }
     }
 
     /// Resizes the backing surface to the new rect; true if the size changed.
@@ -52,6 +54,7 @@ impl CanvasWidget {
             WEvent::Move { pos, captured } => CanvasEvent::PointerMove { pos: self.local(pos), dragging: captured },
             WEvent::Up { pos, button } => CanvasEvent::PointerUp { pos: self.local(pos), button },
             WEvent::Leave => CanvasEvent::PointerLeave,
+            WEvent::Scroll { .. } if self.passive => return false,
             WEvent::Scroll { dx, dy } => CanvasEvent::Scroll { dx, dy },
             WEvent::Key { key: Key::Tab, .. } if !self.tab => return false,
             WEvent::Key { key, mods } => CanvasEvent::KeyDown { key, mods },

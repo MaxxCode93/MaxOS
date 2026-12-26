@@ -14,7 +14,7 @@ Sustituye a lo que contradiga en secciones anteriores o en traspasos viejos. Bas
 - Responder en español, breve y directo. Él suele pedir «procede»: elegir el siguiente paso, decir cuál y hacerlo.
 - La IA no compila: compila y prueba él en WSL (`~/vibeOS`, como root) y pega la salida. Revisar el código contra las firmas reales antes de entregarlo y decir que no está compilado.
 - Entrega: un parche `apply-*.py`, todo o nada (anclas que deben aparecer una sola vez) e idempotente, que también añade su «Dec. N» a este md. **Adjuntar el archivo** (una vez se olvidó). El md entero solo si él lo pide.
-- Antes de numerar: `grep -o "Dec\. 2[0-9][0-9]" MaxOS_PROYECTO.md`. Ya hubo un choque con el 211. Siguiente libre: **219**.
+- Antes de numerar: `grep -o "Dec\. 2[0-9][0-9]" MaxOS_PROYECTO.md`. Ya hubo un choque con el 211. Siguiente libre: **220**.
 - Antes de empezar: leer el repo MaxxCode93/MaxOS (puede haber cambios suyos nuevos).
 - Terminar siempre con los comandos exactos (abajo).
 
@@ -31,7 +31,10 @@ Maxwell confirma el 2026-12-26 que, con la Dec. 216, **todo funciona**. No hay c
 - `libs/ui/src/theme.rs`: paleta. `ui.rs`: `scroll_to_end`, `scrolled_to_end`.
 
 ### Dec. 218: UI fiel al mockup, bloque 1
-Barra lateral de 240, «Recientes» (solo la conversación actual), modelo y marea con curvas, cabecera con «● estado», inicio con título de 36 px y tarjetas con icono, carga con barra en degradado y caja de entrada compuesta. Piezas dibujadas en `user/aichat/src/paint.rs`; Lato Bold en `assets/fonts`; `TextField::plain` en el toolkit. Sin confirmar en pantalla. Falta: bloque 2 (burbujas, tarjetas de código con color, cursor, negritas) y bloque 3 (lista de Recientes, barra de título de 40 px, revisar el tema claro). Los mockups vienen en el zip «MaxOS AI Chat: Obsidiana y aurora».
+Barra lateral de 240, «Recientes» (solo la conversación actual), modelo y marea con curvas, cabecera con «● estado», inicio con título de 36 px y tarjetas con icono, carga con barra en degradado y caja de entrada compuesta. Piezas dibujadas en `user/aichat/src/paint.rs`; Lato Bold en `assets/fonts`; `TextField::plain` en el toolkit. Maxwell lo compiló y lo da por bueno (commit a3c2f73). Falta: bloque 3 (lista de Recientes, barra de título de 40 px, revisar el tema claro). Los mockups vienen en el zip «MaxOS AI Chat: Obsidiana y aurora».
+
+### Dec. 219: UI fiel al mockup, bloque 2 (conversación)
+Burbuja del usuario a la derecha, respuesta sin rótulos, negritas, listas y `código` en línea, tarjetas con nombre de archivo, «Copiar» y color de sintaxis, y cursor mientras genera. Los bloques de código ya se forman durante la respuesta. Maquetado y color en `user/aichat/src/text.rs` (con prueba), dibujo en `paint.rs`; `canvas(..).passive()` nuevo en el toolkit para no robar la rueda del ratón. Sin confirmar en pantalla.
 
 ### Diseño (criterio de Maxwell)
 Colores y temas parecidos a los del sistema pero mejorados, con creatividad; mejorar la UI del sistema es esencial a futuro. Fuentes Lato y Source Code Pro, radios 8/12 px, mockups en oscuro (el claro también existe).
@@ -39,7 +42,8 @@ Paleta «Obsidiana y aurora» (Dec. 214), oscuro / claro: fondo `#0B1417` / `#F1
 Mockups (privados de Maxwell; pedirle capturas): https://claude.ai/artifact/VW9PxAb3BptjBjLH7oFGnE
 
 ### Pendiente, en orden
-1. **Etapa 2, comodidad:** entrada de varias líneas (Enter envía, Mayús+Enter salta); «Copiar respuesta»; progreso mientras procesa el prompt; recordar el último modelo; bloques de código formados durante la respuesta.
+0. **UI fiel al mockup (bloque 3):** lista de Recientes, barra de título de 40 px (la dibuja el sistema: pendiente de que Maxwell decida) y tema claro.
+1. **Etapa 2, comodidad:** entrada de varias líneas (Enter envía, Mayús+Enter salta); «Copiar respuesta»; progreso mientras procesa el prompt; recordar el último modelo.
 2. **Etapa 3, producto:** guardar conversaciones y listarlas en la barra lateral; mensaje de sistema; ajustes de longitud y temperatura; color de sintaxis; mensajes del usuario a la derecha.
 3. **Limpieza y rendimiento:** quitar trazas `aichat: diag`; medir tokens/s con 4 CPUs; medir cuánto tarda reprocesar tras un recorte (a 0,5 s/token, 2000 tokens serían unos 17 min).
 4. **UI del sistema:** extender el diseño a otras apps; iconos de `libs/ui/src/color_icons.rs` aún usan el turquesa antiguo `#0D9488`.

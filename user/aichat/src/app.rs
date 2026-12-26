@@ -231,7 +231,9 @@ struct AiChatApp {
     stop_row: WidgetId,
     more_row: WidgetId,
     chat: WidgetId,
+    history: WidgetId,
     live: WidgetId,
+    live_text: String,
     input: WidgetId,
     active_job: Option<Arc<SharedWorker>>,
     poll_timer: Option<SourceId>,
@@ -255,6 +257,7 @@ impl AiChatApp {
         let (mut sidebar, mut top, mut bottom, mut pad_l, mut pad_r) = (none, none, none, none, none);
         let (mut cards, mut loading, mut stop_row, mut more_row) = (none, none, none, none);
         let (mut chat, mut input) = (none, none);
+        let (mut history, mut live) = (none, none);
         let colors = ui.theme().colors;
         let (bg, chrome, surface) = (colors.bg, colors.chrome, colors.surface);
 
@@ -314,7 +317,10 @@ impl AiChatApp {
                                     });
                                     b.spacer();
                                 });
-                                b.scroll().spacing(14).fill().bind(&mut chat);
+                                b.scroll().spacing(14).fill().bind(&mut chat).children(|b| {
+                                    b.column().spacing(14).bind(&mut history);
+                                    b.column().spacing(14).bind(&mut live);
+                                });
                                 b.row().bind(&mut stop_row).children(|b| {
                                     b.spacer();
                                     piece(b, &mut ids, STOP_BTN, ev::<STOP_BTN>, 176, 44, bg);
@@ -371,7 +377,9 @@ impl AiChatApp {
             stop_row,
             more_row,
             chat,
-            live: none,
+            history,
+            live,
+            live_text: String::new(),
             input,
             active_job: None,
             poll_timer: None,
@@ -404,47 +412,109 @@ impl AiChatApp {
         ui.set_visible(self.stop_row, self.generating);
         ui.set_visible(self.more_row, self.cut && !self.busy);
 
-        let messages = &self.state.messages;
-        let generating = self.generating;
-        let mut live = WidgetId::NONE;
-        ui.rebuild(self.chat, |b| {
-            for (m, (role, text)) in messages.iter().enumerate() {
-                if matches!(role, maxos_agent::Role::User) {
-                    b.card().padding(10).spacing(4).children(|b| {
-                        b.label("Tú").small().tone(Tone::Accent);
-                        b.label(text).wrap();
-                    });
-                    continue;
-                }
-                b.column().spacing(8).children(|b| {
-                    b.label("IA").small().dim();
-                    for (n, seg) in aichat::segments(text).iter().enumerate() {
-                        let Some(lang) = seg.lang else {
-                            b.label(seg.text).wrap();
-                            continue;
-                        };
-                        b.card().padding(10).spacing(6).children(|b| {
-                            b.row().spacing(8).align_items(Align::Center).children(|b| {
-                                b.label(lang).small().dim().fill();
-                                b.button("Copiar").flat().on_click(Msg::Copy(m, n));
-                            });
-                            b.label(seg.text).mono().wrap();
-                        });
-                    }
-                });
+        ui.rebuild(self.history, |_| {});
+        ui.rebuild(self.live, |_| {});
+        if !loading && !home {
+            let width = self.chat_width(ui);
+            for (m, (role, text)) in self.state.messages.iter().enumerate() {
+                let user = matches!(role, maxos_agent::Role::User);
+                self.add_message(ui, self.history, Some(m), user, text, width);
             }
-            if generating {
-                b.column().spacing(8).children(|b| {
-                    b.label("IA").small().dim();
-                    b.label("...").wrap().bind(&mut live);
-                });
+            if self.generating {
+                self.show_live(ui);
             }
-        });
-        self.live = live;
+        }
         if follow {
             ui.scroll_to_end(self.chat);
         }
         self.draw_all(ui);
+    }
+
+    /// Un lienzo de `h` píxeles al final de `parent`; deja pasar la rueda del ratón.
+    fn canvas_block(ui: &mut Ui<Msg>, parent: WidgetId, under: Color, h: i32) -> WidgetId {
+        let h = ui.scale().logical(h) + 1;
+        let mut id = WidgetId::NONE;
+        ui.append(parent, |b| {
+            b.canvas(under).height(h).passive().bind(&mut id);
+        });
+        id
+    }
+
+    /// Un mensaje: la burbuja del usuario, o el texto y los bloques de código de la IA.
+    /// `index` es `None` en la respuesta que se está escribiendo.
+    fn add_message(
+        &self,
+        ui: &mut Ui<Msg>,
+        parent: WidgetId,
+        index: Option<usize>,
+        user: bool,
+        text: &str,
+        width: i32,
+    ) {
+        let theme = *ui.theme();
+        let bold = self.bold;
+        let c = theme.colors;
+        if user {
+            let lay = paint::layout(&theme, bold, text, width * 3 / 4 - theme.px(32), false);
+            let id = Self::canvas_block(ui, parent, c.bg, paint::bubble_height(&theme, &lay));
+            ui.draw_canvas(id, |d| paint::bubble(d, bold, &lay));
+            return;
+        }
+        let live = index.is_none();
+        let mut segments = aichat::segments(text);
+        if segments.is_empty() && live {
+            segments.push(aichat::Segment { lang: None, text: "" });
+        }
+        let count = segments.len();
+        for (n, seg) in segments.iter().enumerate() {
+            let cursor = live && n + 1 == count;
+            let Some(lang) = seg.lang else {
+                let lay = paint::layout(&theme, bold, seg.text, width, true);
+                let id = Self::canvas_block(ui, parent, c.bg, paint::prose_height(&theme, &lay));
+                ui.draw_canvas(id, |d| paint::prose(d, bold, &lay, cursor));
+                continue;
+            };
+            let rows = paint::code_layout(&theme, seg.text, lang, width - theme.px(34));
+            let h = ui.scale().logical(paint::code_height(&theme, rows.len())) + 1;
+            let mut id = WidgetId::NONE;
+            ui.append(parent, |b| {
+                b.column()
+                    .style(PanelStyle::Card)
+                    .spacing(0)
+                    .insets(Insets::new(1, 1, 1, 8))
+                    .children(|b| {
+                        b.row()
+                            .insets(Insets::new(15, 0, 0, 0))
+                            .spacing(8)
+                            .align_items(Align::Center)
+                            .children(|b| {
+                                b.label(aichat::text::file_name(lang)).dim().fill();
+                                if let Some(m) = index {
+                                    b.button("Copiar")
+                                        .flat()
+                                        .height(44)
+                                        .on_click(Msg::Copy(m, n));
+                                } else {
+                                    b.column().width(1).height(44);
+                                }
+                            });
+                        b.separator();
+                        b.canvas(c.surface).height(h).passive().bind(&mut id);
+                    });
+            });
+            ui.draw_canvas(id, |d| paint::code(d, &rows, cursor));
+        }
+    }
+
+    fn chat_width(&self, ui: &mut Ui<Msg>) -> i32 {
+        ui.rect(self.chat).w - ui.px(10)
+    }
+
+    /// Rehace solo la respuesta en curso.
+    fn show_live(&self, ui: &mut Ui<Msg>) {
+        let width = self.chat_width(ui);
+        ui.rebuild(self.live, |_| {});
+        self.add_message(ui, self.live, None, false, &self.live_text, width);
     }
 
     fn draw_all(&self, ui: &mut Ui<Msg>) {
@@ -793,6 +863,7 @@ impl AiChatApp {
         self.cut = false;
         self.note = None;
         self.gen_start = Some(Instant::now());
+        self.live_text.clear();
 
         self.set_busy_ui(ui, true);
         self.refresh(ui);
@@ -900,9 +971,10 @@ impl AiChatApp {
                     }
                 } else if self.generating {
                     let partial = w.streaming_text.lock().clone();
-                    if !partial.is_empty() && ui.text(self.live) != partial {
+                    if partial != self.live_text {
+                        self.live_text = partial;
                         let follow = ui.scrolled_to_end(self.chat);
-                        ui.set_text(self.live, &partial);
+                        self.show_live(ui);
                         if follow {
                             ui.scroll_to_end(self.chat);
                         }
@@ -966,9 +1038,9 @@ impl App for AiChatApp {
             Msg::Resize(size) => {
                 let wide = size.w >= ui.theme().px(640);
                 ui.set_visible(self.sidebar, wide);
-                self.draw_all(ui);
+                self.refresh(ui);
             }
-            Msg::Theme => self.draw_all(ui),
+            Msg::Theme => self.refresh(ui),
             Msg::Dialog(d) => self.dialogs.update(ui, d),
         }
     }
