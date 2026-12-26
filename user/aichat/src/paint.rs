@@ -18,6 +18,7 @@ pub enum Glyph {
     Bug,
     Book,
     Talk,
+    Spark,
 }
 
 #[derive(Clone, Copy)]
@@ -83,6 +84,17 @@ fn glyph(d: &mut CanvasDraw<'_>, g: Glyph, x: i32, y: i32, size: i32, color: Col
     let mut p = Path::new();
     match g {
         Glyph::None => return,
+        Glyph::Spark => {
+            p.move_to(12.0, 3.0)
+                .line_to(14.2, 9.8)
+                .line_to(21.0, 12.0)
+                .line_to(14.2, 14.2)
+                .line_to(12.0, 21.0)
+                .line_to(9.8, 14.2)
+                .line_to(3.0, 12.0)
+                .line_to(9.8, 9.8)
+                .close();
+        }
         Glyph::Plus => {
             p.move_to(12.0, 5.0).line_to(12.0, 19.0);
             p.move_to(5.0, 12.0).line_to(19.0, 12.0);
@@ -227,12 +239,13 @@ pub fn recent_row(d: &mut CanvasDraw<'_>, title: &str, current: bool, st: Press)
     text(d, ui, body, color, x, 0, size.h, title, size.w - x - pad);
 }
 
-/// Pie de la barra lateral: modelo, contexto y la marea, que sube con el contexto usado.
+/// Pie de la barra lateral: tarjeta con el modelo y la barra de contexto. `total == 0`
+/// significa que aún no hay medida; entonces se muestra `hint`.
 pub fn footer(
     d: &mut CanvasDraw<'_>,
     bold: &'static Font<'static>,
     model: &str,
-    context: &str,
+    hint: &str,
     used: usize,
     total: usize,
 ) {
@@ -241,64 +254,102 @@ pub fn footer(
     let ui = d.theme.fonts.ui;
     d.canvas.clear(c.chrome);
     let (body, small) = (d.theme.font_size, d.theme.small_size);
-    let x = d.px(16);
-    let v3 = d.px(21);
-    text(d, bold, body, c.text, x, 0, v3, model, size.w - 2 * x);
-    let v4 = d.px(22);
-    let v5 = d.px(19);
-    text(d, ui, small, c.text_dim, x, v4, v5, context, size.w - 2 * x);
+    let (m, top, card_h) = (d.px(10), d.px(4), d.px(118));
+    boxed(
+        d,
+        Rect::new(m, top, size.w - 2 * m, card_h),
+        12,
+        c.surface,
+        c.border,
+    );
+    let x = d.px(22);
+    let w = (size.w - 2 * x).max(1);
+    let (y, h) = (d.px(14), d.px(21));
+    text(d, bold, body, c.text, x, y, h, model, w);
 
-    let h = d.px(96);
-    let lift = used.min(total.max(1)) as f32 * 82.0 / total.max(1) as f32;
-    let y = 92.0 - lift;
-    let mut back = Path::new();
-    back.move_to(0.0, y)
-        .cubic_to(40.0, y - 12.0, 70.0, y + 12.0, 115.0, y)
-        .cubic_to(160.0, y - 12.0, 190.0, y - 10.0, 220.0, y)
-        .line_to(220.0, 96.0)
-        .line_to(0.0, 96.0)
-        .close();
-    let y = 99.0 - lift;
-    let mut front = Path::new();
-    front
-        .move_to(0.0, y)
-        .cubic_to(50.0, y + 11.0, 80.0, y - 13.0, 130.0, y - 1.0)
-        .cubic_to(180.0, y + 11.0, 195.0, y + 7.0, 220.0, y - 3.0)
-        .line_to(220.0, 96.0)
-        .line_to(0.0, 96.0)
-        .close();
-    let xf = Transform::scale(size.w as f32 / 220.0, h as f32 / 96.0)
-        .then(&Transform::translate(0.0, (size.h - h) as f32));
-    let mut raster = Rasterizer::new();
-    raster.fill_path(&mut d.canvas, &back, &xf, laguna(d.theme).fade(56));
-    raster.fill_path(&mut d.canvas, &front, &xf, c.accent.fade(89));
+    let shown = used.min(total);
+    let pct = (shown * 100).checked_div(total).unwrap_or(0);
+    let color = if pct >= 90 {
+        c.danger
+    } else if pct >= 75 {
+        c.warning
+    } else {
+        c.accent
+    };
+    let (y, h) = (d.px(42), d.px(19));
+    text(d, ui, small, c.text_dim, x, y, h, "Contexto", w);
+    if total > 0 {
+        let label = alloc::format!("{pct} %");
+        let lw = width(bold, small, &label);
+        text(d, bold, small, color, size.w - x - lw, y, h, &label, lw);
+    }
+
+    let (by, bh) = (d.px(68), d.px(8));
+    let rad = d.pxf(4.0);
+    d.canvas
+        .fill_rounded_rect(Rect::new(x, by, w, bh), rad, c.border);
+    if shown > 0 {
+        let fill = ((w as usize * shown / total) as i32).max(bh);
+        d.canvas
+            .fill_rounded_rect(Rect::new(x, by, fill, bh), rad, color);
+    }
+
+    let detail = if total == 0 {
+        String::from(hint)
+    } else {
+        alloc::format!("{shown} de {total} tokens")
+    };
+    let (y, h) = (d.px(88), d.px(19));
+    text(d, ui, small, c.text_dim, x, y, h, &detail, w);
+
     let l = d.px(1);
     d.canvas
         .fill_rect(Rect::new(size.w - l, 0, l, size.h), c.border);
 }
 
-/// Título de la conversación y, a la derecha, «● estado».
+/// Cabecera del chat: insignia, título con subtítulo y, a la derecha, la píldora de estado.
 pub fn header(
     d: &mut CanvasDraw<'_>,
     bold: &'static Font<'static>,
     title: &str,
+    sub: &str,
     status: &str,
     color: Color,
 ) {
     let c = d.theme.colors;
     let size = d.size();
     let ui = d.theme.fonts.ui;
-    d.canvas.clear(c.bg);
+    d.canvas.clear(c.surface);
     let (head, small) = (d.theme.heading_size, d.theme.small_size);
-    let sw = width(ui, small, status).min(size.w * 2 / 3);
-    let dot = d.px(13);
-    let x = size.w - sw - dot;
+
+    let badge = d.px(40);
+    let by = (size.h - badge) / 2;
+    let rad = d.pxf(8.0);
+    d.canvas
+        .fill_rounded_rect(Rect::new(0, by, badge, badge), rad, c.accent_soft);
+    let icon = d.px(20);
+    let off = (badge - icon) / 2;
+    glyph(d, Glyph::Spark, off, by + off, icon, c.accent);
+
+    let sw = width(ui, small, status).min(size.w / 2);
+    let (dot, pad, ph) = (d.px(13), d.px(12), d.px(28));
+    let pw = sw + dot + 2 * pad;
+    let px = size.w - pw;
+    let py = (size.h - ph) / 2;
+    let round = d.pxf(14.0);
+    d.canvas
+        .fill_rounded_rect(Rect::new(px, py, pw, ph), round, c.control);
     let r = d.pxf(3.5);
     d.canvas
-        .fill_circle(x as f32 + r, size.h as f32 * 0.5, r, color);
-    text(d, ui, small, color, x + dot, 0, size.h, status, sw);
-    let v6 = d.px(12);
-    text(d, bold, head, c.text, 0, 0, size.h, title, x - v6);
+        .fill_circle((px + pad) as f32 + r, size.h as f32 * 0.5, r, color);
+    text(d, ui, small, color, px + pad + dot, 0, size.h, status, sw);
+
+    let x = d.px(52);
+    let max = px - x - d.px(12);
+    let (ty, th) = (d.px(2), d.px(22));
+    text(d, bold, head, c.text, x, ty, th, title, max);
+    let (sy, sh) = (d.px(24), d.px(19));
+    text(d, ui, small, c.text_dim, x, sy, sh, sub, max);
 }
 
 /// «¿Qué construimos hoy?».

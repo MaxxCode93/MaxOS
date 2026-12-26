@@ -14,7 +14,7 @@ Sustituye a lo que contradiga en secciones anteriores o en traspasos viejos. Bas
 - Responder en español, breve y directo. Él suele pedir «procede»: elegir el siguiente paso, decir cuál y hacerlo.
 - La IA no compila: compila y prueba él en WSL (`~/vibeOS`, como root) y pega la salida. Revisar el código contra las firmas reales y decir que no está compilado.
 - Entrega: un parche `apply-*.py`, todo o nada (anclas que aparecen una sola vez) e idempotente, que también añade su «Dec. N» a este md. **Adjuntar el archivo**. El md entero solo si él lo pide.
-- Antes de numerar: `grep -o "Dec\. 2[0-9][0-9]" MaxOS_PROYECTO.md`. Siguiente libre: **222**.
+- Antes de numerar: `grep -o "Dec\. 2[0-9][0-9]" MaxOS_PROYECTO.md`. Siguiente libre: **223**.
 - Antes de empezar: leer el repo MaxxCode93/MaxOS (puede haber cambios suyos).
 - Terminar siempre con los comandos exactos.
 
@@ -26,6 +26,9 @@ Sustituye a lo que contradiga en secciones anteriores o en traspasos viejos. Bas
 
 ### Dec. 221 (sin confirmar en pantalla)
 «Recientes» guarda hasta 6 conversaciones **en memoria** (se pierden al cerrar): `ChatState::{new_chat, open, recent_titles}`, pruebas en `user/aichat/tests/recientes.rs`. Cargar un modelo ya no borra el chat: pasa a la lista. Al volver a una conversación, el siguiente mensaje reprocesa su historial. Tema claro revisado en el código: coincide con `Claro.dc.html`. Barra de título de 40 px: irá en un parche aparte (afecta a todas las ventanas).
+
+### Dec. 222 (sin confirmar en pantalla)
+Cabecera del chat en tarjeta (insignia, título, modelo y nº de mensajes, píldora de estado); tarjeta de contexto con barra (ámbar desde 75 %, coral desde 90 %), que sustituye a la marea; «Copiar respuesta»; fuera las trazas `aichat: diag`. Sigue: entrada de varias líneas, progreso del prompt, guardar conversaciones y recordar el modelo.
 
 ### Dónde está cada cosa
 - `user/aichat/src/app.rs`: estado, hilos de carga e inferencia, widgets, `Msg`, `add_message`, `on_piece`.

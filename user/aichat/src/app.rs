@@ -48,6 +48,7 @@ enum Msg {
     Continue,
     Suggest(usize),
     Copy(usize, usize),
+    CopyReply(usize),
     Piece(u8, CanvasEvent),
     Resize(Size),
     Theme,
@@ -89,28 +90,16 @@ fn start_workers() {
             POOL.add_worker();
         }
     }
-    println!("aichat: diag hilos de inferencia={}", POOL.threads());
 }
 
 struct RtFileReader {
     file: File,
     cancel: Arc<AtomicBool>,
-    start: Instant,
-    total: u64,
-    next_log: u64,
 }
 
 impl GgufReader for RtFileReader {
     fn read_at(&mut self, offset: u64, dst: &mut [u8]) -> Result<(), LlmError> {
         let mut done = 0usize;
-        let big = dst.len() >= 1024 * 1024;
-        if big {
-            println!(
-                "aichat: diag pide off={offset} len={} t={} ms",
-                dst.len(),
-                self.start.elapsed().as_millis()
-            );
-        }
         while done < dst.len() {
             if self.cancel.load(Ordering::Acquire) {
                 return Err(LlmError::Io);
@@ -124,22 +113,6 @@ impl GgufReader for RtFileReader {
                 return Err(LlmError::Truncated);
             }
             done += n;
-            self.total += n as u64;
-            if self.total >= self.next_log {
-                let ms = self.start.elapsed().as_millis().max(1);
-                println!(
-                    "aichat: diag leidos {} MiB, {} KiB/s de media",
-                    self.total / (1024 * 1024),
-                    (self.total as u128 * 1000 / 1024) / ms as u128
-                );
-                self.next_log = self.total + 8 * 1024 * 1024;
-            }
-        }
-        if big {
-            println!(
-                "aichat: diag servido off={offset} t={} ms",
-                self.start.elapsed().as_millis()
-            );
         }
         Ok(())
     }
@@ -149,7 +122,7 @@ enum WorkerEvent {
     None,
     Loaded(String, LocalEngine),
     LoadFailed(String, String),
-    Generated(LocalEngine, String, u128, usize),
+    Generated(LocalEngine, String, usize),
 }
 
 struct SharedWorker {
@@ -284,7 +257,7 @@ impl AiChatApp {
                                 }
                             });
                         b.spacer();
-                        piece(b, &mut ids, FOOTER, ev::<FOOTER>, 0, 148, chrome);
+                        piece(b, &mut ids, FOOTER, ev::<FOOTER>, 0, 132, chrome);
                     });
 
                 b.column()
@@ -292,10 +265,15 @@ impl AiChatApp {
                     .spacing(16)
                     .fill()
                     .children(|b| {
-                        b.row().spacing(12).align_items(Align::Center).children(|b| {
-                            piece(b, &mut ids, HEADER, ev::<HEADER>, -1, 44, bg);
-                            piece(b, &mut ids, OPEN, ev::<OPEN>, 104, 44, bg);
-                        });
+                        b.row()
+                            .style(PanelStyle::Card)
+                            .padding(8)
+                            .spacing(12)
+                            .align_items(Align::Center)
+                            .children(|b| {
+                                piece(b, &mut ids, HEADER, ev::<HEADER>, -1, 44, surface);
+                                piece(b, &mut ids, OPEN, ev::<OPEN>, 104, 44, surface);
+                            });
                         b.row().spacing(0).align_items(Align::Stretch).fill().children(|b| {
                             b.column().width(24).bind(&mut pad_l);
                             b.column().spacing(16).fill().children(|b| {
@@ -515,6 +493,17 @@ impl AiChatApp {
             });
             ui.draw_canvas(id, |d| paint::code(d, &rows, cursor));
         }
+        if let Some(m) = index {
+            ui.append(parent, |b| {
+                b.row().spacing(0).children(|b| {
+                    b.button("Copiar respuesta")
+                        .flat()
+                        .height(32)
+                        .on_click(Msg::CopyReply(m));
+                    b.spacer();
+                });
+            });
+        }
     }
 
     fn chat_width(&self, ui: &mut Ui<Msg>) -> i32 {
@@ -609,7 +598,7 @@ impl AiChatApp {
             let c = d.theme.colors;
             match id {
                 NEW => paint::button(d, bold, c.chrome, Look::Primary, Glyph::Plus, "Nueva conversación", st),
-                OPEN => paint::button(d, bold, c.bg, Look::Outline, Glyph::None, "Abrir .gguf", st),
+                OPEN => paint::button(d, bold, c.surface, Look::Outline, Glyph::None, "Abrir .gguf", st),
                 SEND => paint::button(d, bold, c.surface, Look::Primary, Glyph::Send, "", st),
                 CANCEL => paint::button(d, bold, c.bg, Look::Outline, Glyph::None, "Cancelar carga", st),
                 STOP_BTN => paint::button(d, bold, c.bg, Look::Outline, Glyph::Stop, "Detener respuesta", st),
@@ -627,14 +616,17 @@ impl AiChatApp {
                 RECENT => paint::recent_label(d),
                 _ if id >= ROW => paint::recent_row(d, row_title, current, st),
                 FOOTER => {
-                    let ctx = if loading.is_some() {
-                        String::from("Aún no disponible")
-                    } else if self.ctx_total == 0 {
-                        String::new()
+                    let (used, total) = if loading.is_some() {
+                        (0, 0)
                     } else {
-                        format!("Contexto {} de {}", self.ctx_used, self.ctx_total)
+                        (self.ctx_used, self.ctx_total)
                     };
-                    paint::footer(d, bold, &model, &ctx, self.ctx_used, self.ctx_total);
+                    let hint = if loading.is_some() {
+                        "Disponible al cargar"
+                    } else {
+                        "Carga un modelo"
+                    };
+                    paint::footer(d, bold, &model, hint, used, total);
                 }
                 HEADER => {
                     let title = if loading.is_some() {
@@ -644,7 +636,17 @@ impl AiChatApp {
                     } else {
                         title
                     };
-                    paint::header(d, bold, title, &status, status_color);
+                    let count = self.state.messages.len();
+                    let sub = if !has_model {
+                        String::from("Abre un .gguf para empezar")
+                    } else if count == 0 {
+                        format!("{model} · sin mensajes")
+                    } else if count == 1 {
+                        format!("{model} · 1 mensaje")
+                    } else {
+                        format!("{model} · {count} mensajes")
+                    };
+                    paint::header(d, bold, title, &sub, &status, status_color);
                 }
                 HERO => paint::hero(
                     d,
@@ -789,9 +791,6 @@ impl AiChatApp {
             let reader = RtFileReader {
                 file,
                 cancel: cancel_flag,
-                start: Instant::now(),
-                total: 0,
-                next_log: 8 * 1024 * 1024,
             };
             let mut loader = ModelLoader::new(reader, file_len);
             loop {
@@ -890,18 +889,12 @@ impl AiChatApp {
         ui.scroll_to_end(self.chat);
 
         let _ = thread::spawn(move || {
-            let start = Instant::now();
             let mut tokens = 0usize;
-            println!(
-                "aichat: diag avx2={}",
-                maxos_llm::math::has_avx2_fma()
-            );
-            println!("aichat: diag generando...");
             engine.model.set_stop(&STOP);
             let Some(from) = engine.history_start(&history, &prompt_owned, DEFAULT_MAX_TOKENS)
             else {
                 let reply = String::from("El mensaje es demasiado largo para el contexto.");
-                *w.result.lock() = WorkerEvent::Generated(engine, reply, 1, 0);
+                *w.result.lock() = WorkerEvent::Generated(engine, reply, 0);
                 w.busy.store(false, Ordering::Release);
                 return;
             };
@@ -909,18 +902,9 @@ impl AiChatApp {
             let reply = engine.chat_turn(&history[from..], &prompt_owned, DEFAULT_MAX_TOKENS, |piece| {
                 tokens += 1;
                 w.tokens.store(tokens, Ordering::Release);
-                println!(
-                    "aichat: diag token {tokens} t={} ms {piece:?}",
-                    start.elapsed().as_millis()
-                );
                 w.streaming_text.lock().push_str(piece);
             });
-            println!(
-                "aichat: diag cache reutilizo {} tokens",
-                engine.model.reused_tokens()
-            );
-            let elapsed_ms = start.elapsed().as_millis().max(1);
-            *w.result.lock() = WorkerEvent::Generated(engine, reply, elapsed_ms, tokens);
+            *w.result.lock() = WorkerEvent::Generated(engine, reply, tokens);
             w.busy.store(false, Ordering::Release);
         });
         self.ensure_poll();
@@ -955,7 +939,7 @@ impl AiChatApp {
                 self.note = Some(format!("No se pudo cargar {label}: {err}"));
                 self.refresh(ui);
             }
-            WorkerEvent::Generated(engine, reply, _, tokens) => {
+            WorkerEvent::Generated(engine, reply, tokens) => {
                 let cut = engine.model.limit_hit() && tokens > 0;
                 let stopped = STOP.load(Ordering::Acquire);
                 let dropped = w.dropped.load(Ordering::Acquire);
@@ -1065,6 +1049,12 @@ impl App for AiChatApp {
                     && let Some(seg) = aichat::segments(text).get(n)
                 {
                     ui.request(Request::SetClipboard(String::from(seg.text)));
+                }
+            }
+            Msg::CopyReply(m) => {
+                if let Some((_, text)) = self.state.messages.get(m) {
+                    ui.request(Request::SetClipboard(text.clone()));
+                    self.set_note(ui, String::from("Respuesta copiada"));
                 }
             }
             Msg::Piece(id, e) => self.on_piece(ui, id, e),
