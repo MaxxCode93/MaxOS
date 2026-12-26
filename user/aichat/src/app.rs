@@ -405,6 +405,10 @@ impl AiChatApp {
                 );
                 w.streaming_text.lock().push_str(piece);
             });
+            println!(
+                "aichat: diag cache reutilizo {} tokens",
+                engine.model.reused_tokens()
+            );
             let elapsed_ms = start.elapsed().as_millis().max(1);
             *w.result.lock() = WorkerEvent::Generated(engine, reply, elapsed_ms, tokens);
             w.busy.store(false, Ordering::Release);

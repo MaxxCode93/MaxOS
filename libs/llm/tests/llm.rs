@@ -395,6 +395,26 @@ fn qwen_tokenizer_specials_and_utf8_bytes() {
 }
 
 #[test]
+fn kv_cache_reuse_matches_a_fresh_run() {
+    let mut bytes = build_tiny_llama_gguf();
+    // Turn "<s>" into the space marker (same length) to get prompts of several tokens.
+    let at = bytes.windows(3).position(|w| w == b"<s>").expect("token");
+    bytes[at..at + 3].copy_from_slice("\u{2581}".as_bytes());
+    let run = |m: &mut Model, prompt: &str| {
+        m.generate(prompt, 4, &mut Sampler::greedy(), |_| {})
+    };
+    let mut reused = Model::from_gguf_bytes(&bytes).expect("gguf");
+    run(&mut reused, "x");
+
+    for prompt in ["x", " ", "   ", "x"] {
+        let mut fresh = Model::from_gguf_bytes(&bytes).expect("gguf");
+        assert_eq!(run(&mut reused, prompt), run(&mut fresh, prompt), "{prompt:?}");
+        assert!(reused.reused_tokens() > 0, "{prompt:?}");
+        assert_eq!(fresh.reused_tokens(), 0);
+    }
+}
+
+#[test]
 fn tiny_llama_gguf_forward_and_generate() {
     let gguf_bytes = build_tiny_llama_gguf();
     let mut model = Model::from_gguf_bytes(&gguf_bytes).expect("valid tiny GGUF");

@@ -329,6 +329,10 @@ struct RunState {
     key_cache: Vec<Vec<f32>>,
     /// Value cache: `[layer][pos * kv_dim .. (pos + 1) * kv_dim]`
     val_cache: Vec<Vec<f32>>,
+    /// Token stored at each position of the KV cache.
+    cached: Vec<u32>,
+    /// Prompt tokens the last `generate` took from the cache.
+    reused: usize,
 }
 
 impl RunState {
@@ -348,6 +352,8 @@ impl RunState {
             logits: vec![0.0; cfg.vocab_size],
             key_cache: (0..cfg.n_layers).map(|_| vec![0.0; cache_len]).collect(),
             val_cache: (0..cfg.n_layers).map(|_| vec![0.0; cache_len]).collect(),
+            cached: Vec::new(),
+            reused: 0,
         }
     }
 }
@@ -640,6 +646,8 @@ impl Model {
 
     /// Clears the KV cache (starts a fresh conversation).
     pub fn reset_cache(&mut self) {
+        self.state.cached.clear();
+        self.state.reused = 0;
         for kc in &mut self.state.key_cache {
             kc.fill(0.0);
         }
@@ -662,6 +670,14 @@ impl Model {
         let kv_dim = cfg.n_kv_heads * cfg.head_dim;
         let kv_mul = cfg.n_heads / cfg.n_kv_heads;
         let head_dim = cfg.head_dim;
+
+        // Record what the cache holds. A write past the end leaves a gap: forget it all.
+        if pos <= self.state.cached.len() {
+            self.state.cached.truncate(pos);
+            self.state.cached.push(token);
+        } else {
+            self.state.cached.clear();
+        }
 
         let tok_idx = (token as usize).min(self.token_embd.rows - 1);
         self.token_embd.decode_row(tok_idx, &mut self.state.x);
@@ -774,6 +790,11 @@ impl Model {
         &self.state.logits
     }
 
+    /// Prompt tokens the last [`Self::generate`] did not have to evaluate again.
+    pub fn reused_tokens(&self) -> usize {
+        self.state.reused
+    }
+
     /// Generates up to `max_tokens` from `prompt`, streaming each decoded piece to `on_piece`.
     pub fn generate<F>(
         &mut self,
@@ -785,7 +806,6 @@ impl Model {
     where
         F: FnMut(&str),
     {
-        self.reset_cache();
         // ChatML models (Qwen) take no BOS.
         let add_bos = !self.tokenizer.has_chatml();
         let prompt_tokens = self.tokenizer.encode(prompt, add_bos);
@@ -796,8 +816,20 @@ impl Model {
         let mut generated = Vec::new();
         // Bytes of a UTF-8 character still incomplete.
         let mut pending: Vec<u8> = Vec::new();
-        let mut pos = 0usize;
-        let mut token = prompt_tokens[0];
+        // Skip the leading tokens already in the KV cache. The last prompt token is always
+        // evaluated, because its logits are needed.
+        let common = self
+            .state
+            .cached
+            .iter()
+            .zip(&prompt_tokens)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let mut pos = common
+            .min(prompt_tokens.len() - 1)
+            .min(self.config.max_seq_len - 1);
+        self.state.reused = pos;
+        let mut token = prompt_tokens[pos];
 
         let total_steps = (prompt_tokens.len() + max_tokens).min(self.config.max_seq_len);
         while pos < total_steps {
