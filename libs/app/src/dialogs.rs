@@ -38,7 +38,7 @@
 //!
 //! ## File chooser ([`FileDialog`])
 //!
-//! Places (Home `/data/home`, Data `/data`, System `/`), a path field (type a folder and
+//! Places (This PC with the drives, Documents, Downloads), a location field (type a folder and
 //! Enter, or a full file path), the folder listed with folders first and names sorted
 //! case-insensitively (hidden dot-files left out), an extension filter, a "New folder"
 //! button, and in save mode a name field with overwrite confirmation. Keyboard: Tab cycles;
@@ -336,27 +336,150 @@ pub fn home_dir() -> String {
     }
 }
 
+/// The virtual «This PC» location: not a path, the list of drives.
+const PC: &str = "this-pc:";
+
+/// One mounted drive of «This PC».
+struct Drive {
+    name: String,
+    path: String,
+    detail: String,
+    read_only: bool,
+}
+
+/// Names the user gave to drives in Files (`dev=name` lines).
+fn drive_aliases() -> Vec<(String, String)> {
+    let Ok(bytes) = fs::read(maxos_rt::abi::paths::DRIVE_NAMES_CONF) else {
+        return Vec::new();
+    };
+    let Ok(text) = core::str::from_utf8(&bytes) else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, v)| (String::from(k.trim()), String::from(v.trim())))
+        .filter(|(k, v)| !k.is_empty() && !v.is_empty())
+        .collect()
+}
+
+/// The mounted, visible drives, the data disk first (same names as Files).
+fn drives() -> Vec<Drive> {
+    use maxos_rt::abi::VolumeInfo;
+    let aliases = drive_aliases();
+    let mut list = fs::volumes().unwrap_or_default();
+    list.sort_by_key(|v| (v.flags & VolumeInfo::FLAG_DATA) == 0);
+    let mut out: Vec<Drive> = Vec::new();
+    let mut devs: Vec<String> = Vec::new();
+    for v in list {
+        // `state` 0: mounted.
+        if v.hidden() || v.state != 0 {
+            continue;
+        }
+        let is_data = v.flags & VolumeInfo::FLAG_DATA != 0;
+        let dev = String::from(v.dev_name());
+        let name = match aliases.iter().find(|(k, _)| *k == dev) {
+            Some((_, alias)) => alias.clone(),
+            None => match (v.label_text(), v.model_text()) {
+                ("", _) if is_data => String::from(maxos_i18n::tr("Data disk")),
+                ("", "") => dev.clone(),
+                ("", model) => String::from(model),
+                (label, _) => String::from(label),
+            },
+        };
+        let path = if is_data {
+            String::from(maxos_rt::abi::paths::DATA_DIR)
+        } else {
+            fs::path::join(maxos_rt::abi::paths::STORAGE_DIR, &dev)
+        };
+        let detail = if v.free_bytes != u64::MAX {
+            maxos_i18n::tr_fmt("{0} free of {1}", &[
+                &*format::size(v.free_bytes),
+                &*format::size(v.size_bytes),
+            ])
+        } else {
+            String::from(&*format::size(v.size_bytes))
+        };
+        out.push(Drive {
+            name,
+            path,
+            detail,
+            read_only: v.policy != 0,
+        });
+        devs.push(dev);
+    }
+    // Two drives with the same name: tell them apart by device.
+    let names: Vec<String> = out.iter().map(|d| d.name.clone()).collect();
+    for (d, dev) in out.iter_mut().zip(&devs) {
+        if names.iter().filter(|n| **n == d.name).count() > 1 {
+            d.name = alloc::format!("{} ({})", d.name, dev);
+        }
+    }
+    out
+}
+
+/// What is left of `dir` below `root`, if `dir` is `root` or inside it.
+fn below<'a>(dir: &'a str, root: &str) -> Option<&'a str> {
+    let rest = dir.strip_prefix(root)?;
+    if rest.is_empty() {
+        Some("")
+    } else {
+        rest.strip_prefix('/')
+    }
+}
+
+/// `dir` as the chooser names it: «This PC › drive › folder», without mount paths.
+fn friendly(dir: &str, drives: &[Drive]) -> String {
+    let mut out = String::from(maxos_i18n::tr("This PC"));
+    if dir == PC {
+        return out;
+    }
+    let home = maxos_rt::env::home();
+    let (root, rest) = if let Some(rest) = below(dir, &home) {
+        (String::from(fs::path::file_name(&home)), rest)
+    } else if let Some((d, rest)) = drives
+        .iter()
+        .find_map(|d| below(dir, &d.path).map(|rest| (d, rest)))
+    {
+        (d.name.clone(), rest)
+    } else {
+        return String::from(dir);
+    };
+    for part in core::iter::once(root.as_str()).chain(rest.split('/')) {
+        if !part.is_empty() {
+            out.push_str(" \u{203a} ");
+            out.push_str(part);
+        }
+    }
+    out
+}
+
 /// The sidebar places, named in the current language.
 fn place_table() -> [(&'static str, Icon); 3] {
     [
-        (maxos_i18n::tr("Home"), Icon::Home),
-        (maxos_i18n::tr("Data"), Icon::Folder),
-        (maxos_i18n::tr("System"), Icon::Settings),
+        (maxos_i18n::tr("This PC"), Icon::Grid),
+        (maxos_i18n::tr("Documents"), Icon::FileText),
+        (maxos_i18n::tr("Downloads"), Icon::Download),
     ]
 }
 
 fn place_path(i: usize) -> String {
-    match i {
-        0 => home_dir(),
-        1 => String::from(maxos_rt::abi::paths::DATA_DIR),
-        _ => String::from(maxos_rt::abi::paths::SYSTEM_DIR),
-    }
+    let folder = match i {
+        1 => "Documents",
+        2 => "Downloads",
+        _ => return String::from(PC),
+    };
+    let p = fs::path::join(&home_dir(), folder);
+    let _ = fs::create_dir(&p);
+    p
 }
 
 struct FileState<M> {
     opts: FileDialog,
     done: fn(Option<String>) -> M,
     dir: String,
+    /// The text of the location field for `dir`.
+    shown: String,
+    drives: Vec<Drive>,
     entries: Vec<Entry>,
     filters: Vec<FileFilter>,
     filter: usize,
@@ -501,12 +624,20 @@ impl<M: Clone + From<DialogMsg> + 'static> Dialogs<M> {
             .dir
             .clone()
             .or_else(|| LAST_DIR.lock().clone())
-            .filter(|d| fs::metadata(d).is_ok_and(|m| m.is_dir()))
-            .unwrap_or_else(home_dir);
+            .filter(|d| {
+                (d == PC && opts.mode == FileMode::Open)
+                    || fs::metadata(d).is_ok_and(|m| m.is_dir())
+            })
+            .unwrap_or_else(|| match opts.mode {
+                FileMode::Open => String::from(PC),
+                FileMode::Save => home_dir(),
+            });
         let mut s = Box::new(FileState {
             opts,
             done,
             dir: String::new(),
+            shown: String::new(),
+            drives: drives(),
             entries: Vec::new(),
             filters,
             filter: 0,
@@ -721,6 +852,10 @@ impl<M: Clone + From<DialogMsg> + 'static> FileState<M> {
 
     /// Lists `dir` (absolute); on failure stays where it was and says why.
     fn navigate(&mut self, ui: &mut Ui<M>, dir: &str) -> bool {
+        if dir == PC {
+            self.show_pc(ui);
+            return true;
+        }
         let rd = match fs::read_dir(dir) {
             Ok(rd) => rd,
             Err(e) => {
@@ -766,7 +901,8 @@ impl<M: Clone + From<DialogMsg> + 'static> FileState<M> {
             v.iter().filter(|e| !e.dir).count(),
         );
         self.entries = v;
-        ui.set_text(self.path, &self.dir);
+        self.shown = friendly(&self.dir, &self.drives);
+        ui.set_text(self.path, &self.shown);
         let ro = fs::statfs(dir).is_ok_and(|s| s.read_only());
         let mut st = maxos_i18n::tr_fmt("{0}, {1}", &[
             crate::format::count(nd as u64, maxos_i18n::tr("folder"), maxos_i18n::tr("folders")).as_str(),
@@ -779,6 +915,65 @@ impl<M: Clone + From<DialogMsg> + 'static> FileState<M> {
         ui.set_text(self.status, &st);
         self.show_error(ui, "");
         self.typed.clear();
+        true
+    }
+
+    /// Lists the drives.
+    fn show_pc(&mut self, ui: &mut Ui<M>) {
+        self.drives = drives();
+        self.dir = String::from(PC);
+        *LAST_DIR.lock() = Some(self.dir.clone());
+        let items = self
+            .drives
+            .iter()
+            .map(|d| {
+                let icon = if d.read_only { Icon::Lock } else { Icon::Memory };
+                let text = alloc::format!("{} \u{b7} {}", d.name, d.detail);
+                ListItem::new(&text).icon(icon, Tone::Accent)
+            })
+            .collect();
+        ui.set_list_model(self.list, VecModel { items });
+        self.entries = self
+            .drives
+            .iter()
+            .map(|d| Entry {
+                name: d.name.clone(),
+                dir: true,
+                size: 0,
+                mtime: 0,
+            })
+            .collect();
+        self.shown = friendly(PC, &self.drives);
+        ui.set_text(self.path, &self.shown);
+        let n = crate::format::count(
+            self.drives.len() as u64,
+            maxos_i18n::tr("drive"),
+            maxos_i18n::tr("drives"),
+        );
+        ui.set_text(self.status, &n);
+        self.show_error(ui, "");
+        self.typed.clear();
+    }
+
+    /// The path row `i` of the list leads to.
+    fn target(&self, i: usize) -> Option<String> {
+        if self.dir == PC {
+            return self.drives.get(i).map(|d| d.path.clone());
+        }
+        self.entries.get(i).map(|e| self.chosen(&e.name))
+    }
+
+    /// Nothing can be created or saved in «This PC» itself.
+    fn refuse_pc(&self, ui: &mut Ui<M>) -> bool {
+        if self.dir != PC {
+            return false;
+        }
+        let why = alloc::format!(
+            "{}: {}",
+            maxos_i18n::tr("This PC"),
+            maxos_i18n::tr("read-only")
+        );
+        self.show_error(ui, &why);
         true
     }
 
@@ -795,7 +990,19 @@ impl<M: Clone + From<DialogMsg> + 'static> FileState<M> {
                 ui.focus(self.list);
             }
             Inner::Up => {
-                if let Some(p) = fs::path::parent(&self.dir).map(String::from) {
+                if self.dir == PC {
+                    return None;
+                }
+                // Above the home folder and above a drive is «This PC».
+                if self.dir == maxos_rt::env::home()
+                    || self.drives.iter().any(|d| d.path == self.dir)
+                {
+                    let from = self.dir.clone();
+                    self.show_pc(ui);
+                    if let Some(k) = self.drives.iter().position(|d| d.path == from) {
+                        ui.set_selected(self.list, Some(k));
+                    }
+                } else if let Some(p) = fs::path::parent(&self.dir).map(String::from) {
                     let from = String::from(fs::path::file_name(&self.dir));
                     if self.navigate(ui, &p)
                         && let Some(k) = self.entries.iter().position(|e| e.name == from)
@@ -806,6 +1013,13 @@ impl<M: Clone + From<DialogMsg> + 'static> FileState<M> {
             }
             Inner::PathSubmit => {
                 let typed = String::from(ui.text(self.path).trim());
+                if typed == self.shown {
+                    return None;
+                }
+                if self.dir == PC && !typed.starts_with('/') {
+                    self.show_error(ui, &maxos_i18n::tr_fmt("{0} does not exist", &[&*typed]));
+                    return None;
+                }
                 let p = fs::path::resolve(&self.dir, &typed);
                 match fs::metadata(&p) {
                     Ok(md) if md.is_dir() => {
@@ -837,8 +1051,9 @@ impl<M: Clone + From<DialogMsg> + 'static> FileState<M> {
             Inner::Activate(i) => {
                 if let Some(e) = self.entries.get(i).cloned() {
                     if e.dir {
-                        let p = self.chosen(&e.name);
-                        self.navigate(ui, &p);
+                        if let Some(p) = self.target(i) {
+                            self.navigate(ui, &p);
+                        }
                     } else if save {
                         ui.set_text(self.name, &e.name);
                         return self.accept(ui);
@@ -854,6 +1069,9 @@ impl<M: Clone + From<DialogMsg> + 'static> FileState<M> {
                 self.navigate(ui, &d);
             }
             Inner::NewFolder => {
+                if self.refuse_pc(ui) {
+                    return None;
+                }
                 ui.set_visible(self.newrow, true);
                 let default_name = maxos_i18n::tr("New Folder");
                 ui.set_text(self.newname, default_name);
@@ -931,17 +1149,21 @@ impl<M: Clone + From<DialogMsg> + 'static> FileState<M> {
                 .cloned();
             match sel {
                 Some(e) if e.dir => {
-                    let p = self.chosen(&e.name);
-                    self.navigate(ui, &p);
+                    if let Some(p) = ui.selected(self.list).and_then(|k| self.target(k)) {
+                        self.navigate(ui, &p);
+                    }
                 }
                 Some(e) => return Some((self.done)(Some(self.chosen(&e.name)))),
                 None => {
-                    if ui.text(self.path).trim() != self.dir {
+                    if ui.text(self.path).trim() != self.shown {
                         return self.update(ui, Inner::PathSubmit);
                     }
                     self.show_error(ui, maxos_i18n::tr("Select a file."));
                 }
             }
+            return None;
+        }
+        if self.refuse_pc(ui) {
             return None;
         }
         let mut name = String::from(ui.text(self.name).trim());

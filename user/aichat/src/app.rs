@@ -664,7 +664,7 @@ impl AiChatApp {
                     if has_model {
                         "Todo se ejecuta en tu equipo, sin conexión."
                     } else {
-                        "Abre un archivo .gguf desde /Storage o /Data para empezar."
+                        "Abre un archivo .gguf desde Este equipo para empezar."
                     },
                 ),
                 LOADV => {

@@ -14,7 +14,7 @@ Sustituye a lo que contradiga en secciones anteriores o en traspasos viejos. Bas
 - Responder en español, breve y directo. Él suele pedir «procede»: elegir el siguiente paso, decir cuál y hacerlo.
 - La IA no compila: compila y prueba él en WSL (`~/vibeOS`, como root) y pega la salida. Revisar el código contra las firmas reales y decir que no está compilado.
 - Entrega: un parche `apply-*.py`, todo o nada (anclas que aparecen una sola vez) e idempotente, que también añade su «Dec. N» a este md. **Adjuntar el archivo**. El md entero solo si él lo pide.
-- Antes de numerar: `grep -o "Dec\. 2[0-9][0-9]" MaxOS_PROYECTO.md`. Siguiente libre: **224**.
+- Antes de numerar: `grep -o "Dec\. 2[0-9][0-9]" MaxOS_PROYECTO.md`. Siguiente libre: **225**.
 - Antes de empezar: leer el repo MaxxCode93/MaxOS (puede haber cambios suyos).
 - Terminar siempre con los comandos exactos.
 
@@ -33,6 +33,10 @@ Cabecera del chat en tarjeta (insignia, título, modelo y nº de mensajes, píld
 ### Dec. 223 (sin confirmar en pantalla)
 Caja de mensaje de varias líneas (`text_area` con `on_submit`: Enter envía, Mayús+Enter salta), crece hasta 5 líneas; la cabecera muestra «Leyendo el mensaje, N %» (`Model::set_progress`).
 **Pendiente de Maxwell:** mejorar los ítems de chat (por concretar). Sigue: guardar conversaciones y recordar el último modelo.
+
+### Dec. 224 (sin confirmar en pantalla)
+Selector de archivos (`libs/app/src/dialogs.rs`): «Este equipo» con las unidades montadas, Documentos y Descargas; la ubicación se muestra como «Este equipo › unidad › carpeta». Abrir empieza en Este equipo. Dec. 221-223 confirmadas por Maxwell; `/Data` funciona con `~/maxos-data.img`.
+**Sigue (Dec. 225):** `<HOME>/.AppsData/<app>/{ajustes,datos,cache}` con una API común en `libs/app`; AI Chat guarda conversaciones y último modelo. Después: migrar preferencias, panel en Ajustes y copia de seguridad.
 
 ### Dónde está cada cosa
 - `user/aichat/src/app.rs`: estado, hilos de carga e inferencia, widgets, `Msg`, `add_message`, `on_piece`.
