@@ -392,6 +392,10 @@ impl AiChatApp {
         let _ = thread::spawn(move || {
             let start = Instant::now();
             let mut tokens = 0usize;
+            println!(
+                "aichat: diag avx2={}",
+                maxos_llm::math::has_avx2_fma()
+            );
             println!("aichat: diag generando...");
             let reply = engine.chat_turn(&history, &prompt_owned, DEFAULT_MAX_TOKENS, |piece| {
                 tokens += 1;

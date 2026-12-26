@@ -10,6 +10,33 @@ use alloc::vec::Vec;
 
 use crate::gguf::{Error, GgufFile};
 
+/// ChatML control tokens (Qwen): encoded as one ID each, never split by BPE.
+const SPECIAL_TOKENS: [&str; 3] = ["<|im_start|>", "<|im_end|>", "<|endoftext|>"];
+
+/// GPT-2 byte <-> char table: printable bytes map to themselves, the rest to U+0100 onwards
+/// in ascending byte order.
+fn is_direct_byte(b: u8) -> bool {
+    matches!(b, b'!'..=b'~' | 0xA1..=0xAC | 0xAE..=0xFF)
+}
+
+fn byte_to_char(b: u8) -> char {
+    if is_direct_byte(b) {
+        return char::from(b);
+    }
+    let n = (0..b).filter(|&x| !is_direct_byte(x)).count() as u32;
+    char::from_u32(256 + n).unwrap_or('?')
+}
+
+fn char_to_byte(c: char) -> Option<u8> {
+    let u = c as u32;
+    if u < 256 {
+        return Some(u as u8).filter(|&b| is_direct_byte(b));
+    }
+    (0..=255u8)
+        .filter(|&b| !is_direct_byte(b))
+        .nth((u - 256) as usize)
+}
+
 #[derive(Clone, Debug)]
 pub struct Tokenizer {
     vocab: Vec<String>,
@@ -96,12 +123,36 @@ impl Tokenizer {
         if add_bos && (self.bos_id as usize) < self.vocab.len() {
             out.push(self.bos_id);
         }
+        let mut rest = text;
+        while !rest.is_empty() {
+            // Earliest special token in what is left, if any.
+            let next = SPECIAL_TOKENS
+                .iter()
+                .filter_map(|&s| {
+                    let id = *self.token_to_id.get(s)?;
+                    rest.find(s).map(|at| (at, s.len(), id))
+                })
+                .min_by_key(|&(at, _, _)| at);
+            let Some((at, len, id)) = next else {
+                self.encode_plain(rest, &mut out);
+                break;
+            };
+            self.encode_plain(&rest[..at], &mut out);
+            out.push(id);
+            rest = &rest[at + len..];
+        }
+        out
+    }
+
+    /// Encodes a stretch of text that holds no special tokens.
+    fn encode_plain(&self, text: &str, out: &mut Vec<u32>) {
         if text.is_empty() {
-            return out;
+            return;
         }
 
         let normalized = if self.is_gpt2_bpe {
-            text.replace(' ', "\u{0120}").replace('\n', "\u{010a}")
+            // One symbol per UTF-8 byte.
+            text.bytes().map(byte_to_char).collect::<String>()
         } else {
             // SentencePiece: leading space or spaces become U+2581 ('▁')
             let mut s = String::with_capacity(text.len() + 4);
@@ -176,36 +227,61 @@ impl Tokenizer {
                 out.push(id);
             }
         }
+    }
+
+    /// `true` when the vocabulary has the ChatML markers.
+    pub fn has_chatml(&self) -> bool {
+        self.token_to_id.contains_key("<|im_start|>") && self.token_to_id.contains_key("<|im_end|>")
+    }
+
+    /// `true` when generation must stop at `id`.
+    pub fn is_stop(&self, id: u32) -> bool {
+        id == self.eos_id
+            || self
+                .vocab
+                .get(id as usize)
+                .is_some_and(|t| SPECIAL_TOKENS.contains(&t.as_str()))
+    }
+
+    /// Raw bytes of a token. A character may be split across several tokens.
+    pub fn token_bytes(&self, id: u32) -> Vec<u8> {
+        let Some(raw) = self.vocab.get(id as usize) else {
+            return Vec::new();
+        };
+        if raw.starts_with("<0x")
+            && raw.ends_with('>')
+            && raw.len() == 6
+            && let Ok(b) = u8::from_str_radix(&raw[3..5], 16)
+        {
+            return Vec::from([b]);
+        }
+        if !self.is_gpt2_bpe {
+            return raw.replace('\u{2581}', " ").into_bytes();
+        }
+        let mut out = Vec::with_capacity(raw.len());
+        for c in raw.chars() {
+            match char_to_byte(c) {
+                Some(b) => out.push(b),
+                None => out.extend_from_slice(c.encode_utf8(&mut [0u8; 4]).as_bytes()),
+            }
+        }
         out
     }
 
     /// Decodes a single token ID to printable text.
     pub fn decode_token(&self, id: u32) -> String {
-        let Some(raw) = self.vocab.get(id as usize) else {
-            return String::new();
-        };
-        if raw.starts_with("<0x") && raw.ends_with('>') && raw.len() == 6 {
-            if let Ok(b) = u8::from_str_radix(&raw[3..5], 16) {
-                let bytes = [b];
-                return String::from_utf8_lossy(&bytes).into_owned();
-            }
-        }
-        if self.is_gpt2_bpe {
-            raw.replace('\u{0120}', " ").replace('\u{010a}', "\n")
-        } else {
-            raw.replace('\u{2581}', " ")
-        }
+        String::from_utf8_lossy(&self.token_bytes(id)).into_owned()
     }
 
     /// Decodes a sequence of token IDs into a `String`.
     pub fn decode(&self, ids: &[u32]) -> String {
-        let mut out = String::new();
+        let mut out = Vec::new();
         for &id in ids {
             if id == self.bos_id || id == self.eos_id {
                 continue;
             }
-            out.push_str(&self.decode_token(id));
+            out.extend_from_slice(&self.token_bytes(id));
         }
-        out
+        String::from_utf8_lossy(&out).into_owned()
     }
 }

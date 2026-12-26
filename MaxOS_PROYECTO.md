@@ -333,3 +333,7 @@ Modelo: /Storage/sdb/qwen2.5-coder-3b-instruct-q6_k.gguf (FAT32). La imagen no c
 7. Quitar las trazas diag y hacer commit (no consta ningún commit de estos parches).
 
 El aviso `ec: no battery found` no tiene relación.
+
+**Dec. 208** (2026-12-26): aichat con Qwen usa ChatML (`<|im_start|>`/`<|im_end|>` como tokens \u00fanicos, sin BOS, parada en `<|im_end|>`) y el tokenizador GPT-2 codifica y decodifica por bytes (acentos y \u00f1). Script: apply-chatml.py. Pendiente de probar en MaxOS. Medido antes: ~3,4 s por token. Siguiente: AVX2 para Q6_K, matmul en 4 CPUs, reutilizar la cach\u00e9 KV.
+
+**Dec. 209** (2026-12-26): ruta AVX2+FMA en `vec_dot_q6_k_f32`. ChatML (Dec. 208) probado en MaxOS: respuesta coherente y con acentos, ~3,4 s por token; la parada en `<|im_end|>` sigue sin confirmar. La prueba se hac\u00eda sin `--release` (userland con opt-level 1): medir con `--release`. Script: apply-avx2-q6k.py. Siguiente: matmul en 4 CPUs, reutilizar la cach\u00e9 KV.

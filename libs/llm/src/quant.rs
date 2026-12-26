@@ -336,10 +336,88 @@ pub fn dequantize_row_q6_k(src: &[u8], out: &mut [f32]) {
     }
 }
 
+/// AVX2+FMA version of [`vec_dot_q6_k_f32`].
+///
+/// # Safety
+/// Needs AVX2 and FMA, `q_row.len() >= nb * BLOCK_Q6_K_BYTES` and `x.len() >= nb * QK_K`.
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn vec_dot_q6_k_avx2(q_row: &[u8], x: &[f32], nb: usize) -> f32 {
+    use core::arch::x86_64::*;
+
+    let mut total = 0.0f32;
+    for b in 0..nb {
+        // SAFETY: the caller guarantees `nb` whole blocks; every offset below stays inside
+        // the 210-byte block and the 256 floats of `x` that belong to it.
+        unsafe {
+            let blk = q_row.as_ptr().add(b * BLOCK_Q6_K_BYTES);
+            let xb = x.as_ptr().add(b * QK_K);
+            let d = f16_to_f32(u16::from_le_bytes([*blk.add(208), *blk.add(209)]));
+            let low = _mm256_set1_epi8(0x0f);
+            let high = _mm256_set1_epi8(0x30);
+            let bias = _mm256_set1_epi32(32);
+            let mut acc = _mm256_setzero_ps();
+
+            for half in 0..2 {
+                let a = _mm256_loadu_si256(blk.add(half * 64).cast());
+                let c = _mm256_loadu_si256(blk.add(half * 64 + 32).cast());
+                let h = _mm256_loadu_si256(blk.add(128 + half * 32).cast());
+                let a_hi = _mm256_srli_epi16::<4>(a);
+                let c_hi = _mm256_srli_epi16::<4>(c);
+                // 6-bit values: low nibble from `ql`, bits 4-5 from `qh`.
+                let q = [
+                    _mm256_or_si256(
+                        _mm256_and_si256(a, low),
+                        _mm256_and_si256(_mm256_slli_epi16::<4>(h), high),
+                    ),
+                    _mm256_or_si256(
+                        _mm256_and_si256(c, low),
+                        _mm256_and_si256(_mm256_slli_epi16::<2>(h), high),
+                    ),
+                    _mm256_or_si256(_mm256_and_si256(a_hi, low), _mm256_and_si256(h, high)),
+                    _mm256_or_si256(
+                        _mm256_and_si256(c_hi, low),
+                        _mm256_and_si256(_mm256_srli_epi16::<2>(h), high),
+                    ),
+                ];
+                for (k, v) in q.iter().enumerate() {
+                    let mut bytes = [0u8; 32];
+                    _mm256_storeu_si256(bytes.as_mut_ptr().cast(), *v);
+                    let xk = xb.add(half * 128 + k * 32);
+                    for g in 0..2 {
+                        let scale = *blk.add(192 + half * 8 + k * 2 + g) as i8;
+                        let mut part = _mm256_setzero_ps();
+                        for j in 0..2 {
+                            let at = g * 16 + j * 8;
+                            let wide = _mm256_cvtepu8_epi32(_mm_loadl_epi64(
+                                bytes.as_ptr().add(at).cast(),
+                            ));
+                            let f = _mm256_cvtepi32_ps(_mm256_sub_epi32(wide, bias));
+                            part = _mm256_fmadd_ps(f, _mm256_loadu_ps(xk.add(at)), part);
+                        }
+                        acc = _mm256_fmadd_ps(part, _mm256_set1_ps(f32::from(scale)), acc);
+                    }
+                }
+            }
+
+            let mut lanes = [0.0f32; 8];
+            _mm256_storeu_ps(lanes.as_mut_ptr(), acc);
+            total += d * lanes.iter().sum::<f32>();
+        }
+    }
+    total
+}
+
 /// Fused dot product between a `Q6_K` quantized row and an `f32` vector.
 #[inline]
 pub fn vec_dot_q6_k_f32(q_row: &[u8], x: &[f32]) -> f32 {
     let nb = x.len() / QK_K;
+    #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+    if crate::math::has_avx2_fma() {
+        assert!(q_row.len() >= nb * BLOCK_Q6_K_BYTES);
+        // SAFETY: AVX2+FMA were detected and both slices hold `nb` whole blocks.
+        return unsafe { vec_dot_q6_k_avx2(q_row, x, nb) };
+    }
     let mut total = 0.0f32;
     for b in 0..nb {
         let blk = &q_row[b * BLOCK_Q6_K_BYTES..];

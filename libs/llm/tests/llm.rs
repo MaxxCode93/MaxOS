@@ -1,3 +1,5 @@
+// Dec. 208 imports
+use maxos_llm::{Tokenizer};
 use maxos_llm::gguf::{Error, GgufFile};
 use maxos_llm::math::{cosf, dot_f32, expf, f16_to_f32, powf, rmsnorm, sinf, softmax, sqrtf};
 use maxos_llm::quant::{
@@ -136,6 +138,28 @@ fn quant_q8_0_and_q4_0_vec_dot() {
     assert!((deq4[0] - 0.5).abs() < 1e-3);
     assert!((deq4[31] - 0.5).abs() < 1e-3);
     assert!((vec_dot_q4_0_f32(&q4, &x) - 24.0).abs() < 1e-2);
+}
+
+#[test]
+fn q6_k_vec_dot_random_blocks() {
+    let mut seed = 0x1234_5678u32;
+    let mut rnd = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        (seed >> 8) as u8
+    };
+    let mut row: Vec<u8> = (0..4 * 210).map(|_| rnd()).collect();
+    for blk in row.chunks_mut(210) {
+        blk[208..210].copy_from_slice(&0x2000u16.to_le_bytes()); // finite f16 scale
+    }
+    let x: Vec<f32> = (0..4 * 256).map(|_| (f32::from(rnd()) - 128.0) / 64.0).collect();
+
+    let mut w = vec![0.0f32; x.len()];
+    maxos_llm::quant::dequantize_row_q6_k(&row, &mut w);
+    let want: f64 = w.iter().zip(&x).map(|(a, b)| f64::from(*a) * f64::from(*b)).sum();
+    let got = f64::from(maxos_llm::quant::vec_dot_q6_k_f32(&row, &x));
+    assert!((got - want).abs() < 1e-3 * want.abs().max(1.0), "{got} != {want}");
 }
 
 #[test]
@@ -349,6 +373,25 @@ fn build_tiny_llama_gguf() -> Vec<u8> {
         }
     }
     out
+}
+
+#[test]
+fn qwen_tokenizer_specials_and_utf8_bytes() {
+    let mut out = Vec::new();
+    out.extend_from_slice(b"GGUF");
+    out.extend_from_slice(&3u32.to_le_bytes());
+    out.extend_from_slice(&0u64.to_le_bytes()); // tensors
+    out.extend_from_slice(&2u64.to_le_bytes()); // metadata
+    let vocab = ["<|im_start|>", "bos", "eos", "<|im_end|>", "\u{c3}", "\u{b1}", "a", "\u{120}"];
+    push_kv_str_array(&mut out, "tokenizer.ggml.tokens", &vocab);
+    push_kv_str_array(&mut out, "tokenizer.ggml.merges", &["x y"]);
+    let t = Tokenizer::from_gguf(&GgufFile::parse(&out).expect("gguf")).expect("tokenizer");
+
+    assert!(t.has_chatml());
+    assert!(t.is_stop(3));
+    let ids = t.encode("<|im_start|> a\u{f1}<|im_end|>", false);
+    assert_eq!(ids, [0, 7, 6, 4, 5, 3]);
+    assert_eq!(t.decode(&ids[1..5]), " a\u{f1}");
 }
 
 #[test]

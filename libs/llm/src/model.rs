@@ -786,12 +786,16 @@ impl Model {
         F: FnMut(&str),
     {
         self.reset_cache();
-        let prompt_tokens = self.tokenizer.encode(prompt, true);
+        // ChatML models (Qwen) take no BOS.
+        let add_bos = !self.tokenizer.has_chatml();
+        let prompt_tokens = self.tokenizer.encode(prompt, add_bos);
         if prompt_tokens.is_empty() {
             return Vec::new();
         }
 
         let mut generated = Vec::new();
+        // Bytes of a UTF-8 character still incomplete.
+        let mut pending: Vec<u8> = Vec::new();
         let mut pos = 0usize;
         let mut token = prompt_tokens[0];
 
@@ -807,14 +811,26 @@ impl Model {
             pos += 1;
 
             if pos >= prompt_tokens.len() {
-                if next == self.tokenizer.eos_id {
+                if self.tokenizer.is_stop(next) {
                     break;
                 }
                 generated.push(next);
-                let piece = self.tokenizer.decode_token(next);
-                on_piece(&piece);
+                pending.extend_from_slice(&self.tokenizer.token_bytes(next));
+                let ready = match core::str::from_utf8(&pending) {
+                    Ok(_) => pending.len(),
+                    // Incomplete at the end: wait for the next token.
+                    Err(e) if e.error_len().is_none() => e.valid_up_to(),
+                    Err(_) => pending.len(),
+                };
+                if ready > 0 {
+                    on_piece(&alloc::string::String::from_utf8_lossy(&pending[..ready]));
+                    pending.drain(..ready);
+                }
             }
             token = next;
+        }
+        if !pending.is_empty() {
+            on_piece(&alloc::string::String::from_utf8_lossy(&pending));
         }
         generated
     }

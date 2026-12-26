@@ -72,6 +72,27 @@ impl LocalEngine {
         p
     }
 
+    /// ChatML prompt (Qwen). No system message, to keep the prompt short.
+    pub fn format_chatml(history: &[(Role, String)], user_prompt: &str) -> String {
+        let mut p = String::new();
+        let mut turn = |role: &str, text: &str| {
+            p.push_str("<|im_start|>");
+            p.push_str(role);
+            p.push('\n');
+            p.push_str(text);
+            p.push_str("<|im_end|>\n");
+        };
+        for (role, text) in history {
+            match role {
+                Role::User => turn("user", text),
+                Role::Assistant => turn("assistant", text),
+            }
+        }
+        turn("user", user_prompt);
+        p.push_str("<|im_start|>assistant\n");
+        p
+    }
+
     /// Runs one chat turn, streaming generated pieces to `on_piece` and returning the full reply.
     pub fn chat_turn<F>(
         &mut self,
@@ -83,7 +104,11 @@ impl LocalEngine {
     where
         F: FnMut(&str),
     {
-        let prompt = Self::format_prompt(history, user_prompt);
+        let prompt = if self.model.tokenizer.has_chatml() {
+            Self::format_chatml(history, user_prompt)
+        } else {
+            Self::format_prompt(history, user_prompt)
+        };
         let mut reply = String::new();
         let _ = self
             .model
