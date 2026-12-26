@@ -360,6 +360,8 @@ struct RunState {
     cached: Vec<u32>,
     /// Prompt tokens the last `generate` took from the cache.
     reused: usize,
+    stop: Option<&'static core::sync::atomic::AtomicBool>,
+    limit_hit: bool,
 }
 
 impl RunState {
@@ -382,6 +384,8 @@ impl RunState {
             pool: None,
             cached: Vec::new(),
             reused: 0,
+            stop: None,
+            limit_hit: false,
         }
     }
 }
@@ -819,6 +823,16 @@ impl Model {
         &self.state.logits
     }
 
+    /// [`Self::generate`] returns early once `stop` is true (checked before every token).
+    pub fn set_stop(&mut self, stop: &'static core::sync::atomic::AtomicBool) {
+        self.state.stop = Some(stop);
+    }
+
+    /// True if the last [`Self::generate`] ran out of tokens before the model finished.
+    pub fn limit_hit(&self) -> bool {
+        self.state.limit_hit
+    }
+
     /// Splits the large matrix products across the threads of `pool`.
     pub fn set_pool(&mut self, pool: &'static Pool) {
         self.state.pool = Some(pool);
@@ -871,7 +885,16 @@ impl Model {
         let mut token = prompt_tokens[pos];
 
         let total_steps = (prompt_tokens.len() + max_tokens).min(self.config.max_seq_len);
+        self.state.limit_hit = true;
         while pos < total_steps {
+            if self
+                .state
+                .stop
+                .is_some_and(|s| s.load(core::sync::atomic::Ordering::Acquire))
+            {
+                self.state.limit_hit = false;
+                break;
+            }
             let last_of_prompt = pos + 1 >= prompt_tokens.len();
             let logits = self.forward_inner(token, pos, last_of_prompt);
             let next = if pos + 1 < prompt_tokens.len() {
@@ -883,6 +906,7 @@ impl Model {
 
             if pos >= prompt_tokens.len() {
                 if self.tokenizer.is_stop(next) {
+                    self.state.limit_hit = false;
                     break;
                 }
                 generated.push(next);

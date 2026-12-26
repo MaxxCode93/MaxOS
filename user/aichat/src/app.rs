@@ -23,6 +23,9 @@ use maxos_rt::thread;
 use maxos_rt::time::Instant;
 use maxos_ui::*;
 
+/// El botón «Detener» la pone a true; `generate` la mira antes de cada token.
+static STOP: AtomicBool = AtomicBool::new(false);
+
 maxos_rt::entry!(main);
 
 const DEFAULT_MAX_TOKENS: usize = 256;
@@ -35,6 +38,8 @@ enum Msg {
     Poll,
     Clear,
     Send,
+    Stop,
+    Continue,
     Suggest(usize),
     Copy(usize, usize),
     Resize(Size),
@@ -146,6 +151,7 @@ struct SharedWorker {
     percent: AtomicU8,
     done_layers: AtomicUsize,
     total_layers: AtomicUsize,
+    dropped: AtomicUsize,
     streaming_text: Mutex<String>,
     result: Mutex<WorkerEvent>,
 }
@@ -158,6 +164,7 @@ impl SharedWorker {
             percent: AtomicU8::new(0),
             done_layers: AtomicUsize::new(0),
             total_layers: AtomicUsize::new(0),
+            dropped: AtomicUsize::new(0),
             streaming_text: Mutex::new(String::new()),
             result: Mutex::new(WorkerEvent::None),
         })
@@ -176,6 +183,8 @@ struct AiChatApp {
     open_btn: WidgetId,
     clear_btn: WidgetId,
     send_btn: WidgetId,
+    stop_btn: WidgetId,
+    more_btn: WidgetId,
     status: WidgetId,
     home: WidgetId,
     home_hint: WidgetId,
@@ -203,6 +212,7 @@ impl AiChatApp {
         let (mut status, mut home, mut home_hint, mut loading) = (none, none, none, none);
         let (mut percent, mut load_name, mut load_bar, mut load_detail) = (none, none, none, none);
         let (mut chat, mut input) = (none, none);
+        let (mut stop_btn, mut more_btn) = (none, none);
         let background = ui.theme().colors.chrome;
 
         ui.build(|b| {
@@ -267,6 +277,13 @@ impl AiChatApp {
 
                     b.scroll().spacing(10).fill().bind(&mut chat);
 
+                    b.row().children(|b| {
+                        b.button("Continuar respuesta")
+                            .visible(false)
+                            .on_click(Msg::Continue)
+                            .bind(&mut more_btn);
+                    });
+
                     b.row().spacing(8).align_items(Align::Center).children(|b| {
                         b.text_field("")
                             .placeholder("Escribe un mensaje y pulsa Enter...")
@@ -277,6 +294,10 @@ impl AiChatApp {
                             .primary()
                             .on_click(Msg::Send)
                             .bind(&mut send_btn);
+                        b.button("Detener")
+                            .visible(false)
+                            .on_click(Msg::Stop)
+                            .bind(&mut stop_btn);
                     });
                 });
             });
@@ -297,6 +318,8 @@ impl AiChatApp {
             open_btn,
             clear_btn,
             send_btn,
+            stop_btn,
+            more_btn,
             status,
             home,
             home_hint,
@@ -327,6 +350,9 @@ impl AiChatApp {
         ui.set_visible(self.loading, loading);
         ui.set_visible(self.home, !loading && empty);
         ui.set_visible(self.chat, !loading && !empty);
+        ui.set_visible(self.send_btn, !self.generating);
+        ui.set_visible(self.stop_btn, self.generating);
+        let follow = ui.scrolled_to_end(self.chat);
 
         let title = match self.state.messages.first() {
             _ if loading => "Preparando el modelo",
@@ -396,7 +422,9 @@ impl AiChatApp {
             }
         });
         self.live = live;
-        ui.scroll_to_end(self.chat);
+        if follow {
+            ui.scroll_to_end(self.chat);
+        }
         self.draw_tide(ui);
     }
 
@@ -492,6 +520,7 @@ impl AiChatApp {
         self.loading_label = Some((label.clone(), mib));
         self.generating = false;
 
+        ui.set_visible(self.more_btn, false);
         self.set_busy_ui(ui, true);
         ui.set_text(self.status, &format!("Cargando {label} ({mib} MiB)... 0%"));
         ui.set_text(self.percent, "0 %");
@@ -566,9 +595,6 @@ impl AiChatApp {
         self.stop_poll();
         self.loading_label = None;
         self.generating = false;
-        self.state.clear();
-        self.ctx_used = 0;
-        ui.set_text(self.input, "");
         ui.set_text(self.status, &self.state.status_text());
         self.set_busy_ui(ui, false);
         self.refresh(ui);
@@ -600,6 +626,8 @@ impl AiChatApp {
         w.busy.store(true, Ordering::Release);
         self.active_job = Some(w.clone());
         self.generating = true;
+        STOP.store(false, Ordering::Release);
+        ui.set_visible(self.more_btn, false);
 
         self.set_busy_ui(ui, true);
         ui.set_text(
@@ -607,6 +635,7 @@ impl AiChatApp {
             &format!("{} · pensando...", self.state.model_label),
         );
         self.refresh(ui);
+        ui.scroll_to_end(self.chat);
 
         let _ = thread::spawn(move || {
             let start = Instant::now();
@@ -616,7 +645,16 @@ impl AiChatApp {
                 maxos_llm::math::has_avx2_fma()
             );
             println!("aichat: diag generando...");
-            let reply = engine.chat_turn(&history, &prompt_owned, DEFAULT_MAX_TOKENS, |piece| {
+            engine.model.set_stop(&STOP);
+            let Some(from) = engine.history_start(&history, &prompt_owned, DEFAULT_MAX_TOKENS)
+            else {
+                let reply = String::from("El mensaje es demasiado largo para el contexto.");
+                *w.result.lock() = WorkerEvent::Generated(engine, reply, 1, 0);
+                w.busy.store(false, Ordering::Release);
+                return;
+            };
+            w.dropped.store(from, Ordering::Release);
+            let reply = engine.chat_turn(&history[from..], &prompt_owned, DEFAULT_MAX_TOKENS, |piece| {
                 tokens += 1;
                 println!(
                     "aichat: diag token {tokens} t={} ms {piece:?}",
@@ -665,6 +703,9 @@ impl AiChatApp {
                 self.refresh(ui);
             }
             WorkerEvent::Generated(engine, reply, elapsed_ms, tokens) => {
+                let cut = engine.model.limit_hit() && tokens > 0;
+                let stopped = STOP.load(Ordering::Acquire);
+                let dropped = w.dropped.load(Ordering::Acquire);
                 self.state.engine = Some(engine);
                 self.state
                     .messages
@@ -680,6 +721,19 @@ impl AiChatApp {
                         tok_s_x10 % 10
                     ),
                 );
+                ui.set_visible(self.more_btn, cut);
+                let note = if stopped {
+                    Some(String::from("Respuesta detenida"))
+                } else if cut {
+                    Some(format!("Respuesta cortada en {DEFAULT_MAX_TOKENS} tokens"))
+                } else if dropped > 0 {
+                    Some(format!("Contexto lleno: {dropped} mensajes antiguos fuera"))
+                } else {
+                    None
+                };
+                if let Some(note) = note {
+                    ui.set_text(self.status, &note);
+                }
                 self.refresh(ui);
                 ui.focus(self.input);
             }
@@ -695,8 +749,11 @@ impl AiChatApp {
                 } else if self.generating {
                     let partial = w.streaming_text.lock().clone();
                     if !partial.is_empty() {
+                        let follow = ui.scrolled_to_end(self.chat);
                         ui.set_text(self.live, &partial);
-                        ui.scroll_to_end(self.chat);
+                        if follow {
+                            ui.scroll_to_end(self.chat);
+                        }
                     }
                 }
             }
@@ -728,11 +785,20 @@ impl App for AiChatApp {
                 }
                 self.state.clear();
                 self.ctx_used = 0;
+                ui.set_visible(self.more_btn, false);
                 ui.set_text(self.status, &self.state.status_text());
                 self.refresh(ui);
                 ui.focus(self.input);
             }
             Msg::Send => self.send(ui),
+            Msg::Stop => {
+                STOP.store(true, Ordering::Release);
+                ui.set_text(self.status, "Deteniendo...");
+            }
+            Msg::Continue => {
+                ui.set_text(self.input, "Continúa exactamente donde lo dejaste.");
+                self.send(ui);
+            }
             Msg::Suggest(i) => {
                 ui.set_text(self.input, SUGGESTIONS[i].1);
                 ui.focus(self.input);

@@ -903,6 +903,15 @@ impl<M: Clone + 'static> Ui<M> {
         }
     }
 
+    /// True if a scroll container shows (nearly) its end, or is not a scroll container.
+    pub fn scrolled_to_end(&mut self, id: WidgetId) -> bool {
+        self.core.layout();
+        let slack = self.core.theme.px(24);
+        let Some(i) = self.core.index(id) else { return true };
+        let Kind::Scroll(sv) = &self.core.nodes[i].kind else { return true };
+        sv.bar.offset + slack >= sv.bar.max_offset()
+    }
+
     /// Scrolls a [`scroll`](crate::Builder::scroll) container to its last child.
     pub fn scroll_to_end(&mut self, id: WidgetId) {
         self.core.layout();

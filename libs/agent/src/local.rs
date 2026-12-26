@@ -93,6 +93,38 @@ impl LocalEngine {
         p
     }
 
+    /// Index of the first history message to send so that the prompt and the reply fit in
+    /// the context. Old turns are dropped down to half of it, so this does not happen on
+    /// every turn. `None` if the new message does not fit even alone.
+    pub fn history_start(
+        &self,
+        history: &[(Role, String)],
+        user_prompt: &str,
+        max_tokens: usize,
+    ) -> Option<usize> {
+        let cap = self.model.config.max_seq_len;
+        let chatml = self.model.tokenizer.has_chatml();
+        let len = |from: usize| {
+            let p = if chatml {
+                Self::format_chatml(&history[from..], user_prompt)
+            } else {
+                Self::format_prompt(&history[from..], user_prompt)
+            };
+            self.model.tokenizer.encode(&p, !chatml).len()
+        };
+        if len(0) + max_tokens <= cap {
+            return Some(0);
+        }
+        let mut from = 0;
+        while from < history.len() {
+            from = (from + 2).min(history.len());
+            if len(from) <= cap / 2 {
+                return Some(from);
+            }
+        }
+        (len(from) + max_tokens <= cap).then_some(from)
+    }
+
     /// Runs one chat turn, streaming generated pieces to `on_piece` and returning the full reply.
     pub fn chat_turn<F>(
         &mut self,
