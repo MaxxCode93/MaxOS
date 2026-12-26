@@ -185,31 +185,46 @@ pub fn button(
     text(d, font, fs, fg, x + isz + gap, 0, size.h, label, size.w - x);
 }
 
-/// «Recientes» y, debajo, la conversación actual marcada.
-pub fn recent(d: &mut CanvasDraw<'_>, title: &str) {
+/// Rótulo de la lista de conversaciones.
+pub fn recent_label(d: &mut CanvasDraw<'_>) {
     let c = d.theme.colors;
     let size = d.size();
     let ui = d.theme.fonts.ui;
     d.canvas.clear(c.chrome);
-    let (small, body) = (d.theme.small_size, d.theme.font_size);
-    let (pad, head, row) = (d.px(10), d.px(34), d.px(44));
-    let v1 = d.px(8);
-    let v2 = d.px(24);
-    text(d, ui, small, c.text_dim, pad, v1, v2, "Recientes", size.w);
-    if title.is_empty() {
-        return;
-    }
-    let r = Rect::new(0, head, size.w, row);
+    let small = d.theme.small_size;
+    let (pad, top, h) = (d.px(10), d.px(8), d.px(20));
+    text(d, ui, small, c.text_dim, pad, top, h, "Recientes", size.w);
+}
+
+/// Una fila de «Recientes»; la abierta lleva fondo suave y barra de acento.
+pub fn recent_row(d: &mut CanvasDraw<'_>, title: &str, current: bool, st: Press) {
+    let c = d.theme.colors;
+    let size = d.size();
+    let ui = d.theme.fonts.ui;
+    d.canvas.clear(c.chrome);
+    let r = Rect::new(0, 0, size.w, size.h);
     let rad = d.pxf(8.0);
-    d.canvas.fill_rounded_rect(r, rad, c.accent);
-    let bar = d.px(3);
-    d.canvas.fill_rounded_rect(
-        Rect::new(bar, head, size.w - bar, row),
-        (rad - bar as f32).max(0.0),
-        c.accent_soft,
-    );
-    let x = d.px(15);
-    text(d, ui, body, c.text, x, head, row, title, size.w - x - pad);
+    if current {
+        d.canvas.fill_rounded_rect(r, rad, c.accent);
+        let bar = d.px(3);
+        d.canvas.fill_rounded_rect(
+            Rect::new(bar, 0, size.w - bar, size.h),
+            (rad - bar as f32).max(0.0),
+            c.accent_soft,
+        );
+    } else if st.enabled && st.down {
+        d.canvas.fill_rounded_rect(r, rad, c.control_hover);
+    } else if st.enabled && st.hover {
+        d.canvas.fill_rounded_rect(r, rad, c.control);
+    }
+    let color = if st.enabled || current {
+        c.text
+    } else {
+        c.text_disabled
+    };
+    let body = d.theme.font_size;
+    let (x, pad) = (d.px(15), d.px(10));
+    text(d, ui, body, color, x, 0, size.h, title, size.w - x - pad);
 }
 
 /// Pie de la barra lateral: modelo, contexto y la marea, que sube con el contexto usado.

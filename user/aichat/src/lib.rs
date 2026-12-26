@@ -88,11 +88,32 @@ pub fn pretty_name(file: &str) -> String {
     }
 }
 
+/// Cuántas conversaciones enseña «Recientes»; al pasarse se descarta la última de la lista.
+pub const MAX_RECENTS: usize = 6;
+
+/// Una conversación guardada en memoria.
+pub struct Chat {
+    pub messages: Vec<(Role, String)>,
+    pub ctx_used: usize,
+    pub cut: bool,
+}
+
+fn first_line(messages: &[(Role, String)]) -> &str {
+    messages
+        .first()
+        .and_then(|(_, text)| text.lines().next())
+        .unwrap_or("")
+}
+
 /// Holds the active local GGUF engine and chat transcript.
 pub struct ChatState {
     pub engine: Option<LocalEngine>,
     pub model_label: String,
     pub messages: Vec<(Role, String)>,
+    /// Las conversaciones que no están abiertas, en el orden de la lista.
+    pub others: Vec<Chat>,
+    /// Fila que ocupa en la lista la conversación abierta.
+    pub slot: usize,
 }
 
 impl Default for ChatState {
@@ -107,7 +128,60 @@ impl ChatState {
             engine: None,
             model_label: String::new(),
             messages: Vec::new(),
+            others: Vec::new(),
+            slot: 0,
         }
+    }
+
+    /// Fila marcada en «Recientes»; `None` si la conversación abierta aún está vacía.
+    pub fn current_row(&self) -> Option<usize> {
+        (!self.messages.is_empty()).then(|| self.slot.min(self.others.len()))
+    }
+
+    /// Títulos de «Recientes»: la primera línea de cada conversación.
+    pub fn recent_titles(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = self.others.iter().map(|c| first_line(&c.messages)).collect();
+        if let Some(row) = self.current_row() {
+            out.insert(row, first_line(&self.messages));
+        }
+        out.truncate(MAX_RECENTS);
+        out
+    }
+
+    /// Devuelve la conversación abierta a la lista (las vacías no se guardan).
+    fn archive(&mut self, ctx_used: usize, cut: bool) {
+        let Some(row) = self.current_row() else {
+            return;
+        };
+        let messages = core::mem::take(&mut self.messages);
+        self.others.insert(
+            row,
+            Chat {
+                messages,
+                ctx_used,
+                cut,
+            },
+        );
+        self.others.truncate(MAX_RECENTS);
+    }
+
+    /// Guarda la conversación abierta y empieza otra, que irá la primera.
+    pub fn new_chat(&mut self, ctx_used: usize, cut: bool) {
+        self.archive(ctx_used, cut);
+        self.slot = 0;
+    }
+
+    /// Abre la conversación de la fila `row` y devuelve su contexto usado y si quedó
+    /// cortada. `None` si la fila no existe o ya es la abierta.
+    pub fn open(&mut self, row: usize, ctx_used: usize, cut: bool) -> Option<(usize, bool)> {
+        if self.current_row() == Some(row) || row >= self.recent_titles().len() {
+            return None;
+        }
+        self.archive(ctx_used, cut);
+        let chat = self.others.remove(row);
+        self.messages = chat.messages;
+        self.slot = row;
+        Some((chat.ctx_used, chat.cut))
     }
 
     /// Loads a `.gguf` model from bytes and resets the conversation.

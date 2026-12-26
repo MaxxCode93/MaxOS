@@ -42,6 +42,7 @@ enum Msg {
     Cancel,
     Poll,
     Clear,
+    Open(usize),
     Send,
     Stop,
     Continue,
@@ -192,7 +193,8 @@ const FOOTER: u8 = 11;
 const HEADER: u8 = 12;
 const HERO: u8 = 13;
 const LOADV: u8 = 14;
-const PIECES: usize = 15;
+const ROW: u8 = 15; // una pieza por fila de «Recientes»
+const PIECES: usize = ROW as usize + aichat::MAX_RECENTS;
 
 /// Segunda línea de cada tarjeta de inicio.
 const SUBTITLES: [&str; 4] = [
@@ -211,7 +213,7 @@ fn ev<const ID: u8>(e: CanvasEvent) -> Msg {
 fn piece(b: &mut Builder<'_, Msg>, ids: &mut [WidgetId; PIECES], id: u8, f: fn(CanvasEvent) -> Msg, w: i32, h: i32, under: Color) {
     let c = b.canvas(under).height(h).on_event(f);
     let c = if w > 0 { c.width(w) } else if w < 0 { c.fill() } else { c };
-    let c = if matches!(id, NEW..=9) { c.focusable() } else { c };
+    let c = if matches!(id, NEW..=9) || id >= ROW { c.focusable() } else { c };
     ids[id as usize] = c.id();
 }
 
@@ -274,7 +276,12 @@ impl AiChatApp {
                             .spacing(6)
                             .children(|b| {
                                 piece(b, &mut ids, NEW, ev::<NEW>, 0, 44, chrome);
-                                piece(b, &mut ids, RECENT, ev::<RECENT>, 0, 80, chrome);
+                                piece(b, &mut ids, RECENT, ev::<RECENT>, 0, 28, chrome);
+                                let rows: [fn(CanvasEvent) -> Msg; aichat::MAX_RECENTS] =
+                                    [ev::<15>, ev::<16>, ev::<17>, ev::<18>, ev::<19>, ev::<20>];
+                                for (i, f) in rows.into_iter().enumerate() {
+                                    piece(b, &mut ids, ROW + i as u8, f, 0, 44, chrome);
+                                }
                             });
                         b.spacer();
                         piece(b, &mut ids, FOOTER, ev::<FOOTER>, 0, 148, chrome);
@@ -407,6 +414,10 @@ impl AiChatApp {
         for id in [self.top, self.bottom, self.pad_l, self.pad_r, self.cards, self.ids[HERO as usize]] {
             ui.set_visible(id, home);
         }
+        let recents = self.state.recent_titles().len();
+        for i in 0..aichat::MAX_RECENTS {
+            ui.set_visible(self.ids[usize::from(ROW) + i], i < recents);
+        }
         ui.set_visible(self.loading, loading);
         ui.set_visible(self.chat, !loading && !home);
         ui.set_visible(self.stop_row, self.generating);
@@ -531,7 +542,7 @@ impl AiChatApp {
     }
 
     fn enabled(&self, id: u8) -> bool {
-        !(self.busy && matches!(id, NEW | OPEN | SEND))
+        !(self.busy && (matches!(id, NEW | OPEN | SEND) || id >= ROW))
     }
 
     /// Texto y color del estado de la cabecera.
@@ -585,6 +596,13 @@ impl AiChatApp {
         };
         let loading = self.loading_label.as_ref();
         let title = self.title();
+        let row = usize::from(id.saturating_sub(ROW));
+        let row_title = if id >= ROW {
+            self.state.recent_titles().get(row).copied().unwrap_or("")
+        } else {
+            ""
+        };
+        let current = self.state.current_row() == Some(row);
         let (status, status_color) = self.status(ui.theme());
         ui.draw_canvas(w, |d| {
             use paint::{Glyph, Look};
@@ -606,7 +624,8 @@ impl AiChatApp {
                     ][i];
                     paint::card(d, bold, icon, color, SUGGESTIONS[i].0, SUBTITLES[i], st);
                 }
-                RECENT => paint::recent(d, title),
+                RECENT => paint::recent_label(d),
+                _ if id >= ROW => paint::recent_row(d, row_title, current, st),
                 FOOTER => {
                     let ctx = if loading.is_some() {
                         String::from("Aún no disponible")
@@ -659,7 +678,7 @@ impl AiChatApp {
 
     /// Ratón y teclado sobre las piezas dibujadas.
     fn on_piece(&mut self, ui: &mut Ui<Msg>, id: u8, e: CanvasEvent) {
-        let clickable = id <= 9;
+        let clickable = id <= 9 || id >= ROW;
         let mut click = false;
         match e {
             CanvasEvent::Resized(_) => {}
@@ -686,6 +705,7 @@ impl AiChatApp {
                 CANCEL => Msg::Cancel,
                 STOP_BTN => Msg::Stop,
                 MORE => Msg::Continue,
+                _ if id >= ROW => Msg::Open(usize::from(id - ROW)),
                 _ => Msg::Suggest(usize::from(id - CARD)),
             });
         }
@@ -708,7 +728,7 @@ impl AiChatApp {
     fn set_busy_ui(&mut self, ui: &mut Ui<Msg>, busy: bool) {
         self.busy = busy;
         ui.set_enabled(self.input, !busy);
-        for id in [NEW, OPEN, SEND] {
+        for id in [NEW, OPEN, SEND].into_iter().chain(ROW..PIECES as u8) {
             self.draw(ui, id);
         }
     }
@@ -923,7 +943,7 @@ impl AiChatApp {
             WorkerEvent::Loaded(label, engine) => {
                 self.state.engine = Some(engine);
                 self.state.model_label = label;
-                self.state.messages.clear();
+                self.state.new_chat(self.ctx_used, self.cut);
                 self.read_context();
                 println!("aichat: loaded {}", self.state.status_text());
                 self.note = None;
@@ -1008,11 +1028,24 @@ impl App for AiChatApp {
                 if self.is_busy() {
                     return;
                 }
-                self.state.clear();
+                self.state.new_chat(self.ctx_used, self.cut);
                 self.ctx_used = 0;
                 self.cut = false;
                 self.note = None;
                 self.refresh(ui);
+                ui.focus(self.input);
+            }
+            Msg::Open(row) => {
+                if self.is_busy() {
+                    return;
+                }
+                if let Some((used, cut)) = self.state.open(row, self.ctx_used, self.cut) {
+                    self.ctx_used = used;
+                    self.cut = cut;
+                    self.note = None;
+                    self.refresh(ui);
+                    ui.scroll_to_end(self.chat);
+                }
                 ui.focus(self.input);
             }
             Msg::Send => self.send(ui),

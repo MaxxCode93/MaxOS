@@ -14,7 +14,7 @@ Sustituye a lo que contradiga en secciones anteriores o en traspasos viejos. Bas
 - Responder en español, breve y directo. Él suele pedir «procede»: elegir el siguiente paso, decir cuál y hacerlo.
 - La IA no compila: compila y prueba él en WSL (`~/vibeOS`, como root) y pega la salida. Revisar el código contra las firmas reales y decir que no está compilado.
 - Entrega: un parche `apply-*.py`, todo o nada (anclas que aparecen una sola vez) e idempotente, que también añade su «Dec. N» a este md. **Adjuntar el archivo**. El md entero solo si él lo pide.
-- Antes de numerar: `grep -o "Dec\. 2[0-9][0-9]" MaxOS_PROYECTO.md`. Siguiente libre: **221**.
+- Antes de numerar: `grep -o "Dec\. 2[0-9][0-9]" MaxOS_PROYECTO.md`. Siguiente libre: **222**.
 - Antes de empezar: leer el repo MaxxCode93/MaxOS (puede haber cambios suyos).
 - Terminar siempre con los comandos exactos.
 
@@ -23,6 +23,9 @@ Sustituye a lo que contradiga en secciones anteriores o en traspasos viejos. Bas
 - **Dec. 218, UI fiel al mockup, bloque 1:** barra lateral, cabecera con «● estado», inicio con tarjetas, carga, caja de entrada compuesta, Lato Bold, `TextField::plain`.
 - **Dec. 219, bloque 2:** burbuja del usuario a la derecha, negritas, listas, código en línea, tarjetas de código con color y «Copiar», cursor, bloques formados en vivo, `canvas(..).passive()`.
 - Maxwell probó la 218 y la 219 el 2026-12-26: **todo funciona**.
+
+### Dec. 221 (sin confirmar en pantalla)
+«Recientes» guarda hasta 6 conversaciones **en memoria** (se pierden al cerrar): `ChatState::{new_chat, open, recent_titles}`, pruebas en `user/aichat/tests/recientes.rs`. Cargar un modelo ya no borra el chat: pasa a la lista. Al volver a una conversación, el siguiente mensaje reprocesa su historial. Tema claro revisado en el código: coincide con `Claro.dc.html`. Barra de título de 40 px: irá en un parche aparte (afecta a todas las ventanas).
 
 ### Dónde está cada cosa
 - `user/aichat/src/app.rs`: estado, hilos de carga e inferencia, widgets, `Msg`, `add_message`, `on_piece`.
