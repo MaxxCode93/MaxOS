@@ -6,6 +6,57 @@
 
 ---
 
+## 0. TRASPASO VIGENTE (Dec. 217, 2026-12-26): empieza aquí
+
+Sustituye a lo que contradiga en secciones anteriores o en traspasos viejos. Base: commit `3e29a1a` (Dec. 216).
+
+### Cómo trabajar con Maxwell
+- Responder en español, breve y directo. Él suele pedir «procede»: elegir el siguiente paso, decir cuál y hacerlo.
+- La IA no compila: compila y prueba él en WSL (`~/vibeOS`, como root) y pega la salida. Revisar el código contra las firmas reales antes de entregarlo y decir que no está compilado.
+- Entrega: un parche `apply-*.py`, todo o nada (anclas que deben aparecer una sola vez) e idempotente, que también añade su «Dec. N» a este md. **Adjuntar el archivo** (una vez se olvidó). El md entero solo si él lo pide.
+- Antes de numerar: `grep -o "Dec\. 2[0-9][0-9]" MaxOS_PROYECTO.md`. Ya hubo un choque con el 211. Siguiente libre: **218**.
+- Antes de empezar: leer el repo MaxxCode93/MaxOS (puede haber cambios suyos nuevos).
+- Terminar siempre con los comandos exactos (abajo).
+
+### Estado: AI Chat (`/Apps/aichat`)
+Maxwell confirma el 2026-12-26 que, con la Dec. 216, **todo funciona**. No hay cifras de velocidad con 4 CPUs.
+- Inferencia local GGUF (Qwen2.5-Coder 3B Q6_K), ChatML, AVX2+FMA, caché KV, matmul en varios CPUs (Dec. 208-211). Último dato medido: ~0,5 s/token antes del reparto entre CPUs.
+- UI «propuesta B» (Dec. 212): barra lateral (Nueva conversación, modelo, contexto, marea), inicio con 4 sugerencias, vista de carga, mensajes, bloques de código con «Copiar».
+- Dec. 216: «Detener», recorte del historial al llenar el contexto, «Continuar respuesta» al cortar en 256 tokens, autoscroll solo al final, cancelar carga conserva el chat.
+
+### Dónde está cada cosa
+- `user/aichat/src/app.rs`: UI, hilos de carga e inferencia, `POOL`, `STOP`, `DEFAULT_MAX_TOKENS`. `src/lib.rs`: `ChatState`, `segments`. Pruebas: `tests/aichat.rs`.
+- `libs/agent/src/local.rs`: `LocalEngine`, `format_chatml`, `history_start`.
+- `libs/llm/src/model.rs`: `generate`, `set_stop`, `limit_hit`, `cached_tokens`, `set_pool`; contexto limitado a 4096. `par.rs`: reparto entre CPUs.
+- `libs/ui/src/theme.rs`: paleta. `ui.rs`: `scroll_to_end`, `scrolled_to_end`.
+
+### Diseño (criterio de Maxwell)
+Colores y temas parecidos a los del sistema pero mejorados, con creatividad; mejorar la UI del sistema es esencial a futuro. Fuentes Lato y Source Code Pro, radios 8/12 px, mockups en oscuro (el claro también existe).
+Paleta «Obsidiana y aurora» (Dec. 214), oscuro / claro: fondo `#0B1417` / `#F1F7F6`; superficie `#142429` / `#FFFFFF`; acento `#32DFC0` / `#0B766C`; ámbar `#F2B35B` / `#8A5300`; coral `#F2788C` / `#B32C45`. Laguna `#5AB8F5` / `#1D6495` solo está en los mockups.
+Mockups (privados de Maxwell; pedirle capturas): https://claude.ai/artifact/VW9PxAb3BptjBjLH7oFGnE
+
+### Pendiente, en orden
+1. **Etapa 2, comodidad:** entrada de varias líneas (Enter envía, Mayús+Enter salta); «Copiar respuesta»; progreso mientras procesa el prompt; recordar el último modelo; bloques de código formados durante la respuesta.
+2. **Etapa 3, producto:** guardar conversaciones y listarlas en la barra lateral; mensaje de sistema; ajustes de longitud y temperatura; color de sintaxis; mensajes del usuario a la derecha.
+3. **Limpieza y rendimiento:** quitar trazas `aichat: diag`; medir tokens/s con 4 CPUs; medir cuánto tarda reprocesar tras un recorte (a 0,5 s/token, 2000 tokens serían unos 17 min).
+4. **UI del sistema:** extender el diseño a otras apps; iconos de `libs/ui/src/color_icons.rs` aún usan el turquesa antiguo `#0D9488`.
+
+### Comandos
+```sh
+cd ~/vibeOS
+cp /mnt/c/Users/*/Downloads/apply-NOMBRE.py .
+python3 apply-NOMBRE.py
+cargo test -p aichat
+cargo test -p maxos-llm
+cargo xtask x86 --release --userland --gui --ps2 --cpu host --append "smptest" --data /mnt/d/models.img --qemu "-enable-kvm -smp 4 -m 4096" --run
+git add <archivos cambiados> MaxOS_PROYECTO.md
+git commit -m "... (Dec. N)"
+git push
+```
+Modelo dentro de MaxOS: `/Storage/sdb/qwen2.5-coder-3b-instruct-q6_k.gguf`. Sin `smptest` solo arranca un CPU. Nunca escribir en `sda`.
+
+---
+
 ## 1. Qué es y objetivo final
 **MaxOS** es un sistema operativo personal en **Rust desde cero** (sin crates de terceros, `core` + `alloc`), port a **x86_64** de [vibeOS](https://github.com/DimitriFourny/vibeOS) (MIT; conservar avisos de copyright; fuentes Lato y Source Code Pro bajo SIL OFL 1.1).
 
